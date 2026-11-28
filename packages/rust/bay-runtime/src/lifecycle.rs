@@ -1,0 +1,290 @@
+//! When tabs sleep (lib/tabLifecycle.ts): a page out of sight long enough (the app's active time) leaves memory, unless
+//! it's busy, kept, pinned or among the most recent; memory pressure shortens the wait, or drops it. At launch the most
+//! recent few tabs reopen in the background, on a Mac with the memory and power for them. The page's own last check
+//! (unsaved input) and the discarding are the app's: this decides which tabs to try.
+
+use std::collections::{HashMap, HashSet};
+
+use bay_state::Browser;
+
+/// The sweep's interval, the clean-up's, and how long a page has to say whether it holds unsaved input.
+pub const SWEEP_EVERY_MS: f64 = 30_000.;
+pub const CLEAN_UP_EVERY_MS: f64 = 30. * 60. * 1000.;
+pub const UNSAVED_CHECK_TIMEOUT_MS: f64 = 2_000.;
+/// How long after launch, and after each other, the recent tabs reopen.
+pub const RELOAD_SPACING_MS: f64 = 2_000.;
+const PER_SWEEP: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pressure {
+    #[default]
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// What the Mac has: its memory, and what it says of memory and power now.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct System {
+    pub physical_memory: u64,
+    pub pressure: Pressure,
+    pub low_power: bool,
+    pub on_battery: bool,
+}
+
+/// The policy for a Mac's memory: less memory, sooner sleep (policyFor). (idle ms, recent tabs kept awake)
+pub fn policy_for(physical_memory: u64) -> (f64, usize) {
+    let gb = physical_memory as f64 / (1u64 << 30) as f64;
+    if physical_memory == 0 || gb > 16. {
+        (2. * 60. * 60_000., 10)
+    } else if gb > 8. {
+        (60. * 60_000., 8)
+    } else {
+        (30. * 60_000., 5)
+    }
+}
+
+/// The tabs on screen: each window's shown tab, its split's panes, and the peek over it.
+pub fn shown_tabs(b: &Browser) -> HashSet<String> {
+    let mut shown = HashSet::new();
+    for id in b.windows.keys() {
+        let Some(active) = b.active_tab_id(id, None) else {
+            continue;
+        };
+        if let Some(split) = b.split_of(&active) {
+            shown.extend(split.tab_ids.iter().cloned());
+        }
+        shown.insert(active);
+        if let Some(peek) = b.shown_peek(id) {
+            shown.insert(peek.tab_id.clone());
+        }
+    }
+    shown
+}
+
+/// Why a tab's page stays awake whatever the policy, if it does (keepAliveReason).
+pub fn keep_alive_reason(b: &Browser, id: &str) -> Option<&'static str> {
+    let Some(tab) = b
+        .tabs
+        .get(id)
+        .filter(|t| !t.url.is_empty() && bay_state::model::internal_page_of(&t.url).is_none())
+    else {
+        return Some("no page");
+    };
+    let live = b.live.get(id);
+    if live.is_some_and(|l| l.playing_audio) {
+        return Some("playing audio");
+    }
+    if live.is_some_and(|l| l.is_loading) {
+        return Some("loading");
+    }
+    if tab.new_tab_history.is_some() {
+        return Some("kept for Forward");
+    }
+    if b.split_of(id).is_some() {
+        return Some("in a split");
+    }
+    None
+}
+
+/// Whether the site is kept awake (Settings › awake sites): its host, or one it's under.
+pub fn site_kept_awake(b: &Browser, url: &str) -> bool {
+    let host = bay_core::input::url::host_of(url);
+    if host.is_empty() {
+        return false;
+    }
+    b.settings
+        .value("awakeSites")
+        .and_then(|v| v.as_array())
+        .is_some_and(|sites| {
+            sites
+                .iter()
+                .filter_map(|s| s.as_str())
+                .any(|s| host == s || host.ends_with(&format!(".{s}")))
+        })
+}
+
+/// The lifecycle's clocks: the app's active time, and when each tab went out of sight on it.
+#[derive(Default)]
+pub struct Lifecycle {
+    active: bool,
+    active_since: f64,
+    active_total: f64,
+    hidden_at: HashMap<String, f64>,
+    last_shown: HashSet<String>,
+    /// Tabs whose page Chrome discarded (asleep), until it's ready again.
+    pub discarded: HashSet<String>,
+    pub system: System,
+}
+
+impl Lifecycle {
+    pub fn new(now: f64) -> Self {
+        Self {
+            active: true,
+            active_since: now,
+            ..Default::default()
+        }
+    }
+
+    /// The app's active time: idle time counts only while Bay is in front.
+    pub fn active_clock(&self, now: f64) -> f64 {
+        self.active_total
+            + if self.active {
+                now - self.active_since
+            } else {
+                0.
+            }
+    }
+
+    pub fn set_active(&mut self, active: bool, now: f64) {
+        if active == self.active {
+            return;
+        }
+        if self.active {
+            self.active_total += now - self.active_since;
+        } else {
+            self.active_since = now;
+        }
+        self.active = active;
+    }
+
+    /// The tabs that went out of sight start their idle time; those in sight have none (trackShown).
+    pub fn track_shown(&mut self, b: &Browser, loaded: &[String], now: f64) {
+        let shown = shown_tabs(b);
+        let clock = self.active_clock(now);
+        for id in self.last_shown.difference(&shown) {
+            self.hidden_at.insert(id.clone(), clock);
+        }
+        for id in &shown {
+            self.hidden_at.remove(id);
+        }
+        for id in loaded {
+            if !shown.contains(id) {
+                self.hidden_at.entry(id.clone()).or_insert(clock);
+            }
+        }
+        self.hidden_at.retain(|id, _| b.tabs.contains_key(id));
+        self.discarded.retain(|id| b.tabs.contains_key(id));
+        self.last_shown = shown;
+    }
+
+    /// The tabs to try putting to sleep now, oldest out of sight first, at most a sweep's worth (sweep).
+    pub fn candidates(&self, b: &Browser, loaded: &[String], now: f64) -> Vec<String> {
+        let (mut idle_ms, mut recent) = policy_for(self.system.physical_memory);
+        match self.system.pressure {
+            Pressure::Critical => {
+                idle_ms = 0.;
+                recent = 0;
+            }
+            Pressure::Warning => {
+                idle_ms /= 4.;
+                recent = recent.min(2);
+            }
+            Pressure::Normal => {}
+        }
+        let mut by_recent: Vec<&bay_state::model::Tab> =
+            b.tabs.values().filter(|t| !t.url.is_empty()).collect();
+        by_recent.sort_by(|a, c| c.last_active_at.0.total_cmp(&a.last_active_at.0));
+        let recent: HashSet<&str> = by_recent
+            .iter()
+            .take(recent)
+            .map(|t| t.id.as_str())
+            .collect();
+        let shown = shown_tabs(b);
+        let clock = self.active_clock(now);
+        let critical = self.system.pressure == Pressure::Critical;
+        let mut out: Vec<String> = loaded
+            .iter()
+            .filter(|id| {
+                let Some(t) = b.tabs.get(*id) else {
+                    return false;
+                };
+                if t.kept == Some(true)
+                    || b.in_pinned_container(id)
+                    || shown.contains(*id)
+                    || self.discarded.contains(*id)
+                {
+                    return false;
+                }
+                if !critical && site_kept_awake(b, &t.url) {
+                    return false;
+                }
+                let idle = clock - self.hidden_at.get(*id).copied().unwrap_or(clock);
+                if recent.contains(id.as_str()) || idle < idle_ms {
+                    return false;
+                }
+                keep_alive_reason(b, id).is_none()
+            })
+            .cloned()
+            .collect();
+        out.sort_by(|a, c| {
+            self.hidden_at
+                .get(a)
+                .copied()
+                .unwrap_or(clock)
+                .total_cmp(&self.hidden_at.get(c).copied().unwrap_or(clock))
+        });
+        out.truncate(PER_SWEEP);
+        out
+    }
+
+    /// The tabs to reopen in the background at launch: the most recent few of the last day, on a Mac with the memory
+    /// and power for them (recentTabsToReload).
+    pub fn recent_to_reload(&self, b: &Browser, now: f64) -> Vec<String> {
+        let s = self.system;
+        let gb = s.physical_memory as f64 / (1u64 << 30) as f64;
+        let busy = s.on_battery || s.low_power || s.pressure != Pressure::Normal;
+        let count = if busy {
+            0
+        } else if gb >= 32. {
+            4
+        } else if gb >= 16. {
+            3
+        } else if gb >= 8. {
+            1
+        } else {
+            0
+        };
+        let shown = shown_tabs(b);
+        let since = now - 24. * 60. * 60_000.;
+        let mut tabs: Vec<&bay_state::model::Tab> = b
+            .tabs
+            .values()
+            .filter(|t| {
+                !t.url.is_empty()
+                    && t.navigation.is_none()
+                    && t.adopt_id.is_none()
+                    && !t.is_unloaded()
+                    && !shown.contains(&t.id)
+                    && bay_state::model::internal_page_of(&t.url).is_none()
+                    && t.last_active_at.0 >= since
+                    && b.windows
+                        .get(&t.window_id)
+                        .is_some_and(|w| w.space_id == t.space_id)
+            })
+            .collect();
+        tabs.sort_by(|a, c| c.last_active_at.0.total_cmp(&a.last_active_at.0));
+        tabs.into_iter().take(count).map(|t| t.id.clone()).collect()
+    }
+}
+
+/// The check a page answers before it sleeps: whether it holds input a sleep would lose (UNSAVED_INPUT_CHECK).
+pub const UNSAVED_INPUT_CHECK: &str = r#"
+const notText = new Set(["hidden", "submit", "button", "reset", "image", "search", "checkbox", "radio", "range", "color"]);
+const dirty = (doc) => {
+  for (const el of doc.querySelectorAll("input, textarea")) {
+    if (el.disabled || el.readOnly) continue;
+    if (el.type === "file") {
+      if (el.files && el.files.length) return true;
+    } else if (!notText.has(el.type) && el.value && el.value !== el.defaultValue) {
+      return true;
+    }
+  }
+  const active = doc.activeElement;
+  return !!(active && active.isContentEditable && active.textContent.trim());
+};
+let unsaved = typeof window.onbeforeunload === "function" || dirty(document);
+for (let i = 0; !unsaved && i < frames.length; i++) {
+  try { unsaved = typeof frames[i].onbeforeunload === "function" || dirty(frames[i].document); } catch (e) {}
+}
+post("result", JSON.stringify(unsaved));"#;

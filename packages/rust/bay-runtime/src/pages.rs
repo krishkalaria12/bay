@@ -26,6 +26,8 @@ pub struct PageSpec {
     /// A link to another site comes back as a peek instead of navigating (store/peeks.ts).
     pub peek_links: bool,
     pub muted: bool,
+    /// A neighbouring space's shown tab: hidden, but kept painting so a switch or swipe shows it at once.
+    pub warm: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +51,10 @@ pub enum PageOp {
     SetPeekLinks {
         tab_id: String,
         peek_links: bool,
+    },
+    SetWarm {
+        tab_id: String,
+        warm: bool,
     },
     /// The tab no longer wants the page it handed off: the parked page closes (releaseTransfer).
     Release {
@@ -85,6 +91,7 @@ struct Mounted {
     peek_links: bool,
     /// The address it was sent and hasn't reported yet: a fresh view reports about:blank first.
     pending: Option<String>,
+    warm: bool,
 }
 
 /// The tabs' page views, across every window.
@@ -100,6 +107,7 @@ struct Wanted {
     window_id: String,
     space_id: String,
     profile: String,
+    warm: bool,
 }
 
 impl Pages {
@@ -136,6 +144,49 @@ impl Pages {
                         window_id: window_id.clone(),
                         space_id: t.space_id.clone(),
                         profile: b.engine_profile(&t.space_id),
+                        warm: false,
+                    },
+                );
+            }
+        }
+        // The spaces either side of each main window's: their shown tabs paint, hidden, for a swipe (ContentCard's
+        // warm pages). A tab another window shows stays its.
+        for (window_id, w) in b
+            .windows
+            .iter()
+            .filter(|(id, w)| ready(id) && !w.incognito && !w.is_small())
+        {
+            let Some(at) = b.space_order.iter().position(|id| *id == w.space_id) else {
+                continue;
+            };
+            let neighbours = [at.checked_sub(1), Some(at + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| b.space_order.get(i));
+            for space in neighbours {
+                let Some(tab_id) = w.active_tab_ids.get(space) else {
+                    continue;
+                };
+                let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
+                    continue;
+                };
+                // The window holds the tab's view already (its own tabs all have one): it just keeps painting.
+                if let Some(entry) = wanted.get_mut(tab_id) {
+                    if entry.window_id == *window_id {
+                        entry.warm = true;
+                    }
+                    continue;
+                }
+                if t.window_id != *window_id && b.windows.contains_key(&t.window_id) {
+                    continue;
+                }
+                wanted.insert(
+                    tab_id.clone(),
+                    Wanted {
+                        window_id: window_id.clone(),
+                        space_id: t.space_id.clone(),
+                        profile: b.engine_profile(&t.space_id),
+                        warm: true,
                     },
                 );
             }
@@ -213,6 +264,7 @@ impl Pages {
                     muted: t.muted,
                     peek_links,
                     pending: url.clone(),
+                    warm: w.warm,
                 },
             );
             ops.push(PageOp::Create(PageSpec {
@@ -223,6 +275,7 @@ impl Pages {
                 adopt_id: t.adopt_id.clone(),
                 peek_links,
                 muted: t.muted,
+                warm: w.warm,
             }));
         }
 
@@ -246,6 +299,14 @@ impl Pages {
                 ops.push(PageOp::SetMuted {
                     tab_id: tab_id.clone(),
                     muted: t.muted,
+                });
+            }
+            let warm = wanted.get(&tab_id).is_some_and(|w| w.warm);
+            if warm != m.warm {
+                m.warm = warm;
+                ops.push(PageOp::SetWarm {
+                    tab_id: tab_id.clone(),
+                    warm,
                 });
             }
             let peek_links = b.peeks_links(&tab_id);

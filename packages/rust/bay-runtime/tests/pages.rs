@@ -293,3 +293,42 @@ fn a_window_not_on_screen_yet_gets_its_pages_once_it_is() {
         "{ops:?}"
     );
 }
+
+#[test]
+fn a_neighbouring_spaces_shown_tab_is_kept_warm_until_its_space_shows() {
+    let mut b = browser();
+    let (w, home) = window(&mut b, "https://a.com");
+    let work = b.create_space("Work", None, None, None, None);
+    b.switch_space(&w, &work);
+    let there = b
+        .new_tab(
+            &w,
+            NewTab {
+                url: Some("https://b.com".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.switch_space(&w, b.settings.default_space_id().to_owned().as_str());
+    let mut pages = Pages::default();
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == there && spec.warm)),
+        "{ops:?}"
+    );
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == home && !spec.warm)),
+        "{ops:?}"
+    );
+    b.switch_space(&w, &work);
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(
+        ops.contains(&PageOp::SetWarm {
+            tab_id: there,
+            warm: false
+        }),
+        "{ops:?}"
+    );
+}
