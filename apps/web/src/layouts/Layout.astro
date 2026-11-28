@@ -78,5 +78,18 @@ const jsonLd = { "@context": "https://schema.org", "@graph": [...graph, ...schem
   </head>
   <body class="min-h-dvh overflow-x-clip">
     <slot />
+    <!-- On Linux, "Download for Mac" and What’s New lead to Linux’s downloads and notes instead. Inline, so it runs after each page swap. -->
+    <script is:inline>
+      if (/linux/i.test((navigator.userAgentData?.platform || navigator.platform || "") + navigator.userAgent) && !/android|cros/i.test(navigator.userAgent)) {
+        for (const link of document.querySelectorAll("[data-os-download]")) {
+          link.textContent = "Download for Linux";
+          link.href = "/downloads/#linux";
+          link.removeAttribute("data-astro-reload");
+          link.removeAttribute("data-os-download");
+        }
+
+        for (const link of document.querySelectorAll("[data-os-notes]")) link.href = "/linux/release-notes/";
+      }
+    </script>
   </body>
 </html>
