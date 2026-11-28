@@ -67,6 +67,12 @@ pub struct PageFacts {
     pub browser_id: i64,
     /// It was a new tab's when it was first shown: a download it starts leaves it blank, not closed.
     pub was_new_tab: bool,
+    /// The page stopped answering: "Page Unresponsive" shows over it.
+    pub unresponsive: bool,
+    /// The content blocker stopped this page (its address): "Bay blocked this page" shows over it.
+    pub blocked_page: Option<String>,
+    /// Requests the content blocker stopped on the page.
+    pub blocked_count: u32,
 }
 
 struct Mounted {
@@ -315,7 +321,18 @@ impl Pages {
                     b.close_tab(tab_id);
                 }
             }
-            PageEvent::LoadError { .. } => self.clear_pending(tab_id),
+            PageEvent::LoadError { url, blocked_page } => {
+                self.clear_pending(tab_id);
+                if blocked_page {
+                    self.facts_mut(tab_id).blocked_page = Some(url);
+                }
+            }
+            PageEvent::Unresponsive(unresponsive) => {
+                self.facts_mut(tab_id).unresponsive = unresponsive
+            }
+            PageEvent::ContentBlocked { count } => self.facts_mut(tab_id).blocked_count = count,
+            // The app's own keys pressed in the page (Esc): the app runs them (crate users, bay-app's commands).
+            PageEvent::Command { .. } => {}
             PageEvent::DownloadNavigation {
                 committed_url,
                 skipped,
@@ -414,6 +431,15 @@ impl Pages {
         };
         b.navigated(tab_id, &url, &n.title, live);
         let facts = self.facts_mut(tab_id);
+        // A page that loads somewhere else is no longer the blocked one.
+        if facts
+            .blocked_page
+            .as_ref()
+            .is_some_and(|blocked| *blocked != url)
+            && !n.is_loading
+        {
+            facts.blocked_page = None;
+        }
         if facts.crashed && !is_blank(&url) {
             facts.crashed = false;
         }
@@ -552,6 +578,15 @@ pub enum PageEvent {
         url: String,
         point: Option<(f64, f64)>,
     },
+    Unresponsive(bool),
+    ContentBlocked {
+        count: u32,
+    },
+    /// A key the page left that the app acts on: "escape", or "search" with the selection.
+    Command {
+        command: String,
+        text: String,
+    },
     /// One the app doesn't act on yet.
     Other,
 }
@@ -612,6 +647,15 @@ impl PageEvent {
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),
             "crashed" => Self::Crashed,
+            "unresponsive" => Self::Unresponsive(true),
+            "responsive" => Self::Unresponsive(false),
+            "contentBlocked" => Self::ContentBlocked {
+                count: number("count") as u32,
+            },
+            "command" => Self::Command {
+                command: text("command"),
+                text: text("text"),
+            },
             "focus" => Self::Focus,
             "activateRequest" => Self::ActivateRequest,
             "peekLink" => Self::PeekLink {
