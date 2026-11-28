@@ -534,6 +534,13 @@ fn toolbar_bar(
                 })
                 .child(
                     toolbar_button("toolbar-back", "chevron.left", theme, history.0, g.back)
+                        .on_mouse_down(MouseButton::Right, {
+                            let (shell, tab) = (view.shell.clone(), tab.id.clone());
+                            move |_, _, cx| {
+                                cx.stop_propagation();
+                                shell.read(cx).history_menu(&tab, true);
+                            }
+                        })
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             s2.update(cx, |shell, cx| {
@@ -551,6 +558,13 @@ fn toolbar_bar(
                         history.1,
                         g.forward,
                     )
+                    .on_mouse_down(MouseButton::Right, {
+                        let (shell, tab) = (view.shell.clone(), tab.id.clone());
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            shell.read(cx).history_menu(&tab, false);
+                        }
+                    })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         s3.update(cx, |shell, cx| {

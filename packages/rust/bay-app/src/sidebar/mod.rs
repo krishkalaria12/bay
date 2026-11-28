@@ -310,9 +310,17 @@ fn header_tools(
                    run: &'static str| {
         let shell = view.shell.clone();
         let tab = tab_id.clone();
+        let menu = (view.shell.clone(), tab_id.clone());
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                // Back's and Forward's lists.
+                if let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
+                    cx.stop_propagation();
+                    menu.0.read(cx).history_menu(tab, run == "back");
+                }
+            })
             .on_click(move |event, _, cx| {
                 let Some(tab) = tab.clone() else {
                     return;

@@ -40,6 +40,11 @@ pub enum Inbound {
     },
     Menu(String),
     App(AppEvent),
+    /// An entry chosen from Back's or Forward's list.
+    History {
+        tab_id: String,
+        step: bay_runtime::history::HistoryStep,
+    },
 }
 
 thread_local! {
@@ -241,9 +246,12 @@ impl Shell {
             self.store.create_window(CreateWindow::default());
         }
         set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
-        let pages = &self.pages;
-        self.menu
-            .install(&self.store, &|id| pages.facts(id).back_to_new_tab);
+        let (pages, open) = (&self.pages, &self.open);
+        let app = crate::commands::AppFacts {
+            back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
+            on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
+        };
+        self.menu.install(&self.store, &app);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
         let (memory, low_power, on_battery) = engine::system_state();
@@ -519,6 +527,66 @@ impl Shell {
         false
     }
 
+    /// Back's or Forward's list (a right click on either button): the page's entries that way, as a menu; the one
+    /// chosen comes back as Inbound::History.
+    pub fn history_menu(&self, tab_id: &str, back: bool) {
+        use bay_runtime::history::{choose, history_items, parse_entries};
+        let (Some(live), Some(tab)) = (self.live.get(tab_id), self.store.tabs.get(tab_id)) else {
+            return;
+        };
+        let kept = tab
+            .new_tab_history
+            .as_ref()
+            .map(|k| (k.url.clone(), k.title.clone()));
+        let back_to_new_tab = self.pages.facts(tab_id).back_to_new_tab;
+        let (to, tab_id) = (self.queue(), tab_id.to_owned());
+        live.page.history(move |json| {
+            let entries = parse_entries(json.as_deref());
+            let kept_ref = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
+            let items = history_items(&entries, back, kept_ref, back_to_new_tab, 15);
+            let menu: Vec<bay_widgets::MenuItem> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| bay_widgets::MenuItem::action(i.to_string(), item.title.clone()))
+                .collect();
+            if menu.is_empty() {
+                return;
+            }
+            let Some(item) = bay_widgets::show_menu(&menu)
+                .and_then(|choice| choice.parse::<usize>().ok())
+                .and_then(|i| items.get(i))
+            else {
+                return;
+            };
+            let step = choose(&entries, item, kept.is_some());
+            let _ = to.unbounded_send(Inbound::History { tab_id, step });
+        });
+    }
+
+    fn history_step(&mut self, tab_id: &str, step: bay_runtime::history::HistoryStep) {
+        use bay_runtime::history::HistoryStep;
+        let go = |shell: &Self, offset: i32| {
+            if let Some(live) = shell.live.get(tab_id).filter(|_| offset != 0) {
+                live.page.go_to_offset(offset);
+            }
+        };
+        match step {
+            HistoryStep::Back => {
+                self.go(tab_id, true);
+            }
+            HistoryStep::GoTo(offset) => go(self, offset),
+            HistoryStep::NewTab { offset, first } => {
+                go(self, offset);
+                self.pages.facts_mut(tab_id).status.clear();
+                self.store.show_new_tab(tab_id, Some((&first.0, &first.1)));
+            }
+            HistoryStep::Forward(offset) => {
+                self.store.hide_new_tab(tab_id);
+                go(self, offset);
+            }
+        }
+    }
+
     /// Visit Anyway on the tab's blocked page: allowed for this run, then loaded again.
     pub fn allow_blocked_page(&mut self, tab_id: &str) {
         let Some(url) = self.pages.facts(tab_id).blocked_page else {
@@ -632,9 +700,12 @@ impl Shell {
         let now = self.store.now();
         self.lifecycle.track_shown(&self.store, &loaded, now);
         self.place_lights();
-        let pages = &self.pages;
-        self.menu
-            .refresh(&self.store, &|id| pages.facts(id).back_to_new_tab);
+        let (pages, open) = (&self.pages, &self.open);
+        let app = crate::commands::AppFacts {
+            back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
+            on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
+        };
+        self.menu.refresh(&self.store, &app);
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
@@ -834,6 +905,7 @@ impl Shell {
                     .apply(&mut self.store, &tab_id, event, self.quitting);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
+            Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
             Inbound::Engine(event) => self.engine.event(&mut self.store, event),
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),

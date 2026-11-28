@@ -576,8 +576,15 @@ fn space_after(b: &Browser, window_id: &str, delta: isize) -> Option<String> {
 }
 
 /// Every bar command's state: the ones this build doesn't run are off, the rest follow the window and its tab.
-/// `back_to_new_tab`: whether a tab's page was opened from a New Tab page, so Back can show it again.
-pub fn states(b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) -> BTreeMap<String, MenuState> {
+/// What the bar's states need from the app beyond the store.
+pub struct AppFacts<'a> {
+    /// Whether a tab's page was opened from a New Tab page, so Back can show it again.
+    pub back_to_new_tab: &'a dyn Fn(&str) -> bool,
+    /// Whether a window floats above the others (Keep Window on Top).
+    pub on_top: &'a dyn Fn(&str) -> bool,
+}
+
+pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
     let window = window_of(b);
     let tab = window
         .as_ref()
@@ -595,8 +602,8 @@ pub fn states(b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) -> BTreeMap<S
             let (command, _) = split(&id);
             let enabled = runs(command)
                 && match command {
-                    "back" => tab.is_some_and(|t| history_state(b, t, back_to_new_tab).0),
-                    "forward" => tab.is_some_and(|t| history_state(b, t, back_to_new_tab).1),
+                    "back" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).0),
+                    "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
                     "stop" => live.is_some_and(|l| l.is_loading),
                     "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
                     | "viewSource" => page,
@@ -610,7 +617,11 @@ pub fn states(b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) -> BTreeMap<S
                     "reopenClosedWindow" => !b.closed_windows.is_empty(),
                     _ => true,
                 };
-            let checked = checked(b, window.as_deref(), &id);
+            let checked = if command == "toggleKeepOnTop" {
+                window.as_deref().map(app.on_top)
+            } else {
+                checked(b, window.as_deref(), &id)
+            };
             (
                 id,
                 MenuState {
