@@ -119,7 +119,7 @@ impl MenuBar {
     }
 
     /// Builds the bar.
-    pub fn install(&mut self, b: &Browser) {
+    pub fn install(&mut self, b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) {
         let dynamic = Dynamic::of(b);
         let to = self.sender.clone();
         set_menu_bar(&bar(&dynamic), move |id| {
@@ -127,17 +127,17 @@ impl MenuBar {
         });
         self.built = Some(dynamic);
         self.states.clear();
-        self.refresh(b);
+        self.refresh(b, back_to_new_tab);
     }
 
     /// Follows the store: the bar is built again when its spaces or windows changed, and its commands' states change
     /// in place otherwise.
-    pub fn refresh(&mut self, b: &Browser) {
+    pub fn refresh(&mut self, b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) {
         let dynamic = Dynamic::of(b);
         if self.built.as_ref() != Some(&dynamic) {
-            return self.install(b);
+            return self.install(b, back_to_new_tab);
         }
-        let mut states = commands::states(b);
+        let mut states = commands::states(b, back_to_new_tab);
         for (id, title) in dynamic.windows {
             states
                 .entry(format!("moveTabToWindow|{id}"))

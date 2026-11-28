@@ -256,8 +256,9 @@ fn header_tools(
     right: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
-    let (live, has_page, tab_id) = {
-        let b = &view.shell.read(cx).store;
+    let (live, has_page, tab_id, history) = {
+        let shell = view.shell.read(cx);
+        let b = &shell.store;
         let tab = b.active_tab_id(&view.id, None);
         let live = tab
             .as_ref()
@@ -268,7 +269,10 @@ fn header_tools(
             .as_ref()
             .and_then(|t| b.tabs.get(t))
             .is_some_and(|t| !t.url.is_empty());
-        (live, has_page, tab)
+        let history = tab
+            .as_ref()
+            .map_or((false, false), |t| shell.history_state(t));
+        (live, has_page, tab, history)
     };
     let top = LIGHTS_Y - BUTTON / 2.;
     let toggle_x = if right { EDGE + BUTTON / 2. } else { TOGGLE_X };
@@ -318,7 +322,14 @@ fn header_tools(
                 } else {
                     run
                 };
-                shell.update(cx, |shell, _| shell.tab_command(&tab, run));
+                shell.update(cx, |shell, cx| match run {
+                    "back" | "forward" => {
+                        if shell.go(&tab, run == "back") {
+                            shell.changed(cx);
+                        }
+                    }
+                    _ => shell.tab_command(&tab, run),
+                });
             })
     };
     out.push(
@@ -331,14 +342,14 @@ fn header_tools(
             .child(command(
                 "sidebar-back",
                 "chevron.left",
-                live.can_go_back,
+                history.0,
                 "Back",
                 "back",
             ))
             .child(command(
                 "sidebar-forward",
                 "chevron.right",
-                live.can_go_forward,
+                history.1,
                 "Forward",
                 "forward",
             ))

@@ -472,6 +472,7 @@ fn toolbar_bar(
 ) -> AnyElement {
     let shell = view.shell.read(cx);
     let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
+    let history = shell.history_state(&tab.id);
     let window_id = view.id.clone();
     let has_page = !tab.url.is_empty();
     let progress = live.progress.clamp(0.08, 1.) as f32;
@@ -532,29 +533,31 @@ fn toolbar_bar(
                     )
                 })
                 .child(
-                    toolbar_button(
-                        "toolbar-back",
-                        "chevron.left",
-                        theme,
-                        live.can_go_back,
-                        g.back,
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        s2.update(cx, |shell, _| shell.tab_command(&t1, "back"));
-                    }),
+                    toolbar_button("toolbar-back", "chevron.left", theme, history.0, g.back)
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            s2.update(cx, |shell, cx| {
+                                if shell.go(&t1, true) {
+                                    shell.changed(cx);
+                                }
+                            });
+                        }),
                 )
                 .child(
                     toolbar_button(
                         "toolbar-forward",
                         "chevron.right",
                         theme,
-                        live.can_go_forward,
+                        history.1,
                         g.forward,
                     )
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        s3.update(cx, |shell, _| shell.tab_command(&t2, "forward"));
+                        s3.update(cx, |shell, cx| {
+                            if shell.go(&t2, false) {
+                                shell.changed(cx);
+                            }
+                        });
                     }),
                 )
                 .child(

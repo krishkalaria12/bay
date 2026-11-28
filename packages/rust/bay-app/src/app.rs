@@ -241,7 +241,9 @@ impl Shell {
             self.store.create_window(CreateWindow::default());
         }
         set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
-        self.menu.install(&self.store);
+        let pages = &self.pages;
+        self.menu
+            .install(&self.store, &|id| pages.facts(id).back_to_new_tab);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
         let (memory, low_power, on_battery) = engine::system_state();
@@ -479,6 +481,44 @@ impl Shell {
         }
     }
 
+    /// The tab's (back, forward) availability, a New Tab page Back can show again counted.
+    pub fn history_state(&self, tab_id: &str) -> (bool, bool) {
+        self.store.tabs.get(tab_id).map_or((false, false), |t| {
+            crate::commands::history_state(&self.store, t, &|id| {
+                self.pages.facts(id).back_to_new_tab
+            })
+        })
+    }
+
+    /// Back or Forward on the tab (historyMenu.ts goBack, goForward). True when the store changed: a New Tab page shown
+    /// or hidden over the page.
+    pub fn go(&mut self, tab_id: &str, back: bool) -> bool {
+        let kept = self
+            .store
+            .tabs
+            .get(tab_id)
+            .is_some_and(|t| t.new_tab_history.is_some());
+        if !back {
+            if kept {
+                return self.store.hide_new_tab(tab_id);
+            }
+            self.tab_command(tab_id, "forward");
+            return false;
+        }
+        if kept {
+            return false;
+        }
+        if self.store.live.get(tab_id).is_some_and(|l| l.can_go_back) {
+            self.tab_command(tab_id, "back");
+            return false;
+        }
+        if self.pages.facts(tab_id).back_to_new_tab {
+            self.pages.facts_mut(tab_id).status.clear();
+            return self.store.show_new_tab(tab_id, None);
+        }
+        false
+    }
+
     /// Visit Anyway on the tab's blocked page: allowed for this run, then loaded again.
     pub fn allow_blocked_page(&mut self, tab_id: &str) {
         let Some(url) = self.pages.facts(tab_id).blocked_page else {
@@ -592,7 +632,9 @@ impl Shell {
         let now = self.store.now();
         self.lifecycle.track_shown(&self.store, &loaded, now);
         self.place_lights();
-        self.menu.refresh(&self.store);
+        let pages = &self.pages;
+        self.menu
+            .refresh(&self.store, &|id| pages.facts(id).back_to_new_tab);
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {

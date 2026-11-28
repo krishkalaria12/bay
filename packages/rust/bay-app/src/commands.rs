@@ -254,8 +254,11 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         "stop" => shell.page_command(&window_id, "stop"),
         "reload" => shell.page_command(&window_id, "reload"),
         "forceReload" => shell.page_command(&window_id, "reloadIgnoringCache"),
-        "back" => shell.page_command(&window_id, "back"),
-        "forward" => shell.page_command(&window_id, "forward"),
+        "back" | "forward" => {
+            if let Some(tab) = shell.store.active_tab_id(&window_id, None) {
+                shell.go(&tab, command == "back");
+            }
+        }
         "print" => shell.page_command(&window_id, "print"),
         "devTools" | "toggleDevTools" => shell.page_command(&window_id, "devTools"),
         "zoomIn" if page.is_some() => shell.page_zoom(&window_id, 1),
@@ -573,7 +576,8 @@ fn space_after(b: &Browser, window_id: &str, delta: isize) -> Option<String> {
 }
 
 /// Every bar command's state: the ones this build doesn't run are off, the rest follow the window and its tab.
-pub fn states(b: &Browser) -> BTreeMap<String, MenuState> {
+/// `back_to_new_tab`: whether a tab's page was opened from a New Tab page, so Back can show it again.
+pub fn states(b: &Browser, back_to_new_tab: &dyn Fn(&str) -> bool) -> BTreeMap<String, MenuState> {
     let window = window_of(b);
     let tab = window
         .as_ref()
@@ -591,8 +595,8 @@ pub fn states(b: &Browser) -> BTreeMap<String, MenuState> {
             let (command, _) = split(&id);
             let enabled = runs(command)
                 && match command {
-                    "back" => live.is_some_and(|l| l.can_go_back),
-                    "forward" => live.is_some_and(|l| l.can_go_forward),
+                    "back" => tab.is_some_and(|t| history_state(b, t, back_to_new_tab).0),
+                    "forward" => tab.is_some_and(|t| history_state(b, t, back_to_new_tab).1),
                     "stop" => live.is_some_and(|l| l.is_loading),
                     "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
                     | "viewSource" => page,
@@ -793,4 +797,19 @@ fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
             None,
         )
     });
+}
+
+/// Back and Forward as historyMenu.ts has them: Back past the first page opened from a New Tab page shows that New Tab
+/// page again, the page kept behind it for Forward. (back, forward)
+pub fn history_state(
+    b: &Browser,
+    tab: &bay_state::model::Tab,
+    back_to_new_tab: &dyn Fn(&str) -> bool,
+) -> (bool, bool) {
+    let kept = tab.new_tab_history.is_some();
+    let live = b.live.get(&tab.id);
+    (
+        !kept && (live.is_some_and(|l| l.can_go_back) || back_to_new_tab(&tab.id)),
+        kept || live.is_some_and(|l| l.can_go_forward),
+    )
 }
