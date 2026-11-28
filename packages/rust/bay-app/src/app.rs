@@ -1139,6 +1139,34 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     if !engine::route_ns_window(chrome.ns_window(), GpuiRoutes) {
         eprintln!("bay: the window's input couldn't be routed to GPUI");
     }
+    // A window opened beside others shows once its content has drawn (Windows.swift holdUntilContent), else it shows
+    // empty, then its sidebar, then its page, for frames. The first windows at launch show at once.
+    let hold = !shell.read(cx).open.is_empty();
+    if hold {
+        chrome.set_alpha(0.);
+        let reveal = {
+            let shell = shell.clone();
+            let id = spec.id.clone();
+            move |cx: &mut App| {
+                if let Some(open) = shell.read(cx).open.get(&id) {
+                    open.chrome.set_alpha(1.);
+                }
+            }
+        };
+        let again = reveal.clone();
+        let _ = handle.update(cx, |_, window, _| {
+            // The frame after the first: the first lays the window out, the next has its pages placed.
+            window.on_next_frame(move |window, _| window.on_next_frame(move |_, cx| reveal(cx)));
+        });
+        // Content that doesn't come within the timeout shows the window anyway.
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(600))
+                .await;
+            cx.update(again);
+        })
+        .detach();
+    }
     chrome.show(spec.focus);
     shell.update(cx, |shell, cx| {
         if shell.store.windows.contains_key(&spec.id) {
