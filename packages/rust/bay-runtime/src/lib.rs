@@ -8,6 +8,7 @@
 //! components/window/TabPageCard.tsx and lib/tabNavigation.ts (pages), lib/persist.ts (saving).
 
 pub mod history;
+pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
 pub mod pages;
