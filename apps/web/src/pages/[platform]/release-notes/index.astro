@@ -50,13 +50,13 @@ const schema = [
         <p class="mt-4 text-[17px] leading-relaxed text-pretty text-muted">
           Every version of Bay for {name}, newest first. {updates}
         </p>
-        <nav class="mt-6 flex flex-wrap gap-2" aria-label="Platforms">
+        <nav class="mt-7 inline-flex gap-1 rounded-full bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)]" aria-label="Platforms">
           {
             platformIds.map((id) => (
               <a
                 href={notesPath(id)}
                 aria-current={id === platform ? "page" : undefined}
-                class="rounded-lg px-3 py-1.5 text-[14px] font-medium text-muted shadow-[0_0_0_1px_var(--color-line)] hover:text-ink aria-[current=page]:bg-ink aria-[current=page]:text-white aria-[current=page]:shadow-none"
+                class="rounded-full px-4 py-1.5 text-[14.5px] font-semibold text-muted transition hover:text-ink aria-[current=page]:bg-ink aria-[current=page]:text-white aria-[current=page]:shadow-[0_6px_16px_-6px_rgba(20,22,28,0.5)]"
               >
                 {platforms[id].name}
               </a>
