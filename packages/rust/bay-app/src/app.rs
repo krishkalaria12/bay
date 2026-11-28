@@ -34,15 +34,24 @@ pub struct Lights {
 }
 
 /// A swipe across a page toward Back or Forward (SwipeOverlay.tsx): how far it's gone, and whether letting go now goes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Held past a step for a moment, its history list shows: up and down pick a page, and letting go goes there.
+#[derive(Clone, Debug, PartialEq)]
 pub struct NavSwipe {
     pub back: bool,
     pub distance: f64,
     pub confirmed: bool,
+    pub dy: f64,
+    /// The history list, the row picked, and the vertical travel when it showed.
+    pub list: Option<(Vec<bay_runtime::history::HistoryItem>, usize, f64)>,
+    entries: Vec<bay_runtime::history::Entry>,
+    /// Bumped with each step: a pause that outlasts it shows the list.
+    generation: u64,
 }
 
 /// How far a swipe goes before letting go navigates (SWIPE_UNIT).
-pub const SWIPE_UNIT: f64 = 75.;
+pub const SWIPE_UNIT: f64 = bay_runtime::history::SWIPE_UNIT;
+/// A confirmed swipe held this long shows its history list (SWIPE_LIST_IDLE_MS).
+const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 pub enum Inbound {
     Window(WindowEvent),
@@ -60,6 +69,12 @@ pub enum Inbound {
     },
     Menu(String),
     App(AppEvent),
+    /// The page's history for a held swipe's list.
+    SwipeList {
+        tab_id: String,
+        generation: u64,
+        json: Option<String>,
+    },
     /// An entry chosen from Back's or Forward's list.
     History {
         tab_id: String,
@@ -873,12 +888,25 @@ impl Shell {
             } else {
                 (false, false)
             };
-            live.page.set_swipe(back, forward);
+            let vertical = self
+                .nav_swipes
+                .get(tab_id)
+                .is_some_and(|s| s.list.is_some());
+            live.page.set_swipe(back, forward, vertical);
         }
     }
 
-    /// A swipe's step (SwipeOverlay.tsx onSwipe): the capsule follows it, and letting go past a unit (or a flick) goes.
-    fn nav_swipe(&mut self, tab_id: &str, phase: &str, back: bool, distance: f64) {
+    /// A swipe's step (SwipeOverlay.tsx onSwipe): the capsule follows it, letting go past a step (or a flick) goes,
+    /// and a confirmed swipe held still shows its history list.
+    fn nav_swipe(
+        &mut self,
+        tab_id: &str,
+        phase: &str,
+        back: bool,
+        distance: f64,
+        dy: f64,
+        cx: &mut Context<Self>,
+    ) {
         match phase {
             "began" => {
                 self.nav_swipes.insert(
@@ -887,17 +915,49 @@ impl Shell {
                         back,
                         distance: 0.,
                         confirmed: false,
+                        dy,
+                        list: None,
+                        entries: Vec::new(),
+                        generation: 0,
                     },
                 );
             }
             "changed" => {
-                if let Some(swipe) = self.nav_swipes.get_mut(tab_id) {
-                    swipe.distance = distance;
-                    swipe.confirmed = distance / SWIPE_UNIT >= 1.;
+                let Some(swipe) = self.nav_swipes.get_mut(tab_id) else {
+                    return;
+                };
+                swipe.distance = distance;
+                swipe.dy = dy;
+                swipe.generation += 1;
+                if let Some((items, picked, from)) = swipe.list.as_mut() {
+                    *picked = bay_runtime::history::list_selection(dy - *from, items.len());
+                    return;
+                }
+                swipe.confirmed = distance / SWIPE_UNIT >= 1.;
+                if swipe.confirmed {
+                    let (generation, tab) = (swipe.generation, tab_id.to_owned());
+                    cx.spawn(async move |shell, cx| {
+                        cx.background_executor().timer(SWIPE_LIST_IDLE).await;
+                        let _ = shell.update(cx, |shell, _| shell.swipe_idle(&tab, generation));
+                    })
+                    .detach();
                 }
             }
             "ended" => {
-                if self.nav_swipes.remove(tab_id).is_some_and(|s| s.confirmed) {
+                let Some(swipe) = self.nav_swipes.remove(tab_id) else {
+                    return;
+                };
+                if let Some((items, picked, _)) = &swipe.list {
+                    if let Some(item) = items.get(*picked) {
+                        let kept = self
+                            .store
+                            .tabs
+                            .get(tab_id)
+                            .is_some_and(|t| t.new_tab_history.is_some());
+                        let step = bay_runtime::history::choose(&swipe.entries, item, kept);
+                        self.history_step(tab_id, step);
+                    }
+                } else if swipe.confirmed {
                     self.go(tab_id, back);
                 }
             }
@@ -909,6 +969,51 @@ impl Shell {
                 self.nav_swipes.remove(tab_id);
             }
         }
+    }
+
+    /// The swipe held still: its page's history is read for the list (presentList).
+    fn swipe_idle(&self, tab_id: &str, generation: u64) {
+        let waiting = self
+            .nav_swipes
+            .get(tab_id)
+            .is_some_and(|s| s.generation == generation && s.confirmed && s.list.is_none());
+        let Some(live) = self.live.get(tab_id).filter(|_| waiting) else {
+            return;
+        };
+        let (to, tab) = (self.queue(), tab_id.to_owned());
+        live.page.history(move |json| {
+            let _ = to.unbounded_send(Inbound::SwipeList {
+                tab_id: tab,
+                generation,
+                json,
+            });
+        });
+    }
+
+    fn swipe_list(&mut self, tab_id: &str, generation: u64, json: Option<&str>) {
+        use bay_runtime::history::{history_items, parse_entries};
+        let kept = self
+            .store
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.new_tab_history.as_ref())
+            .map(|k| (k.url.clone(), k.title.clone()));
+        let back_to_new_tab = self.pages.facts(tab_id).back_to_new_tab;
+        let Some(swipe) = self
+            .nav_swipes
+            .get_mut(tab_id)
+            .filter(|s| s.generation == generation && s.list.is_none())
+        else {
+            return;
+        };
+        let entries = parse_entries(json);
+        let kept = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
+        let items = history_items(&entries, swipe.back, kept, back_to_new_tab, 8);
+        if items.len() < 2 {
+            return;
+        }
+        swipe.list = Some((items, 0, swipe.dy));
+        swipe.entries = entries;
     }
 
     /// The window's shown tabs: its tab, or its split's panes, and the peek over it.
@@ -960,15 +1065,21 @@ impl Shell {
                     phase,
                     back,
                     distance,
+                    dy,
                 } = &event
                 {
-                    self.nav_swipe(&tab_id, phase, *back, *distance);
+                    self.nav_swipe(&tab_id, phase, *back, *distance, *dy, cx);
                 }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::SwipeList {
+                tab_id,
+                generation,
+                json,
+            } => self.swipe_list(&tab_id, generation, json.as_deref()),
             Inbound::Engine(event) => self.engine.event(&mut self.store, event),
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),

@@ -129,3 +129,14 @@ pub fn choose(entries: &[Entry], item: &HistoryItem, kept: bool) -> HistoryStep 
         Offset::Steps(steps) => HistoryStep::GoTo(steps),
     }
 }
+
+/// How far a swipe goes for one step, and one row of its history list (SWIPE_UNIT).
+pub const SWIPE_UNIT: f64 = 75.;
+
+/// The row a held swipe's list picks, `dy` points down from where the list showed (swipeMotion.ts listSelection).
+pub fn list_selection(dy: f64, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    (dy / SWIPE_UNIT).round().clamp(0., (count - 1) as f64) as usize
+}

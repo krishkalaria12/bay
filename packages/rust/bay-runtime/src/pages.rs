@@ -675,6 +675,8 @@ pub enum PageEvent {
         phase: String,
         back: bool,
         distance: f64,
+        /// Vertical travel since it began: it picks a row once the history list shows.
+        dy: f64,
     },
     /// One the app doesn't act on yet.
     Other,
@@ -745,6 +747,7 @@ impl PageEvent {
                 phase: text("phase"),
                 back: text("direction") == "back",
                 distance: number("distance"),
+                dy: number("dy"),
             },
             "command" => Self::Command {
                 command: text("command"),

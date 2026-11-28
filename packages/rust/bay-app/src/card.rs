@@ -357,7 +357,7 @@ fn pane(
     let geometry = card.geometry(rect);
     let toolbar = geometry.toolbar && !fullscreen;
     let facts = shell.page_facts(tab_id);
-    let nav_swipe = shell.nav_swipes.get(tab_id).copied();
+    let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
     let internal = bay_state::model::internal_page_of(&tab.url);
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
@@ -1459,6 +1459,9 @@ pub fn bind_keys(cx: &mut App) {
 /// The capsule a swipe across the page pulls in from its edge (SwipeOverlay.tsx SwipeCapsule): it grows and its arrow
 /// with it once letting go would go.
 fn swipe_capsule(theme: &Theme, swipe: crate::app::NavSwipe) -> AnyElement {
+    if let Some((items, picked, _)) = &swipe.list {
+        return swipe_list(theme, swipe.back, items, *picked);
+    }
     const SIZE: f32 = 72.;
     const SIZE_CONFIRMED: f32 = 82.;
     const INSET: f32 = 14.;
@@ -1508,5 +1511,68 @@ fn swipe_capsule(theme: &Theme, swipe: crate::app::NavSwipe) -> AnyElement {
         capsule.left(px(offset)).into_any_element()
     } else {
         capsule.right(px(offset)).into_any_element()
+    }
+}
+
+/// A held swipe's history list in place of its capsule (SwipeOverlay.tsx's list): the picked row highlighted.
+fn swipe_list(
+    theme: &Theme,
+    back: bool,
+    items: &[bay_runtime::history::HistoryItem],
+    picked: usize,
+) -> AnyElement {
+    const ROW: f32 = 38.;
+    const PAD: f32 = 8.;
+    const WIDTH: f32 = 200.;
+    let height = items.len() as f32 * ROW + PAD * 2.;
+    let rows = items.iter().enumerate().map(|(i, item)| {
+        div()
+            .h(px(ROW))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(10.))
+            .when(i == picked, |d| d.bg(color(&theme.row_selected)))
+            .child(
+                Icon::new(if item.offset == bay_runtime::history::Offset::NewTab {
+                    "plus.square"
+                } else {
+                    "globe"
+                })
+                .size(13.)
+                .color(color(&theme.icon)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(13.))
+                    .text_color(color(&theme.text_primary))
+                    .child(gpui::SharedString::from(item.title.clone())),
+            )
+    });
+    let list = div()
+        .absolute()
+        .top(gpui::relative(0.5))
+        .mt(px(-height / 2.))
+        .w(px(WIDTH))
+        .h(px(height))
+        .p(px(PAD))
+        .rounded(px(18.))
+        .bg(color(&theme.panel))
+        .border(px(0.5))
+        .border_color(color(&theme.panel_border))
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .children(rows);
+    if back {
+        list.left(px(14.)).into_any_element()
+    } else {
+        list.right(px(14.)).into_any_element()
     }
 }
