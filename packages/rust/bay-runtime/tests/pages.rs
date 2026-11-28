@@ -42,7 +42,7 @@ fn a_window_tab_gets_one_page_loading_its_address() {
     let mut b = browser();
     let (w, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert_eq!(
         created(&ops),
         [(w.clone(), Some("https://a.com".to_owned()))]
@@ -55,7 +55,7 @@ fn a_window_tab_gets_one_page_loading_its_address() {
         (tab.as_str(), "")
     );
     assert!(
-        pages.plan(&b, false).is_empty(),
+        pages.plan(&b, false, &|_| true).is_empty(),
         "nothing changes the second time"
     );
 }
@@ -65,9 +65,9 @@ fn navigating_sends_the_load_once() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.navigate(&tab, "https://b.com", true);
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert_eq!(
         ops,
         [PageOp::Load {
@@ -76,7 +76,7 @@ fn navigating_sends_the_load_once() {
             user_initiated: true
         }]
     );
-    assert!(pages.plan(&b, false).is_empty());
+    assert!(pages.plan(&b, false, &|_| true).is_empty());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn a_fresh_page_reports_blank_before_its_address() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     let blank = json!({ "url": "about:blank", "title": "", "isLoading": false });
     pages.apply(&mut b, &tab, event("navigation", blank), false);
     assert_eq!(
@@ -107,9 +107,9 @@ fn engine_pages_are_the_apps_names_both_ways() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.navigate(&tab, "bay://settings", true);
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert!(
         matches!(&ops[..], [PageOp::Load { url, .. }] if url == "chrome://settings"),
         "{ops:?}"
@@ -130,7 +130,7 @@ fn engine_pages_are_the_apps_names_both_ways() {
 fn the_apps_own_pages_have_no_web_page() {
     let mut b = browser();
     window(&mut b, "bay://history");
-    assert!(created(&Pages::default().plan(&b, false)).is_empty());
+    assert!(created(&Pages::default().plan(&b, false, &|_| true)).is_empty());
 }
 
 #[test]
@@ -147,9 +147,9 @@ fn a_moved_tab_hands_its_page_to_its_new_window() {
     );
     let (two, _) = window(&mut b, "https://c.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.move_tabs_to_window(std::slice::from_ref(&tab), Some(&two));
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert_eq!(
         ops[0],
         PageOp::Remove {
@@ -182,10 +182,10 @@ fn a_closed_tab_closes_its_page_and_a_parked_one_is_released() {
         .unwrap();
     let (two, _) = window(&mut b, "https://c.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.close_tab(&other);
     assert_eq!(
-        pages.plan(&b, false),
+        pages.plan(&b, false, &|_| true),
         [PageOp::Remove {
             tab_id: other,
             window_id: one.clone(),
@@ -193,9 +193,9 @@ fn a_closed_tab_closes_its_page_and_a_parked_one_is_released() {
         }]
     );
     b.move_tabs_to_window(std::slice::from_ref(&tab), Some(&two));
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.close_tab(&tab);
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert!(
         ops.contains(&PageOp::Release {
             tab_id: tab.clone()
@@ -209,10 +209,10 @@ fn muting_reaches_the_page() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.set_muted(std::slice::from_ref(&tab), true);
     assert_eq!(
-        pages.plan(&b, false),
+        pages.plan(&b, false, &|_| true),
         [PageOp::SetMuted {
             tab_id: tab,
             muted: true
@@ -225,7 +225,7 @@ fn a_link_opened_behind_is_a_tab_of_its_opener() {
     let mut b = browser();
     let (w, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     let request =
         json!({ "url": "https://b.com/", "disposition": "background", "adoptId": "tab:7" });
     pages.apply(&mut b, &tab, event("openWindow", request), false);
@@ -237,7 +237,7 @@ fn a_link_opened_behind_is_a_tab_of_its_opener() {
     let opened = b.tabs.values().find(|t| t.id != tab).expect("a new tab");
     assert_eq!(opened.opener_id.as_deref(), Some(tab.as_str()));
     assert_eq!(opened.adopt_id.as_deref(), Some("tab:7"));
-    let ops = pages.plan(&b, false);
+    let ops = pages.plan(&b, false, &|_| true);
     assert!(
         matches!(&ops[..], [PageOp::Create(spec)] if spec.adopt_id.as_deref() == Some("tab:7")),
         "{ops:?}"
@@ -269,14 +269,27 @@ fn quitting_hands_no_page_off() {
     let mut b = browser();
     let (w, tab) = window(&mut b, "https://a.com");
     let mut pages = Pages::default();
-    pages.plan(&b, false);
+    pages.plan(&b, false, &|_| true);
     b.close_window(&w);
     assert_eq!(
-        pages.plan(&b, true),
+        pages.plan(&b, true, &|_| true),
         [PageOp::Remove {
             tab_id: tab,
             window_id: w,
             hand_off: false
         }]
+    );
+}
+
+#[test]
+fn a_window_not_on_screen_yet_gets_its_pages_once_it_is() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.com");
+    let mut pages = Pages::default();
+    assert!(pages.plan(&b, false, &|_| false).is_empty());
+    let ops = pages.plan(&b, false, &|id| id == w);
+    assert!(
+        matches!(&ops[..], [PageOp::Create(spec)] if spec.tab_id == tab),
+        "{ops:?}"
     );
 }

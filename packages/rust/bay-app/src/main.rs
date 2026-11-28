@@ -1,13 +1,22 @@
-//! Bay on GPUI, Phase 0: one window that hosts a real Bay page under GPUI's drawing, a 500-row sidebar on GPUI's
-//! virtual list, and a command bar drawn over the page (⌘L). It answers the plan's gate: the page in a GPUI window,
-//! input over it, input methods, VoiceOver, scrolling. docs/gpui-desktop-plan.html, Phase 0.
+//! Bay on GPUI (docs/gpui-desktop-plan.html). macOS first: NNCore makes the windows and their pages, GPUI draws the app
+//! in them, and the store (bay-state) is the React Native app's, read and written in place.
 
 #[cfg(target_os = "macos")]
-mod spike;
+mod app;
+#[cfg(target_os = "macos")]
+mod commands;
+#[cfg(target_os = "macos")]
+mod menu_bar;
+#[cfg(target_os = "macos")]
+mod routes;
+#[cfg(target_os = "macos")]
+mod sidebar;
+#[cfg(target_os = "macos")]
+mod window;
 
 fn main() {
     #[cfg(target_os = "macos")]
-    std::process::exit(spike::run());
+    std::process::exit(app::run());
     #[cfg(not(target_os = "macos"))]
     eprintln!(
         "bay: the GPUI app runs on macOS for now (docs/gpui-desktop-plan.html, Phase 6 for Windows and Linux)"

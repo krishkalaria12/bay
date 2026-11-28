@@ -557,7 +557,22 @@
                 </tr>
                 <tr>
                   <td>2 · The window</td>
-                  <td>Not started.</td>
+                  <td>
+                    In progress. The spike is gone: <code>bay-app</code> is the app. <code>bay-runtime</code> plans what the store asks of the platform, as
+                    plain operations the app runs, and turns the platform's reports into store commands (tested on the store alone): the windows to open, close,
+                    retitle, refocus and show a profile in (<code>nativeWindows.ts</code>, <code>shellService.ts</code>), the tabs' page views to make, load,
+                    mute and hand off between windows (<code>TabPageCard.tsx</code>, <code>tabNavigation.ts</code>), each page's events back into the store
+                    (navigation, progress, icon, media, Find, links opened from the page as <code>openFromPage.ts</code> places them, downloads, crashes), and
+                    the session saved once the store is quiet and on quit. On macOS the windows are the Mac app's Chrome-hosted ones
+                    (<code>NNChromeWindowHost</code>), placed, observed and closed as <code>Windows.swift</code> does, and the pages are
+                    <code>NNCoreWebView</code>, the view behind the React Native app's <code>BayCEF</code>, in GPUI's native view element. The menu bar is
+                    <code>Menus.swift</code>'s, item for item, its commands run from <code>appCommands.ts</code>'s list as each is built (the rest disabled).
+                    The store gained the sidebar's entries (<code>sidebarEntries.ts</code>: Essentials, Pinned, folders, groups, splits, ⌘1–9), tab labels and
+                    window titles. A first sidebar draws them from the store on the virtual list, and the command bar opens, navigates and opens tabs. Checked
+                    28 Nov on a copy of the rich fixture: the session's window restores with its rows, a tab opened through the harness loads its page and its
+                    title reaches the sidebar and window, a restored tab wakes when shown, a second window opens and closes, and ⌘Q saves the session with its
+                    window kept and the closed one in Recently Closed. Next: the sidebar and command bar at parity, spaces, Split View, Peek, Find.
+                  </td>
                 </tr>
                 <tr>
                   <td>3 · Features</td>
@@ -634,7 +649,7 @@
           <p class="prose">
             To try it: <code>scripts/gpui/build-app.sh</code>, then <code>"packages/rust/target/gpui/Bay GPUI.app/Contents/MacOS/bay"</code>. It has its own
             bundle id (<code>in.krishkalaria.bay.gpui</code>) and a scratch data folder (<code>BAY_DATA_DIR</code>, else
-            <code>~/Library/Application Support/in.krishkalaria.bay.gpui/Spike</code>); <code>BAY_SPIKE_BAR=1</code> starts with the bar open.
+            <code>~/Library/Application Support/in.krishkalaria.bay.gpui/Spike</code>).
           </p>
 
           <h3 id="gaps">Known gaps</h3>
@@ -660,8 +675,21 @@
               macOS half follows its recommendation.
             </li>
             <li>
-              The engine interface covers services and events. Windows and tabs still go through NNCore's Objective-C API (the spike's
-              <code>bay-engine</code> calls); their verbs join the interface as Phase 2 builds the window, so nothing needs an engine rebuild yet.
+              The engine interface covers services and events. Windows and pages go through the host glue's Objective-C (<code>NNChromeWindowHost</code>,
+              <code>NNCoreWebView</code>) from <code>bay-engine</code>'s <code>shell.mm</code>, as the React Native app's do, not through versioned verbs:
+              moving them into <code>bay_engine_api</code> needs an engine rebuild, and nothing in Phase 2 needs it yet.
+            </li>
+            <li>
+              Phase 2 so far: the sidebar is a first version (no favicons, drag and drop, hover card, unread counts, auto-hide or keyboard focus; three
+              Essentials a row and a globe for each), the command bar takes text and Enter with no suggestions, and the page card has no toolbar layout, Find
+              bar or prompts. A new window appears at once instead of waiting, transparent, for its content (<code>holdUntilContent</code>), and keys typed
+              before it shows aren't held for it. Warm pages (a neighbour space's, kept painting for a swipe) aren't placed. Back to a New Tab page
+              (<code>newTabHistory</code>) isn't handled: Back goes to the page's history. The store's requests of the app (<code>Effect</code>: settings pages,
+              cancelled downloads, a private session's end) are dropped until the parts that do them exist.
+            </li>
+            <li>
+              Window placement follows <code>Windows.swift</code> without its traffic-light modes (hover strip, hidden with the sidebar) or the warning before
+              closing a window or quitting. Commands the menu bar holds but the app doesn't run yet stay disabled.
             </li>
             <li>
               One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed
@@ -690,9 +718,7 @@
               <code>bay-engine</code> and <code>bay-app</code> run no tests yet: their test binaries would link Chrome's framework, which loads only from inside
               an app bundle. Phase 1 tests run on the stand-in engine.
             </li>
-            <li>
-              The spike's input hooks are simpler than the reference port's: installed once per window class, never removed. Its menu holds Quit and Edit only.
-            </li>
+            <li>The input hooks are simpler than the reference port's: installed once per window class, never removed.</li>
           </ul>
         </section>
 

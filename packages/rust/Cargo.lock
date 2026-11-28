@@ -582,11 +582,14 @@ dependencies = [
 name = "bay-app"
 version = "0.1.0"
 dependencies = [
+ "bay-core",
  "bay-dev",
  "bay-engine",
+ "bay-runtime",
  "bay-state",
  "bay-theme",
  "bay-widgets",
+ "futures",
  "gpui",
  "gpui_platform",
  "serde_json",

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Bay's desktop app on GPUI. Phase 0: the spike that checks a real page under GPUI (docs/gpui-desktop-plan.html)."
+description = "Bay's desktop app on GPUI (docs/gpui-desktop-plan.html): its windows, sidebar, pages and menus, on the store and engine crates."
 
 # The binary links Chrome's framework, which loads only from inside the app bundle: its tests live in the library
 # crates, on the stand-in engine.
@@ -15,11 +15,14 @@ test = false
 
 # macOS only until Phase 6 brings GPUI's Windows and Linux backends (and their system libraries) into the build.
 [target.'cfg(target_os = "macos")'.dependencies]
+bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-engine = { path = "../bay-engine" }
+bay-runtime = { path = "../bay-runtime" }
 bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }
 bay-theme = { path = "../bay-theme" }
 bay-widgets = { path = "../bay-widgets" }
+futures = "0.3"
 serde_json.workspace = true
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }

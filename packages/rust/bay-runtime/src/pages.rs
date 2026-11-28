@@ -114,10 +114,11 @@ impl Pages {
         self.facts.entry(tab_id.to_owned()).or_default()
     }
 
-    /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows.
-    fn wanted(b: &Browser) -> HashMap<String, Wanted> {
+    /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows. Only windows that
+    /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
+    fn wanted(b: &Browser, ready: &dyn Fn(&str) -> bool) -> HashMap<String, Wanted> {
         let mut wanted = HashMap::new();
-        for window_id in b.windows.keys() {
+        for window_id in b.windows.keys().filter(|id| ready(id)) {
             let peek = b.shown_peek(window_id).map(|p| p.tab_id.clone());
             for tab_id in b.window_tab_ids(window_id).into_iter().chain(peek) {
                 let Some(t) = b.tabs.get(&tab_id).filter(|t| t.wants_page()) else {
@@ -138,9 +139,14 @@ impl Pages {
 
     /// What the engine must do so the page views are the store's: views that go first (handing their pages off),
     /// then new ones, then navigations, then the parked pages no tab wants now. `quitting`: views go with the app, and
-    /// none hands its page off.
-    pub fn plan(&mut self, b: &Browser, quitting: bool) -> Vec<PageOp> {
-        let wanted = Self::wanted(b);
+    /// none hands its page off. `ready` says which windows can hold pages now.
+    pub fn plan(
+        &mut self,
+        b: &Browser,
+        quitting: bool,
+        ready: &dyn Fn(&str) -> bool,
+    ) -> Vec<PageOp> {
+        let wanted = Self::wanted(b, ready);
         let mut ops = Vec::new();
 
         // A view whose window, space or profile changed is another view (TabPageCard's key).
