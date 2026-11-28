@@ -1020,6 +1020,7 @@ impl Shell {
             }
         }
         let mut keys: Vec<String> = Vec::new();
+        let mut hover: Option<String> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1052,9 +1053,31 @@ impl Shell {
                                 .map_err(|e| e.to_string()),
                         )
                     }
+                    // The pointer resting on a sidebar row ("t:<tab>", "f:<folder>", "g:<group>"): its card.
+                    "hover" => {
+                        hover = command
+                            .get("row")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
+        }
+        if let Some(row) = hover {
+            let target = self
+                .store
+                .ui
+                .focused_window_id
+                .clone()
+                .and_then(|id| self.open.get(&id))
+                .map(|o| o.handle);
+            if let Some(handle) = target {
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |view, _, cx| view.dev_hover(&row, cx));
+                });
+            }
         }
         if !keys.is_empty() {
             let target = self

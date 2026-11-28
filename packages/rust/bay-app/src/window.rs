@@ -815,6 +815,19 @@ impl Render for BrowserWindow {
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let card = card::render(self, &theme, &card_layout, cx);
         let switcher = self.render_switcher(&theme, cx);
+        // The hovered row's card, beside the sidebar or its peek.
+        let viewport_width = f32::from(viewport.width);
+        let hover_card = if sidebar_open || (can_peek && self.peek_out) {
+            let edge = if sidebar_open { 0. } else { 6. };
+            let left = if right {
+                viewport_width - edge - sidebar_width
+            } else {
+                edge
+            };
+            self.render_hover_card(&theme, left, sidebar_width, right, cx)
+        } else {
+            None
+        };
         let id = self.id.clone();
         self.shell
             .update(cx, |shell, _| shell.set_lights(&id, lights));
@@ -866,6 +879,7 @@ impl Render for BrowserWindow {
             )
             .children(self.space_panel.clone())
             .children(switcher)
+            .children(hover_card)
             .when(can_peek, |root| {
                 let strip = div()
                     .id("peek-strip")

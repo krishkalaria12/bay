@@ -98,7 +98,28 @@ impl RowContext {
             RowKind::NewTab => self.new_tab(),
         };
         let accent = color(&self.theme.accent);
+        let hover = match &r.kind {
+            RowKind::Tab(id) => Some(super::hover::HoverTarget::Tab(id.clone())),
+            RowKind::Folder {
+                id,
+                collapsed: true,
+            } => Some(super::hover::HoverTarget::Folder(id.clone())),
+            RowKind::Group {
+                id,
+                collapsed: true,
+            } => Some(super::hover::HoverTarget::Group(id.clone())),
+            _ => None,
+        };
+        let row_y = r.y as f32;
+        let view = self.view.clone();
         div()
+            .id(SharedString::from(format!("wrap:{}", r.key)))
+            .when_some(hover, |d, target| {
+                d.on_hover(move |hovered, _, cx| {
+                    let target = target.clone();
+                    let _ = view.update(cx, |this, cx| this.row_hover(target, row_y, *hovered, cx));
+                })
+            })
             .relative()
             .w_full()
             .h(px(r.height as f32))

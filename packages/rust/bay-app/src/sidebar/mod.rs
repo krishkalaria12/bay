@@ -3,6 +3,7 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
+mod hover;
 mod menus;
 mod rows;
 
@@ -125,6 +126,9 @@ pub struct SidebarState {
     pub resize_from: Option<(f32, f32)>,
     /// The row being renamed in place.
     pub renaming: Option<String>,
+    /// The card beside a hovered row, and the count that ends a pending show or hide.
+    pub hover: Option<hover::HoverCard>,
+    pub hover_ticket: u64,
 }
 
 pub fn inner_width(width: f32) -> f32 {
@@ -506,6 +510,8 @@ fn list(
                 update_store(&shell, cx, |b| apply_drop(b, &w, &source, &target.drop));
             }
         }))
+        .on_any_mouse_down(cx.listener(|this, _, _, cx| this.dismiss_hover(cx)))
+        .on_scroll(cx.listener(|this, _, _, cx| this.dismiss_hover(cx)))
         .on_mouse_down(MouseButton::Right, {
             let (shell, w) = (view.shell.clone(), view.id.clone());
             move |_, _, cx| menus::sidebar_menu(&shell, &w, cx)
