@@ -345,8 +345,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "jumpToSelection" => {
             if let Some(live) = page.as_ref().and_then(|t| shell.live(&t.id)) {
-                live.page()
-                    .evaluate(include_str!(concat!(env!("OUT_DIR"), "/jump_to_selection.js")), |_| {});
+                live.page().evaluate(
+                    include_str!(concat!(env!("OUT_DIR"), "/jump_to_selection.js")),
+                    |_| {},
+                );
             }
         }
         "copyUrl" | "copyUrlAsMarkdown" => {
