@@ -7,7 +7,7 @@ use super::groups::{leave_groups, order_sections, place_block, sync_group_order}
 use super::model::TabList;
 
 /// Where `placing` puts tabs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabPlacement {
     /// An Essential (a pinned tile).
     pub pinned: bool,

@@ -27,7 +27,7 @@ pub struct TabTidyPlan {
 }
 
 /// Where `move_group` puts a group.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroupPlacement {
     pub pinned: bool,
     pub before_id: Option<String>,
