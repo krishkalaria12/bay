@@ -633,6 +633,38 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
                   }];
 }
 
+// Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
+// `steps` is a JSON array of {type: "down" | "drag" | "up", x, y} in points from the content's top-left.
+extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  NSData *data = [Text(steps) dataUsingEncoding:NSUTF8StringEncoding];
+  NSArray<NSDictionary *> *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![list isKindOfClass:NSArray.class]) return;
+  NSView *content = window.contentView;
+  for (NSUInteger i = 0; i < list.count; i++) {
+    NSDictionary *s = list[i];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 16 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+      double x = [s[@"x"] doubleValue], y = [s[@"y"] doubleValue];
+      NSPoint local = content.isFlipped ? NSMakePoint(x, y) : NSMakePoint(x, NSHeight(content.bounds) - y);
+      NSPoint at = [content convertPoint:local toView:nil];
+      NSString *kind = s[@"type"];
+      NSEventType type = [kind isEqualToString:@"down"] ? NSEventTypeLeftMouseDown
+                         : [kind isEqualToString:@"up"] ? NSEventTypeLeftMouseUp
+                                                        : NSEventTypeLeftMouseDragged;
+      NSEvent *event = [NSEvent mouseEventWithType:type
+                                          location:at
+                                     modifierFlags:0
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:window.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                        clickCount:1
+                                          pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+      [window sendEvent:event];
+    });
+  }
+}
+
 extern "C" void bay_shell_set_page_handler(BayPageEvent handler) {
   gPageHandler = handler;
 }

@@ -53,6 +53,7 @@ unsafe extern "C" {
     );
     fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
     fn bay_shell_window_simulate_swipe(window: *mut c_void, x: f64, y: f64, steps: *const c_char);
+    fn bay_shell_window_simulate_mouse(window: *mut c_void, steps: *const c_char);
     fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
     fn bay_shell_window_set_lights_mode(
         window: *mut c_void,
@@ -191,6 +192,7 @@ mod stub {
         _: *const c_char,
     ) {
     }
+    pub(super) unsafe fn bay_shell_window_simulate_mouse(_: *mut c_void, _: *const c_char) {}
     pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
         _: *mut c_void,
@@ -497,6 +499,14 @@ impl ChromeWindow {
         let steps = c(steps);
         // SAFETY: a live window, main thread; read during the call.
         unsafe { bay_shell_window_simulate_swipe(self.0.as_ptr(), x, y, steps.as_ptr()) }
+    }
+
+    /// Development: mouse events sent to this window alone, a frame apart; `steps` is a JSON array of
+    /// {type: "down" | "drag" | "up", x, y} from its content's top-left.
+    pub fn simulate_mouse(&self, steps: &str) {
+        let steps = c(steps);
+        // SAFETY: a live window, main thread; read during the call.
+        unsafe { bay_shell_window_simulate_mouse(self.0.as_ptr(), steps.as_ptr()) }
     }
 
     /// The window's opacity: a new one is held clear until its content has drawn.
