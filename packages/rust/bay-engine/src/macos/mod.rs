@@ -57,7 +57,11 @@ unsafe extern "C" {
         context: *mut c_void,
     );
     fn bay_engine_set_event_handler(handler: Option<EventHandler>, context: *mut c_void);
+    fn bay_engine_set_app_handler(handler: Option<AppHandler>);
+    fn bay_engine_reply_terminate(quit: bool);
 }
+
+type AppHandler = unsafe extern "C" fn(kind: *const c_char);
 
 type ServiceReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
 type EventHandler =
@@ -128,6 +132,8 @@ mod stub {
         _: *mut c_void,
     ) {
     }
+    pub(super) unsafe fn bay_engine_set_app_handler(_: Option<super::AppHandler>) {}
+    pub(super) unsafe fn bay_engine_reply_terminate(_: bool) {}
 }
 
 /// Runs Chromium on this thread (the process's main thread) and returns its exit code when the app quits.
@@ -262,6 +268,11 @@ thread_local! {
 
 /// Routes `window`'s input through `routes` (the last routes given win; there is one UI).
 pub fn route_window(window: &Window, routes: impl HostedRoutes + 'static) -> bool {
+    route_ns_window(window.ns_window(), routes)
+}
+
+/// Routes the NSWindow's input through `routes` (as `route_window`).
+pub fn route_ns_window(ns_window: NonNull<c_void>, routes: impl HostedRoutes + 'static) -> bool {
     ROUTES.with_borrow_mut(|slot| *slot = Some(Box::new(routes)));
     let hooks = HostedHooks {
         send_event: send_event_hook,
@@ -270,7 +281,7 @@ pub fn route_window(window: &Window, routes: impl HostedRoutes + 'static) -> boo
         perform_key_equivalent: perform_key_equivalent_hook,
     };
     // SAFETY: main thread; the bridge copies the table.
-    unsafe { bay_engine_route_window(window.ns_window().as_ptr(), &hooks) }
+    unsafe { bay_engine_route_window(ns_window.as_ptr(), &hooks) }
 }
 
 /// Runs `route` with the routes, or `fallback` when there are none, a route is already running (a nested event), or
@@ -353,6 +364,51 @@ unsafe extern "C" fn perform_key_equivalent_hook(
         ),
         _ => call(),
     }
+}
+
+pub mod shell;
+
+/// What the app hears of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    /// A quit was asked for (⌘Q, the Dock, logout): save, then `reply_terminate`.
+    Quit,
+    /// The Dock icon was clicked with no window open.
+    Reopen,
+}
+
+type AppSink = Box<dyn Fn(AppEvent)>;
+
+thread_local! {
+    static APP_SINK: RefCell<Option<AppSink>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C" fn app_event(kind: *const c_char) {
+    let event = match text(kind).as_str() {
+        "quit" => AppEvent::Quit,
+        "reopen" => AppEvent::Reopen,
+        _ => return,
+    };
+    APP_SINK.with(|sink| {
+        if let Ok(sink) = sink.try_borrow()
+            && let Some(sink) = sink.as_ref()
+        {
+            let _ = catch_unwind(AssertUnwindSafe(|| sink(event)));
+        }
+    });
+}
+
+/// The app's events go to `handler` from now on. Once it's set, a quit waits for `reply_terminate`.
+pub fn on_app_event(handler: impl Fn(AppEvent) + 'static) {
+    APP_SINK.with_borrow_mut(|sink| *sink = Some(Box::new(handler)));
+    // SAFETY: `app_event` reads the sink this thread keeps.
+    unsafe { bay_engine_set_app_handler(Some(app_event)) };
+}
+
+/// The answer to a quit: true goes on quitting, false cancels it.
+pub fn reply_terminate(quit: bool) {
+    // SAFETY: main thread; AppKit takes the answer to the quit it asked about.
+    unsafe { bay_engine_reply_terminate(quit) }
 }
 
 // MARK: Engine services

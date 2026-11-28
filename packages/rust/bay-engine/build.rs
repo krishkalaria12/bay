@@ -53,6 +53,7 @@ fn main() {
     let glue = repo.join("packages/chromium/ios");
     let mut sources = files(&glue, "mm");
     sources.push(manifest.join("src/macos/bridge.mm"));
+    sources.push(manifest.join("src/macos/shell.mm"));
     for file in sources.iter().chain(&files(&glue, "h")) {
         println!("cargo:rerun-if-changed={}", file.display());
     }

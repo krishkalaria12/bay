@@ -16,6 +16,12 @@ typedef void (*BayEngineLaunched)(void *context);
 // `launched` runs once, inside Chromium's loop, when the engine is up and the app can make windows.
 int bay_engine_run(int argc, char **argv, BayEngineLaunched launched, void *context);
 
+// The app's own events: "quit" (a quit was asked for: save, then answer with bay_engine_reply_terminate) and "reopen"
+// (the Dock icon clicked with no window open).
+typedef void (*BayAppEvent)(const char *type);
+void bay_engine_set_app_handler(BayAppEvent handler);
+void bay_engine_reply_terminate(bool quit);
+
 // An NNCoreWindow: its AppKit window and the host's root view in it. Release with bay_engine_release.
 void *bay_engine_window_open(double x, double y, double width, double height);
 void *bay_engine_window_ns_window(void *window);
@@ -53,6 +59,50 @@ int bay_engine_abi_version(void);
 void bay_engine_service_call(const char *name, const char *profile, const char *args, BayEngineReply reply, void *context);
 // Sends every engine event to `handler` from now on (NULL stops them).
 void bay_engine_set_event_handler(BayEngineEvent handler, void *context);
+
+// MARK: Shell (src/macos/shell.mm): the app's windows and page views.
+
+// A window event: "focus", "frame", "close" (the user closed it), "fullscreenEntered", "fullscreenExited". The frame
+// is AppKit's, in screen points from the bottom-left.
+typedef void (*BayWindowEvent)(const char *window_id, const char *type, double x, double y, double width, double height);
+void bay_shell_set_window_handler(BayWindowEvent handler);
+
+// A Chrome-hosted window for `profile`, with a root view GPUI draws in (bay_shell_window_root). Retained.
+void *bay_shell_window_make(const char *window_id, const char *profile, bool incognito, bool small);
+void *bay_shell_window_root(void *window);
+// The saved frame, else cascaded from the frontmost main window, else the last placement; Little Bay centred at its size.
+void bay_shell_window_place(void *window, bool has_frame, double x, double y, double width, double height, bool small,
+                            double small_width, double small_height);
+void bay_shell_window_show(void *window, bool focus);
+void bay_shell_window_focus(void *window);
+void bay_shell_window_set_title(void *window, const char *title);
+void bay_shell_window_set_profile(void *window, const char *profile, const char *const *neighbours, int count);
+void bay_shell_window_set_lights_center(void *window, bool has_center, double x, double y);
+bool bay_shell_window_is_fullscreen(void *window);
+void bay_shell_window_toggle_fullscreen(void *window);
+// The app closes it: no "close" event follows.
+void bay_shell_window_close(void *window);
+
+// A page view (NNCoreWebView) event: its name and JSON payload, for the page made with `token`.
+typedef void (*BayPageEvent)(uint64_t token, const char *name, const char *json);
+void bay_shell_set_page_handler(BayPageEvent handler);
+
+// A page view, retained; it makes its tab once it's in a window. NULL or empty strings are none.
+void *bay_shell_page_new(uint64_t token, const char *profile, const char *url, const char *adopt_id,
+                         const char *transfer_key, bool peek_links);
+void bay_shell_page_set_visible(void *page, bool visible);
+void bay_shell_page_set_warm(void *page, bool warm);
+void bay_shell_page_set_peek_links(void *page, bool peek_links);
+void bay_shell_page_set_muted(void *page, bool muted);
+void bay_shell_page_load(void *page, const char *url, bool user_initiated);
+void bay_shell_page_command(void *page, const char *command);
+void bay_shell_page_zoom(void *page, int direction);
+void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next);
+void bay_shell_page_stop_finding(void *page, bool clear_selection);
+// The tab of `transfer_key` keeps its page when its view goes, parked for its next view; released, the page closes.
+void bay_shell_page_prepare_transfer(const char *transfer_key);
+void bay_shell_page_release_transfer(const char *transfer_key);
+void bay_shell_release(void *object);
 
 #ifdef __cplusplus
 }

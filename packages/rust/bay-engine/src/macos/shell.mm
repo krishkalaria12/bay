@@ -1,0 +1,376 @@
+// The GPUI app's windows and page views on macOS (include/bay_engine_mac.h, "Shell"). Windows are the React Native
+// app's Chrome-hosted ones (NNChromeWindowHost, packages/chromium/ios/NNCoreChromeWindow.mm), placed and observed as
+// packages/desktop/ios/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
+// view the React Native app's BayCEF component is, with its events sent on as JSON.
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+#import "NNChromeWindow.h"
+#import "NNCoreWebView.h"
+
+#include "bay_engine_mac.h"
+
+namespace {
+
+NSString *Text(const char *text) {
+  return text ? [NSString stringWithUTF8String:text] ?: @"" : @"";
+}
+
+NSString *OptionalText(const char *text) {
+  return text && *text ? [NSString stringWithUTF8String:text] : nil;
+}
+
+template <typename T>
+T *Object(void *pointer) {
+  return (__bridge T *)pointer;
+}
+
+// A report's payload as JSON ("{}" when it holds what JSON can't).
+NSString *Json(id payload) {
+  if (!payload || ![NSJSONSerialization isValidJSONObject:payload]) return @"{}";
+  NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+  return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{}";
+}
+
+}  // namespace
+
+// MARK: - Windows
+
+namespace {
+
+const void *const kWindowIdKey = &kWindowIdKey;
+const void *const kSmallKey = &kSmallKey;
+BayWindowEvent gWindowHandler;
+
+NSString *WindowId(NSWindow *window) {
+  return objc_getAssociatedObject(window, kWindowIdKey);
+}
+
+bool IsSmall(NSWindow *window) {
+  return [objc_getAssociatedObject(window, kSmallKey) boolValue];
+}
+
+void Report(NSWindow *window, const char *type) {
+  NSString *id = WindowId(window);
+  if (!gWindowHandler || !id) return;
+  NSRect f = window.frame;
+  gWindowHandler(id.UTF8String, type, f.origin.x, f.origin.y, f.size.width, f.size.height);
+}
+
+// The windows this side placed last, for a new one to cascade from (Windows.swift lastPlaced).
+__weak NSWindow *gLastPlaced;
+
+bool IsMainWindow(NSWindow *window) {
+  return window && WindowId(window) && !IsSmall(window);
+}
+
+void ReportFrame(NSWindow *window) {
+  if (window.styleMask & NSWindowStyleMaskFullScreen || window.parentWindow) return;
+  if (IsMainWindow(window)) [window saveFrameUsingName:@"BrowserWindow"];
+  Report(window, "frame");
+}
+
+}  // namespace
+
+// What a routed window's notifications report (Windows.swift observeFrame / observeDelegateNotifications).
+@interface BayWindowObserver : NSObject
++ (instancetype)shared;
+- (void)observe:(NSWindow *)window;
+- (void)forget:(NSWindow *)window;
+@end
+
+@implementation BayWindowObserver
+
++ (instancetype)shared {
+  static BayWindowObserver *shared = [[BayWindowObserver alloc] init];
+  return shared;
+}
+
+- (void)observe:(NSWindow *)window {
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  for (NSNotificationName name in @[ NSWindowDidMoveNotification, NSWindowDidEndLiveResizeNotification ])
+    [center addObserver:self selector:@selector(moved:) name:name object:window];
+  [center addObserver:self selector:@selector(resized:) name:NSWindowDidResizeNotification object:window];
+  [center addObserver:self selector:@selector(becameKey:) name:NSWindowDidBecomeKeyNotification object:window];
+  [center addObserver:self selector:@selector(willClose:) name:NSWindowWillCloseNotification object:window];
+  [center addObserver:self selector:@selector(fullScreen:) name:NSWindowDidEnterFullScreenNotification object:window];
+  [center addObserver:self selector:@selector(fullScreen:) name:NSWindowDidExitFullScreenNotification object:window];
+}
+
+- (void)forget:(NSWindow *)window {
+  [NSNotificationCenter.defaultCenter removeObserver:self name:nil object:window];
+}
+
+- (void)moved:(NSNotification *)note {
+  NSWindow *window = note.object;
+  if (!window.inLiveResize) ReportFrame(window);
+}
+
+- (void)resized:(NSNotification *)note {
+  NSWindow *window = note.object;
+  if (!window.inLiveResize) ReportFrame(window);
+}
+
+- (void)becameKey:(NSNotification *)note {
+  NSWindow *window = note.object;
+  if (IsMainWindow(window)) gLastPlaced = window;
+  Report(window, "focus");
+}
+
+- (void)willClose:(NSNotification *)note {
+  NSWindow *window = note.object;
+  [self forget:window];
+  Report(window, "close");
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [NNChromeWindowHost removeRootViewOfWindow:window];
+  });
+}
+
+- (void)fullScreen:(NSNotification *)note {
+  NSWindow *window = note.object;
+  Report(window, [note.name isEqualToString:NSWindowDidEnterFullScreenNotification] ? "fullscreenEntered" : "fullscreenExited");
+}
+
+@end
+
+extern "C" void bay_shell_set_window_handler(BayWindowEvent handler) {
+  gWindowHandler = handler;
+}
+
+extern "C" void *bay_shell_window_make(const char *window_id, const char *profile, bool incognito, bool small) {
+  NSWindow *window = [NNChromeWindowHost makeWindowForProfile:Text(profile)];
+  if (!window) return nullptr;
+  objc_setAssociatedObject(window, kWindowIdKey, Text(window_id), OBJC_ASSOCIATION_COPY_NONATOMIC);
+  objc_setAssociatedObject(window, kSmallKey, @(small), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (incognito) window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  if (small) {
+    // Little Arc's: opens on the Space you're on rather than pulling you to the app's last one.
+    window.minSize = NSMakeSize(420, 300);
+    window.collectionBehavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
+  }
+  // GPUI draws in a root view of its own over Chrome's, as the React Native root does.
+  NSView *root = [[NSView alloc] initWithFrame:NSZeroRect];
+  [NNChromeWindowHost embedRootView:root inWindow:window];
+  return (__bridge_retained void *)window;
+}
+
+extern "C" void *bay_shell_window_root(void *window) {
+  return (__bridge void *)[NNChromeWindowHost rootViewOfWindow:Object<NSWindow>(window)];
+}
+
+// Windows.swift place / placeSmall.
+extern "C" void bay_shell_window_place(void *pointer, bool has_frame, double x, double y, double width, double height,
+                                       bool small, double small_width, double small_height) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  if (small) {
+    // The remembered size, centred on the screen you're working on, a little above centre.
+    NSPoint mouse = NSEvent.mouseLocation;
+    NSScreen *screen = (NSApp.isActive ? NSApp.keyWindow.screen : nil);
+    for (NSScreen *candidate in NSScreen.screens)
+      if (!screen && NSMouseInRect(mouse, candidate.frame, NO)) screen = candidate;
+    screen = screen ?: NSScreen.mainScreen;
+    if (!screen) return [window center];
+    NSRect visible = screen.visibleFrame;
+    CGFloat w = MIN(MAX(small_width > 0 ? small_width : 900, window.minSize.width), visible.size.width);
+    CGFloat h = MIN(MAX(small_height > 0 ? small_height : 640, window.minSize.height), visible.size.height);
+    CGFloat lift = MIN(visible.size.height * 0.05, (visible.size.height - h) / 2);
+    NSPoint origin = NSMakePoint(round(NSMidX(visible) - w / 2), round(NSMidY(visible) - h / 2 + lift));
+    [window setFrame:NSMakeRect(origin.x, origin.y, round(w), round(h)) display:NO];
+    return;
+  }
+  if (has_frame) {
+    [window setFrame:NSMakeRect(x, y, width, height) display:NO];
+    if (NSScreen *screen = window.screen ?: NSScreen.mainScreen)
+      [window setFrame:[window constrainFrameRect:window.frame toScreen:screen] display:NO];
+    gLastPlaced = window;
+    return;
+  }
+  NSWindow *source = nil;
+  for (NSWindow *candidate in @[ NSApp.keyWindow ?: NSNull.null, NSApp.mainWindow ?: NSNull.null ])
+    if (!source && [candidate isKindOfClass:NSWindow.class] && candidate != window && IsMainWindow(candidate)) source = candidate;
+  if (!source && gLastPlaced != window && IsMainWindow(gLastPlaced)) source = gLastPlaced;
+  if (!source)
+    for (NSWindow *candidate in NSApp.windows)
+      if (!source && candidate != window && candidate.isVisible && IsMainWindow(candidate)) source = candidate;
+  if (source) {
+    [window setFrame:NSMakeRect(0, 0, source.frame.size.width, source.frame.size.height) display:NO];
+    NSPoint topLeft = NSMakePoint(NSMinX(source.frame), NSMaxY(source.frame));
+    [window setFrameTopLeftPoint:[window cascadeTopLeftFromPoint:topLeft]];
+  } else if (![window setFrameUsingName:@"BrowserWindow"]) {
+    if (NSScreen *screen = window.screen ?: NSScreen.mainScreen)
+      [window setFrame:screen.visibleFrame display:NO];
+    else
+      [window center];
+  }
+  gLastPlaced = window;
+}
+
+extern "C" void bay_shell_window_show(void *pointer, bool focus) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  [BayWindowObserver.shared observe:window];
+  if (focus) {
+    [window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+  } else if (NSWindow *key = NSApp.keyWindow; key && key != window && key.isVisible) {
+    // A window opened without focus goes behind the key window instead of over it.
+    [window orderWindow:NSWindowBelow relativeTo:key.windowNumber];
+  } else {
+    [window orderFront:nil];
+  }
+  ReportFrame(window);
+}
+
+extern "C" void bay_shell_window_focus(void *window) {
+  [Object<NSWindow>(window) makeKeyAndOrderFront:nil];
+}
+
+extern "C" void bay_shell_window_set_title(void *pointer, const char *title) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  NSString *text = Text(title);
+  if (![window.title isEqualToString:text]) window.title = text;
+}
+
+extern "C" void bay_shell_window_set_profile(void *pointer, const char *profile, const char *const *neighbours, int count) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  [NNChromeWindowHost showProfile:Text(profile) inWindow:window];
+  NSMutableArray<NSString *> *next = [NSMutableArray array];
+  for (int i = 0; i < count; i++) [next addObject:Text(neighbours[i])];
+  if (next.count) [NNChromeWindowHost prepareProfiles:next forWindow:window];
+}
+
+extern "C" void bay_shell_window_set_lights_center(void *window, bool has_center, double x, double y) {
+  NSValue *center = has_center ? [NSValue valueWithPoint:NSMakePoint(x, y)] : nil;
+  [NNChromeWindowHost setTrafficLightsCenter:center inWindow:Object<NSWindow>(window)];
+}
+
+extern "C" bool bay_shell_window_is_fullscreen(void *window) {
+  return (Object<NSWindow>(window).styleMask & NSWindowStyleMaskFullScreen) != 0;
+}
+
+extern "C" void bay_shell_window_toggle_fullscreen(void *window) {
+  [Object<NSWindow>(window) toggleFullScreen:nil];
+}
+
+// The app closes the window (Windows.swift close): no close report comes back.
+extern "C" void bay_shell_window_close(void *pointer) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  [BayWindowObserver.shared forget:window];
+  // Off the screen at once: its content goes before the window does, and Chrome fades a closing window out.
+  window.animationBehavior = NSWindowAnimationBehaviorNone;
+  [window orderOut:nil];
+  [CATransaction flush];
+  [NNChromeWindowHost closeWindow:window];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [NNChromeWindowHost removeRootViewOfWindow:window];
+  });
+}
+
+// MARK: - Pages
+
+namespace {
+
+BayPageEvent gPageHandler;
+
+}  // namespace
+
+@interface BayPageDelegate : NSObject <NNCoreWebViewDelegate>
+@property(nonatomic) uint64_t token;
+@end
+
+@implementation BayPageDelegate
+
+- (void)webView:(NNCoreWebView *)view event:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload {
+  if (gPageHandler) gPageHandler(_token, name.UTF8String, Json(payload).UTF8String);
+}
+
+@end
+
+namespace {
+
+const void *const kDelegateKey = &kDelegateKey;
+
+}  // namespace
+
+extern "C" void bay_shell_set_page_handler(BayPageEvent handler) {
+  gPageHandler = handler;
+}
+
+extern "C" void *bay_shell_page_new(uint64_t token, const char *profile, const char *url, const char *adopt_id,
+                                    const char *transfer_key, bool peek_links) {
+  NNCoreWebView *view = [[NNCoreWebView alloc] initWithFrame:NSZeroRect];
+  BayPageDelegate *delegate = [[BayPageDelegate alloc] init];
+  delegate.token = token;
+  // The view's delegate is weak: the view keeps it.
+  objc_setAssociatedObject(view, kDelegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  view.delegate = delegate;
+  view.profile = Text(profile);
+  view.initialURL = OptionalText(url);
+  view.adoptId = OptionalText(adopt_id);
+  view.transferKey = OptionalText(transfer_key);
+  view.peekLinks = peek_links;
+  view.visible = NO;
+  return (__bridge_retained void *)view;
+}
+
+extern "C" void bay_shell_page_set_visible(void *page, bool visible) {
+  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  if (view.visible != visible) view.visible = visible;
+}
+
+extern "C" void bay_shell_page_set_warm(void *page, bool warm) {
+  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  if (view.warm != warm) view.warm = warm;
+}
+
+extern "C" void bay_shell_page_set_peek_links(void *page, bool peek_links) {
+  Object<NNCoreWebView>(page).peekLinks = peek_links;
+}
+
+extern "C" void bay_shell_page_set_muted(void *page, bool muted) {
+  [Object<NNCoreWebView>(page) setMuted:muted];
+}
+
+extern "C" void bay_shell_page_load(void *page, const char *url, bool user_initiated) {
+  [Object<NNCoreWebView>(page) loadURL:Text(url) userInitiated:user_initiated];
+}
+
+// The page's commands that take nothing: "back", "forward", "reload", "reloadIgnoringCache", "stop", "focus",
+// "print", "devTools", "close".
+extern "C" void bay_shell_page_command(void *page, const char *command) {
+  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSString *name = Text(command);
+  if ([name isEqualToString:@"back"]) [view goBack];
+  else if ([name isEqualToString:@"forward"]) [view goForward];
+  else if ([name isEqualToString:@"reload"]) [view reload];
+  else if ([name isEqualToString:@"reloadIgnoringCache"]) [view reloadIgnoringCache];
+  else if ([name isEqualToString:@"stop"]) [view stopLoading];
+  else if ([name isEqualToString:@"focus"]) [view focusPage];
+  else if ([name isEqualToString:@"print"]) [view print];
+  else if ([name isEqualToString:@"devTools"]) [view showDevTools];
+  else if ([name isEqualToString:@"close"]) [view closeBrowser];
+}
+
+extern "C" void bay_shell_page_zoom(void *page, int direction) {
+  [Object<NNCoreWebView>(page) zoomStep:direction];
+}
+
+extern "C" void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next) {
+  [Object<NNCoreWebView>(page) find:Text(text) forward:forward findNext:find_next];
+}
+
+extern "C" void bay_shell_page_stop_finding(void *page, bool clear_selection) {
+  [Object<NNCoreWebView>(page) stopFinding:clear_selection];
+}
+
+extern "C" void bay_shell_page_prepare_transfer(const char *transfer_key) {
+  [NNCoreWebView prepareTransfer:Text(transfer_key)];
+}
+
+extern "C" void bay_shell_page_release_transfer(const char *transfer_key) {
+  [NNCoreWebView releaseTransfer:Text(transfer_key)];
+}
+
+extern "C" void bay_shell_release(void *object) {
+  if (object) CFRelease(object);
+}

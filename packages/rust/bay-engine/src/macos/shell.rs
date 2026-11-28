@@ -1,0 +1,474 @@
+//! The app's windows and page views (src/macos/shell.mm): Chrome-hosted windows GPUI draws in, and NNCoreWebView
+//! pages it places. Main thread only. Their events come to one handler each; a handler mustn't call back into the
+//! window or page that reported (an engine call can report synchronously), so the app queues what it hears.
+
+use std::cell::RefCell;
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::{self, NonNull};
+
+type WindowHandler = unsafe extern "C" fn(*const c_char, *const c_char, f64, f64, f64, f64);
+type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
+
+#[cfg(not(bay_engine_stub))]
+unsafe extern "C" {
+    fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
+    fn bay_shell_window_make(
+        id: *const c_char,
+        profile: *const c_char,
+        incognito: bool,
+        small: bool,
+    ) -> *mut c_void;
+    fn bay_shell_window_root(window: *mut c_void) -> *mut c_void;
+    fn bay_shell_window_place(
+        window: *mut c_void,
+        has_frame: bool,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        small: bool,
+        small_width: f64,
+        small_height: f64,
+    );
+    fn bay_shell_window_show(window: *mut c_void, focus: bool);
+    fn bay_shell_window_focus(window: *mut c_void);
+    fn bay_shell_window_set_title(window: *mut c_void, title: *const c_char);
+    fn bay_shell_window_set_profile(
+        window: *mut c_void,
+        profile: *const c_char,
+        neighbours: *const *const c_char,
+        count: i32,
+    );
+    fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
+    fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool;
+    fn bay_shell_window_toggle_fullscreen(window: *mut c_void);
+    fn bay_shell_window_close(window: *mut c_void);
+
+    fn bay_shell_set_page_handler(handler: Option<PageHandler>);
+    fn bay_shell_page_new(
+        token: u64,
+        profile: *const c_char,
+        url: *const c_char,
+        adopt_id: *const c_char,
+        transfer_key: *const c_char,
+        peek_links: bool,
+    ) -> *mut c_void;
+    fn bay_shell_page_set_visible(page: *mut c_void, visible: bool);
+    fn bay_shell_page_set_warm(page: *mut c_void, warm: bool);
+    fn bay_shell_page_set_peek_links(page: *mut c_void, peek_links: bool);
+    fn bay_shell_page_set_muted(page: *mut c_void, muted: bool);
+    fn bay_shell_page_load(page: *mut c_void, url: *const c_char, user_initiated: bool);
+    fn bay_shell_page_command(page: *mut c_void, command: *const c_char);
+    fn bay_shell_page_zoom(page: *mut c_void, direction: i32);
+    fn bay_shell_page_find(page: *mut c_void, text: *const c_char, forward: bool, find_next: bool);
+    fn bay_shell_page_stop_finding(page: *mut c_void, clear_selection: bool);
+    fn bay_shell_page_prepare_transfer(key: *const c_char);
+    fn bay_shell_page_release_transfer(key: *const c_char);
+    fn bay_shell_release(object: *mut c_void);
+}
+
+#[cfg(bay_engine_stub)]
+use stub::*;
+
+/// Without the engine framework nothing opens (src/macos/mod.rs's stub says so at launch).
+#[cfg(bay_engine_stub)]
+#[allow(clippy::too_many_arguments)]
+mod stub {
+    use super::{PageHandler, WindowHandler};
+    use std::ffi::{c_char, c_void};
+    use std::ptr;
+
+    pub(super) unsafe fn bay_shell_set_window_handler(_: Option<WindowHandler>) {}
+    pub(super) unsafe fn bay_shell_window_make(
+        _: *const c_char,
+        _: *const c_char,
+        _: bool,
+        _: bool,
+    ) -> *mut c_void {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_window_root(_: *mut c_void) -> *mut c_void {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_window_place(
+        _: *mut c_void,
+        _: bool,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: bool,
+        _: f64,
+        _: f64,
+    ) {
+    }
+    pub(super) unsafe fn bay_shell_window_show(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_window_focus(_: *mut c_void) {}
+    pub(super) unsafe fn bay_shell_window_set_title(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_window_set_profile(
+        _: *mut c_void,
+        _: *const c_char,
+        _: *const *const c_char,
+        _: i32,
+    ) {
+    }
+    pub(super) unsafe fn bay_shell_window_set_lights_center(
+        _: *mut c_void,
+        _: bool,
+        _: f64,
+        _: f64,
+    ) {
+    }
+    pub(super) unsafe fn bay_shell_window_is_fullscreen(_: *mut c_void) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_window_toggle_fullscreen(_: *mut c_void) {}
+    pub(super) unsafe fn bay_shell_window_close(_: *mut c_void) {}
+    pub(super) unsafe fn bay_shell_set_page_handler(_: Option<PageHandler>) {}
+    pub(super) unsafe fn bay_shell_page_new(
+        _: u64,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: bool,
+    ) -> *mut c_void {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_page_set_visible(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_set_warm(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_set_peek_links(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_set_muted(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_load(_: *mut c_void, _: *const c_char, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_command(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_page_zoom(_: *mut c_void, _: i32) {}
+    pub(super) unsafe fn bay_shell_page_find(_: *mut c_void, _: *const c_char, _: bool, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_stop_finding(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_prepare_transfer(_: *const c_char) {}
+    pub(super) unsafe fn bay_shell_page_release_transfer(_: *const c_char) {}
+    pub(super) unsafe fn bay_shell_release(_: *mut c_void) {}
+}
+
+fn c(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+fn text(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    // SAFETY: the bridge passes NUL-terminated UTF-8 valid for the call.
+    unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+// MARK: Windows
+
+/// What a window reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowEventKind {
+    /// It became key.
+    Focus,
+    /// The user moved or sized it.
+    Frame,
+    /// The user closed it (its close button); a close the app asked for isn't reported.
+    Close,
+    FullscreenEntered,
+    FullscreenExited,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowEvent {
+    pub window_id: String,
+    pub kind: WindowEventKind,
+    /// AppKit's frame: screen points from the bottom-left.
+    pub frame: [f64; 4],
+}
+
+type WindowSink = Box<dyn Fn(WindowEvent)>;
+type PageSink = Box<dyn Fn(u64, &str, &str)>;
+
+thread_local! {
+    static WINDOW_SINK: RefCell<Option<WindowSink>> = const { RefCell::new(None) };
+    static PAGE_SINK: RefCell<Option<PageSink>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C" fn window_event(
+    id: *const c_char,
+    kind: *const c_char,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    let kind = match text(kind).as_str() {
+        "focus" => WindowEventKind::Focus,
+        "frame" => WindowEventKind::Frame,
+        "close" => WindowEventKind::Close,
+        "fullscreenEntered" => WindowEventKind::FullscreenEntered,
+        "fullscreenExited" => WindowEventKind::FullscreenExited,
+        _ => return,
+    };
+    let event = WindowEvent {
+        window_id: text(id),
+        kind,
+        frame: [x, y, w, h],
+    };
+    WINDOW_SINK.with(|sink| {
+        if let Ok(sink) = sink.try_borrow()
+            && let Some(sink) = sink.as_ref()
+        {
+            let _ = catch_unwind(AssertUnwindSafe(|| sink(event)));
+        }
+    });
+}
+
+/// Every window's events go to `handler` from now on.
+pub fn on_window_event(handler: impl Fn(WindowEvent) + 'static) {
+    WINDOW_SINK.with_borrow_mut(|sink| *sink = Some(Box::new(handler)));
+    // SAFETY: `window_event` reads the sink this thread keeps.
+    unsafe { bay_shell_set_window_handler(Some(window_event)) };
+}
+
+/// A Chrome-hosted window (packages/chromium/ios NNChromeWindowHost) with the root view GPUI draws in.
+pub struct ChromeWindow(NonNull<c_void>);
+
+impl ChromeWindow {
+    /// A window for the store's window `id`, showing `profile`'s pages. Not on screen until `show`.
+    pub fn make(id: &str, profile: &str, incognito: bool, small: bool) -> Option<Self> {
+        let (id, profile) = (c(id), c(profile));
+        // SAFETY: main thread; the bridge returns a retained window or null.
+        NonNull::new(unsafe {
+            bay_shell_window_make(id.as_ptr(), profile.as_ptr(), incognito, small)
+        })
+        .map(Self)
+    }
+
+    /// The NSWindow.
+    pub fn ns_window(&self) -> NonNull<c_void> {
+        self.0
+    }
+
+    /// The root view GPUI draws in: it fills the window, over Chrome's own views.
+    pub fn root_view(&self) -> Option<NonNull<c_void>> {
+        // SAFETY: a live window this side made.
+        NonNull::new(unsafe { bay_shell_window_root(self.0.as_ptr()) })
+    }
+
+    /// At `frame` (AppKit's), else cascaded from the frontmost main window; Little Bay centred at `small`'s size.
+    pub fn place(&self, frame: Option<[f64; 4]>, small: Option<Option<[f64; 2]>>) {
+        let [x, y, w, h] = frame.unwrap_or_default();
+        let [sw, sh] = small.flatten().unwrap_or_default();
+        // SAFETY: a live window, main thread.
+        unsafe {
+            bay_shell_window_place(
+                self.0.as_ptr(),
+                frame.is_some(),
+                x,
+                y,
+                w,
+                h,
+                small.is_some(),
+                sw,
+                sh,
+            )
+        }
+    }
+
+    /// On screen, and key when `focus`; otherwise behind the key window. Its events start.
+    pub fn show(&self, focus: bool) {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_show(self.0.as_ptr(), focus) }
+    }
+
+    pub fn focus(&self) {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_focus(self.0.as_ptr()) }
+    }
+
+    pub fn set_title(&self, title: &str) {
+        let title = c(title);
+        // SAFETY: a live window; the bridge copies the string.
+        unsafe { bay_shell_window_set_title(self.0.as_ptr(), title.as_ptr()) }
+    }
+
+    /// The window shows `profile`'s pages; `neighbours`' Browsers are made ready for a swipe.
+    pub fn set_profile(&self, profile: &str, neighbours: &[String]) {
+        let profile = c(profile);
+        let names: Vec<CString> = neighbours.iter().map(|n| c(n)).collect();
+        let pointers: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
+        // SAFETY: a live window; the strings outlive the call, which copies them.
+        unsafe {
+            bay_shell_window_set_profile(
+                self.0.as_ptr(),
+                profile.as_ptr(),
+                pointers.as_ptr(),
+                pointers.len() as i32,
+            )
+        }
+    }
+
+    /// Where the traffic lights' centre is, in the window from its top-left; none for their usual place.
+    pub fn set_lights_center(&self, center: Option<(f64, f64)>) {
+        let (x, y) = center.unwrap_or_default();
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_set_lights_center(self.0.as_ptr(), center.is_some(), x, y) }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_is_fullscreen(self.0.as_ptr()) }
+    }
+
+    pub fn toggle_fullscreen(&self) {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_toggle_fullscreen(self.0.as_ptr()) }
+    }
+
+    /// Closes it: off screen at once, its tabs' pages handed off first by the caller. No close event follows.
+    pub fn close(self) {
+        // SAFETY: a live window, main thread; dropping self releases it after.
+        unsafe { bay_shell_window_close(self.0.as_ptr()) }
+    }
+}
+
+impl Drop for ChromeWindow {
+    fn drop(&mut self) {
+        // SAFETY: the retain bay_shell_window_make gave.
+        unsafe { bay_shell_release(self.0.as_ptr()) }
+    }
+}
+
+// MARK: Pages
+
+unsafe extern "C" fn page_event(token: u64, name: *const c_char, json: *const c_char) {
+    let (name, json) = (text(name), text(json));
+    PAGE_SINK.with(|sink| {
+        if let Ok(sink) = sink.try_borrow()
+            && let Some(sink) = sink.as_ref()
+        {
+            let _ = catch_unwind(AssertUnwindSafe(|| sink(token, &name, &json)));
+        }
+    });
+}
+
+/// Every page view's events go to `handler` from now on: the view's token, the event's name and its JSON payload.
+pub fn on_page_event(handler: impl Fn(u64, &str, &str) + 'static) {
+    PAGE_SINK.with_borrow_mut(|sink| *sink = Some(Box::new(handler)));
+    // SAFETY: `page_event` reads the sink this thread keeps.
+    unsafe { bay_shell_set_page_handler(Some(page_event)) };
+}
+
+/// A tab's page view (NNCoreWebView). It makes its tab once it's in a window; the app places it with GPUI's native view
+/// element.
+pub struct PageView(NonNull<c_void>);
+
+impl PageView {
+    /// `token` names the view in its events; `transfer_key` (the tab's id) lets it take a page handed off.
+    pub fn new(
+        token: u64,
+        profile: &str,
+        url: Option<&str>,
+        adopt_id: Option<&str>,
+        transfer_key: &str,
+        peek_links: bool,
+    ) -> Option<Self> {
+        let profile = c(profile);
+        let url = url.map(c);
+        let adopt = adopt_id.map(c);
+        let key = c(transfer_key);
+        let or_null = |s: &Option<CString>| s.as_ref().map_or(ptr::null(), |s| s.as_ptr());
+        // SAFETY: main thread; the strings outlive the call, which copies them; a retained view or null comes back.
+        NonNull::new(unsafe {
+            bay_shell_page_new(
+                token,
+                profile.as_ptr(),
+                or_null(&url),
+                or_null(&adopt),
+                key.as_ptr(),
+                peek_links,
+            )
+        })
+        .map(Self)
+    }
+
+    /// The NSView, for GPUI's native view element.
+    pub fn view(&self) -> NonNull<c_void> {
+        self.0
+    }
+
+    /// Shown to the user (it paints, plays, takes focus); hidden pages are told so, and may stop painting.
+    pub fn set_visible(&self, visible: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_visible(self.0.as_ptr(), visible) }
+    }
+
+    /// Keeps painting while hidden (a neighbour space's tab, for a swipe).
+    pub fn set_warm(&self, warm: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_warm(self.0.as_ptr(), warm) }
+    }
+
+    pub fn set_peek_links(&self, peek_links: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_peek_links(self.0.as_ptr(), peek_links) }
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_muted(self.0.as_ptr(), muted) }
+    }
+
+    pub fn load(&self, url: &str, user_initiated: bool) {
+        let url = c(url);
+        // SAFETY: a live view; the bridge copies the string.
+        unsafe { bay_shell_page_load(self.0.as_ptr(), url.as_ptr(), user_initiated) }
+    }
+
+    /// "back", "forward", "reload", "reloadIgnoringCache", "stop", "focus", "print", "devTools" or "close".
+    pub fn command(&self, command: &str) {
+        let command = c(command);
+        // SAFETY: a live view; the bridge reads the string during the call.
+        unsafe { bay_shell_page_command(self.0.as_ptr(), command.as_ptr()) }
+    }
+
+    /// In (1), out (-1) or back to the default (0).
+    pub fn zoom(&self, direction: i32) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_zoom(self.0.as_ptr(), direction) }
+    }
+
+    pub fn find(&self, text: &str, forward: bool, find_next: bool) {
+        let text = c(text);
+        // SAFETY: a live view; the bridge copies the string.
+        unsafe { bay_shell_page_find(self.0.as_ptr(), text.as_ptr(), forward, find_next) }
+    }
+
+    pub fn stop_finding(&self, clear_selection: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_stop_finding(self.0.as_ptr(), clear_selection) }
+    }
+}
+
+impl Drop for PageView {
+    fn drop(&mut self) {
+        // SAFETY: the retain bay_shell_page_new gave.
+        unsafe { bay_shell_release(self.0.as_ptr()) }
+    }
+}
+
+/// The tab's page outlives its current view: parked under its id until the tab's next view takes it.
+pub fn prepare_transfer(tab_id: &str) {
+    let key = c(tab_id);
+    // SAFETY: main thread; the bridge copies the string.
+    unsafe { bay_shell_page_prepare_transfer(key.as_ptr()) }
+}
+
+/// The tab no longer wants the page it handed off: the parked page closes.
+pub fn release_transfer(tab_id: &str) {
+    let key = c(tab_id);
+    // SAFETY: main thread; the bridge copies the string.
+    unsafe { bay_shell_page_release_transfer(key.as_ptr()) }
+}

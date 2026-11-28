@@ -26,6 +26,16 @@
 @property(nonatomic) void *context;
 @end
 
+namespace {
+
+BayAppEvent gAppHandler;
+
+void SendApp(const char *type) {
+  if (gAppHandler) gAppHandler(type);
+}
+
+}  // namespace
+
 @implementation BayGpuiAppDelegate {
   BOOL _didLaunch;
 }
@@ -33,37 +43,32 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   if (_didLaunch) return;
   _didLaunch = YES;
-  [self installMenu];
   if (_launched) _launched(_context);
 }
 
+// The Dock icon clicked with no window open: the app opens one.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
+  if (!visible) SendApp("reopen");
   return YES;
 }
 
-// The spike's menu: enough for ⌘Q and the editing keys a text field expects.
-- (void)installMenu {
-  NSMenu *bar = [[NSMenu alloc] init];
-  NSMenuItem *appItem = [[NSMenuItem alloc] init];
-  NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Bay"];
-  [appMenu addItemWithTitle:@"Quit Bay" action:@selector(terminate:) keyEquivalent:@"q"];
-  appItem.submenu = appMenu;
-  [bar addItem:appItem];
-  NSMenuItem *editItem = [[NSMenuItem alloc] init];
-  NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
-  [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
-  [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
-  [edit addItem:NSMenuItem.separatorItem];
-  [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
-  [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
-  [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-  [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
-  editItem.submenu = edit;
-  [bar addItem:editItem];
-  NSApp.mainMenu = bar;
+// Every quit (⌘Q, the Dock, logout) waits for the app to save: it answers with bay_engine_reply_terminate. NNCore makes
+// -terminate: follow this contract (NNCoreHost.mm).
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+  if (!gAppHandler) return NSTerminateNow;
+  SendApp("quit");
+  return NSTerminateLater;
 }
 
 @end
+
+extern "C" void bay_engine_set_app_handler(BayAppEvent handler) {
+  gAppHandler = handler;
+}
+
+extern "C" void bay_engine_reply_terminate(bool quit) {
+  [NSApp replyToApplicationShouldTerminate:quit];
+}
 
 extern "C" int bay_engine_run(int argc, char **argv, BayEngineLaunched launched, void *context) {
   return [NNCoreHost runWithArgc:argc
