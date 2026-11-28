@@ -79,7 +79,7 @@ unsafe extern "C" {
         transfer_key: *const c_char,
         peek_links: bool,
     ) -> *mut c_void;
-    fn bay_shell_page_set_swipe(page: *mut c_void, back: bool, forward: bool);
+    fn bay_shell_page_set_swipe(page: *mut c_void, back: bool, forward: bool, vertical: bool);
     fn bay_shell_page_set_visible(page: *mut c_void, visible: bool);
     fn bay_shell_page_set_warm(page: *mut c_void, warm: bool);
     fn bay_shell_page_set_peek_links(page: *mut c_void, peek_links: bool);
@@ -226,7 +226,7 @@ mod stub {
     ) -> *mut c_void {
         ptr::null_mut()
     }
-    pub(super) unsafe fn bay_shell_page_set_swipe(_: *mut c_void, _: bool, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_set_swipe(_: *mut c_void, _: bool, _: bool, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_visible(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_warm(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_peek_links(_: *mut c_void, _: bool) {}
@@ -650,10 +650,11 @@ impl PageView {
         self.0
     }
 
-    /// Which ways two fingers across the page go: Back, Forward. Its swipes come as "swipe" events.
-    pub fn set_swipe(&self, back: bool, forward: bool) {
+    /// Which ways two fingers across the page go: Back, Forward; `vertical` while a held swipe's list takes up and
+    /// down. Its swipes come as "swipe" events.
+    pub fn set_swipe(&self, back: bool, forward: bool, vertical: bool) {
         // SAFETY: a live view, main thread.
-        unsafe { bay_shell_page_set_swipe(self.0.as_ptr(), back, forward) }
+        unsafe { bay_shell_page_set_swipe(self.0.as_ptr(), back, forward, vertical) }
     }
 
     /// Shown to the user (it paints, plays, takes focus); hidden pages are told so, and may stop painting.

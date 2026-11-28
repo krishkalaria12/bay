@@ -521,16 +521,13 @@ const void *const kDelegateKey = &kDelegateKey;
 @interface BaySwipeArea : NSView <NNSwipeTarget>
 @property(nonatomic) BOOL canSwipeBack;
 @property(nonatomic) BOOL canSwipeForward;
+@property(nonatomic) BOOL allowsVerticalMotion;
 @property(nonatomic) uint64_t token;
 @end
 
 @implementation BaySwipeArea
 
 - (BOOL)tracksUnavailableDirections {
-  return NO;
-}
-
-- (BOOL)allowsVerticalMotion {
   return NO;
 }
 
@@ -588,7 +585,7 @@ static void PlaceSwipeArea(NNCoreWebView *view, BaySwipeArea *area) {
   area.hidden = NO;
 }
 
-extern "C" void bay_shell_page_set_swipe(void *page, bool back, bool forward) {
+extern "C" void bay_shell_page_set_swipe(void *page, bool back, bool forward, bool vertical) {
   NNCoreWebView *view = Object<NNCoreWebView>(page);
   BaySwipeArea *area = objc_getAssociatedObject(view, kSwipeKey);
   if (!area) {
@@ -611,6 +608,7 @@ extern "C" void bay_shell_page_set_swipe(void *page, bool back, bool forward) {
   }
   area.canSwipeBack = back;
   area.canSwipeForward = forward;
+  area.allowsVerticalMotion = vertical;
   if (!back && !forward) {
     area.hidden = YES;
     return;
