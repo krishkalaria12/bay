@@ -357,6 +357,7 @@ fn pane(
     let geometry = card.geometry(rect);
     let toolbar = geometry.toolbar && !fullscreen;
     let facts = shell.page_facts(tab_id);
+    let nav_swipe = shell.nav_swipes.get(tab_id).copied();
     let page = shell.live(tab_id).map(|live| live.native.clone());
     let internal = bay_state::model::internal_page_of(&tab.url);
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
@@ -384,6 +385,9 @@ fn pane(
         }
         if let Some(find) = find {
             body = body.child(find_bar(view, theme, tab_id, &find, cx));
+        }
+        if let Some(swipe) = nav_swipe {
+            body = body.child(swipe_capsule(theme, swipe));
         }
         if !facts.status.is_empty() {
             body = body.child(status_bubble(theme, &facts.status, rect.width as f32 / 2.));
@@ -1450,4 +1454,59 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", crate::window::FindNext, Some("FindBar")),
         KeyBinding::new("shift-enter", crate::window::FindPrevious, Some("FindBar")),
     ]);
+}
+
+/// The capsule a swipe across the page pulls in from its edge (SwipeOverlay.tsx SwipeCapsule): it grows and its arrow
+/// with it once letting go would go.
+fn swipe_capsule(theme: &Theme, swipe: crate::app::NavSwipe) -> AnyElement {
+    const SIZE: f32 = 72.;
+    const SIZE_CONFIRMED: f32 = 82.;
+    const INSET: f32 = 14.;
+    const RUBBER: f32 = 0.15;
+    let size = if swipe.confirmed {
+        SIZE_CONFIRMED
+    } else {
+        SIZE
+    };
+    let progress = (swipe.distance / crate::app::SWIPE_UNIT).max(0.) as f32;
+    // capsuleOffset: rubber-banded past the inset.
+    let limit = size + INSET;
+    let value = progress * limit;
+    let banded = if value <= limit {
+        value
+    } else {
+        limit + (1. - 1. / ((value - limit) * RUBBER / limit + 1.)) * limit
+    };
+    let offset = banded - size;
+    let capsule = div()
+        .absolute()
+        .top(gpui::relative(0.5))
+        .mt(px(-size / 2.))
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(color(&theme.panel))
+        .border(px(0.5))
+        .border_color(color(&theme.panel_border))
+        .shadow_lg()
+        .child(
+            Icon::new(if swipe.back {
+                "chevron.left"
+            } else {
+                "chevron.right"
+            })
+            .size(if swipe.confirmed { 34. } else { 28. })
+            .color(color(if swipe.confirmed {
+                &theme.text_primary
+            } else {
+                &theme.text_secondary
+            })),
+        );
+    if swipe.back {
+        capsule.left(px(offset)).into_any_element()
+    } else {
+        capsule.right(px(offset)).into_any_element()
+    }
 }

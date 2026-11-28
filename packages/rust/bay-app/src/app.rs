@@ -33,6 +33,17 @@ pub struct Lights {
     pub color: [f32; 4],
 }
 
+/// A swipe across a page toward Back or Forward (SwipeOverlay.tsx): how far it's gone, and whether letting go now goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavSwipe {
+    pub back: bool,
+    pub distance: f64,
+    pub confirmed: bool,
+}
+
+/// How far a swipe goes before letting go navigates (SWIPE_UNIT).
+pub const SWIPE_UNIT: f64 = 75.;
+
 pub enum Inbound {
     Window(WindowEvent),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
@@ -207,6 +218,8 @@ pub struct Shell {
     pub rename_request: Option<(String, String)>,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
     pub edit_space: Option<(String, String, bool)>,
+    /// Two-finger swipes in progress across pages, by tab: their overlay.
+    pub nav_swipes: HashMap<String, NavSwipe>,
     /// Each window's traffic lights as last sent.
     lights: HashMap<String, Lights>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
@@ -244,6 +257,7 @@ impl Shell {
             reopening: (Vec::new(), 0.),
             edit_space: None,
             lights: Default::default(),
+            nav_swipes: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
@@ -852,7 +866,48 @@ impl Shell {
             .flat_map(|id| self.shown_tabs(id))
             .collect();
         for (tab_id, live) in &self.live {
-            live.page.set_visible(shown.contains(tab_id));
+            let visible = shown.contains(tab_id);
+            live.page.set_visible(visible);
+            let (back, forward) = if visible {
+                self.history_state(tab_id)
+            } else {
+                (false, false)
+            };
+            live.page.set_swipe(back, forward);
+        }
+    }
+
+    /// A swipe's step (SwipeOverlay.tsx onSwipe): the capsule follows it, and letting go past a unit (or a flick) goes.
+    fn nav_swipe(&mut self, tab_id: &str, phase: &str, back: bool, distance: f64) {
+        match phase {
+            "began" => {
+                self.nav_swipes.insert(
+                    tab_id.to_owned(),
+                    NavSwipe {
+                        back,
+                        distance: 0.,
+                        confirmed: false,
+                    },
+                );
+            }
+            "changed" => {
+                if let Some(swipe) = self.nav_swipes.get_mut(tab_id) {
+                    swipe.distance = distance;
+                    swipe.confirmed = distance / SWIPE_UNIT >= 1.;
+                }
+            }
+            "ended" => {
+                if self.nav_swipes.remove(tab_id).is_some_and(|s| s.confirmed) {
+                    self.go(tab_id, back);
+                }
+            }
+            "swipe" => {
+                self.nav_swipes.remove(tab_id);
+                self.go(tab_id, back);
+            }
+            _ => {
+                self.nav_swipes.remove(tab_id);
+            }
         }
     }
 
@@ -900,6 +955,14 @@ impl Shell {
                     && command == "escape"
                 {
                     self.escape_in_page(&tab_id);
+                }
+                if let PageEvent::Swipe {
+                    phase,
+                    back,
+                    distance,
+                } = &event
+                {
+                    self.nav_swipe(&tab_id, phase, *back, *distance);
                 }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
@@ -1021,6 +1084,7 @@ impl Shell {
         }
         let mut keys: Vec<String> = Vec::new();
         let mut hover: Option<String> = None;
+        let mut swipe: Option<(f64, f64, String)> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1053,6 +1117,20 @@ impl Shell {
                                 .map_err(|e| e.to_string()),
                         )
                     }
+                    // A two-finger swipe replayed in the focused window: `{"app": "swipe", "x": 600, "y": 400,
+                    // "steps": [{"phase": "began", "dx": 0}, …]}` (points from its content's top-left).
+                    "swipe" => {
+                        let at = |k: &str| command.get(k).and_then(|v| v.as_f64()).unwrap_or(400.);
+                        swipe = Some((
+                            at("x"),
+                            at("y"),
+                            command
+                                .get("steps")
+                                .map(|s| s.to_string())
+                                .unwrap_or_default(),
+                        ));
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // The pointer resting on a sidebar row ("t:<tab>", "f:<folder>", "g:<group>"): its card.
                     "hover" => {
                         hover = command
@@ -1064,6 +1142,16 @@ impl Shell {
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
+        }
+        if let Some((x, y, steps)) = swipe
+            && let Some(open) = self
+                .store
+                .ui
+                .focused_window_id
+                .as_ref()
+                .and_then(|id| self.open.get(id))
+        {
+            open.chrome.simulate_swipe(x, y, &steps);
         }
         if let Some(row) = hover {
             let target = self
