@@ -21,7 +21,9 @@ pub use glass::{GlassPanel, glass_tint};
 #[cfg(target_os = "macos")]
 pub use icon::{Icon, SymbolPixels, draw_symbol};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
-pub use menu::{MenuItem, describe_menu, show_menu};
+pub use menu::{
+    MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, show_menu, update_menu_bar,
+};
 #[cfg(target_os = "macos")]
 pub use virtual_list::{VirtualList, virtual_list};
 

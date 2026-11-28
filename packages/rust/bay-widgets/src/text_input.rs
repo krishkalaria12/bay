@@ -62,6 +62,16 @@ impl TextInput {
         &self.content
     }
 
+    /// Replaces the text, all of it selected (a field that opens holding an address).
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.last_layout = None;
+        cx.notify();
+    }
+
     /// Whether an input method is composing (marked text shows underlined).
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()

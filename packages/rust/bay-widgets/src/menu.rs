@@ -28,6 +28,29 @@ pub struct MenuItem {
     pub swatch: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separator: bool,
+    /// An AppKit action sent to the first responder ("copy:", "performMiniaturize:"), in place of an id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+    /// A second shortcut for an item shown elsewhere: it works and never shows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Shown in place of the item before it while Option (its modifiers) is held.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub alternate: bool,
+    /// A top-level menu AppKit keeps: "windows" or "help".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+/// A bar command's state, as `update_menu_bar` changes it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct MenuState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl MenuItem {
@@ -47,6 +70,31 @@ impl MenuItem {
             enabled: true,
             ..Default::default()
         }
+    }
+
+    /// AppKit's own action, to the first responder.
+    pub fn standard(title: impl Into<String>, selector: &str) -> Self {
+        Self {
+            title: title.into(),
+            selector: Some(selector.to_owned()),
+            enabled: true,
+            ..Default::default()
+        }
+    }
+
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    pub fn alternate(mut self) -> Self {
+        self.alternate = true;
+        self
+    }
+
+    pub fn role(mut self, role: &str) -> Self {
+        self.role = Some(role.to_owned());
+        self
     }
 
     pub fn separator() -> Self {
@@ -86,12 +134,65 @@ impl MenuItem {
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::cell::RefCell;
     use std::ffi::{CStr, CString, c_char};
 
     unsafe extern "C" {
         fn bay_menu_show(json: *const c_char) -> *mut c_char;
         fn bay_menu_describe(json: *const c_char) -> *mut c_char;
         fn bay_menu_free(text: *mut c_char);
+        fn bay_menu_bar_set(json: *const c_char, handler: unsafe extern "C" fn(*const c_char));
+        fn bay_menu_bar_update(json: *const c_char);
+        fn bay_menu_bar_describe() -> *mut c_char;
+    }
+
+    type Handler = Box<dyn Fn(&str)>;
+
+    thread_local! {
+        static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "C" fn chosen(id: *const c_char) {
+        if id.is_null() {
+            return;
+        }
+        // SAFETY: the bar passes its item's NUL-terminated id, valid for the call.
+        let id = unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned();
+        HANDLER.with(|handler| {
+            if let Ok(handler) = handler.try_borrow()
+                && let Some(handler) = handler.as_ref()
+            {
+                handler(&id);
+            }
+        });
+    }
+
+    pub fn set_bar(json: &str, handler: Handler) {
+        HANDLER.with_borrow_mut(|slot| *slot = Some(handler));
+        if let Ok(json) = CString::new(json) {
+            // SAFETY: main thread; the bar copies what it needs from the string.
+            unsafe { bay_menu_bar_set(json.as_ptr(), chosen) };
+        }
+    }
+
+    pub fn update_bar(json: &str) {
+        if let Ok(json) = CString::new(json) {
+            // SAFETY: main thread; read during the call.
+            unsafe { bay_menu_bar_update(json.as_ptr()) };
+        }
+    }
+
+    pub fn describe_bar() -> Option<String> {
+        // SAFETY: a string we own (or NULL) out, freed once.
+        unsafe {
+            let out = bay_menu_bar_describe();
+            if out.is_null() {
+                return None;
+            }
+            let text = CStr::from_ptr(out).to_string_lossy().into_owned();
+            bay_menu_free(out);
+            Some(text)
+        }
     }
 
     pub fn call(
@@ -143,6 +244,36 @@ pub fn describe_menu(items: &[MenuItem]) -> serde_json::Value {
         let _ = json;
         None
     };
+    described
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The app's menu bar: `items` are its top-level menus. A command item's id goes to `chosen` when it's picked (from
+/// AppKit's event handling: queue the work rather than doing it there). Main thread only.
+pub fn set_menu_bar(items: &[MenuItem], chosen: impl Fn(&str) + 'static) {
+    let json = serde_json::to_string(items).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    native::set_bar(&json, Box::new(chosen));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (json, chosen);
+}
+
+/// Changes the bar's commands, by id, without rebuilding it.
+pub fn update_menu_bar(states: &std::collections::BTreeMap<String, MenuState>) {
+    let json = serde_json::to_string(states).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    native::update_bar(&json);
+    #[cfg(not(target_os = "macos"))]
+    let _ = json;
+}
+
+/// The bar as AppKit has it (as `describe_menu`).
+pub fn describe_menu_bar() -> serde_json::Value {
+    #[cfg(target_os = "macos")]
+    let described = native::describe_bar();
+    #[cfg(not(target_os = "macos"))]
+    let described: Option<String> = None;
     described
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or(serde_json::Value::Null)

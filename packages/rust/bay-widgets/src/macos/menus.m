@@ -46,6 +46,7 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
     @"shift" : @(NSEventModifierFlagShift),
     @"option" : @(NSEventModifierFlagOption),
     @"control" : @(NSEventModifierFlagControl),
+    @"function" : @(NSEventModifierFlagFunction),
   };
   for (NSDictionary *item in items) {
     if (![item isKindOfClass:NSDictionary.class]) continue;
@@ -63,6 +64,10 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
     }
     if ([item[@"children"] isKindOfClass:NSArray.class]) {
       entry.submenu = Build(item[@"children"], target);
+      entry.submenu.title = title;
+    } else if ([item[@"selector"] isKindOfClass:NSString.class]) {
+      // AppKit's own (Copy, Minimize…): to the first responder, which enables it.
+      entry.action = NSSelectorFromString(item[@"selector"]);
     } else {
       entry.action = @selector(choose:);
       entry.target = target;
@@ -76,6 +81,12 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
       NSColor *color = HexColor(item[@"swatch"]);
       if (color) entry.image = Swatch(color);
     }
+    if ([item[@"hidden"] isEqual:@YES]) {
+      // A second shortcut for an item shown elsewhere: works, never shown.
+      entry.hidden = YES;
+      entry.allowsKeyEquivalentWhenHidden = YES;
+    }
+    if ([item[@"alternate"] isEqual:@YES]) entry.alternate = YES;
     [menu addItem:entry];
   }
   return menu;
@@ -134,3 +145,101 @@ char *bay_menu_show(const char *json) {
 }
 
 void bay_menu_free(char *text) { free(text); }
+
+// MARK: - The menu bar
+
+// The bar's command items, by id, so their states can change without rebuilding it.
+static NSMutableDictionary<NSString *, NSMutableArray<NSMenuItem *> *> *gCommandItems;
+// The commands the app has turned off.
+static NSMutableSet<NSString *> *gDisabled;
+static BayMenuChoice *gBarTarget;
+static void (*gBarHandler)(const char *id);
+
+@interface BayMenuBarTarget : BayMenuChoice
+@end
+
+@implementation BayMenuBarTarget
+- (void)choose:(NSMenuItem *)sender {
+  NSString *chosen = sender.representedObject;
+  if (gBarHandler && chosen) gBarHandler(chosen.UTF8String);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+  NSString *id = item.representedObject;
+  return ![id isKindOfClass:NSString.class] || ![gDisabled containsObject:id];
+}
+@end
+
+static void Collect(NSMenu *menu) {
+  // AppKit enables its own actions by the responder chain, and the bar's commands by their state (validateMenuItem:).
+  menu.autoenablesItems = YES;
+  for (NSMenuItem *item in menu.itemArray) {
+    if (item.submenu) Collect(item.submenu);
+    NSString *id = item.representedObject;
+    if (![id isKindOfClass:NSString.class]) continue;
+    NSMutableArray *items = gCommandItems[id] ?: [NSMutableArray array];
+    [items addObject:item];
+    gCommandItems[id] = items;
+  }
+}
+
+// The app's menu bar: top-level submenus, each item a command (its id goes to `handler` when chosen), an AppKit action
+// ("selector"), a submenu or a separator. A top-level item with "role" is AppKit's "windows", "help" or "services" menu.
+void bay_menu_bar_set(const char *json, void (*handler)(const char *id)) {
+  @autoreleasepool {
+    [NSApplication sharedApplication];
+    gBarHandler = handler;
+    gBarTarget = [[BayMenuBarTarget alloc] init];
+    NSArray *items = Parse(json);
+    NSMenu *bar = Build(items, gBarTarget);
+    for (NSUInteger i = 0; i < bar.itemArray.count && i < items.count; i++) {
+      NSDictionary *item = items[i];
+      NSMenu *submenu = bar.itemArray[i].submenu;
+      NSString *role = [item isKindOfClass:NSDictionary.class] ? item[@"role"] : nil;
+      if ([role isEqual:@"windows"]) NSApp.windowsMenu = submenu;
+      else if ([role isEqual:@"help"]) NSApp.helpMenu = submenu;
+      for (NSMenuItem *child in submenu.itemArray)
+        if ([child.submenu.title isEqual:@"Services"]) NSApp.servicesMenu = child.submenu;
+    }
+    gCommandItems = [NSMutableDictionary dictionary];
+    gDisabled = gDisabled ?: [NSMutableSet set];
+    Collect(bar);
+    NSApp.mainMenu = bar;
+  }
+}
+
+// Changes the bar's command items: a JSON object of id → {enabled, checked, title}, each field optional.
+void bay_menu_bar_update(const char *json) {
+  @autoreleasepool {
+    NSData *data = [NSData dataWithBytes:json length:strlen(json)];
+    NSDictionary *states = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![states isKindOfClass:NSDictionary.class]) return;
+    gDisabled = gDisabled ?: [NSMutableSet set];
+    [states enumerateKeysAndObjectsUsingBlock:^(NSString *id, NSDictionary *state, BOOL *stop) {
+      (void)stop;
+      if (![state isKindOfClass:NSDictionary.class]) return;
+      if (state[@"enabled"]) {
+        if ([state[@"enabled"] boolValue]) [gDisabled removeObject:id];
+        else [gDisabled addObject:id];
+      }
+      for (NSMenuItem *item in gCommandItems[id]) {
+        if (state[@"checked"]) item.state = [state[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        if ([state[@"title"] isKindOfClass:NSString.class] && !item.hidden) item.title = state[@"title"];
+      }
+    }];
+  }
+}
+
+// The bar as AppKit has it, for tests (as bay_menu_describe).
+static void Validate(NSMenu *menu) {
+  [menu update];
+  for (NSMenuItem *item in menu.itemArray)
+    if (item.submenu) Validate(item.submenu);
+}
+
+char *bay_menu_bar_describe(void) {
+  @autoreleasepool {
+    if (NSApp.mainMenu) Validate(NSApp.mainMenu);
+    NSData *data = [NSJSONSerialization dataWithJSONObject:Describe(NSApp.mainMenu ?: [[NSMenu alloc] init]) options:0 error:nil];
+    return Copy(data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"[]");
+  }
+}
