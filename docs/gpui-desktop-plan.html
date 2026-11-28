@@ -558,20 +558,27 @@
                 <tr>
                   <td>2 · The window</td>
                   <td>
-                    In progress. The spike is gone: <code>bay-app</code> is the app. <code>bay-runtime</code> plans what the store asks of the platform, as
-                    plain operations the app runs, and turns the platform's reports into store commands (tested on the store alone): the windows to open, close,
-                    retitle, refocus and show a profile in (<code>nativeWindows.ts</code>, <code>shellService.ts</code>), the tabs' page views to make, load,
-                    mute and hand off between windows (<code>TabPageCard.tsx</code>, <code>tabNavigation.ts</code>), each page's events back into the store
-                    (navigation, progress, icon, media, Find, links opened from the page as <code>openFromPage.ts</code> places them, downloads, crashes), and
-                    the session saved once the store is quiet and on quit. On macOS the windows are the Mac app's Chrome-hosted ones
-                    (<code>NNChromeWindowHost</code>), placed, observed and closed as <code>Windows.swift</code> does, and the pages are
-                    <code>NNCoreWebView</code>, the view behind the React Native app's <code>BayCEF</code>, in GPUI's native view element. The menu bar is
-                    <code>Menus.swift</code>'s, item for item, its commands run from <code>appCommands.ts</code>'s list as each is built (the rest disabled).
-                    The store gained the sidebar's entries (<code>sidebarEntries.ts</code>: Essentials, Pinned, folders, groups, splits, ⌘1–9), tab labels and
-                    window titles. A first sidebar draws them from the store on the virtual list, and the command bar opens, navigates and opens tabs. Checked
-                    28 Nov on a copy of the rich fixture: the session's window restores with its rows, a tab opened through the harness loads its page and its
-                    title reaches the sidebar and window, a restored tab wakes when shown, a second window opens and closes, and ⌘Q saves the session with its
-                    window kept and the closed one in Recently Closed. Next: the sidebar and command bar at parity, spaces, Split View, Peek, Find.
+                    Done, with the gaps in <a href="#gaps">Known gaps</a>. The spike is gone: <code>bay-app</code> is the app. <code>bay-runtime</code>
+                    plans what the store asks of the platform as plain operations the app runs, and turns the platform's reports into store commands, all
+                    tested on the store alone: windows (<code>nativeWindows.ts</code>, <code>shellService.ts</code>), the tabs' page views and their events
+                    (<code>TabPageCard.tsx</code>, <code>tabNavigation.ts</code>, <code>openFromPage.ts</code>), warm pages for the spaces either side, Back
+                    to a New Tab page, the back and forward lists (<code>historyMenu.ts</code>), split geometry, the sidebar's rows and every drop
+                    (<code>dnd.tsx</code>), tabs dragged out of a window (<code>windowDrop.ts</code>), tab sleeping and the tabs reopened at launch
+                    (<code>tabLifecycle.ts</code>), and the session's saves. On macOS the windows are the Mac app's Chrome-hosted ones and the pages
+                    <code>NNCoreWebView</code> in GPUI's native view element. Built on that: window chrome (traffic lights placed, hidden with the sidebar
+                    or shown on hover as <code>Windows.swift</code> does, full screen, Keep on Top, a new window held until it draws, warnings before closing
+                    and quitting); the sidebar (Essentials, Pinned, folders, groups, splits, either side, auto-hide and its peek, ⌥ to show it, resize,
+                    drag and drop with undo, menus, rename in place, keyboard focus with ⌘., the hover card, favicons); the top tab bar; spaces (the panel
+                    for a new space and a space's look with the colour wheel, harmonies, swatches, intensity, grain and the site's colour; swipes between
+                    them); the tab lifecycle (open, close, sleep under memory pressure and on the app's idle time, reopen at launch, the
+                    clean-up); the command bar (suggestions from history, tabs, bookmarks and the engine, scoped site search, ⇧↩ and the other openings,
+                    Search Tabs, ⌘K row actions, ⌘/ Bay menu, ⇧⌫ to forget a page); Split View with dividers, Peek, Find and Replace, the ⌃⇥ tab
+                    switcher, Back and Forward by two-finger swipe with its capsule, the page's own prompts (crashed, unresponsive, blocked); and the menu
+                    bar, item for item, with its states and checkmarks. Checked 29 Nov through the dev harness on a copy of the rich fixture, drawing hidden
+                    (<code>BAY_DEV_RENDER_HIDDEN=1</code>): splits, Find, the peek, the command bar, the top strip, the sidebar and its hover card, New Space
+                    to the end, the tab switcher, Back to a New Tab page and Forward from it, the traffic lights hidden and shown, a swipe back replayed
+                    through NNSwipe, and a tab dragged out to a new window with in-app mouse events (which found and fixed a crash when a window opens from
+                    an event's own handler).
                   </td>
                 </tr>
                 <tr>
@@ -680,16 +687,28 @@
               moving them into <code>bay_engine_api</code> needs an engine rebuild, and nothing in Phase 2 needs it yet.
             </li>
             <li>
-              Phase 2 so far: the sidebar is a first version (no favicons, drag and drop, hover card, unread counts, auto-hide or keyboard focus; three
-              Essentials a row and a globe for each), the command bar takes text and Enter with no suggestions, and the page card has no toolbar layout, Find
-              bar or prompts. A new window appears at once instead of waiting, transparent, for its content (<code>holdUntilContent</code>), and keys typed
-              before it shows aren't held for it. Warm pages (a neighbour space's, kept painting for a swipe) aren't placed. Back to a New Tab page
-              (<code>newTabHistory</code>) isn't handled: Back goes to the page's history. The store's requests of the app (<code>Effect</code>: settings pages,
-              cancelled downloads, a private session's end) are dropped until the parts that do them exist.
+              Phase 2 against the React Native app: the hover card has no page picture, players, calendar or site previews, and the sidebar no unread
+              counts (all Phase 3b, with previews). The back and forward lists are native menus without favicons, not <code>HistoryPopover</code>. A held
+              swipe across the page doesn't open its history list, and the swipe's capsule follows the fingers without springs or haptics. A tab torn
+              off into a new window doesn't grow its picture into the window. The look's intensity and grain are plain bars, not the wave slider and the
+              dial. In the ⌘/ menu, Send Feedback, Keyboard Shortcuts, Set up Bay and Settings stay off until Phase 3a, and Make Bay the Default
+              Browser isn't offered.
             </li>
             <li>
-              Window placement follows <code>Windows.swift</code> without its traffic-light modes (hover strip, hidden with the sidebar) or the warning before
-              closing a window or quitting. Commands the menu bar holds but the app doesn't run yet stay disabled.
+              The store's requests of the app (<code>Effect</code>) for a cancelled download (a private window closed while it ran) and a private
+              session's end (WebKit's in-memory data) are dropped until downloads (3a) and WebKit tabs (3e) exist. Commands the menu bar holds for
+              later phases stay disabled.
+            </li>
+            <li>
+              The find bar's page scripts (<code>REPLACE</code>, <code>JUMP_TO_SELECTION</code>) are read at build time from the React Native app's
+              <code>components/site/selection.ts</code> (<code>bay-app/build.rs</code>), so the two apps run the same script; they move into the
+              crate when the React Native app goes.
+            </li>
+            <li>
+              Checks drive the app through its dev harness only, never the system's input: store commands, menu commands, keys typed into the
+              focused window, a row hovered, a swipe replayed through NNSwipe and mouse events sent to the app's own window. A window on another
+              Space or covered draws nothing, so checks run with <code>BAY_DEV_RENDER_HIDDEN=1</code> (a vendored GPUI change that keeps hidden
+              windows on the display link) and <code>--disable-features=MacWebContentsOcclusion</code>.
             </li>
             <li>
               One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed
@@ -699,12 +718,8 @@
               The spike links the engine built on 20 Nov (<code>~/chromium-build</code>); <code>engine/</code> has changed since and has no published prebuilt.
             </li>
             <li>
-              Argent can't drive the spike: it sees a Chromium browser and offers only its pages. Interaction checks need a person, or a tool that posts events
-              to the app's process.
-            </li>
-            <li>
-              A covered window's page reads as hidden and draws nothing (Chromium's occlusion, as in Chrome). Screenshots of a covered window need
-              <code>--disable-features=MacWebContentsOcclusion</code>.
+              Argent can't drive the app: it sees a Chromium browser and offers only its pages. The dev harness posts events to the app's own windows
+              instead (above); a check that needs the system's pointer or keyboard needs a person.
             </li>
             <li>
               Builds in <code>packages/rust</code> need rustup's toolchain first on <code>PATH</code>: a system Rust (Homebrew's 1.99) ignores
@@ -1446,55 +1461,55 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Window and chrome</td>
                   <td><code>components/window</code>, <code>NNCoreChromeWindow.mm</code>, <code>ChromeWindows.swift</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Sidebar</td>
                   <td><code>components/sidebar</code>, <code>store/tabs.ts</code>, <code>folders.ts</code>, <code>sidebarUndo.ts</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Top tab bar</td>
                   <td><code>components/tabStrip</code>, <code>store/tabStripSync.ts</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Spaces and themes</td>
                   <td><code>components/spaces</code>, <code>store/spaces.ts</code>, <code>lib/theme.ts</code>, <code>packages/shaders</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Tab lifecycle</td>
                   <td><code>lib/tabLifecycle.ts</code>, <code>store/tabTidying.ts</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Command bar</td>
                   <td><code>components/commandBar</code>, <code>packages/core</code> suggestions</td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Split View, Peek, Find</td>
                   <td><code>components/split</code>, <code>linkOverlay</code>, <code>find</code>, <code>store/peeks.ts</code>, <code>splits.ts</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Menus and shortcuts</td>
                   <td><code>Menus.swift</code>, <code>lib/shortcutCatalog.ts</code></td>
                   <td>2</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Persistence</td>
                   <td><code>lib/persist.ts</code>, <code>savedDocument.ts</code></td>
                   <td>1</td>
-                  <td>Not started</td>
+                  <td>Done</td>
                 </tr>
                 <tr>
                   <td>Library, downloads, history, bookmarks</td>
