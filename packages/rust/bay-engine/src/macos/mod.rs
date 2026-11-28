@@ -277,7 +277,13 @@ pub fn route_window(window: &Window, routes: impl HostedRoutes + 'static) -> boo
 
 /// Routes the NSWindow's input through `routes` (as `route_window`).
 pub fn route_ns_window(ns_window: NonNull<c_void>, routes: impl HostedRoutes + 'static) -> bool {
-    ROUTES.with_borrow_mut(|slot| *slot = Some(Box::new(routes)));
+    // A window opened from an event's own handler finds the routes running (they're borrowed): they're the ones it
+    // would set, so they stay.
+    ROUTES.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            *slot = Some(Box::new(routes));
+        }
+    });
     let hooks = HostedHooks {
         send_event: send_event_hook,
         key_down: key_down_hook,
