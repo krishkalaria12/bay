@@ -11,6 +11,7 @@ pub mod history;
 pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
+pub mod open;
 pub mod pages;
 pub mod saver;
 pub mod sidebar;
