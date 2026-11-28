@@ -41,6 +41,9 @@ actions!(
         Previous,
         TabKey,
         LeaveScope,
+        RowMenu,
+        AppMenu,
+        Forget,
     ]
 );
 
@@ -70,6 +73,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", TabKey, c),
         KeyBinding::new("shift-tab", Previous, c),
         KeyBinding::new("backspace", LeaveScope, c),
+        KeyBinding::new("cmd-k", RowMenu, c),
+        KeyBinding::new("cmd-/", AppMenu, c),
+        KeyBinding::new("shift-backspace", Forget, c),
     ]);
 }
 
@@ -382,6 +388,159 @@ impl CommandBar {
                 location: None,
             })
             .collect()
+    }
+
+    // MARK: Menus
+
+    /// The row's actions (⌘K, rowActions.ts rowMenuActions): open it as ↩ does, in a new tab, behind, copy its link,
+    /// and close its tab or forget the page.
+    fn row_menu(&mut self, _: &RowMenu, window: &mut Window, cx: &mut Context<Self>) {
+        use bay_widgets::{MenuItem, show_menu};
+        let Some(row) = self.current_row() else {
+            return;
+        };
+        let primary = match &row {
+            Suggestion::Page {
+                tab_id: Some(_), ..
+            } => "Switch to Tab",
+            Suggestion::Page {
+                cleaned_id: Some(_),
+                ..
+            } => "Restore Tab",
+            Suggestion::Calc { .. } => "Copy Answer",
+            Suggestion::Emoji { .. } => "Copy Emoji",
+            _ if self.new_tab => "Open in New Tab",
+            _ => "Open",
+        };
+        let mut items = vec![MenuItem::action("open", primary).symbol("arrow.up.right")];
+        let url = row_url(&row);
+        let tab = match &row {
+            Suggestion::Page { tab_id, .. } => tab_id.clone(),
+            _ => None,
+        };
+        if url.is_some() {
+            if !self.new_tab {
+                items.push(
+                    MenuItem::action("newTab", "Open in New Tab").symbol("plus.square.on.square"),
+                );
+            }
+            items.push(MenuItem::action("background", "Open in Background Tab").symbol("plus"));
+            items.push(MenuItem::action("copy", "Copy Link").symbol("link"));
+            if tab.is_some() {
+                items.push(MenuItem::separator());
+                items.push(MenuItem::action("close", "Close Tab").symbol("xmark"));
+            } else if forgettable(&row) {
+                items.push(MenuItem::separator());
+                items.push(MenuItem::action("forget", "Forget This Page").symbol("trash"));
+            }
+        }
+        let Some(choice) = show_menu(&items) else {
+            return;
+        };
+        match choice.as_str() {
+            "open" => self.choose(Some(row), Disposition::Current, false, window, cx),
+            "newTab" => self.choose(Some(row), Disposition::NewTab, false, window, cx),
+            "background" => {
+                if let Some(url) = url {
+                    self.go(&url, Disposition::NewTab, true, cx);
+                }
+            }
+            "copy" => {
+                if let Some(url) = url {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                }
+            }
+            "close" => {
+                if let Some(tab) = tab {
+                    update_store(&self.shell, cx, |b| b.close_tab(&tab));
+                }
+            }
+            "forget" => self.forget(&row, cx),
+            _ => {}
+        }
+    }
+
+    fn on_forget(&mut self, _: &Forget, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.current_row().filter(forgettable) {
+            self.forget(&row, cx);
+        }
+    }
+
+    /// ⇧⌫ on a visited page: it leaves the space's history, and the rows.
+    fn forget(&mut self, row: &Suggestion, cx: &mut Context<Self>) {
+        let Some(url) = row_url(row) else {
+            return;
+        };
+        let w = self.window_id.clone();
+        update_store(&self.shell, cx, |b| {
+            let space = b
+                .active_tab_id(&w, None)
+                .and_then(|id| b.tabs.get(&id))
+                .map(|t| t.space_id.clone())
+                .or_else(|| b.windows.get(&w).map(|win| win.space_id.clone()));
+            if let Some(space) = space {
+                b.remove_history(&space, &[url]);
+            }
+        });
+        if let Some(at) = self.items.iter().position(|s| s == row) {
+            self.items.remove(at);
+            self.selected = self
+                .selected
+                .filter(|_| !self.items.is_empty())
+                .map(|s| s.min(self.items.len() - 1));
+        }
+        cx.notify();
+    }
+
+    /// The Bay menu (⌘/, appActions.ts): feedback, the changelog, shortcuts, About and Settings. The items the app
+    /// doesn't run yet are off.
+    fn app_menu(&mut self, _: &AppMenu, _: &mut Window, cx: &mut Context<Self>) {
+        use bay_widgets::{MenuItem, show_menu};
+        let command = |id: &str, title: &str, symbol: &str| {
+            MenuItem::action(id, title)
+                .symbol(symbol)
+                .enabled(crate::commands::runs(id))
+        };
+        let changelog = shell::info_string("NNReleaseNotesURL")
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(
+                |page| match shell::info_string("CFBundleShortVersionString") {
+                    Some(version) => format!("{page}#{version}"),
+                    None => page,
+                },
+            );
+        let mut items = vec![command("sendFeedback", "Send Feedback", "text.bubble")];
+        if changelog.is_some() {
+            items.push(MenuItem::action("changelog", "Changelog").symbol("doc.text"));
+        }
+        items.extend([
+            command("keyboardShortcuts", "Keyboard Shortcuts", "command"),
+            MenuItem::separator(),
+            command("toolTour", "Set up Bay", "checklist"),
+            MenuItem::separator(),
+            MenuItem::action("about", "About Bay").symbol("info.circle"),
+            command("openSettings", "Settings", "gearshape"),
+        ]);
+        let Some(choice) = show_menu(&items) else {
+            return;
+        };
+        let w = self.window_id.clone();
+        update_store(&self.shell, cx, |b| b.close_panel(&w));
+        match choice.as_str() {
+            "changelog" => {
+                if let Some(url) = changelog {
+                    self.go(&url, Disposition::NewTab, false, cx);
+                }
+            }
+            "about" => shell::about_panel(),
+            other => {
+                let _ = self
+                    .shell
+                    .read(cx)
+                    .queue()
+                    .unbounded_send(crate::app::Inbound::Menu(other.to_owned()));
+            }
+        }
     }
 
     // MARK: Keys
@@ -943,8 +1102,8 @@ impl Render for CommandBar {
             _ if self.search_tabs => "↩ Switch to Tab   esc Close",
             (Some(_), _) => "↩ Search   ⌫ Leave",
             (None, Some(_)) => "⇥ Search the site   ↩ Open   ⌘↩ New Tab",
-            _ if self.new_tab => "↩ Open   ⌘↩ Open Behind   ⇧↩ New Window",
-            _ => "↩ Open   ⌘↩ New Tab   ⇧↩ New Window",
+            _ if self.new_tab => "↩ Open   ⌘↩ Open Behind   ⌘K Actions",
+            _ => "↩ Open   ⌘↩ New Tab   ⌘K Actions",
         };
         deferred(
             div()
@@ -968,6 +1127,9 @@ impl Render for CommandBar {
                 .on_action(cx.listener(Self::previous))
                 .on_action(cx.listener(Self::tab_key))
                 .on_action(cx.listener(Self::on_leave_scope))
+                .on_action(cx.listener(Self::row_menu))
+                .on_action(cx.listener(Self::app_menu))
+                .on_action(cx.listener(Self::on_forget))
                 .occlude()
                 .role(Role::Dialog)
                 .aria_label(if self.new_tab {
@@ -1194,4 +1356,28 @@ fn suggestion_source(b: &Browser, window_id: &str) -> SuggestionSource {
         bookmarks,
         cleaned,
     }
+}
+
+/// The address a row opens, when it has one.
+fn row_url(row: &Suggestion) -> Option<String> {
+    match row {
+        Suggestion::Page { url, .. }
+        | Suggestion::Search { url, .. }
+        | Suggestion::Create { url, .. }
+        | Suggestion::Result { url, .. } => Some(url.clone()),
+        _ => None,
+    }
+}
+
+/// A visited page the bar can forget (rowActions.ts forgettable): open tabs close instead, cleaned up ones restore.
+fn forgettable(row: &Suggestion) -> bool {
+    matches!(
+        row,
+        Suggestion::Page {
+            tab_id: None,
+            cleaned_id: None,
+            visited: true,
+            ..
+        }
+    )
 }
