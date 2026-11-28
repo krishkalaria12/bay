@@ -543,8 +543,9 @@
                     colour's or its own gradient), the window's tint, page colours on a solid window and high contrast, the same as the app's for 50 themes
                     (<code>apps/browser/scripts/theme-fixtures.mjs</code>). The first widgets (<code>bay-widgets</code>): <code>Icon</code>, SF Symbols drawn by
                     the system at a size, weight and colour (D16's recommendation, macOS), the text field with IME, and the theme's colours as GPUI's; the
-                    spike's sidebar uses them (checked on screen 28 Nov). Next: native menus, glass and the list primitives, the Swift services, Windows and
-                    Linux checks.
+                    spike's sidebar uses them (checked on screen 28 Nov). Secrets (<code>bay-secrets</code>): connected accounts and the sync key in the login
+                    Keychain as the Mac app writes them, or a test instance's data folder (checked against the Keychain 28 Nov). Windows and Linux CI install
+                    the workspace's pinned Rust, and the shared crates check for both targets. Next: Sparkle, native menus, glass and the list primitives.
                   </td>
                 </tr>
                 <tr>

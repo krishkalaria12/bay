@@ -11,6 +11,7 @@ members = [
   "bay-import",
   "bay-lists",
   "bay-plugins",
+  "bay-secrets",
   "bay-state",
   "bay-switches",
   "bay-sync",
