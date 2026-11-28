@@ -1,5 +1,5 @@
 //! A single-line text field with IME support, taken from GPUI's own example (third_party/gpui/gpui/examples/input.rs,
-//! Apache-2.0). Phase 0 uses it to check input methods over the page; bay-widgets replaces it in Phase 1.
+//! Apache-2.0): marked text (IME), selection, the clipboard and the usual editing keys.
 
 use std::ops::Range;
 

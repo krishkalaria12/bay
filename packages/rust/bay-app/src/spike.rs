@@ -14,7 +14,8 @@ use gpui::{
 };
 use gpui_platform::macos_hosted_window;
 
-use crate::text_input::{self, TextInput};
+use bay_widgets::text_input::{self, TextInput};
+use bay_widgets::{Icon, color};
 
 actions!(
     bay_spike,
@@ -172,6 +173,8 @@ struct Spike {
     bar: Entity<TextInput>,
     bar_open: bool,
     focus: FocusHandle,
+    /// The default space's look (Bay's own theme, dark), from bay-theme.
+    theme: bay_theme::Theme,
 }
 
 impl Spike {
@@ -203,6 +206,7 @@ impl Spike {
             // BAY_SPIKE_BAR=1 starts with the bar open, for screenshots taken without sending keys.
             bar_open: std::env::var_os("BAY_SPIKE_BAR").is_some_and(|value| value == "1"),
             focus: cx.focus_handle(),
+            theme: bay_theme::theme_for(&bay_theme::space_theme_key(None, true, false)),
         }
     }
 
@@ -247,8 +251,24 @@ impl Spike {
             .items_center()
             .rounded(px(7.))
             .text_size(px(13.))
-            .when(selected, |row| row.bg(rgba(0xffffff26)))
-            .hover(|row| row.bg(rgba(0xffffff14)))
+            .gap(px(8.))
+            .text_color(color(&self.theme.text_tab))
+            .when(selected, |row| {
+                row.bg(color(&self.theme.tab_selected))
+                    .text_color(color(&self.theme.tab_selected_text))
+            })
+            .hover(|row| row.bg(color(&self.theme.tab_hover)))
+            .child(
+                Icon::new(if index.is_multiple_of(3) {
+                    "globe"
+                } else if index % 3 == 1 {
+                    "doc.text"
+                } else {
+                    "star.fill"
+                })
+                .size(13.)
+                .color(color(&self.theme.icon)),
+            )
             .child(self.rows[index].clone())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = index;
@@ -343,8 +363,8 @@ impl Render for Spike {
             .size_full()
             .flex()
             .flex_row()
-            .bg(rgb(0x2b3a42))
-            .text_color(rgb(0xf2f2f2))
+            .bg(color(&self.theme.window_tint[0]))
+            .text_color(color(&self.theme.text_primary))
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_bar))
             .child(sidebar)

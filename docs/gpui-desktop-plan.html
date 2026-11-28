@@ -539,7 +539,12 @@
                     calls and events, the services the app may call, private profiles refused, the store's requests (<code>Effect</code>) turned into calls, and
                     a stand-in engine; on macOS <code>bay-engine</code>'s <code>NativeEngine</code> reaches NNCore's <code>nn_*</code> exports through the host
                     glue's engine bridge, checked 28 Nov against the 20 Nov framework (<code>BAY_SPIKE_ENGINE_CHECK=1</code>: interface version 1,
-                    <code>nn_prefs_get</code> answered). Next: primitives and theme, the Swift services, Windows and Linux checks.
+                    <code>nn_prefs_get</code> answered). The theme (<code>bay-theme</code>): the colour tokens in light and dark, each space's look (a preset
+                    colour's or its own gradient), the window's tint, page colours on a solid window and high contrast, the same as the app's for 50 themes
+                    (<code>apps/browser/scripts/theme-fixtures.mjs</code>). The first widgets (<code>bay-widgets</code>): <code>Icon</code>, SF Symbols drawn by
+                    the system at a size, weight and colour (D16's recommendation, macOS), the text field with IME, and the theme's colours as GPUI's; the
+                    spike's sidebar uses them (checked on screen 28 Nov). Next: native menus, glass and the list primitives, the Swift services, Windows and
+                    Linux checks.
                   </td>
                 </tr>
                 <tr>
@@ -633,6 +638,10 @@
               <code>restoreSettings</code> does. A shared folder's share link (<code>@bay/core</code> <code>sharedCollection.ts</code>: LZ-compressed JSON and
               its checks) isn't ported; the store adds a collection it's given. Addresses, search and URLs come from the mobile core's Rust port of
               <code>@bay/core</code>'s input (<code>bay-core</code>, a path dependency), shared rather than copied.
+            </li>
+            <li>
+              <code>Icon</code> draws nothing on Windows and Linux until Lucide's SVGs are generated for them (D16, Phase 6), and D16 itself is still open: the
+              macOS half follows its recommendation.
             </li>
             <li>
               The engine interface covers services and events. Windows and tabs still go through NNCore's Objective-C API (the spike's

@@ -583,10 +583,11 @@ name = "bay-app"
 version = "0.1.0"
 dependencies = [
  "bay-engine",
+ "bay-theme",
+ "bay-widgets",
  "gpui",
  "gpui_platform",
  "serde_json",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -740,6 +741,18 @@ dependencies = [
  "bay-state",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bay-widgets"
+version = "0.1.0"
+dependencies = [
+ "bay-theme",
+ "cc",
+ "gpui",
+ "image",
+ "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]

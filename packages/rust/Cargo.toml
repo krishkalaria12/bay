@@ -15,6 +15,7 @@ members = [
   "bay-switches",
   "bay-sync",
   "bay-theme",
+  "bay-widgets",
 ]
 # The vendored GPUI stays a path dependency, not a member: workspace-wide fmt, clippy and tests cover Bay's crates.
 exclude = ["third_party"]

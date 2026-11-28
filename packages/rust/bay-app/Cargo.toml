@@ -16,7 +16,8 @@ test = false
 # macOS only until Phase 6 brings GPUI's Windows and Linux backends (and their system libraries) into the build.
 [target.'cfg(target_os = "macos")'.dependencies]
 bay-engine = { path = "../bay-engine" }
+bay-theme = { path = "../bay-theme" }
+bay-widgets = { path = "../bay-widgets" }
 serde_json.workspace = true
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }
-unicode-segmentation = "1.10"

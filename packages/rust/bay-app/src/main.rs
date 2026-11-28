@@ -4,8 +4,6 @@
 
 #[cfg(target_os = "macos")]
 mod spike;
-#[cfg(target_os = "macos")]
-mod text_input;
 
 fn main() {
     #[cfg(target_os = "macos")]
