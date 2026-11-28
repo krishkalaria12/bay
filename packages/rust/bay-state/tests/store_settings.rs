@@ -1,0 +1,103 @@
+//! The settings as the app loads them (store/settings.ts restoreSettings, featureSettings.test.mjs) and the search
+//! engine an extension controls (tabs.test.mjs).
+
+mod support;
+
+use bay_state::store::Settings;
+use serde_json::{Map, Value, json};
+use support::browser;
+
+fn restore(saved: Value) -> Settings {
+    Settings::restore(serde_json::from_value::<Map<String, Value>>(saved).unwrap())
+}
+
+#[test]
+fn defaults_fill_what_wasnt_saved_and_older_names_move_to_todays() {
+    let s = restore(json!({
+        "defaultProfileId": "work",
+        "warnBeforeMovingTabsToProfile": false,
+        "openLinksInHarbor": true,
+        "harborSize": [500, 700],
+        "shortcuts": { "newHarbor": "cmd+opt+n", "switchProfile": "ctrl+1" },
+    }));
+    assert_eq!(s.value("defaultSpaceId"), Some(&json!("work")));
+    assert_eq!(s.value("warnBeforeMovingTabsToSpace"), Some(&json!(false)));
+    assert_eq!(s.value("openLinksInLittleBay"), Some(&json!(true)));
+    assert_eq!(s.value("littleBaySize"), Some(&json!([500, 700])));
+    assert_eq!(
+        s.0["shortcuts"],
+        json!({ "newLittleBay": "cmd+opt+n", "switchSpace": "ctrl+1" })
+    );
+    assert!(!s.0.contains_key("harborSize"));
+    assert_eq!(
+        s.0.get("restoreSession"),
+        Some(&json!(true)),
+        "written out, as the app writes it"
+    );
+}
+
+#[test]
+fn engine_settings_that_cant_be_used_take_the_default_and_site_rules_key_by_domain() {
+    let s = restore(json!({
+        "engineMode": "gecko",
+        "siteEngines": { "https://accounts.netflix.com/login": "webkit", "example.org": "trident" },
+    }));
+    assert_eq!(s.engine_mode(), "automatic");
+    assert_eq!(s.0["siteEngines"], json!({ "netflix.com": "webkit" }));
+}
+
+#[test]
+fn loaded_values_are_checked_link_rules_density_awake_sites() {
+    let s = restore(json!({
+        "density": "huge",
+        "awakeSites": ["https://Slack.com/", "bad site", "*.example.com", "mail.google.com", "mail.google.com"],
+        "externalLinkRules": [
+            { "id": "a", "pattern": " github.com ", "destination": { "kind": "newWindow" } },
+            { "id": "a", "pattern": "dup.com", "destination": { "kind": "newWindow" } },
+            { "id": "b", "pattern": "bad pattern?", "destination": { "kind": "newWindow" } },
+        ],
+        "externalLinkDefault": { "kind": "nowhere" },
+    }));
+    assert_eq!(s.0["density"], json!("comfortable"));
+    assert_eq!(s.0["awakeSites"], json!(["slack.com", "mail.google.com"]));
+    assert_eq!(
+        s.0["externalLinkRules"],
+        json!([{ "id": "a", "pattern": "github.com", "destination": { "kind": "newWindow" } }])
+    );
+    assert_eq!(s.0["externalLinkDefault"], Value::Null);
+}
+
+#[test]
+fn an_extension_that_took_the_default_search_engine_controls_it_until_it_goes() {
+    let mut b = browser();
+    let ddg = json!({ "profile": "", "extensionId": "dcielhccnenaljfdmekhnepaeenphgjp", "extensionName": "Search Fixture Default", "name": "DuckDuckGo Fixture",
+                      "keyword": "ddgfix", "url": "https://duckduckgo.com/?q=%s&t=nnfixture", "isDefault": true });
+    let mut wiki = ddg.clone();
+    wiki["extensionId"] = json!("lfkochledepkdapbginilfnephdpkfjc");
+    wiki["name"] = json!("Wikipedia Fixture");
+    wiki["url"] = json!("https://en.wikipedia.org/w/index.php?search=%s");
+    wiki["isDefault"] = json!(false);
+    b.update_settings([
+        ("searchEngine".to_owned(), json!("bing")),
+        ("extensionSearchEngines".to_owned(), json!([ddg, wiki])),
+    ]);
+    assert_eq!(
+        b.settings.search_url_prefix(),
+        "https://duckduckgo.com/?q=%s&t=nnfixture"
+    );
+    b.update_settings([("extensionSearchEngines".to_owned(), json!([wiki]))]);
+    assert!(b.settings.search_url_prefix().contains("bing.com"));
+    b.update_settings([(
+        "searchEngine".to_owned(),
+        json!("extension:lfkochledepkdapbginilfnephdpkfjc"),
+    )]);
+    assert_eq!(
+        b.settings.search_url_prefix(),
+        "https://en.wikipedia.org/w/index.php?search=%s"
+    );
+    b.update_settings([("extensionSearchEngines".to_owned(), json!([]))]);
+    assert!(
+        b.settings.search_url_prefix().contains("google.com"),
+        "a removed engine falls back to Google"
+    );
+}

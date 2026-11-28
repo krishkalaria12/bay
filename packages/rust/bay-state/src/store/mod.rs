@@ -23,6 +23,9 @@ mod organize;
 mod pages;
 mod peeks;
 mod placing;
+mod settings;
+mod shared;
+mod sidebar_undo;
 mod spaces;
 mod splits;
 mod tabs;
@@ -68,6 +71,9 @@ pub use organize::{
 pub use pages::{LivePatch, TabPatch};
 pub use peeks::{ClosedPeek, Peek, peek_site_of};
 pub use placing::TabPlacement;
+pub use settings::{normalize_awake_site, site_from_input};
+pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
+pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
 pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
     theme_of_color, unused_space_color, unused_space_look,
@@ -344,6 +350,9 @@ pub struct Browser {
     pub private_site_mutes: PrivateSiteMutes,
     /// Folder moves and placements Undo can put back, newest last. Not saved.
     pub folder_move_undo: Vec<FolderMove>,
+    /// Each window's sidebar edits Undo can reverse, newest last. Not saved.
+    pub sidebar_undo: HashMap<String, Vec<SidebarEdit>>,
+    undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
     pub ui: Ui,
@@ -408,6 +417,8 @@ impl Browser {
             private_cleaned_tabs: HashMap::new(),
             private_site_mutes: HashMap::new(),
             folder_move_undo: Vec::new(),
+            sidebar_undo: HashMap::new(),
+            undo_depth: 0,
             selection: HashMap::new(),
             ui: Ui::default(),
             window_ui: HashMap::new(),

@@ -623,9 +623,10 @@
           <ul class="prose">
             <li>Settings and downloads are kept as written JSON until each has a typed home; Library, Boosts and the other documents aren't read yet.</li>
             <li>
-              <code>bay_state::store</code> leaves out, for now: sidebar undo and shared collections. Settings have no typed fields yet: each reads its saved
-              value, else the app's default (<code>DEFAULT_SETTINGS</code>, which <code>apps/browser/scripts/default-settings.mjs</code> writes into the crate);
-              <code>restoreSettings</code>'s clean-up of older values isn't ported. Addresses, search and URLs come from the mobile core's Rust port of
+              Settings have no typed fields: each reads its saved value, else the app's default (<code>DEFAULT_SETTINGS</code>, which
+              <code>apps/browser/scripts/default-settings.mjs</code> writes into the crate), and loading merges the defaults in and moves older names as
+              <code>restoreSettings</code> does. A shared folder's share link (<code>@bay/core</code> <code>sharedCollection.ts</code>: LZ-compressed JSON and
+              its checks) isn't ported; the store adds a collection it's given. Addresses, search and URLs come from the mobile core's Rust port of
               <code>@bay/core</code>'s input (<code>bay-core</code>, a path dependency), shared rather than copied.
             </li>
             <li>

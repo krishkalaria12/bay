@@ -133,9 +133,24 @@ impl Browser {
         let owners = isolated.owners;
         let mut spaces = isolated.spaces;
         self.with_space_emoji(&mut spaces, &space_order);
-        let mut settings = Settings(data.settings);
+        let mut settings = Settings::restore(data.settings);
         if !spaces.contains_key(settings.default_space_id()) {
             settings.set("defaultSpaceId", space_order[0].clone());
+        }
+        // A link default to a space that's gone goes to the default space.
+        let gone_default = settings.0.get("externalLinkDefault").is_some_and(|d| {
+            d.get("kind").and_then(Value::as_str) == Some("space")
+                && !d
+                    .get("spaceId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| spaces.contains_key(id))
+        });
+        if gone_default {
+            let fallback = settings.default_space_id().to_owned();
+            settings.set(
+                "externalLinkDefault",
+                serde_json::json!({ "kind": "space", "spaceId": fallback }),
+            );
         }
 
         let mut raw_windows: IndexMap<String, BrowserWindow> = data
@@ -356,6 +371,7 @@ impl Browser {
         self.bookmark_undo.clear();
         self.folder_move_undo.clear();
         self.peeks.clear();
+        self.sidebar_undo.clear();
         self.closed_peeks.clear();
         self.find.clear();
         self.private_cleaned_tabs.clear();

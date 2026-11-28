@@ -505,7 +505,7 @@ fn a_private_windows_site_mute_is_its_own_and_goes_with_it() {
     assert!(b.tabs[&tab].muted);
     assert_eq!(
         b.settings.0.get("mutedSites"),
-        None,
+        Some(&json!([])),
         "nothing private reaches the settings"
     );
     let next = behind(&mut b, &p, "https://quiet.com");
