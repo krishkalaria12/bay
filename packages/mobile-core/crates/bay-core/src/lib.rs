@@ -17,6 +17,7 @@ pub mod js;
 pub mod logins;
 pub mod onboarding;
 pub mod settings;
+pub mod shared_collection;
 pub mod store;
 pub mod sync;
 
