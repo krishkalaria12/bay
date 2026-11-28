@@ -1,0 +1,781 @@
+//! The sidebar's rows and where things land in it (components/sidebar/Sidebar.tsx SidebarPage, PinnedGrid.tsx,
+//! dnd.tsx). The store's entries (bay_state::store::SidebarEntries) become rows of known heights, top to bottom: the
+//! Essentials' grid, the space's title, the Pinned section (folders open and closed, their rows set in), the line under
+//! it, the pinned groups, then New Tab and today's tabs (groups' members set in). A drag over the rows resolves to the
+//! store's placement, as the React Native app's drag controller does from its measured frames.
+
+use bay_state::Browser;
+use bay_state::store::{Entry, GroupPlacement, TabPlacement};
+
+/// The sidebar's metrics (lib/constants.ts layout, sidebar/constants.ts).
+pub const ROW_HEIGHT: f64 = 36.;
+pub const ROW_GAP: f64 = 2.;
+pub const PINNED_HEIGHT: f64 = 41.;
+pub const TILE_GAP: f64 = 6.;
+pub const MIN_TILE: f64 = 50.;
+pub const GROUP_INDENT: f64 = 12.;
+pub const FOLDER_INDENT: f64 = 14.;
+pub const NEW_TAB_GAP: f64 = 6.;
+pub const SPACE_TITLE_GAP: f64 = 6.;
+pub const DIVIDER_HEIGHT: f64 = 13.;
+/// The gap above the first row: under the address field, or the header's band without it.
+pub const TOP_GAP_FIELD: f64 = 6.;
+pub const TOP_GAP_NO_FIELD: f64 = 54. - 46.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Pinned,
+    PinnedGroups,
+    List,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowKind {
+    /// The Essentials: `columns` tiles a row, each `tile_width` wide.
+    Tiles {
+        ids: Vec<String>,
+        columns: usize,
+        tile_width: f64,
+    },
+    SpaceTitle,
+    Tab(String),
+    Split {
+        id: String,
+        tabs: Vec<String>,
+    },
+    Group {
+        id: String,
+        collapsed: bool,
+    },
+    Folder {
+        id: String,
+        collapsed: bool,
+    },
+    /// The line under the Pinned section.
+    Divider,
+    NewTab,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// Stable across renders: `t:<tab>`, `g:<group>`, `f:<folder>`, `s:<split>`, or the fixed rows' names.
+    pub key: String,
+    pub kind: RowKind,
+    pub section: Option<Section>,
+    /// The group or folder it's in.
+    pub parent: Option<String>,
+    /// How far it's set in.
+    pub indent: f64,
+    pub y: f64,
+    pub height: f64,
+    /// The tabs it stands for (a group's or folder's members, a split's panes).
+    pub tab_ids: Vec<String>,
+}
+
+impl Row {
+    pub fn mid(&self) -> f64 {
+        self.y + self.height / 2.
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SidebarLayout {
+    pub rows: Vec<Row>,
+    pub height: f64,
+}
+
+impl SidebarLayout {
+    pub fn row(&self, key: &str) -> Option<&Row> {
+        self.rows.iter().find(|r| r.key == key)
+    }
+
+    /// The row holding the tab (its own, or the collapsed group or folder showing it).
+    pub fn row_of_tab(&self, tab_id: &str) -> Option<&Row> {
+        self.rows.iter().find(|r| match &r.kind {
+            RowKind::Tab(id) => id == tab_id,
+            RowKind::Split { tabs, .. } => tabs.iter().any(|t| t == tab_id),
+            RowKind::Tiles { ids, .. } => ids.iter().any(|t| t == tab_id),
+            _ => false,
+        })
+    }
+}
+
+/// How many tiles a row of the grid takes, and how wide each is (PinnedGrid.tsx).
+pub fn tile_columns(count: usize, inner_width: f64) -> (usize, f64) {
+    let fit = ((inner_width + TILE_GAP) / (MIN_TILE + TILE_GAP)).floor() as usize;
+    let columns = fit.clamp(1, count.max(1));
+    let width =
+        (((inner_width - TILE_GAP * (columns as f64 - 1.)) / columns as f64) * 2.).floor() / 2.;
+    (columns, width)
+}
+
+struct Builder<'a> {
+    b: &'a Browser,
+    active: Option<String>,
+    rows: Vec<Row>,
+    y: f64,
+}
+
+impl Builder<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        key: String,
+        kind: RowKind,
+        section: Option<Section>,
+        parent: Option<&str>,
+        indent: f64,
+        height: f64,
+        tab_ids: Vec<String>,
+    ) {
+        self.rows.push(Row {
+            key,
+            kind,
+            section,
+            parent: parent.map(str::to_owned),
+            indent,
+            y: self.y,
+            height,
+            tab_ids,
+        });
+        self.y += height + ROW_GAP;
+    }
+
+    fn entry(&mut self, entry: &str, section: Section, parent: Option<&str>, indent: f64) {
+        let b = self.b;
+        match Entry::parse(entry) {
+            Some(Entry::Tab(id)) if b.tabs.contains_key(id) => {
+                self.push(
+                    entry.to_owned(),
+                    RowKind::Tab(id.to_owned()),
+                    Some(section),
+                    parent,
+                    indent,
+                    ROW_HEIGHT,
+                    vec![id.to_owned()],
+                );
+            }
+            Some(Entry::Split(id)) => {
+                let Some(split) = b.splits.get(id) else {
+                    return;
+                };
+                let tabs = b.split_row_tabs(split);
+                self.push(
+                    entry.to_owned(),
+                    RowKind::Split {
+                        id: id.to_owned(),
+                        tabs: tabs.clone(),
+                    },
+                    Some(section),
+                    parent,
+                    indent,
+                    ROW_HEIGHT,
+                    tabs,
+                );
+            }
+            Some(Entry::Group(id)) => {
+                let Some(g) = b.groups.get(id) else {
+                    return;
+                };
+                let collapsed = g.collapsed;
+                self.push(
+                    entry.to_owned(),
+                    RowKind::Group {
+                        id: id.to_owned(),
+                        collapsed,
+                    },
+                    Some(section),
+                    parent,
+                    indent,
+                    ROW_HEIGHT,
+                    g.tab_ids.clone(),
+                );
+                for child in b.group_entries(id) {
+                    if !collapsed || self.holds_active(&child) {
+                        self.entry(&child, section, Some(id), indent + GROUP_INDENT);
+                    }
+                }
+            }
+            Some(Entry::Folder(id)) => {
+                let Some(f) = b.pinned_folders.get(id) else {
+                    return;
+                };
+                let collapsed = f.collapsed;
+                let tabs = b.folder_tab_ids(id, true);
+                self.push(
+                    entry.to_owned(),
+                    RowKind::Folder {
+                        id: id.to_owned(),
+                        collapsed,
+                    },
+                    Some(section),
+                    parent,
+                    indent,
+                    ROW_HEIGHT,
+                    tabs.clone(),
+                );
+                if !collapsed {
+                    for child in b.folder_entries(id) {
+                        self.entry(&child, section, Some(id), indent + FOLDER_INDENT);
+                    }
+                } else if let Some(active) = self.active.clone().filter(|a| tabs.contains(a)) {
+                    // A closed folder keeps the window's shown tab out, as a group does.
+                    self.entry(
+                        &format!("t:{active}"),
+                        section,
+                        Some(id),
+                        indent + FOLDER_INDENT,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the entry is (or holds) the window's shown tab.
+    fn holds_active(&self, entry: &str) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        match Entry::parse(entry) {
+            Some(Entry::Tab(id)) => id == active,
+            Some(Entry::Split(id)) => self
+                .b
+                .splits
+                .get(id)
+                .is_some_and(|s| s.tab_ids.contains(active)),
+            _ => false,
+        }
+    }
+}
+
+/// The window's sidebar rows for its space (or `space_id`'s), `inner_width` wide (the sidebar less its insets).
+pub fn sidebar_layout(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+) -> SidebarLayout {
+    let Some(w) = b.windows.get(window_id) else {
+        return SidebarLayout::default();
+    };
+    let space = space_id.unwrap_or(&w.space_id).to_owned();
+    let entries = b.sidebar_entries(window_id, space_id);
+    let active = w.active_tab_ids.get(&space).cloned();
+    let top_gap = if field_shown {
+        TOP_GAP_FIELD
+    } else {
+        TOP_GAP_NO_FIELD
+    };
+    let mut s = Builder {
+        b,
+        active,
+        rows: Vec::new(),
+        y: 0.,
+    };
+    if entries.tiles.is_empty() {
+        s.y = top_gap;
+    } else {
+        let (columns, tile_width) = tile_columns(entries.tiles.len(), inner_width);
+        let lines = entries.tiles.len().div_ceil(columns) as f64;
+        s.y = top_gap;
+        let height = lines * PINNED_HEIGHT + (lines - 1.) * TILE_GAP;
+        s.push(
+            "tiles".into(),
+            RowKind::Tiles {
+                ids: entries.tiles.clone(),
+                columns,
+                tile_width,
+            },
+            None,
+            None,
+            0.,
+            height,
+            entries.tiles.clone(),
+        );
+        s.y += TILE_GAP - ROW_GAP;
+    }
+    let folded = b
+        .spaces
+        .get(&space)
+        .and_then(|sp| sp.folded)
+        .unwrap_or(false);
+    let titled = b.spaces.contains_key(&space);
+    if titled {
+        s.push(
+            "space-title".into(),
+            RowKind::SpaceTitle,
+            None,
+            None,
+            0.,
+            ROW_HEIGHT,
+            Vec::new(),
+        );
+        s.y += SPACE_TITLE_GAP - ROW_GAP;
+    }
+    if !folded {
+        for entry in &entries.pinned {
+            s.entry(entry, Section::Pinned, None, 0.);
+        }
+    }
+    let pinned_shown = !folded && !entries.pinned.is_empty();
+    let listed = !entries.list.is_empty() || (!folded && !entries.pinned_groups.is_empty());
+    if pinned_shown || listed {
+        s.push(
+            "divider".into(),
+            RowKind::Divider,
+            None,
+            None,
+            0.,
+            DIVIDER_HEIGHT,
+            Vec::new(),
+        );
+    }
+    if !folded {
+        for group in &entries.pinned_groups {
+            s.entry(&format!("g:{group}"), Section::PinnedGroups, None, 0.);
+        }
+    }
+    let single_tab = entries.list.len() == 1 && entries.list[0].starts_with("t:");
+    let at_top = single_tab || b.settings.new_tabs_at_top();
+    if at_top {
+        s.push(
+            "new-tab".into(),
+            RowKind::NewTab,
+            Some(Section::List),
+            None,
+            0.,
+            ROW_HEIGHT,
+            Vec::new(),
+        );
+        s.y += NEW_TAB_GAP - ROW_GAP;
+    }
+    for entry in &entries.list {
+        s.entry(entry, Section::List, None, 0.);
+    }
+    if !at_top {
+        s.y += NEW_TAB_GAP - ROW_GAP;
+        s.push(
+            "new-tab".into(),
+            RowKind::NewTab,
+            Some(Section::List),
+            None,
+            0.,
+            ROW_HEIGHT,
+            Vec::new(),
+        );
+    }
+    let height = s.y;
+    SidebarLayout {
+        rows: s.rows,
+        height,
+    }
+}
+
+// MARK: Dragging
+
+/// What's being dragged.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DragSource {
+    /// Tab rows, tiles or a split's row; `tile`: from the Essentials.
+    Tabs {
+        ids: Vec<String>,
+        tile: bool,
+        split: bool,
+    },
+    Group(String),
+    Folder(String),
+}
+
+impl DragSource {
+    pub fn tab_ids(&self, b: &Browser) -> Vec<String> {
+        match self {
+            DragSource::Tabs { ids, .. } => ids.clone(),
+            DragSource::Group(id) => b
+                .groups
+                .get(id)
+                .map(|g| g.tab_ids.clone())
+                .unwrap_or_default(),
+            DragSource::Folder(id) => b.folder_tab_ids(id, true),
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            DragSource::Tabs {
+                ids, split: false, ..
+            } if ids.len() == 1 => format!("t:{}", ids[0]),
+            DragSource::Tabs { .. } => String::new(),
+            DragSource::Group(id) => format!("g:{id}"),
+            DragSource::Folder(id) => format!("f:{id}"),
+        }
+    }
+}
+
+/// Where a drop goes, in the store's terms (dnd.tsx Drop).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Drop {
+    None,
+    Tabs(TabPlacement),
+    Group(GroupPlacement),
+    Folder {
+        id: String,
+        parent: Option<String>,
+        before: Option<String>,
+    },
+    /// Onto a tab held a moment: the two become a group.
+    Merge(String),
+}
+
+/// A drop and where the list opens for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropTarget {
+    pub drop: Drop,
+    /// The row the gap opens before (`tail:<section>` or `tail:tiles` at the end).
+    pub gap_before: Option<String>,
+    /// The group or folder it drops into (its header lights up).
+    pub into: Option<String>,
+}
+
+impl DropTarget {
+    fn none() -> Self {
+        Self {
+            drop: Drop::None,
+            gap_before: None,
+            into: None,
+        }
+    }
+}
+
+/// Where a drag at (`x`, `y`), in the list's own coordinates, lands. `tiles_x`: the grid's left edge; `resting`: the
+/// pointer has held still on the row under it (a tab dropped onto another groups the two).
+pub fn drop_at(
+    layout: &SidebarLayout,
+    b: &Browser,
+    source: &DragSource,
+    x: f64,
+    y: f64,
+    inner_width: f64,
+    resting: bool,
+) -> DropTarget {
+    let dragged = source.tab_ids(b);
+    let source_key = source.key();
+    let first_tab = |row: Option<&Row>| {
+        row.and_then(|r| r.tab_ids.iter().find(|id| !dragged.contains(id)).cloned())
+    };
+    let inside_source = |row: &Row| -> bool {
+        let DragSource::Folder(id) = source else {
+            return false;
+        };
+        let mut at = row.parent.clone();
+        while let Some(parent) = at {
+            if parent == *id {
+                return true;
+            }
+            at = b
+                .pinned_folders
+                .get(&parent)
+                .and_then(|f| f.parent_id.clone());
+        }
+        false
+    };
+    let live: Vec<&Row> = layout
+        .rows
+        .iter()
+        .filter(|r| r.key != source_key && !inside_source(r))
+        .collect();
+    let tabs_drag = matches!(source, DragSource::Tabs { split: false, .. });
+    let rows_drag = matches!(source, DragSource::Tabs { .. });
+    if x < -40. || x > inner_width + 40. {
+        return DropTarget::none();
+    }
+
+    // Over the Essentials: among the tiles.
+    if let Some(tiles) = layout
+        .rows
+        .iter()
+        .find(|r| matches!(r.kind, RowKind::Tiles { .. }))
+        && tabs_drag
+        && y >= tiles.y - 6.
+        && y <= tiles.y + tiles.height + 6.
+        && let RowKind::Tiles {
+            ids,
+            columns,
+            tile_width,
+        } = &tiles.kind
+    {
+        let cells: Vec<&String> = ids.iter().filter(|id| !dragged.contains(id)).collect();
+        let line = ((y - tiles.y) / (PINNED_HEIGHT + TILE_GAP)).floor().max(0.) as usize;
+        let column = ((x / (tile_width + TILE_GAP)).round() as usize).min(*columns);
+        let at = (line * columns + column).min(cells.len());
+        let before = cells.get(at).map(|id| (*id).clone());
+        return DropTarget {
+            gap_before: Some(
+                before
+                    .as_ref()
+                    .map_or_else(|| "tail:tiles".to_owned(), |id| format!("t:{id}")),
+            ),
+            drop: Drop::Tabs(TabPlacement {
+                pinned: true,
+                before_id: before,
+                ..Default::default()
+            }),
+            into: None,
+        };
+    }
+
+    // Above the middle of the line under the Pinned section, a tab is pinned there.
+    let divider = layout.row("divider");
+    let pinning = rows_drag && divider.is_some_and(|d| y < d.mid());
+    let folder_drag = matches!(source, DragSource::Folder(_));
+
+    // Onto a folder's header (its middle third), or among its open rows; the deepest first.
+    let folder = (rows_drag || folder_drag)
+        .then(|| {
+            let mut folders: Vec<&&Row> = live
+                .iter()
+                .filter(|r| matches!(r.kind, RowKind::Folder { .. }))
+                .filter(|r| match (source, &r.kind) {
+                    (DragSource::Folder(moving), RowKind::Folder { id, .. }) => {
+                        b.can_move_folder(moving, Some(id))
+                    }
+                    _ => true,
+                })
+                .collect();
+            folders.sort_by(|a, b2| b2.indent.total_cmp(&a.indent));
+            folders.into_iter().find(|f| {
+                let on_header = y >= f.y && y <= f.y + f.height;
+                if on_header {
+                    return (y - f.mid()).abs() < f.height / 3.;
+                }
+                let RowKind::Folder {
+                    id,
+                    collapsed: false,
+                } = &f.kind
+                else {
+                    return false;
+                };
+                let members: Vec<&&Row> = live
+                    .iter()
+                    .filter(|m| m.parent.as_deref() == Some(id.as_str()))
+                    .collect();
+                members
+                    .last()
+                    .is_some_and(|last| y > f.y && y <= last.y + last.height)
+            })
+        })
+        .flatten();
+
+    // Onto a group: a collapsed one's header (its middle third), or among an open one's members.
+    let group = tabs_drag
+        .then(|| {
+            live.iter().find(|g| {
+                let RowKind::Group { id, collapsed } = &g.kind else {
+                    return false;
+                };
+                if *collapsed {
+                    return y >= g.y && y <= g.y + g.height && (y - g.mid()).abs() < g.height / 3.;
+                }
+                let members: Vec<&&Row> = live
+                    .iter()
+                    .filter(|m| m.parent.as_deref() == Some(id.as_str()))
+                    .collect();
+                members
+                    .last()
+                    .is_some_and(|last| y > g.y + g.height * 0.75 && y <= last.y + last.height)
+            })
+        })
+        .flatten();
+
+    if let Some(f) = folder {
+        let RowKind::Folder { id: folder_id, .. } = &f.kind else {
+            unreachable!()
+        };
+        if y <= f.y + f.height {
+            let drop = match source {
+                DragSource::Folder(id) => Drop::Folder {
+                    id: id.clone(),
+                    parent: Some(folder_id.clone()),
+                    before: None,
+                },
+                _ => Drop::Tabs(TabPlacement {
+                    row: Some(true),
+                    folder_id: Some(folder_id.clone()),
+                    ..Default::default()
+                }),
+            };
+            return DropTarget {
+                drop,
+                gap_before: None,
+                into: Some(folder_id.clone()),
+            };
+        }
+        let members: Vec<&&Row> = live
+            .iter()
+            .filter(|m| m.parent.as_deref() == Some(folder_id.as_str()))
+            .collect();
+        let before = members.iter().find(|m| m.mid() > y).map(|r| **r);
+        let drop = match source {
+            DragSource::Folder(id) => Drop::Folder {
+                id: id.clone(),
+                parent: Some(folder_id.clone()),
+                before: before.and_then(|r| match &r.kind {
+                    RowKind::Folder { id, .. } => Some(id.clone()),
+                    _ => first_tab(Some(r)),
+                }),
+            },
+            _ => Drop::Tabs(TabPlacement {
+                row: Some(true),
+                folder_id: Some(folder_id.clone()),
+                before_id: first_tab(before),
+                ..Default::default()
+            }),
+        };
+        return DropTarget {
+            drop,
+            gap_before: Some(
+                before.map_or_else(|| format!("tail:folder:{folder_id}"), |r| r.key.clone()),
+            ),
+            into: None,
+        };
+    }
+    if let Some(g) = group {
+        let RowKind::Group {
+            id: group_id,
+            collapsed,
+        } = &g.kind
+        else {
+            unreachable!()
+        };
+        if *collapsed {
+            return DropTarget {
+                drop: Drop::Tabs(TabPlacement {
+                    group_id: Some(group_id.clone()),
+                    ..Default::default()
+                }),
+                gap_before: None,
+                into: Some(group_id.clone()),
+            };
+        }
+        let members: Vec<&&Row> = live
+            .iter()
+            .filter(|m| m.parent.as_deref() == Some(group_id.as_str()))
+            .collect();
+        let before = members.iter().find(|m| m.mid() > y).map(|r| **r);
+        return DropTarget {
+            drop: Drop::Tabs(TabPlacement {
+                group_id: Some(group_id.clone()),
+                before_id: first_tab(before),
+                ..Default::default()
+            }),
+            gap_before: Some(
+                before.map_or_else(|| format!("tail:group:{group_id}"), |r| r.key.clone()),
+            ),
+            into: None,
+        };
+    }
+
+    // Among the section's top-level blocks: a folder stays in Pinned, a group goes among the pinned groups or the list.
+    let list_top = layout
+        .rows
+        .iter()
+        .find(|r| r.section == Some(Section::List))
+        .map(|r| r.y);
+    let pinned_group =
+        matches!(source, DragSource::Group(_)) && list_top.is_some_and(|top| y < top);
+    let section = if folder_drag || pinning {
+        Section::Pinned
+    } else if pinned_group {
+        Section::PinnedGroups
+    } else {
+        Section::List
+    };
+    let blocks: Vec<&&Row> = live
+        .iter()
+        .filter(|r| {
+            r.section == Some(section) && r.parent.is_none() && !matches!(r.kind, RowKind::NewTab)
+        })
+        .collect();
+    let before = blocks
+        .iter()
+        .find(|r| {
+            r.mid() > y
+                && (first_tab(Some(r)).is_some()
+                    || matches!(r.kind, RowKind::Folder { .. }) && r.tab_ids.is_empty())
+        })
+        .map(|r| **r);
+    let tail = format!(
+        "tail:{}",
+        match section {
+            Section::Pinned => "pinned",
+            Section::PinnedGroups => "pinnedGroups",
+            Section::List => "list",
+        }
+    );
+    // Held on a tab of the list: the two make a group.
+    if section == Section::List
+        && tabs_drag
+        && resting
+        && let Some(onto) = blocks.iter().find(|r| {
+            matches!(r.kind, RowKind::Tab(_))
+                && y >= r.y
+                && y <= r.y + r.height
+                && (y - r.mid()).abs() < r.height / 4.
+        })
+        && let RowKind::Tab(id) = &onto.kind
+    {
+        return DropTarget {
+            drop: Drop::Merge(id.clone()),
+            gap_before: None,
+            into: Some(onto.key.clone()),
+        };
+    }
+    let drop = match source {
+        DragSource::Group(_) => Drop::Group(GroupPlacement {
+            pinned: pinned_group,
+            before_id: first_tab(before),
+        }),
+        DragSource::Folder(id) => Drop::Folder {
+            id: id.clone(),
+            parent: None,
+            before: before.and_then(|r| match &r.kind {
+                RowKind::Folder { id, .. } => Some(id.clone()),
+                _ => first_tab(Some(r)),
+            }),
+        },
+        DragSource::Tabs { .. } => Drop::Tabs(TabPlacement {
+            row: Some(section == Section::Pinned),
+            before_id: first_tab(before),
+            ..Default::default()
+        }),
+    };
+    DropTarget {
+        drop,
+        gap_before: Some(before.map_or(tail, |r| r.key.clone())),
+        into: None,
+    }
+}
+
+/// Makes the drop in the store, recorded for the window's Undo (dnd.tsx end).
+pub fn apply_drop(b: &mut Browser, window_id: &str, source: &DragSource, drop: &Drop) {
+    let ids = source.tab_ids(b);
+    let window = Some(window_id);
+    match (drop, source) {
+        (Drop::Tabs(placement), _) => {
+            b.record_sidebar_edit(window, |b| b.place_tabs(&ids, placement.clone()))
+        }
+        (Drop::Group(placement), DragSource::Group(id)) => {
+            b.record_sidebar_edit(window, |b| b.move_group(id, placement.clone()))
+        }
+        (Drop::Folder { id, parent, before }, _) => b.record_sidebar_edit(window, |b| {
+            b.move_pinned_folder(id, before.as_deref(), Some(parent.as_deref()));
+        }),
+        (Drop::Merge(onto), _) => b.record_sidebar_edit(window, |b| {
+            let mut all = vec![onto.clone()];
+            all.extend(ids.iter().filter(|id| *id != onto).cloned());
+            b.group_tabs(&all, false, None, true);
+        }),
+        _ => {}
+    }
+}

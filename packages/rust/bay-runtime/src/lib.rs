@@ -10,6 +10,7 @@
 pub mod layout;
 pub mod pages;
 pub mod saver;
+pub mod sidebar;
 pub mod windows;
 
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};
