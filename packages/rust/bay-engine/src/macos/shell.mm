@@ -146,6 +146,17 @@ extern "C" void bay_shell_set_window_handler(BayWindowEvent handler) {
 }
 
 // Open File… (⌘O): the files chosen, as a JSON array of file:// addresses ("[]" when cancelled). Modal; main thread.
+// The app's standard About panel.
+extern "C" void bay_shell_about_panel(void) {
+  [NSApp orderFrontStandardAboutPanel:nil];
+}
+
+// A string from the app's Info.plist (strdup'd), or NULL.
+extern "C" char *bay_shell_info_string(const char *key) {
+  id value = [NSBundle.mainBundle objectForInfoDictionaryKey:Text(key)];
+  return [value isKindOfClass:NSString.class] ? strdup([(NSString *)value UTF8String]) : nullptr;
+}
+
 extern "C" char *bay_shell_choose_files(void) {
   NSOpenPanel *panel = [NSOpenPanel openPanel];
   panel.canChooseFiles = YES;

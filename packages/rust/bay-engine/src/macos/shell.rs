@@ -15,6 +15,8 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
+    fn bay_shell_about_panel();
+    fn bay_shell_info_string(key: *const c_char) -> *mut c_char;
     fn bay_shell_confirm(
         title: *const c_char,
         message: *const c_char,
@@ -124,6 +126,10 @@ mod stub {
     use std::ptr;
 
     pub(super) unsafe fn bay_shell_set_window_handler(_: Option<WindowHandler>) {}
+    pub(super) unsafe fn bay_shell_about_panel() {}
+    pub(super) unsafe fn bay_shell_info_string(_: *const c_char) -> *mut c_char {
+        ptr::null_mut()
+    }
     pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
         ptr::null_mut()
     }
@@ -380,6 +386,26 @@ pub fn confirm(
 }
 
 /// Open File…: the files the person chose, as file:// addresses (none when cancelled).
+/// The app's About panel.
+pub fn about_panel() {
+    // SAFETY: main thread.
+    unsafe { bay_shell_about_panel() }
+}
+
+/// A string the app's Info.plist holds under `key`.
+pub fn info_string(key: &str) -> Option<String> {
+    let key = c(key);
+    // SAFETY: main thread; a strdup'd string or null comes back, freed here.
+    let raw = unsafe { bay_shell_info_string(key.as_ptr()) };
+    if raw.is_null() {
+        return None;
+    }
+    let value = text(raw);
+    // SAFETY: the string bay_shell_info_string allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    Some(value)
+}
+
 pub fn choose_files() -> Vec<String> {
     // SAFETY: main thread; a malloc'd string or null comes back, freed here.
     let raw = unsafe { bay_shell_choose_files() };
