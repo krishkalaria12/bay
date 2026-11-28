@@ -16,8 +16,8 @@ use serde::Serialize;
 
 pub use color::{Rgba, parse_color};
 pub use tint::{
-    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, opaque_tint, page_tint,
-    tint_for_hue,
+    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, lighten_hex, opaque_tint,
+    page_tint, tint_for_hue,
 };
 
 /// A space's light palette: a preset's name, or a custom theme's own colours.

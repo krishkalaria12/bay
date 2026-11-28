@@ -8,6 +8,10 @@ description = "The desktop app's building blocks in GPUI: icons, text input, and
 
 # GPUI on Windows and Linux is Phase 6: until then the widgets are macOS's, and the other hosts' checks build an empty
 # crate.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 bay-theme = { path = "../bay-theme" }
 gpui.workspace = true
@@ -17,3 +21,7 @@ unicode-segmentation = "1"
 
 [build-dependencies]
 cc = "1"
+
+[[test]]
+name = "menus"
+harness = false

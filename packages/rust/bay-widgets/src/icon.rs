@@ -70,7 +70,16 @@ mod system {
             return None;
         }
         // SAFETY: as above: the buffer holds `width * height * 4` bytes until freed.
-        let bgra = unsafe { std::slice::from_raw_parts(out, width * height * 4) }.to_vec();
+        let mut bgra = unsafe { std::slice::from_raw_parts(out, width * height * 4) }.to_vec();
+        // AppKit draws premultiplied; GPUI's images are straight alpha (its shader multiplies them itself).
+        for pixel in bgra.chunks_mut(4) {
+            let a = u32::from(pixel[3]);
+            if a > 0 && a < 255 {
+                for c in &mut pixel[..3] {
+                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
         // SAFETY: the drawer's buffer, freed once.
         unsafe { bay_symbol_free(out) };
         Some(SymbolPixels {

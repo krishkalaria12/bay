@@ -167,6 +167,11 @@ pub fn from_hsl(h: f64, s: f64, l: f64) -> [f64; 3] {
     [ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0)].map(|v| v * 255.0)
 }
 
+/// The colour with its HSL lightness moved by `delta` (clamped to 0–1).
+pub fn lighten_hex(color: &str, delta: f64) -> String {
+    hex(lighten(rgb(color), delta))
+}
+
 fn lighten(c: [f64; 3], delta: f64) -> [f64; 3] {
     let [h, s, l] = hsl(c);
     from_hsl(h, s, (l + delta).clamp(0.0, 1.0))
