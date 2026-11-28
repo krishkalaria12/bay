@@ -1,0 +1,225 @@
+//! The dev harness (apps/browser/src/lib/devHarness.ts, for the GPUI app): a test script asks a running app about its
+//! store, or runs one of its commands, through two files in the app's data folder, as scripts/lib/instance.mjs does
+//! with the React Native app. The script writes `dev-eval.js`: a first line `// <id>`, then a JSON command; the app
+//! answers in `dev-eval-result.json` with `{"id", "result"}` or `{"id", "error"}`. The GPUI app runs no JavaScript, so
+//! the body is a command, not a script:
+//!
+//! - `{"get": "session"}`: the session it would save; `{"get": "windows"}`: each window's space, shown tab and list;
+//!   `{"get": "tab", "id"}`; `{"get": "settings"}`; `{"get": "effects"}`: what the store asked of the engine since.
+//! - `{"run": "<command>", "args": {…}}`: `createWindow`, `closeWindow`, `newTab`, `closeTab`, `activate`, `navigate`,
+//!   `switchSpace`, `createSpace`, `pinTabs`, `cleanUpTabs`, `undo`, `updateSettings`.
+
+use std::path::{Path, PathBuf};
+
+use bay_state::Browser;
+use bay_state::store::{CreateWindow, NewTab};
+use serde_json::{Map, Value, json};
+
+pub const REQUEST: &str = "dev-eval.js";
+pub const ANSWER: &str = "dev-eval-result.json";
+
+fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("\"{key}\" is missing"))
+}
+
+fn optional<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn flag(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn strings(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Each window: its space, the tab it shows, and its list's tabs (id, address, title, pinned).
+fn windows(b: &Browser) -> Value {
+    let windows: Vec<Value> = b
+        .window_order
+        .iter()
+        .filter_map(|id| b.windows.get(id))
+        .map(|w| {
+            let tabs: Vec<Value> = b
+                .view_tab_ids(&w.id, None)
+                .iter()
+                .map(|t| {
+                    let tab = &b.tabs[t];
+                    json!({ "id": tab.id, "url": tab.url, "title": tab.title, "pinned": tab.pinned_page(), "unloaded": tab.is_unloaded() })
+                })
+                .collect();
+            json!({
+                "id": w.id,
+                "spaceId": w.space_id,
+                "incognito": w.incognito,
+                "shown": b.active_tab_id(&w.id, None),
+                "focused": b.ui.focused_window_id.as_deref() == Some(w.id.as_str()),
+                "tabs": tabs,
+            })
+        })
+        .collect();
+    Value::Array(windows)
+}
+
+/// The answer to one command.
+pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
+    if let Some(what) = command.get("get").and_then(Value::as_str) {
+        return match what {
+            "session" => serde_json::to_value(b.to_session()).map_err(|e| e.to_string()),
+            "windows" => Ok(windows(b)),
+            "settings" => Ok(Value::Object(b.settings.0.clone())),
+            "tab" => {
+                let id = text(command, "id")?;
+                serde_json::to_value(b.tabs.get(id).ok_or("no such tab")?)
+                    .map_err(|e| e.to_string())
+            }
+            "effects" => Ok(Value::Array(
+                b.take_effects()
+                    .iter()
+                    .map(|e| json!(format!("{e:?}")))
+                    .collect(),
+            )),
+            other => Err(format!("nothing to get called {other}")),
+        };
+    }
+    let run = command
+        .get("run")
+        .and_then(Value::as_str)
+        .ok_or("a command has \"get\" or \"run\"")?;
+    let args = command.get("args").cloned().unwrap_or_else(|| json!({}));
+    let window = optional(&args, "window")
+        .map(str::to_owned)
+        .or_else(|| b.resolve_window_id(None));
+    match run {
+        "createWindow" => Ok(json!(b.create_window(CreateWindow {
+            url: optional(&args, "url").map(str::to_owned),
+            space_id: optional(&args, "space").map(str::to_owned),
+            incognito: flag(&args, "incognito"),
+            ..Default::default()
+        }))),
+        "closeWindow" => {
+            b.close_window(text(&args, "id")?);
+            Ok(Value::Null)
+        }
+        "newTab" => {
+            let window = window.ok_or("no window")?;
+            let options = NewTab {
+                url: optional(&args, "url").map(str::to_owned),
+                background: flag(&args, "background"),
+                opener_id: optional(&args, "opener").map(str::to_owned),
+                ..Default::default()
+            };
+            Ok(json!(b.new_tab(&window, options)))
+        }
+        "closeTab" => {
+            b.close_tab(text(&args, "id")?);
+            Ok(Value::Null)
+        }
+        "activate" => {
+            b.activate(text(&args, "id")?, optional(&args, "window"));
+            Ok(Value::Null)
+        }
+        "navigate" => {
+            b.navigate(text(&args, "id")?, text(&args, "url")?, true);
+            Ok(Value::Null)
+        }
+        "switchSpace" => {
+            b.switch_space(&window.ok_or("no window")?, text(&args, "space")?);
+            Ok(Value::Null)
+        }
+        "createSpace" => Ok(json!(b.create_space(
+            text(&args, "name")?,
+            None,
+            None,
+            None,
+            optional(&args, "shareWith")
+        ))),
+        "pinTabs" => {
+            b.pin_tabs(
+                &strings(&args, "ids"),
+                args.get("pinned").and_then(Value::as_bool).unwrap_or(true),
+            );
+            Ok(Value::Null)
+        }
+        "cleanUpTabs" => Ok(json!(b.clean_up_tabs(
+            &window.ok_or("no window")?,
+            args.get("inactiveForMs").and_then(Value::as_f64),
+            None
+        ))),
+        "undo" => Ok(json!(
+            b.undo_sidebar_edit(&window.ok_or("no window")?).is_some()
+        )),
+        "updateSettings" => {
+            let patch = args.as_object().cloned().unwrap_or_else(Map::new);
+            b.update_settings(patch);
+            Ok(Value::Null)
+        }
+        other => Err(format!("no command called {other}")),
+    }
+}
+
+/// The harness on a data folder: it answers each new request once.
+pub struct Harness {
+    dir: PathBuf,
+    last: Option<String>,
+}
+
+fn request_id(source: &str) -> Option<&str> {
+    source
+        .lines()
+        .next()?
+        .strip_prefix("//")?
+        .split_whitespace()
+        .next()
+}
+
+impl Harness {
+    /// A harness on the folder; a request already there when it starts is old, and isn't answered.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        let last = std::fs::read_to_string(dir.join(REQUEST))
+            .ok()
+            .and_then(|s| request_id(&s).map(str::to_owned));
+        Self { dir, last }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Answers the request if there's a new one; whether there was.
+    pub fn poll(&mut self, b: &mut Browser) -> bool {
+        let Ok(source) = std::fs::read_to_string(self.dir.join(REQUEST)) else {
+            return false;
+        };
+        let Some(id) = request_id(&source).map(str::to_owned) else {
+            return false;
+        };
+        if self.last.as_deref() == Some(id.as_str()) {
+            return false;
+        }
+        self.last = Some(id.clone());
+        let body = source.split_once('\n').map_or("", |(_, rest)| rest);
+        let reply = match serde_json::from_str::<Value>(body)
+            .map_err(|e| format!("not a JSON command: {e}"))
+            .and_then(|c| answer(b, &c))
+        {
+            Ok(result) => json!({ "id": id, "result": result }),
+            Err(error) => json!({ "id": id, "error": error }),
+        };
+        // Written whole, then moved into place, so a script never reads half an answer.
+        let temp = self.dir.join(format!(".{ANSWER}.{}", std::process::id()));
+        if std::fs::write(&temp, reply.to_string()).is_ok() {
+            let _ = std::fs::rename(&temp, self.dir.join(ANSWER));
+        }
+        true
+    }
+}

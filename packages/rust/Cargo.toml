@@ -6,6 +6,7 @@ resolver = "3"
 members = [
   "bay-app",
   "bay-desktop",
+  "bay-dev",
   "bay-engine",
   "bay-engine-api",
   "bay-import",

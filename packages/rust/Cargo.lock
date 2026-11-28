@@ -582,7 +582,9 @@ dependencies = [
 name = "bay-app"
 version = "0.1.0"
 dependencies = [
+ "bay-dev",
  "bay-engine",
+ "bay-state",
  "bay-theme",
  "bay-widgets",
  "gpui",
@@ -631,6 +633,15 @@ dependencies = [
  "bay-plugins",
  "bay-switches",
  "bay-sync",
+]
+
+[[package]]
+name = "bay-dev"
+version = "0.1.0"
+dependencies = [
+ "bay-state",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -761,6 +772,8 @@ dependencies = [
  "cc",
  "gpui",
  "image",
+ "serde",
+ "serde_json",
  "smallvec",
  "unicode-segmentation",
 ]
