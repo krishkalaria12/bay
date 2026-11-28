@@ -185,6 +185,8 @@ pub struct Shell {
     next_clean_up: f64,
     /// The recent tabs still to reopen at launch, and when the next one does.
     reopening: (Vec<String>, f64),
+    /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
+    pub switcher_request: Option<(String, bool)>,
     /// A window ⌘. gave the sidebar to, for it to take the keyboard.
     pub focus_sidebar_request: Option<String>,
     /// A row a menu asked to rename, for its window to start: (window, row key).
@@ -221,6 +223,7 @@ impl Shell {
             anchors: HashMap::new(),
             rename_request: None,
             focus_sidebar_request: None,
+            switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             next_sweep: 0.,
             next_clean_up: 0.,

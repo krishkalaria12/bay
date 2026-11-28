@@ -89,6 +89,14 @@ const RUNS: &[&str] = &[
     "renameTab",
     "newSpace",
     "quit",
+    "searchTabs",
+    "tabSwitcher",
+    "openSpaceMenu",
+    "changeTabIcon",
+    "openFile",
+    "showHistory",
+    "manageBookmarks",
+    "openLibrary",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -494,6 +502,33 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             }
         }
         "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
+        "searchTabs" => b.open_search_tabs(&window_id),
+        "tabSwitcher" => {
+            shell.switcher_request = Some((window_id.clone(), arg == Some("backward")))
+        }
+        "openSpaceMenu" => space_menu(shell, &window_id),
+        "changeTabIcon" => {
+            if let Some(t) = &tab {
+                icon_menu(shell, &window_id, &t.id);
+            }
+        }
+        "openFile" => {
+            let files = bay_engine::macos::shell::choose_files();
+            let space = tab.as_ref().map(|t| t.space_id.clone());
+            for url in files {
+                shell.store.new_tab(
+                    &window_id,
+                    NewTab {
+                        url: Some(url),
+                        space_id: space.clone(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        "showHistory" => open_internal_page(b, &window_id, "history"),
+        "manageBookmarks" => open_internal_page(b, &window_id, "bookmarks"),
+        "openLibrary" => open_internal_page(b, &window_id, "library"),
         "undoPinnedFolderMove" => {
             let _ = b.undo_sidebar_edit(&window_id);
         }
@@ -639,5 +674,123 @@ pub fn cycle_space(shell: &gpui::Entity<Shell>, window_id: &str, delta: isize, c
         if let Some(space) = space_after(b, &w, delta) {
             b.switch_space(&w, &space);
         }
+    });
+}
+
+/// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
+fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+    let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
+        b.tabs
+            .get(id)
+            .is_some_and(|t| bay_state::model::internal_page_of(t.destination()) == Some(page))
+    });
+    match existing {
+        Some(id) => b.activate(&id, Some(window_id)),
+        None => {
+            b.new_tab(
+                window_id,
+                NewTab {
+                    url: Some(format!("bay://{page}")),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
+/// ⇧⌘M: the spaces to switch to, and New Space and Edit Theme (spaces/SpaceIndicator.tsx).
+fn space_menu(shell: &mut Shell, window_id: &str) {
+    use bay_widgets::{MenuItem, show_menu};
+    let b = &shell.store;
+    let current = b
+        .windows
+        .get(window_id)
+        .map(|w| w.space_id.clone())
+        .unwrap_or_default();
+    let mut items: Vec<MenuItem> = b
+        .space_order
+        .iter()
+        .filter_map(|id| b.spaces.get(id))
+        .map(|s| {
+            MenuItem::action(format!("space:{}", s.id), s.name.clone()).checked(s.id == current)
+        })
+        .collect();
+    items.push(MenuItem::separator());
+    items.push(MenuItem::action("new", "New Space").symbol("plus"));
+    items.push(
+        MenuItem::action("theme", "Edit Theme…")
+            .symbol("paintpalette")
+            .enabled(b.spaces.contains_key(&current)),
+    );
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    match choice.as_str() {
+        "new" => shell.edit_space = Some((window_id.to_owned(), String::new(), false)),
+        "theme" => shell.edit_space = Some((window_id.to_owned(), current, true)),
+        other => {
+            if let Some(space) = other.strip_prefix("space:") {
+                shell.store.switch_space(window_id, space);
+            }
+        }
+    }
+}
+
+/// Change Icon… (sidebar/IconPicker.tsx, as a menu): an emoji or a symbol for the tab, or its page's own back.
+fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
+    use bay_widgets::{MenuItem, show_menu};
+    const SYMBOLS: [&str; 16] = [
+        "star",
+        "heart",
+        "bolt",
+        "flame",
+        "leaf",
+        "house",
+        "briefcase",
+        "book",
+        "envelope",
+        "calendar",
+        "cart",
+        "music.note",
+        "gamecontroller",
+        "paintbrush",
+        "terminal",
+        "globe",
+    ];
+    let has_icon = shell
+        .store
+        .tabs
+        .get(tab_id)
+        .is_some_and(|t| t.custom_icon.is_some());
+    let emoji: Vec<MenuItem> = bay_state::store::SPACE_EMOJI
+        .iter()
+        .map(|e| MenuItem::action(format!("icon:{e}"), *e))
+        .collect();
+    let symbols: Vec<MenuItem> = SYMBOLS
+        .iter()
+        .map(|s| MenuItem::action(format!("icon:symbol:{s}"), *s).symbol(s))
+        .collect();
+    let mut items = vec![
+        MenuItem::submenu("Emoji", emoji).symbol("face.smiling"),
+        MenuItem::submenu("Symbols", symbols).symbol("square.grid.2x2"),
+    ];
+    if has_icon {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::action("reset", "Reset Icon").symbol("arrow.counterclockwise"));
+    }
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let icon = choice.strip_prefix("icon:").map(str::to_owned);
+    let tab = tab_id.to_owned();
+    shell.store.record_sidebar_edit(Some(window_id), |b| {
+        b.update_tab(
+            &tab,
+            bay_state::store::TabPatch {
+                custom_icon: Some(icon),
+                ..Default::default()
+            },
+            None,
+        )
     });
 }

@@ -88,6 +88,8 @@ pub struct CommandBar {
     /// The panel session the bar shows; a new one starts it over.
     session: Option<String>,
     new_tab: bool,
+    /// Search Tabs (⇧⌘A): the rows are the window's tabs, nothing else.
+    search_tabs: bool,
     initial: String,
     /// What the person typed (the field also shows the completion after it).
     typed: String,
@@ -131,6 +133,7 @@ impl CommandBar {
             focus: cx.focus_handle(),
             session: None,
             new_tab: false,
+            search_tabs: false,
             initial: String::new(),
             typed: String::new(),
             edited: false,
@@ -167,6 +170,7 @@ impl CommandBar {
         }
         self.session.clone_from(&panel.session_id);
         self.new_tab = panel.mode.as_deref() == Some("newTab");
+        self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
         self.initial.clone_from(&panel.initial_text);
         self.typed.clone_from(&panel.initial_text);
         self.edited = false;
@@ -181,7 +185,8 @@ impl CommandBar {
         let text = self.initial.clone();
         self.field.update(cx, |field, cx| field.set_text(text, cx));
         window.focus(&self.field.focus_handle(cx), cx);
-        if !self.initial.is_empty() && Some(&self.initial) != current.as_ref() {
+        if self.search_tabs || (!self.initial.is_empty() && Some(&self.initial) != current.as_ref())
+        {
             self.refresh(cx);
         }
     }
@@ -211,6 +216,13 @@ impl CommandBar {
     /// The rows for what's typed now, and the engine's suggestions asked for.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.typed.trim().to_owned();
+        if self.search_tabs {
+            self.items = self.tab_rows(&query, cx);
+            self.completion.clear();
+            self.selected = Some(0);
+            cx.notify();
+            return;
+        }
         if let Some(scope) = self.scope.clone() {
             self.items = if self.scoped_results.0 == query {
                 self.scoped_results.1.clone()
@@ -332,6 +344,44 @@ impl CommandBar {
                 bar.refresh(cx);
             });
         });
+    }
+
+    /// Search Tabs' rows: the window's tabs (every space's, a private window's own), most recent first, those whose
+    /// name or address holds every word typed.
+    fn tab_rows(&self, query: &str, cx: &App) -> Vec<Suggestion> {
+        let b = &self.shell.read(cx).store;
+        let words: Vec<String> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let mut tabs: Vec<&bay_state::model::Tab> = b
+            .recent_tab_ids(&self.window_id)
+            .iter()
+            .chain(b.window_tab_ids(&self.window_id).iter())
+            .filter_map(|id| b.tabs.get(id))
+            .filter(|t| t.peek_of.is_none())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        tabs.retain(|t| seen.insert(t.id.clone()));
+        tabs.into_iter()
+            .filter(|t| {
+                let hay = format!("{} {} {}", crate::sidebar::tab_title(t), t.title, t.url)
+                    .to_lowercase();
+                words.iter().all(|w| hay.contains(w))
+            })
+            .take(40)
+            .map(|t| Suggestion::Page {
+                url: t.url.clone(),
+                title: crate::sidebar::tab_title(t),
+                favicon: t.favicon.clone(),
+                tab_id: Some(t.id.clone()),
+                cleaned_id: None,
+                bookmarked: false,
+                visited: false,
+                location: None,
+            })
+            .collect()
     }
 
     // MARK: Keys
@@ -870,6 +920,7 @@ impl Render for CommandBar {
             field.set_placeholder(
                 match &scope_name {
                     Some(name) => format!("Search {name}"),
+                    None if self.search_tabs => "Search Tabs".to_owned(),
                     None if self.new_tab => "Search or enter address".to_owned(),
                     None => "Search or enter address".to_owned(),
                 },
@@ -889,6 +940,7 @@ impl Render for CommandBar {
             .collect();
         let tab_scope = self.scope.is_none().then(|| self.tab_scope(cx)).flatten();
         let hint = match (&self.scope, &tab_scope) {
+            _ if self.search_tabs => "↩ Switch to Tab   esc Close",
             (Some(_), _) => "↩ Search   ⌫ Leave",
             (None, Some(_)) => "⇥ Search the site   ↩ Open   ⌘↩ New Tab",
             _ if self.new_tab => "↩ Open   ⌘↩ Open Behind   ⇧↩ New Window",

@@ -64,6 +64,8 @@ pub struct BrowserWindow {
     see_through: bool,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
+    /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
+    switcher: Option<(Vec<String>, usize, bool)>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
     peek_out: bool,
     pointer_in_peek: bool,
@@ -126,6 +128,7 @@ impl BrowserWindow {
             see_through: false,
             space_panel: None,
             swipe: (0., None),
+            switcher: None,
             peek_out: false,
             pointer_in_peek: false,
             peek_hide: None,
@@ -160,6 +163,15 @@ impl BrowserWindow {
         });
         if focus {
             self.focus_sidebar(window, cx);
+        }
+        let switch = self.shell.update(cx, |shell, _| {
+            shell
+                .switcher_request
+                .take_if(|(w, _)| *w == self.id)
+                .map(|(_, back)| back)
+        });
+        if let Some(backward) = switch {
+            self.step_switcher(backward, cx);
         }
         // The space panel this window shows, if any.
         let wanted = self
@@ -279,6 +291,134 @@ impl BrowserWindow {
         let step = if self.swipe.0 < 0. { 1 } else { -1 };
         self.swipe = (0., Some(std::time::Instant::now()));
         crate::commands::cycle_space(&self.shell, &self.id, step, cx);
+    }
+
+    /// ⌃⇥ (spaceSwitcher.ts switcherStep): the first press picks the previous tab and shows the list a moment later;
+    /// each next moves along it. Letting go of ⌃ switches.
+    fn step_switcher(&mut self, backward: bool, cx: &mut Context<Self>) {
+        if let Some((ids, index, _)) = self.switcher.as_mut() {
+            let n = ids.len();
+            *index = if backward {
+                (*index + n - 1) % n
+            } else {
+                (*index + 1) % n
+            };
+            return cx.notify();
+        }
+        let ids = self.shell.read(cx).store.recent_tab_ids(&self.id);
+        if ids.len() < 2 {
+            return;
+        }
+        let index = if backward { ids.len() - 1 } else { 1 };
+        self.switcher = Some((ids, index, false));
+        cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(140))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if let Some((_, _, visible)) = this.switcher.as_mut() {
+                    *visible = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_switcher(&mut self, cx: &mut Context<Self>) {
+        let Some((ids, index, _)) = self.switcher.take() else {
+            return;
+        };
+        if let Some(tab) = ids.get(index).cloned() {
+            let (shell, w) = (self.shell.clone(), self.id.clone());
+            update_store(&shell, cx, |b| b.activate(&tab, Some(&w)));
+        }
+        cx.notify();
+    }
+
+    fn render_switcher(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (ids, index, visible) = self.switcher.as_ref()?;
+        if !visible {
+            return None;
+        }
+        let rows: Vec<gpui::AnyElement> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let (title, profile, url, icon) = {
+                    let b = &self.shell.read(cx).store;
+                    let t = b.tabs.get(id);
+                    (
+                        t.map(sidebar::tab_title).unwrap_or_default(),
+                        t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
+                        t.map(|t| t.url.clone()).unwrap_or_default(),
+                        t.and_then(|t| t.favicon.clone()),
+                    )
+                };
+                let image = self.shell.update(cx, |shell, _| {
+                    shell.engine.favicon(&profile, &url, icon.as_deref())
+                });
+                let selected = i == *index;
+                div()
+                    .id(("switcher", i))
+                    .h(px(40.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(10.))
+                    .when(selected, |d| d.bg(color(&theme.row_selected)))
+                    .child(match image {
+                        Some(image) => gpui::img(image).size(px(16.)).into_any_element(),
+                        None => bay_widgets::Icon::new("globe")
+                            .size(14.)
+                            .color(color(&theme.icon))
+                            .into_any_element(),
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(14.))
+                            .child(gpui::SharedString::from(title)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some((_, index, _)) = this.switcher.as_mut() {
+                            *index = i;
+                        }
+                        this.finish_switcher(cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            gpui::deferred(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div().w(px(400.)).occlude().child(
+                            bay_widgets::GlassPanel::new(theme).radius(16.).child(
+                                div()
+                                    .p(px(8.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .text_color(color(&theme.text_primary))
+                                    .children(rows),
+                            ),
+                        ),
+                    ),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
     }
 
     /// Shows the hidden sidebar over the page.
@@ -626,6 +766,7 @@ impl Render for BrowserWindow {
         let strip = (tab_layout_top && !fullscreen_page)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let card = card::render(self, &theme, &card_layout, cx);
+        let switcher = self.render_switcher(&theme, cx);
         let content = div()
             .flex_1()
             .h_full()
@@ -673,6 +814,7 @@ impl Render for BrowserWindow {
                 },
             )
             .children(self.space_panel.clone())
+            .children(switcher)
             .when(can_peek, |root| {
                 let strip = div()
                     .id("peek-strip")

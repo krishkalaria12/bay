@@ -63,6 +63,21 @@ impl Browser {
         }
     }
 
+    /// Search Tabs (⇧⌘A): the command bar listing the window's tabs to switch to.
+    pub fn open_search_tabs(&mut self, window_id: &str) {
+        let session = self.new_id("panel");
+        if let Some(ui) = self.window_ui_mut(window_id) {
+            ui.panel = Panel {
+                open: true,
+                initial_text: String::new(),
+                mode: Some("searchTabs".to_owned()),
+                session_id: Some(session),
+                group_id: None,
+            };
+            ui.downloads_open = false;
+        }
+    }
+
     /// Opens the command bar for a new tab, in `group_id` if given (a group of the window's space).
     pub fn open_new_tab_panel(&mut self, window_id: &str, group_id: Option<&str>) {
         let Some(w) = self.windows.get(window_id) else {
