@@ -332,3 +332,55 @@ fn a_neighbouring_spaces_shown_tab_is_kept_warm_until_its_space_shows() {
         "{ops:?}"
     );
 }
+
+#[test]
+fn back_past_a_page_opened_from_a_new_tab_shows_the_new_tab_and_forward_brings_it_back() {
+    let mut b = browser();
+    let w = b.create_window(CreateWindow::default());
+    let tab = b.active_tab_id(&w, None).unwrap();
+    let mut pages = Pages::default();
+    assert!(
+        pages.plan(&b, false, &|_| true).is_empty(),
+        "a New Tab page has no page"
+    );
+    b.navigate(&tab, "https://a.com", true);
+    pages.plan(&b, false, &|_| true);
+    let page = json!({ "url": "https://a.com/", "title": "A", "canGoBack": false });
+    pages.apply(&mut b, &tab, event("navigation", page), false);
+    assert!(pages.facts(&tab).back_to_new_tab);
+
+    assert!(b.show_new_tab(&tab, None));
+    assert_eq!(b.tabs[&tab].url, "", "the New Tab page shows");
+    assert!(
+        pages.plan(&b, false, &|_| true).is_empty(),
+        "the page stays behind it, unloaded nowhere"
+    );
+    let again = json!({ "url": "https://a.com/", "title": "A again" });
+    pages.apply(&mut b, &tab, event("navigation", again), false);
+    assert_eq!(
+        b.tabs[&tab].url, "",
+        "a report of the kept page leaves the New Tab page up"
+    );
+
+    assert!(b.hide_new_tab(&tab));
+    assert_eq!(
+        (b.tabs[&tab].url.as_str(), b.tabs[&tab].title.as_str()),
+        ("https://a.com/", "A again")
+    );
+    assert!(b.tabs[&tab].new_tab_history.is_none());
+    assert!(
+        pages.plan(&b, false, &|_| true).is_empty(),
+        "Forward shows the page it kept, with no load"
+    );
+}
+
+#[test]
+fn a_tab_opened_with_an_address_has_no_new_tab_to_go_back_to() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.com");
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    let page = json!({ "url": "https://a.com/", "title": "A" });
+    pages.apply(&mut b, &tab, event("navigation", page), false);
+    assert!(!pages.facts(&tab).back_to_new_tab);
+}

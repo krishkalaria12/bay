@@ -79,6 +79,8 @@ pub struct PageFacts {
     pub blocked_page: Option<String>,
     /// Requests the content blocker stopped on the page.
     pub blocked_count: u32,
+    /// It was opened from a New Tab page: Back past its first page shows that New Tab page again (historyMenu.ts).
+    pub back_to_new_tab: bool,
 }
 
 struct Mounted {
@@ -205,6 +207,17 @@ impl Pages {
     ) -> Vec<PageOp> {
         let wanted = Self::wanted(b, ready);
         let mut ops = Vec::new();
+        // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
+        for window_id in b.windows.keys() {
+            if let Some(id) = b.active_tab_id(window_id, None)
+                && b.tabs.get(&id).is_some_and(|t| {
+                    t.url.is_empty() && t.adopt_id.is_none() && t.new_tab_history.is_none()
+                })
+                && !self.mounted.contains_key(&id)
+            {
+                self.facts_mut(&id).was_new_tab = true;
+            }
+        }
 
         // A view whose window, space or profile changed is another view (TabPageCard's key).
         let mut gone: Vec<String> = self
@@ -490,8 +503,16 @@ impl Pages {
             theme_color: Some(n.theme_color),
             ..Default::default()
         };
+        let behind_new_tab = b
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.new_tab_history.as_ref())
+            .is_some_and(|kept| kept.url == url);
         b.navigated(tab_id, &url, &n.title, live);
         let facts = self.facts_mut(tab_id);
+        if facts.was_new_tab && !behind_new_tab && !url.is_empty() && !is_blank(&url) {
+            facts.back_to_new_tab = true;
+        }
         // A page that loads somewhere else is no longer the blocked one.
         if facts
             .blocked_page

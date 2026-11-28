@@ -193,6 +193,57 @@ impl Browser {
         }
     }
 
+    /// Back past a page opened from a New Tab page shows that New Tab page again, the page kept behind it for Forward
+    /// (tabCommands.ts showNewTab). `first` is the history's first page, when Back went more than one step.
+    pub fn show_new_tab(&mut self, id: &str, first: Option<(&str, &str)>) -> bool {
+        let Some(tab) = self.tabs.get(id) else {
+            return false;
+        };
+        if tab.url.is_empty() || tab.new_tab_history.is_some() {
+            return false;
+        }
+        let (url, title) = first.unwrap_or((&tab.url, &tab.title));
+        let kept = NewTabHistory {
+            url: url.to_owned(),
+            title: title.to_owned(),
+            favicon: tab.favicon.clone(),
+            extra: Default::default(),
+        };
+        let internal = crate::model::internal_page_of(tab.destination()).is_some();
+        self.update_tab(
+            id,
+            TabPatch {
+                new_tab_history: Some(Some(kept)),
+                url: Some(String::new()),
+                title: Some(String::new()),
+                favicon: Some(None),
+                navigation: internal.then_some(None),
+                ..Default::default()
+            },
+            None,
+        );
+        true
+    }
+
+    /// Forward from that New Tab page: the kept page shows again (hideNewTab).
+    pub fn hide_new_tab(&mut self, id: &str) -> bool {
+        let Some(kept) = self.tabs.get(id).and_then(|t| t.new_tab_history.clone()) else {
+            return false;
+        };
+        self.update_tab(
+            id,
+            TabPatch {
+                url: Some(kept.url),
+                title: Some(kept.title),
+                favicon: Some(kept.favicon),
+                new_tab_history: Some(None),
+                ..Default::default()
+            },
+            None,
+        );
+        true
+    }
+
     /// The engine's report of the tab's page. The engine records the visit in its history itself.
     pub fn navigated(&mut self, id: &str, url: &str, title: &str, mut live: LivePatch) {
         // A page has no colour of its own while it reloads: it keeps the last one until the load ends, or the window
