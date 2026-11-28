@@ -985,6 +985,79 @@ impl SpacePanel {
     }
 }
 
+impl SpacePanel {
+    /// "Take the site's color" (ThemeEditor's SiteColorRow): a page with a colour of its own tints the window. On by
+    /// default for a preset colour, off for a theme of its own.
+    fn site_color(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let on = self
+            .look
+            .follow_site
+            .unwrap_or_else(|| self.look.theme.as_ref().is_none_or(|t| t.colors.is_empty()));
+        let track = if on {
+            color(&theme.accent)
+        } else {
+            Self::tile(theme)
+        };
+        div()
+            .mt(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(color(&theme.text_primary))
+                            .child("Take the site\u{2019}s color"),
+                    )
+                    .child(
+                        div()
+                            .mt(px(2.))
+                            .text_size(px(11.5))
+                            .text_color(color(&theme.text_secondary))
+                            .child("Pages that have one tint the window."),
+                    ),
+            )
+            .child(
+                div()
+                    .id("theme-site-color")
+                    .flex_none()
+                    .w(px(32.))
+                    .h(px(18.))
+                    .p(px(2.))
+                    .rounded_full()
+                    .bg(track)
+                    .flex()
+                    .when(on, |d| d.justify_end())
+                    .role(Role::Switch)
+                    .aria_label("Take the site\u{2019}s color")
+                    .aria_toggled(if on {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .rounded_full()
+                            .bg(gpui::white())
+                            .shadow_sm(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.look.follow_site = Some(!on);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct WheelDrag {
     width: f32,
@@ -1137,6 +1210,7 @@ impl Render for SpacePanel {
                 .child(self.wheel(inner, &theme, cx))
                 .child(self.swatches(inner, &theme, cx))
                 .child(self.sliders(inner, &theme, cx))
+                .child(self.site_color(&theme, cx))
                 .child(if editing {
                     Self::primary("space-done", "Done", &theme)
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
