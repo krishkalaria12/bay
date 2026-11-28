@@ -24,6 +24,15 @@ use crate::routes::GpuiRoutes;
 use crate::window::BrowserWindow;
 
 /// What reaches the app from outside GPUI: queued, then handled one at a time.
+/// Where a window's traffic lights are: their mode, their centre from the window's top-left (none: AppKit's place), and
+/// the colour behind them in the hover mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lights {
+    pub mode: bay_engine::macos::shell::LightsMode,
+    pub center: Option<(f64, f64)>,
+    pub color: [f32; 4],
+}
+
 pub enum Inbound {
     Window(WindowEvent),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
@@ -198,8 +207,8 @@ pub struct Shell {
     pub rename_request: Option<(String, String)>,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
     pub edit_space: Option<(String, String, bool)>,
-    /// The windows whose traffic lights sit on the top strip's middle.
-    lights_on_strip: std::collections::HashSet<String>,
+    /// Each window's traffic lights as last sent.
+    lights: HashMap<String, Lights>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
@@ -234,7 +243,7 @@ impl Shell {
             next_clean_up: 0.,
             reopening: (Vec::new(), 0.),
             edit_space: None,
-            lights_on_strip: Default::default(),
+            lights: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
@@ -689,6 +698,7 @@ impl Shell {
         }
         for id in closes {
             if let Some(open) = self.open.remove(&id) {
+                self.lights.remove(&id);
                 let _ = open
                     .handle
                     .update(cx, |_, window, _| window.remove_window());
@@ -699,7 +709,6 @@ impl Shell {
         let loaded = self.loaded_tabs();
         let now = self.store.now();
         self.lifecycle.track_shown(&self.store, &loaded, now);
-        self.place_lights();
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
@@ -818,29 +827,20 @@ impl Shell {
         }
     }
 
-    /// Windows with tabs on top centre their traffic lights on the strip's middle (TopTabStrip's setTrafficLightsCenter).
-    fn place_lights(&mut self) {
-        for (id, open) in &self.open {
-            let top = self.store.windows.get(id).is_some_and(|w| {
-                w.tab_layout
-                    .as_deref()
-                    .or(self.store.settings.str("tabLayout"))
-                    == Some("top")
-                    && !w.is_small()
-            });
-            if top == self.lights_on_strip.contains(id) {
-                continue;
-            }
-            if top {
-                self.lights_on_strip.insert(id.clone());
-                open.chrome
-                    .set_lights_center(Some(crate::tab_strip::LIGHTS_CENTER));
-            } else {
-                self.lights_on_strip.remove(id);
-                open.chrome.set_lights_center(None);
-            }
+    /// The window's traffic lights, sent when they change (App.tsx trafficLightsMode, useSidebarLights).
+    pub fn set_lights(&mut self, window_id: &str, lights: Lights) {
+        let Some(open) = self.open.get(window_id) else {
+            return;
+        };
+        let before = self.lights.get(window_id);
+        if before == Some(&lights) {
+            return;
         }
-        self.lights_on_strip.retain(|id| self.open.contains_key(id));
+        if before.map(|b| b.center) != Some(lights.center) {
+            open.chrome.set_lights_center(lights.center);
+        }
+        open.chrome.set_lights_mode(lights.mode, lights.color);
+        self.lights.insert(window_id.to_owned(), lights);
     }
 
     /// The tabs each window shows (its tab, its split's panes, its peek) are told they're seen; the rest aren't.
@@ -965,6 +965,7 @@ impl Shell {
             WindowEventKind::Close => {
                 // Its pages close with it (the store unloads its tabs); its GPUI window goes now.
                 if let Some(open) = self.open.remove(&id) {
+                    self.lights.remove(&id);
                     let _ = open
                         .handle
                         .update(cx, |_, window, _| window.remove_window());

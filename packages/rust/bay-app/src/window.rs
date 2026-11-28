@@ -754,6 +754,54 @@ impl Render for BrowserWindow {
             address_in_sidebar,
             small,
         };
+        let lights = {
+            use bay_engine::macos::shell::LightsMode;
+            // App.tsx's trafficLightsMode: with the address bar in the sidebar the page has no toolbar to hold them.
+            // With the sidebar closed they show only with its peek, as Arc has it; with the top strip closed, only
+            // while the pointer is over the window's top, as Zen has it.
+            let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
+            let fullscreen = window.is_fullscreen();
+            let mode = if !in_sidebar || fullscreen || w_sidebar_open {
+                LightsMode::Shown
+            } else if tab_layout_top {
+                LightsMode::Hover
+            } else if self.peek_out {
+                LightsMode::Shown
+            } else {
+                LightsMode::Hidden
+            };
+            let width = f64::from(f32::from(viewport.width));
+            let sidebar = f64::from(sidebar_width);
+            // useSidebarLights: on the right, with the address bar in the sidebar, they sit in its header and go with it.
+            let center = if mode == LightsMode::Hover {
+                Some((20., 14.))
+            } else if tab_layout_top && !fullscreen_page && !small {
+                Some(crate::tab_strip::LIGHTS_CENTER)
+            } else if right && in_sidebar && !fullscreen && self.peek_out && !w_sidebar_open {
+                Some((
+                    ((width - 6. - sidebar + 25.) * 2.).round() / 2.,
+                    f64::from(layout::CARD_TOP) + 27.,
+                ))
+            } else if right && in_sidebar && !fullscreen {
+                let left = width
+                    - if sidebar_open {
+                        sidebar
+                    } else {
+                        f64::from(layout::CARD_INSET)
+                    };
+                Some((((left + 25.) * 2.).round() / 2., 27.))
+            } else {
+                None
+            };
+            crate::app::Lights {
+                mode,
+                center,
+                color: {
+                    let c = color(&theme.window_tint[0]);
+                    [c.r, c.g, c.b, c.a]
+                },
+            }
+        };
         let sidebar =
             sidebar_open.then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
@@ -767,6 +815,9 @@ impl Render for BrowserWindow {
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let card = card::render(self, &theme, &card_layout, cx);
         let switcher = self.render_switcher(&theme, cx);
+        let id = self.id.clone();
+        self.shell
+            .update(cx, |shell, _| shell.set_lights(&id, lights));
         let content = div()
             .flex_1()
             .h_full()
