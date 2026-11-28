@@ -126,3 +126,145 @@ impl Browser {
         added
     }
 }
+
+/// Visit times kept per address (lib/historyService.ts MAX_VISIT_TIMES).
+pub const MAX_VISIT_TIMES: usize = 50;
+
+/// The pages History, the command bar and sync show: Chrome also keeps extension pages, which the app never lists.
+pub fn shown_in_history(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
+}
+
+/// A change Chrome reports to a profile's history (lib/historyService.ts HistoryChange).
+#[derive(Clone, Debug, PartialEq)]
+pub enum HistoryChange {
+    Visit {
+        url: String,
+        title: String,
+        visits: f64,
+        at: f64,
+    },
+    /// (url, title, visits) of addresses whose title or count changed.
+    Modified(Vec<(String, String, f64)>),
+    /// Whole addresses went; `all`: a time range went, so the view is read again.
+    Deleted { all: bool, urls: Vec<String> },
+}
+
+impl Browser {
+    /// The engine profiles spaces use (private ones have none).
+    pub fn engine_profiles(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.space_order
+            .iter()
+            .chain(self.spaces.keys())
+            .filter(|id| !is_incognito_space(id))
+            .map(|id| self.engine_profile(id))
+            .filter(|p| seen.insert(p.clone()))
+            .collect()
+    }
+
+    fn spaces_using(&self, engine: &str) -> Vec<String> {
+        self.spaces
+            .keys()
+            .filter(|id| !is_incognito_space(id) && self.engine_profile(id) == engine)
+            .cloned()
+            .collect()
+    }
+
+    /// Shows Chrome's history for the engine profile (a read): every space using it sees it.
+    pub fn set_history_view(&mut self, engine: &str, mut list: Vec<HistoryEntry>) {
+        list.retain(|h| shown_in_history(&h.url));
+        by_last_visit(&mut list);
+        list.truncate(MAX_HISTORY);
+        for id in self.spaces_using(engine) {
+            self.history.insert(id.clone(), list.clone());
+            self.history_ready.insert(id);
+        }
+    }
+
+    /// Applies Chrome's change to the profile's view. False when the view must be read again (a range was deleted).
+    pub fn apply_history_change(&mut self, engine: &str, change: &HistoryChange) -> bool {
+        if matches!(change, HistoryChange::Deleted { all: true, .. }) {
+            return false;
+        }
+        let ids = self.spaces_using(engine);
+        let Some(current) = ids.iter().find_map(|id| self.history.get(id)).cloned() else {
+            return true;
+        };
+        let next = apply_change(current, change);
+        for id in ids {
+            self.history.insert(id, next.clone());
+        }
+        true
+    }
+}
+
+fn apply_change(mut list: Vec<HistoryEntry>, change: &HistoryChange) -> Vec<HistoryEntry> {
+    match change {
+        HistoryChange::Visit {
+            url,
+            title,
+            visits,
+            at,
+        } => {
+            if !shown_in_history(url) {
+                return list;
+            }
+            let old = list
+                .iter()
+                .position(|h| h.url == *url)
+                .map(|i| list.remove(i));
+            let mut times: Vec<f64> = old
+                .as_ref()
+                .and_then(|h| h.visit_times.as_ref())
+                .map(|t| t.iter().map(|v| v.0).collect())
+                .unwrap_or_default();
+            if times.contains(at) {
+                if let Some(old) = old {
+                    list.push(old);
+                    by_last_visit(&mut list);
+                }
+                return list;
+            }
+            times.push(*at);
+            times.sort_by(f64::total_cmp);
+            let start = times.len().saturating_sub(MAX_VISIT_TIMES);
+            let times = times[start..].to_vec();
+            let entry = HistoryEntry {
+                url: url.clone(),
+                title: if title.is_empty() {
+                    old.as_ref().map(|h| h.title.clone()).unwrap_or_default()
+                } else {
+                    title.clone()
+                },
+                favicon: None,
+                visits: JsNumber(visits.max(1.)),
+                last_visit: JsNumber(*times.last().unwrap_or(at)),
+                visit_times: Some(times.into_iter().map(JsNumber).collect()),
+            };
+            let at = list
+                .iter()
+                .position(|h| h.last_visit.0 <= entry.last_visit.0)
+                .unwrap_or(list.len());
+            list.insert(at, entry);
+            list.truncate(MAX_HISTORY);
+            list
+        }
+        HistoryChange::Modified(rows) => {
+            for h in &mut list {
+                if let Some((_, title, visits)) = rows.iter().find(|(url, _, _)| *url == h.url) {
+                    if !title.is_empty() {
+                        h.title.clone_from(title);
+                    }
+                    h.visits = JsNumber(*visits);
+                }
+            }
+            list
+        }
+        HistoryChange::Deleted { urls, .. } => {
+            list.retain(|h| !urls.contains(&h.url));
+            list
+        }
+    }
+}

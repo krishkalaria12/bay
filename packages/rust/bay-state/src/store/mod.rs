@@ -55,7 +55,10 @@ pub use engines::{
 };
 pub use folders::{FolderMove, MAX_FOLDER_DEPTH, PinState, folder_depth, normalize_pinned_folders};
 pub use groups::GroupPatch;
-pub use history::{HistoryEntry, HistoryRow, MAX_HISTORY, without_visits_since};
+pub use history::{
+    HistoryChange, HistoryEntry, HistoryRow, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history,
+    without_visits_since,
+};
 pub use hydrate::{HydrateData, default_space};
 pub use link_rules::{
     ExternalLinkRule, LinkDestination, LinkMatchType, matching_link_rule,
@@ -74,13 +77,13 @@ pub use peeks::{ClosedPeek, Peek, peek_site_of};
 pub use placing::TabPlacement;
 pub use settings::{normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
-pub use sidebar::{Entry, SidebarEntries};
+pub use sidebar::{Entry, SidebarEntries, StripEntry};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
 pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
     theme_of_color, unused_space_color, unused_space_look,
 };
-pub use splits::{OpenPane, PaneRefused, SplitSide};
+pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
 pub use tabs::NewTab;
 pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
@@ -247,9 +250,10 @@ impl Settings {
         }
     }
 
-    /// The default search engine's address (`%s` for the query): an extension's that controls it, else the chosen
-    /// one among the built-in, custom and extension engines, else Google.
-    pub fn search_url_prefix(&self) -> String {
+    /// Every search engine (store/settings.ts searchEngines): the built-in ones, the custom ones, the old custom
+    /// address, then extensions'.
+    pub fn search_engines(&self) -> Vec<bay_core::input::engines::SearchEngine> {
+        use bay_core::input::engines::SearchEngine;
         let list = |key: &str| {
             self.value(key)
                 .and_then(Value::as_array)
@@ -257,43 +261,69 @@ impl Settings {
                 .unwrap_or_default()
         };
         let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-        let extensions = list("extensionSearchEngines");
-        if let Some(url) = extensions
-            .iter()
-            .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true))
-            .and_then(|e| field(e, "url"))
-        {
-            return url;
-        }
-        let mut engines: Vec<(String, String)> = bay_core::input::engines::built_in_engines()
-            .into_iter()
-            .map(|e| (e.id, e.url))
-            .collect();
-        engines.extend(
-            list("customSearchEngines")
-                .iter()
-                .filter_map(|e| Some((field(e, "id")?, field(e, "url")?))),
-        );
+        let mut engines = bay_core::input::engines::built_in_engines();
+        engines.extend(list("customSearchEngines").iter().filter_map(|e| {
+            Some(SearchEngine {
+                id: field(e, "id")?,
+                name: field(e, "name").unwrap_or_default(),
+                keyword: field(e, "keyword").unwrap_or_default(),
+                url: field(e, "url")?,
+                suggest_url: field(e, "suggestUrl"),
+                custom: true,
+            })
+        }));
         if let Some(legacy) = self.str("customSearchUrl").filter(|u| u.contains("%s")) {
-            engines.push(("custom".to_owned(), legacy.to_owned()));
+            engines.push(SearchEngine {
+                id: "custom".into(),
+                name: "Custom".into(),
+                keyword: "custom".into(),
+                url: legacy.to_owned(),
+                suggest_url: None,
+                custom: true,
+            });
         }
         let mut seen = HashSet::new();
-        for e in &extensions {
+        for e in &list("extensionSearchEngines") {
             if let (Some(id), Some(url)) = (field(e, "extensionId"), field(e, "url"))
                 && seen.insert(id.clone())
             {
-                engines.push((format!("extension:{id}"), url));
+                engines.push(SearchEngine {
+                    id: format!("extension:{id}"),
+                    name: field(e, "name").unwrap_or_default(),
+                    keyword: field(e, "keyword").unwrap_or_default(),
+                    url,
+                    suggest_url: field(e, "suggestUrl"),
+                    custom: false,
+                });
             }
         }
-        let chosen = self.str("searchEngine");
+        engines
+    }
+
+    /// The default search engine: an extension's that controls it, else the chosen one, else the first (Google).
+    pub fn search_engine(&self) -> bay_core::input::engines::SearchEngine {
+        let engines = self.search_engines();
+        let controlling = self
+            .value("extensionSearchEngines")
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true))
+            })
+            .and_then(|e| e.get("extensionId").and_then(Value::as_str))
+            .map(|id| format!("extension:{id}"));
+        let chosen = controlling.or_else(|| self.str("searchEngine").map(str::to_owned));
         engines
             .iter()
-            .find(|(id, _)| Some(id.as_str()) == chosen)
+            .find(|e| Some(&e.id) == chosen.as_ref())
             .or(engines.first())
-            .map_or_else(
-                || bay_core::input::url::SEARCH_URL.to_owned(),
-                |(_, url)| url.clone(),
-            )
+            .cloned()
+            .unwrap_or_else(|| bay_core::input::engines::built_in_engines().remove(0))
+    }
+
+    /// The default search engine's address (`%s` for the query).
+    pub fn search_url_prefix(&self) -> String {
+        self.search_engine().url
     }
 
     pub fn site_muted(&self, host: &str) -> bool {

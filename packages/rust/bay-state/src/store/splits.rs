@@ -12,7 +12,7 @@ use crate::model::{SplitStack, SplitView, Tab};
 use crate::number::JsNumber;
 
 /// A split's slots: one pane each, or two stacked (`stack`).
-pub(crate) fn slots_of(split: &SplitView) -> Vec<Vec<String>> {
+pub fn slots_of(split: &SplitView) -> Vec<Vec<String>> {
     let mut slots = Vec::new();
     let stack_at = split.stack.as_ref().map(|s| s.index.0);
     let mut i = 0;

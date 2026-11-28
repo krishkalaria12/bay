@@ -335,3 +335,71 @@ impl Browser {
         }
     }
 }
+
+/// An item of the top tab strip (components/tabStrip/tabStripGroups.ts stripEntries).
+#[derive(Clone, Debug, PartialEq)]
+pub enum StripEntry {
+    /// An Essential, in the strip's pinned dock.
+    Pinned(String),
+    /// A group's chip, before its first member.
+    Group {
+        id: String,
+        collapsed: bool,
+    },
+    Split {
+        id: String,
+        tab_ids: Vec<String>,
+        group: Option<String>,
+    },
+    Tab {
+        id: String,
+        group: Option<String>,
+    },
+}
+
+impl Browser {
+    /// The strip's items, left to right, for the window's space (or `space_id`'s).
+    pub fn strip_entries(&self, window_id: &str, space_id: Option<&str>) -> Vec<StripEntry> {
+        let group_of: HashMap<&str, &crate::model::TabGroup> = self
+            .groups
+            .values()
+            .flat_map(|g| g.tab_ids.iter().map(move |id| (id.as_str(), g)))
+            .collect();
+        let splits = self.split_index();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for id in self.view_tab_ids(window_id, space_id) {
+            let Some(t) = self.tabs.get(&id) else {
+                continue;
+            };
+            if t.pinned {
+                out.push(StripEntry::Pinned(id));
+                continue;
+            }
+            let group = group_of.get(id.as_str()).copied();
+            if let Some(g) = group
+                && seen.insert(g.id.clone())
+            {
+                out.push(StripEntry::Group {
+                    id: g.id.clone(),
+                    collapsed: g.collapsed,
+                });
+            }
+            if let Some(split) = splits.get(id.as_str()).and_then(|s| s.first()) {
+                if seen.insert(split.id.clone()) {
+                    out.push(StripEntry::Split {
+                        id: split.id.clone(),
+                        tab_ids: split.tab_ids.clone(),
+                        group: group.map(|g| g.id.clone()),
+                    });
+                }
+                continue;
+            }
+            out.push(StripEntry::Tab {
+                id,
+                group: group.map(|g| g.id.clone()),
+            });
+        }
+        out
+    }
+}
