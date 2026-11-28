@@ -23,6 +23,10 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: pnpm install --frozen-lockfile
+      # packages/rust pins its Rust (rust-toolchain.toml); cargo run inside it, as the native tests' build is, needs it.
+      - name: Rust toolchain for packages/rust
+        working-directory: packages/rust
+        run: rustup toolchain install
       - name: Test the standalone CLI
         working-directory: apps/cli
         run: |
