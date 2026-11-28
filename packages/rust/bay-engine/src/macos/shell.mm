@@ -145,6 +145,18 @@ extern "C" void bay_shell_set_window_handler(BayWindowEvent handler) {
   };
 }
 
+// Open File… (⌘O): the files chosen, as a JSON array of file:// addresses ("[]" when cancelled). Modal; main thread.
+extern "C" char *bay_shell_choose_files(void) {
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = YES;
+  panel.canChooseDirectories = NO;
+  panel.allowsMultipleSelection = YES;
+  NSMutableArray<NSString *> *urls = [NSMutableArray array];
+  if ([panel runModal] == NSModalResponseOK)
+    for (NSURL *url in panel.URLs) [urls addObject:url.absoluteString];
+  return strdup(Json(urls).UTF8String);
+}
+
 // A question with two answers (an NSAlert): whether the first was chosen, and whether "Don't ask me again" was ticked
 // (`suppression` NULL for none). Main thread; it returns once answered.
 extern "C" bool bay_shell_confirm(const char *title, const char *message, const char *confirm, const char *suppression, bool *suppressed) {

@@ -72,6 +72,8 @@ typedef void (*BayWindowEvent)(const char *window_id, const char *type, double x
 void bay_shell_set_window_handler(BayWindowEvent handler);
 
 // "closeRequest" also comes: the window's close button was clicked, and the app decides (bay_shell_window_close).
+// The files Open File… chose, as JSON; free with bay_engine_free_string (malloc'd).
+char *bay_shell_choose_files(void);
 bool bay_shell_confirm(const char *title, const char *message, const char *confirm, const char *suppression, bool *suppressed);
 // A Chrome-hosted window for `profile`, with a root view GPUI draws in (bay_shell_window_root). Retained.
 void *bay_shell_window_make(const char *window_id, const char *profile, bool incognito, bool small);
