@@ -7,6 +7,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
+type Done = unsafe extern "C" fn(*mut c_void, *const c_char);
 type WindowHandler = unsafe extern "C" fn(*const c_char, *const c_char, f64, f64, f64, f64);
 type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 
@@ -44,6 +45,9 @@ unsafe extern "C" {
     fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool;
     fn bay_shell_window_toggle_fullscreen(window: *mut c_void);
     fn bay_shell_window_close(window: *mut c_void);
+    fn bay_shell_window_toggle_on_top(window: *mut c_void) -> bool;
+    fn bay_shell_window_on_top(window: *mut c_void) -> bool;
+    fn bay_shell_set_appearance(mode: *const c_char);
 
     fn bay_shell_set_page_handler(handler: Option<PageHandler>);
     fn bay_shell_page_new(
@@ -63,6 +67,29 @@ unsafe extern "C" {
     fn bay_shell_page_zoom(page: *mut c_void, direction: i32);
     fn bay_shell_page_find(page: *mut c_void, text: *const c_char, forward: bool, find_next: bool);
     fn bay_shell_page_stop_finding(page: *mut c_void, clear_selection: bool);
+    fn bay_shell_page_go_to_offset(page: *mut c_void, offset: i32);
+    fn bay_shell_page_run_command(page: *mut c_void, name: *const c_char);
+    fn bay_shell_page_dev_tools(page: *mut c_void, panel: *const c_char);
+    fn bay_shell_page_set_zoom(page: *mut c_void, factor: f64);
+    fn bay_shell_page_resolve_unresponsive(page: *mut c_void, terminate: bool);
+    fn bay_shell_page_set_frozen(page: *mut c_void, frozen: bool);
+    fn bay_shell_page_discard(page: *mut c_void, unload: bool);
+    fn bay_shell_page_is_discarded(page: *mut c_void) -> bool;
+    fn bay_shell_page_evaluate(
+        page: *mut c_void,
+        code: *const c_char,
+        context: *mut c_void,
+        done: Done,
+    );
+    fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done);
+    fn bay_shell_allow_blocked_page(
+        host: *const c_char,
+        allowed: bool,
+        remember: bool,
+        context: *mut c_void,
+        done: Done,
+    );
     fn bay_shell_page_prepare_transfer(key: *const c_char);
     fn bay_shell_page_release_transfer(key: *const c_char);
     fn bay_shell_release(object: *mut c_void);
@@ -125,6 +152,13 @@ mod stub {
     }
     pub(super) unsafe fn bay_shell_window_toggle_fullscreen(_: *mut c_void) {}
     pub(super) unsafe fn bay_shell_window_close(_: *mut c_void) {}
+    pub(super) unsafe fn bay_shell_window_toggle_on_top(_: *mut c_void) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_window_on_top(_: *mut c_void) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_set_appearance(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_set_page_handler(_: Option<PageHandler>) {}
     pub(super) unsafe fn bay_shell_page_new(
         _: u64,
@@ -145,6 +179,51 @@ mod stub {
     pub(super) unsafe fn bay_shell_page_zoom(_: *mut c_void, _: i32) {}
     pub(super) unsafe fn bay_shell_page_find(_: *mut c_void, _: *const c_char, _: bool, _: bool) {}
     pub(super) unsafe fn bay_shell_page_stop_finding(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_go_to_offset(_: *mut c_void, _: i32) {}
+    pub(super) unsafe fn bay_shell_page_run_command(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_page_dev_tools(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_page_set_zoom(_: *mut c_void, _: f64) {}
+    pub(super) unsafe fn bay_shell_page_resolve_unresponsive(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_set_frozen(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_discard(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_is_discarded(_: *mut c_void) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_page_evaluate(
+        _: *mut c_void,
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: the context `done` takes back, answered as a failure.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_page_history(
+        _: *mut c_void,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_fetch(
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_allow_blocked_page(
+        _: *const c_char,
+        _: bool,
+        _: bool,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
     pub(super) unsafe fn bay_shell_page_prepare_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_page_release_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_release(_: *mut c_void) {}
@@ -327,6 +406,17 @@ impl ChromeWindow {
         unsafe { bay_shell_window_toggle_fullscreen(self.0.as_ptr()) }
     }
 
+    /// Keep Window on Top, toggled; whether it floats now.
+    pub fn toggle_on_top(&self) -> bool {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_toggle_on_top(self.0.as_ptr()) }
+    }
+
+    pub fn is_on_top(&self) -> bool {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_on_top(self.0.as_ptr()) }
+    }
+
     /// Closes it: off screen at once, its tabs' pages handed off first by the caller. No close event follows.
     pub fn close(self) {
         // SAFETY: a live window, main thread; dropping self releases it after.
@@ -450,6 +540,79 @@ impl PageView {
         // SAFETY: a live view, main thread.
         unsafe { bay_shell_page_stop_finding(self.0.as_ptr(), clear_selection) }
     }
+
+    /// Goes `offset` entries back (negative) or forward in the page's history.
+    pub fn go_to_offset(&self, offset: i32) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_go_to_offset(self.0.as_ptr(), offset) }
+    }
+
+    /// One of the page's own commands: "savePage", "systemPrint", "caretBrowsing"…
+    pub fn run_page_command(&self, name: &str) {
+        let name = c(name);
+        // SAFETY: a live view; read during the call.
+        unsafe { bay_shell_page_run_command(self.0.as_ptr(), name.as_ptr()) }
+    }
+
+    /// DevTools, at `panel` ("console", "inspect", "toggle") or where it was.
+    pub fn dev_tools(&self, panel: Option<&str>) {
+        let panel = panel.map(c);
+        let pointer = panel.as_ref().map_or(ptr::null(), |p| p.as_ptr());
+        // SAFETY: a live view; read during the call.
+        unsafe { bay_shell_page_dev_tools(self.0.as_ptr(), pointer) }
+    }
+
+    pub fn set_zoom(&self, factor: f64) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_zoom(self.0.as_ptr(), factor) }
+    }
+
+    /// The answer to "Page Unresponsive": wait, or end the page (`terminate`).
+    pub fn resolve_unresponsive(&self, terminate: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_resolve_unresponsive(self.0.as_ptr(), terminate) }
+    }
+
+    /// A frozen page runs no script and paints nothing (a tab asleep in the background).
+    pub fn set_frozen(&self, frozen: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_frozen(self.0.as_ptr(), frozen) }
+    }
+
+    /// Frees the page's memory, keeping its tab and history; it reloads when shown.
+    pub fn discard(&self, unload: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_discard(self.0.as_ptr(), unload) }
+    }
+
+    pub fn is_discarded(&self) -> bool {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_is_discarded(self.0.as_ptr()) }
+    }
+
+    /// Runs `code` in the page; `done` gets its JSON result (None when it failed), once, on the main thread.
+    pub fn evaluate(&self, code: &str, done: impl FnOnce(Option<String>) + 'static) {
+        let code = c(code);
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: a live view; `reply` takes the context back exactly once.
+        unsafe { bay_shell_page_evaluate(self.0.as_ptr(), code.as_ptr(), context, reply) }
+    }
+
+    /// The page's back and forward list, as JSON.
+    pub fn history(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_history(self.0.as_ptr(), context, reply) }
+    }
+}
+
+type Reply = Box<dyn FnOnce(Option<String>)>;
+
+unsafe extern "C" fn reply(context: *mut c_void, json: *const c_char) {
+    // SAFETY: the context `evaluate` or `history` boxed, given back once.
+    let done = unsafe { Box::from_raw(context as *mut Reply) };
+    let answer = (!json.is_null()).then(|| text(json));
+    let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
 }
 
 impl Drop for PageView {
@@ -457,6 +620,30 @@ impl Drop for PageView {
         // SAFETY: the retain bay_shell_page_new gave.
         unsafe { bay_shell_release(self.0.as_ptr()) }
     }
+}
+
+/// GETs `url` with no cookies or cache kept; `done` gets the body, or None when it failed or didn't answer 2xx. Main
+/// thread in and out.
+pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
+    let url = c(url);
+    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe { bay_shell_fetch(url.as_ptr(), context, reply) }
+}
+
+/// The app's appearance: "light", "dark", or "auto" (the Mac's).
+pub fn set_appearance(mode: &str) {
+    let mode = c(mode);
+    // SAFETY: main thread; read during the call.
+    unsafe { bay_shell_set_appearance(mode.as_ptr()) }
+}
+
+/// Visit Anyway on a page the content blocker stopped on `host`: for this run, or kept. `done` gets an error, if any.
+pub fn allow_blocked_page(host: &str, remember: bool, done: impl FnOnce(Option<String>) + 'static) {
+    let host = c(host);
+    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe { bay_shell_allow_blocked_page(host.as_ptr(), true, remember, context, reply) }
 }
 
 /// The tab's page outlives its current view: parked under its id until the tab's next view takes it.

@@ -7,6 +7,7 @@
 #import <objc/runtime.h>
 
 #import "NNChromeWindow.h"
+#import "NNCoreServices.h"
 #import "NNCoreWebView.h"
 
 #include "bay_engine_mac.h"
@@ -252,6 +253,25 @@ extern "C" void bay_shell_window_toggle_fullscreen(void *window) {
   [Object<NSWindow>(window) toggleFullScreen:nil];
 }
 
+// Keep Window on Top: floating over other apps' windows, or back to normal. Returns whether it floats now.
+extern "C" bool bay_shell_window_toggle_on_top(void *pointer) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  window.level = window.level == NSFloatingWindowLevel ? NSNormalWindowLevel : NSFloatingWindowLevel;
+  return window.level == NSFloatingWindowLevel;
+}
+
+extern "C" bool bay_shell_window_on_top(void *pointer) {
+  return Object<NSWindow>(pointer).level == NSFloatingWindowLevel;
+}
+
+// The app's appearance: "light", "dark", or "auto" (the Mac's).
+extern "C" void bay_shell_set_appearance(const char *mode) {
+  NSString *name = Text(mode);
+  NSApp.appearance = [name isEqualToString:@"light"]  ? [NSAppearance appearanceNamed:NSAppearanceNameAqua]
+                     : [name isEqualToString:@"dark"] ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+                                                      : nil;
+}
+
 // The app closes the window (Windows.swift close): no close report comes back.
 extern "C" void bay_shell_window_close(void *pointer) {
   NSWindow *window = Object<NSWindow>(pointer);
@@ -361,6 +381,87 @@ extern "C" void bay_shell_page_find(void *page, const char *text, bool forward, 
 
 extern "C" void bay_shell_page_stop_finding(void *page, bool clear_selection) {
   [Object<NNCoreWebView>(page) stopFinding:clear_selection];
+}
+
+extern "C" void bay_shell_page_go_to_offset(void *page, int offset) {
+  [Object<NNCoreWebView>(page) goToHistoryOffset:offset];
+}
+
+extern "C" void bay_shell_page_run_command(void *page, const char *name) {
+  [Object<NNCoreWebView>(page) runPageCommand:Text(name)];
+}
+
+extern "C" void bay_shell_page_dev_tools(void *page, const char *panel) {
+  [Object<NNCoreWebView>(page) showDevToolsPanel:OptionalText(panel)];
+}
+
+extern "C" void bay_shell_page_set_zoom(void *page, double factor) {
+  [Object<NNCoreWebView>(page) setZoomFactor:factor];
+}
+
+extern "C" void bay_shell_page_resolve_unresponsive(void *page, bool terminate) {
+  [Object<NNCoreWebView>(page) resolveUnresponsive:terminate];
+}
+
+extern "C" void bay_shell_page_set_frozen(void *page, bool frozen) {
+  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  if (view.frozen != frozen) view.frozen = frozen;
+}
+
+// Discards the page, keeping its tab (unload: Chrome's tab discarding frees it entirely).
+extern "C" void bay_shell_page_discard(void *page, bool unload) {
+  [Object<NNCoreWebView>(page) discard:unload];
+}
+
+extern "C" bool bay_shell_page_is_discarded(void *page) {
+  return Object<NNCoreWebView>(page).discarded;
+}
+
+// Runs `code` in the page; `done` gets its JSON result (NULL on failure) on the main thread, once.
+extern "C" void bay_shell_page_evaluate(void *page, const char *code, void *context, void (*done)(void *, const char *)) {
+  [Object<NNCoreWebView>(page) evaluate:Text(code)
+                             completion:^(NSString *json) {
+                               done(context, json.UTF8String);
+                             }];
+}
+
+// The page's back and forward list: JSON [{url, title, offset}], to `done` on the main thread, once.
+extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *)) {
+  [Object<NNCoreWebView>(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {
+    done(context, Json(entries).UTF8String);
+  }];
+}
+
+// A GET with no cookies or cache kept (an engine's suggestions): the body as text to `done` on the main thread, or NULL
+// when the request failed or didn't answer 2xx.
+extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(void *, const char *)) {
+  static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+  NSURL *target = [NSURL URLWithString:Text(url)];
+  if (!target) return done(context, nullptr);
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:target];
+  request.timeoutInterval = 8;
+  [[session dataTaskWithRequest:request
+              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+                NSString *body = !error && status >= 200 && status < 300 && data
+                                     ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+                                           ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding]
+                                     : nil;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                  done(context, body.UTF8String);
+                });
+              }] resume];
+}
+
+// Visit Anyway on a page the content blocker stopped: for this run, or kept (remember). `done` gets an error or NULL.
+extern "C" void bay_shell_allow_blocked_page(const char *host, bool allowed, bool remember, void *context,
+                                             void (*done)(void *, const char *)) {
+  [NNCoreContentBlocker setPageAllowed:allowed
+                                onHost:Text(host)
+                              remember:remember
+                            completion:^(NSString *error) {
+                              done(context, error.UTF8String);
+                            }];
 }
 
 extern "C" void bay_shell_page_prepare_transfer(const char *transfer_key) {

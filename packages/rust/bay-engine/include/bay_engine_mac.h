@@ -80,6 +80,9 @@ void bay_shell_window_set_profile(void *window, const char *profile, const char 
 void bay_shell_window_set_lights_center(void *window, bool has_center, double x, double y);
 bool bay_shell_window_is_fullscreen(void *window);
 void bay_shell_window_toggle_fullscreen(void *window);
+bool bay_shell_window_toggle_on_top(void *window);
+bool bay_shell_window_on_top(void *window);
+void bay_shell_set_appearance(const char *mode);
 // The app closes it: no "close" event follows.
 void bay_shell_window_close(void *window);
 
@@ -99,6 +102,19 @@ void bay_shell_page_command(void *page, const char *command);
 void bay_shell_page_zoom(void *page, int direction);
 void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next);
 void bay_shell_page_stop_finding(void *page, bool clear_selection);
+void bay_shell_page_go_to_offset(void *page, int offset);
+void bay_shell_page_run_command(void *page, const char *name);
+void bay_shell_page_dev_tools(void *page, const char *panel);
+void bay_shell_page_set_zoom(void *page, double factor);
+void bay_shell_page_resolve_unresponsive(void *page, bool terminate);
+void bay_shell_page_set_frozen(void *page, bool frozen);
+void bay_shell_page_discard(void *page, bool unload);
+bool bay_shell_page_is_discarded(void *page);
+// `done(context, json)` once, on the main thread; json is NULL when the call failed.
+void bay_shell_page_evaluate(void *page, const char *code, void *context, void (*done)(void *, const char *));
+void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *));
+void bay_shell_fetch(const char *url, void *context, void (*done)(void *, const char *));
+void bay_shell_allow_blocked_page(const char *host, bool allowed, bool remember, void *context, void (*done)(void *, const char *));
 // The tab of `transfer_key` keeps its page when its view goes, parked for its next view; released, the page closes.
 void bay_shell_page_prepare_transfer(const char *transfer_key);
 void bay_shell_page_release_transfer(const char *transfer_key);
