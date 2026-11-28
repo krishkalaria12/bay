@@ -5,9 +5,11 @@
 //! the body is a command, not a script:
 //!
 //! - `{"get": "session"}`: the session it would save; `{"get": "windows"}`: each window's space, shown tab and list;
+//!   `{"get": "ui"}`: each window's peek, Find, command bar and split;
 //!   `{"get": "tab", "id"}`; `{"get": "settings"}`; `{"get": "effects"}`: what the store asked of the engine since.
 //! - `{"run": "<command>", "args": {…}}`: `createWindow`, `closeWindow`, `newTab`, `closeTab`, `activate`, `navigate`,
-//!   `switchSpace`, `createSpace`, `pinTabs`, `cleanUpTabs`, `undo`, `updateSettings`.
+//!   `switchSpace`, `createSpace`, `pinTabs`, `cleanUpTabs`, `undo`, `updateSettings`, `createSplit`, `openPanel`,
+//!   `closePanel`, `find`, `openPeek`, `toggleSidebar`.
 
 use std::path::{Path, PathBuf};
 
@@ -87,6 +89,25 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
                     .map(|e| json!(format!("{e:?}")))
                     .collect(),
             )),
+            // Each window's peek, the one it shows, and its Find and command bar state.
+            "ui" => Ok(Value::Object(
+                b.windows
+                    .keys()
+                    .map(|id| {
+                        let active = b.active_tab_id(id, None);
+                        let find = active.as_ref().and_then(|t| b.find.get(t));
+                        let panel = b.window_ui.get(id).map(|ui| ui.panel.clone()).unwrap_or_default();
+                        let value = json!({
+                            "peek": b.peeks.get(id).map(|p| json!({ "tab": p.tab_id, "from": p.from_id })),
+                            "shownPeek": b.shown_peek(id).map(|p| p.tab_id.clone()),
+                            "find": find.map(|f| json!({ "open": f.open, "query": f.query, "count": f.count, "active": f.active })),
+                            "panel": json!({ "open": panel.open, "mode": panel.mode, "text": panel.initial_text }),
+                            "split": active.as_ref().and_then(|t| b.split_of(t)).map(|s| json!({ "tabs": s.tab_ids, "sizes": s.sizes.iter().map(|v| v.0).collect::<Vec<_>>() })),
+                        });
+                        (id.clone(), value)
+                    })
+                    .collect(),
+            )),
             other => Err(format!("nothing to get called {other}")),
         };
     }
@@ -162,6 +183,41 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             b.update_settings(patch);
             Ok(Value::Null)
         }
+        "createSplit" => Ok(json!(b.create_split(
+            &strings(&args, "tabs"),
+            optional(&args, "orientation").unwrap_or("horizontal")
+        ))),
+        "openPanel" => {
+            b.open_panel(
+                &window.ok_or("no window")?,
+                optional(&args, "text").unwrap_or_default(),
+            );
+            Ok(Value::Null)
+        }
+        "closePanel" => {
+            b.close_panel(&window.ok_or("no window")?);
+            Ok(Value::Null)
+        }
+        "find" => {
+            let query = optional(&args, "query").unwrap_or_default().to_owned();
+            let at = b.now() as u64;
+            b.set_find(text(&args, "id")?, |find| {
+                find.open = !flag(&args, "close");
+                find.query = query;
+                find.focus_request = Some(at);
+            });
+            Ok(Value::Null)
+        }
+        "openPeek" => Ok(json!(b.open_peek(
+            text(&args, "from")?,
+            text(&args, "url")?,
+            None,
+            None
+        ))),
+        "toggleSidebar" => {
+            b.toggle_sidebar(&window.ok_or("no window")?);
+            Ok(Value::Null)
+        }
         other => Err(format!("no command called {other}")),
     }
 }
@@ -197,6 +253,15 @@ impl Harness {
 
     /// Answers the request if there's a new one; whether there was.
     pub fn poll(&mut self, b: &mut Browser) -> bool {
+        self.poll_with(b, |_| None)
+    }
+
+    /// As `poll`, with the app's own commands first: `app` answers a command it knows (`{"app": …}`), else None.
+    pub fn poll_with(
+        &mut self,
+        b: &mut Browser,
+        mut app: impl FnMut(&Value) -> Option<Result<Value, String>>,
+    ) -> bool {
         let Ok(source) = std::fs::read_to_string(self.dir.join(REQUEST)) else {
             return false;
         };
@@ -210,7 +275,7 @@ impl Harness {
         let body = source.split_once('\n').map_or("", |(_, rest)| rest);
         let reply = match serde_json::from_str::<Value>(body)
             .map_err(|e| format!("not a JSON command: {e}"))
-            .and_then(|c| answer(b, &c))
+            .and_then(|c| app(&c).unwrap_or_else(|| answer(b, &c)))
         {
             Ok(result) => json!({ "id": id, "result": result }),
             Err(error) => json!({ "id": id, "error": error }),
