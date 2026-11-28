@@ -7,7 +7,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, hsla,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
     point, prelude::*, px, relative, rgba, size,
 };
 use unicode_segmentation::*;
@@ -28,13 +28,27 @@ actions!(
         Paste,
         Cut,
         Copy,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectHome,
+        SelectEnd,
+        DeleteWordBack,
+        DeleteToStart,
     ]
 );
+
+/// What the field tells its owner: the person changed the text (not `set_text` or `reset`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextChanged;
 
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    placeholder_color: Option<gpui::Hsla>,
+    text_size: f32,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -49,6 +63,8 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
+            placeholder_color: None,
+            text_size: 15.,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -60,6 +76,50 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// The placeholder's colour (the theme's), and the text's size in points.
+    pub fn style(&mut self, placeholder: gpui::Hsla, text_size: f32, cx: &mut Context<Self>) {
+        if self.placeholder_color != Some(placeholder) || self.text_size != text_size {
+            self.placeholder_color = Some(placeholder);
+            self.text_size = text_size;
+            cx.notify();
+        }
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
+    /// The caret moved to the end, nothing selected.
+    pub fn move_to_end(&mut self, cx: &mut Context<Self>) {
+        let end = self.content.len();
+        self.selected_range = end..end;
+        cx.notify();
+    }
+
+    /// Replaces the text with `range` of it selected (byte offsets): a completion filled in after what was typed.
+    pub fn set_text_selected(
+        &mut self,
+        text: impl Into<SharedString>,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = range.start.min(end)..range.end.min(end);
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.last_layout = None;
+        cx.notify();
     }
 
     /// Replaces the text, all of it selected (a field that opens holding an address).
@@ -114,11 +174,92 @@ impl TextInput {
         self.move_to(self.content.len(), window, cx);
     }
 
+    /// Where the word before `offset` starts (⌥←): past any spaces, to the word's start.
+    fn word_start(&self, offset: usize) -> usize {
+        self.content[..offset]
+            .split_word_bound_indices()
+            .rev()
+            .find(|(_, word)| !word.trim().is_empty())
+            .map_or(0, |(idx, _)| idx)
+    }
+
+    /// Where the word after `offset` ends (⌥→).
+    fn word_end(&self, offset: usize) -> usize {
+        self.content[offset..]
+            .split_word_bound_indices()
+            .find(|(_, word)| !word.trim().is_empty())
+            .map_or(self.content.len(), |(idx, word)| offset + idx + word.len())
+    }
+
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.selected_range.is_empty() {
+            self.word_start(self.cursor_offset())
+        } else {
+            self.selected_range.start
+        };
+        self.move_to(to, window, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.selected_range.is_empty() {
+            self.word_end(self.cursor_offset())
+        } else {
+            self.selected_range.end
+        };
+        self.move_to(to, window, cx);
+    }
+
+    fn select_word_left(
+        &mut self,
+        _: &SelectWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.word_start(self.cursor_offset()), window, cx);
+    }
+
+    fn select_word_right(
+        &mut self,
+        _: &SelectWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.word_end(self.cursor_offset()), window, cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, window, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), window, cx);
+    }
+
+    fn delete_word_back(
+        &mut self,
+        _: &DeleteWordBack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            self.select_to(self.word_start(self.cursor_offset()), window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(0, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
-                window.play_system_bell();
+                // Nothing before the caret: the field's owner may use the key (a search scope's chip goes).
+                cx.propagate();
                 return;
             }
             self.select_to(prev, window, cx)
@@ -394,6 +535,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(TextChanged);
         cx.notify();
     }
 
@@ -432,6 +574,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
 
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(TextChanged);
         cx.notify();
     }
 
@@ -539,7 +682,10 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 1., 0.4))
+            let color = input
+                .placeholder_color
+                .unwrap_or_else(|| style.color.opacity(0.45));
+            (input.placeholder.clone(), color)
         } else {
             (content, style.color)
         };
@@ -664,8 +810,11 @@ impl Element for TextElement {
     }
 }
 
+impl gpui::EventEmitter<TextChanged> for TextInput {}
+
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = (self.text_size * 1.45).round();
         div()
             .flex()
             .key_context("TextInput")
@@ -684,15 +833,23 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::delete_word_back))
+            .on_action(cx.listener(Self::delete_to_start))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .line_height(px(22.))
-            .text_size(px(15.))
+            .line_height(px(line))
+            .text_size(px(self.text_size))
             .child(
                 div()
-                    .h(px(22. + 4. * 2.))
+                    .h(px(line + 4. * 2.))
                     .w_full()
                     .p(px(4.))
                     .child(TextElement { input: cx.entity() }),
@@ -720,6 +877,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", Copy, Some("TextInput")),
         KeyBinding::new("cmd-x", Cut, Some("TextInput")),
         KeyBinding::new("home", Home, Some("TextInput")),
+        KeyBinding::new("cmd-left", Home, Some("TextInput")),
+        KeyBinding::new("cmd-right", End, Some("TextInput")),
+        KeyBinding::new("shift-cmd-left", SelectHome, Some("TextInput")),
+        KeyBinding::new("shift-cmd-right", SelectEnd, Some("TextInput")),
+        KeyBinding::new("alt-left", WordLeft, Some("TextInput")),
+        KeyBinding::new("alt-right", WordRight, Some("TextInput")),
+        KeyBinding::new("shift-alt-left", SelectWordLeft, Some("TextInput")),
+        KeyBinding::new("shift-alt-right", SelectWordRight, Some("TextInput")),
+        KeyBinding::new("alt-backspace", DeleteWordBack, Some("TextInput")),
+        KeyBinding::new("cmd-backspace", DeleteToStart, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
     ]);
