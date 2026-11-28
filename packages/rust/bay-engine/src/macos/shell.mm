@@ -9,6 +9,7 @@
 #import "NNChromeWindow.h"
 #import "NNCoreServices.h"
 #import "NNCoreWebView.h"
+#import "NNSwipe.h"
 
 #include "bay_engine_mac.h"
 
@@ -514,6 +515,123 @@ namespace {
 const void *const kDelegateKey = &kDelegateKey;
 
 }  // namespace
+
+// Two-finger swipes across the page, for Back and Forward (SwipeModule.swift's SwipeArea): NNSwipe finds the area over
+// the page's content, and its events go out as the page's "swipe".
+@interface BaySwipeArea : NSView <NNSwipeTarget>
+@property(nonatomic) BOOL canSwipeBack;
+@property(nonatomic) BOOL canSwipeForward;
+@property(nonatomic) uint64_t token;
+@end
+
+@implementation BaySwipeArea
+
+- (BOOL)tracksUnavailableDirections {
+  return NO;
+}
+
+- (BOOL)allowsVerticalMotion {
+  return NO;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.window)
+    [NNSwipe addTarget:self];
+  else
+    [NNSwipe removeTarget:self];
+}
+
+- (void)swipeEvent:(NSDictionary<NSString *, id> *)event {
+  if (gPageHandler) gPageHandler(_token, "swipe", Json(event).UTF8String);
+}
+
+@end
+
+namespace {
+
+const void *const kSwipeKey = &kSwipeKey;
+const void *const kSwipeCleanupKey = &kSwipeCleanupKey;
+
+}  // namespace
+
+// Goes with its page: the page's area leaves the window with it.
+@interface BaySwipeCleanup : NSObject
+@property(nonatomic, weak) BaySwipeArea *area;
+@end
+
+@implementation BaySwipeCleanup
+- (void)dealloc {
+  BaySwipeArea *area = _area;
+  id observer = area ? objc_getAssociatedObject(area, &kSwipeKey) : nil;
+  if (observer) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [area removeFromSuperview];
+  });
+}
+@end
+
+// Which ways the page can be swiped now; the area comes with the first call. GPUI's view is over the pages and routes
+// their input, so NNSwipe hits it: the area sits in the window's content view, over the page's frame, and follows it.
+static void PlaceSwipeArea(NNCoreWebView *view, BaySwipeArea *area) {
+  NSView *root = view.window.contentView;
+  if (!root || view.isHiddenOrHasHiddenAncestor) {
+    area.hidden = YES;
+    return;
+  }
+  if (area.superview != root) [root addSubview:area positioned:NSWindowAbove relativeTo:nil];
+  area.frame = [view convertRect:view.bounds toView:root];
+  area.hidden = NO;
+}
+
+extern "C" void bay_shell_page_set_swipe(void *page, bool back, bool forward) {
+  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  BaySwipeArea *area = objc_getAssociatedObject(view, kSwipeKey);
+  if (!area) {
+    area = [[BaySwipeArea alloc] initWithFrame:NSZeroRect];
+    area.token = [(BayPageDelegate *)objc_getAssociatedObject(view, kDelegateKey) token];
+    objc_setAssociatedObject(view, kSwipeKey, area, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.postsFrameChangedNotifications = YES;
+    __weak NNCoreWebView *weakView = view;
+    __weak BaySwipeArea *weakArea = area;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSViewFrameDidChangeNotification
+                                                                  object:view
+                                                                   queue:nil
+                                                              usingBlock:^(NSNotification *) {
+                                                                if (weakView && weakArea) PlaceSwipeArea(weakView, weakArea);
+                                                              }];
+    objc_setAssociatedObject(area, &kSwipeKey, observer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BaySwipeCleanup *cleanup = [[BaySwipeCleanup alloc] init];
+    cleanup.area = area;
+    objc_setAssociatedObject(view, kSwipeCleanupKey, cleanup, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  area.canSwipeBack = back;
+  area.canSwipeForward = forward;
+  if (!back && !forward) {
+    area.hidden = YES;
+    return;
+  }
+  PlaceSwipeArea(view, area);
+}
+
+// Development: a two-finger swipe replayed at `x`, `y` (points from the content's top-left) inside the app, as
+// NNSwipe's tests do. `steps` is a JSON array of {phase, dx, dy}. The report goes to stderr.
+extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double y, const char *steps) {
+  NSData *data = [Text(steps) dataUsingEncoding:NSUTF8StringEncoding];
+  NSArray *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![list isKindOfClass:NSArray.class]) return;
+  [NNSwipe simulateInWindow:Object<NSWindow>(pointer)
+                       point:NSMakePoint(x, y)
+                       steps:list
+      ignoreSystemPreference:YES
+                  completion:^(NSDictionary<NSString *, id> *result) {
+                    NSLog(@"bay: swipe %@", result[@"where"]);
+                  }];
+}
 
 extern "C" void bay_shell_set_page_handler(BayPageEvent handler) {
   gPageHandler = handler;

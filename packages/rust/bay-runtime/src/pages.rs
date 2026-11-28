@@ -406,7 +406,7 @@ impl Pages {
             }
             PageEvent::ContentBlocked { count } => self.facts_mut(tab_id).blocked_count = count,
             // The app's own keys pressed in the page (Esc): the app runs them (crate users, bay-app's commands).
-            PageEvent::Command { .. } => {}
+            PageEvent::Command { .. } | PageEvent::Swipe { .. } => {}
             PageEvent::DownloadNavigation {
                 committed_url,
                 skipped,
@@ -669,6 +669,13 @@ pub enum PageEvent {
         command: String,
         text: String,
     },
+    /// Two fingers across the page (NNSwipe): Back or Forward, for the app's overlay. `phase` is began, changed,
+    /// ended, cancelled, or swipe (a quick flick, done at once); `distance` runs along the direction.
+    Swipe {
+        phase: String,
+        back: bool,
+        distance: f64,
+    },
     /// One the app doesn't act on yet.
     Other,
 }
@@ -733,6 +740,11 @@ impl PageEvent {
             "responsive" => Self::Unresponsive(false),
             "contentBlocked" => Self::ContentBlocked {
                 count: number("count") as u32,
+            },
+            "swipe" => Self::Swipe {
+                phase: text("phase"),
+                back: text("direction") == "back",
+                distance: number("distance"),
             },
             "command" => Self::Command {
                 command: text("command"),

@@ -52,6 +52,7 @@ unsafe extern "C" {
         count: i32,
     );
     fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
+    fn bay_shell_window_simulate_swipe(window: *mut c_void, x: f64, y: f64, steps: *const c_char);
     fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
     fn bay_shell_window_set_lights_mode(
         window: *mut c_void,
@@ -77,6 +78,7 @@ unsafe extern "C" {
         transfer_key: *const c_char,
         peek_links: bool,
     ) -> *mut c_void;
+    fn bay_shell_page_set_swipe(page: *mut c_void, back: bool, forward: bool);
     fn bay_shell_page_set_visible(page: *mut c_void, visible: bool);
     fn bay_shell_page_set_warm(page: *mut c_void, warm: bool);
     fn bay_shell_page_set_peek_links(page: *mut c_void, peek_links: bool);
@@ -182,6 +184,13 @@ mod stub {
         _: f64,
     ) {
     }
+    pub(super) unsafe fn bay_shell_window_simulate_swipe(
+        _: *mut c_void,
+        _: f64,
+        _: f64,
+        _: *const c_char,
+    ) {
+    }
     pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
         _: *mut c_void,
@@ -215,6 +224,7 @@ mod stub {
     ) -> *mut c_void {
         ptr::null_mut()
     }
+    pub(super) unsafe fn bay_shell_page_set_swipe(_: *mut c_void, _: bool, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_visible(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_warm(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_peek_links(_: *mut c_void, _: bool) {}
@@ -481,6 +491,14 @@ impl ChromeWindow {
         unsafe { bay_shell_window_show(self.0.as_ptr(), focus) }
     }
 
+    /// Development: a two-finger swipe replayed in the window at `x`, `y` (from its content's top-left); `steps` is a
+    /// JSON array of {phase, dx, dy}.
+    pub fn simulate_swipe(&self, x: f64, y: f64, steps: &str) {
+        let steps = c(steps);
+        // SAFETY: a live window, main thread; read during the call.
+        unsafe { bay_shell_window_simulate_swipe(self.0.as_ptr(), x, y, steps.as_ptr()) }
+    }
+
     /// The window's opacity: a new one is held clear until its content has drawn.
     pub fn set_alpha(&self, alpha: f64) {
         // SAFETY: a live window, main thread.
@@ -620,6 +638,12 @@ impl PageView {
     /// The NSView, for GPUI's native view element.
     pub fn view(&self) -> NonNull<c_void> {
         self.0
+    }
+
+    /// Which ways two fingers across the page go: Back, Forward. Its swipes come as "swipe" events.
+    pub fn set_swipe(&self, back: bool, forward: bool) {
+        // SAFETY: a live view, main thread.
+        unsafe { bay_shell_page_set_swipe(self.0.as_ptr(), back, forward) }
     }
 
     /// Shown to the user (it paints, plays, takes focus); hidden pages are told so, and may stop painting.
