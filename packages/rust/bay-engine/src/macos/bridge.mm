@@ -13,6 +13,8 @@
 #import "NNCoreEngineBridge.h"
 #import "NNCoreHost.h"
 
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
 #include <dlfcn.h>
 #include <map>
 #include <utility>
@@ -43,7 +45,37 @@ void SendApp(const char *type) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   if (_didLaunch) return;
   _didLaunch = YES;
+  [self watchSystem];
   if (_launched) _launched(_context);
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+  SendApp("active");
+}
+
+- (void)applicationDidResignActive:(NSNotification *)notification {
+  SendApp("inactive");
+}
+
+// The screen locking counts as the app going out of use (tabLifecycle's idle time); memory pressure is reported as it
+// changes.
+- (void)watchSystem {
+  [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked"
+                                                             object:nil
+                                                              queue:NSOperationQueue.mainQueue
+                                                         usingBlock:^(NSNotification *note) {
+                                                           SendApp("inactive");
+                                                         }];
+  static dispatch_source_t pressure = dispatch_source_create(
+      DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+      DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(pressure, ^{
+    const unsigned long level = dispatch_source_get_data(pressure);
+    SendApp(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? "pressure:critical"
+            : level & DISPATCH_MEMORYPRESSURE_WARN   ? "pressure:warning"
+                                                     : "pressure:normal");
+  });
+  dispatch_resume(pressure);
 }
 
 // The Dock icon clicked with no window open: the app opens one.
@@ -64,6 +96,20 @@ void SendApp(const char *type) {
 
 extern "C" void bay_engine_set_app_handler(BayAppEvent handler) {
   gAppHandler = handler;
+}
+
+// The Mac's memory and power now (tabLifecycle's SystemState).
+extern "C" void bay_engine_system_state(uint64_t *memory, bool *low_power, bool *on_battery) {
+  *memory = NSProcessInfo.processInfo.physicalMemory;
+  *low_power = NSProcessInfo.processInfo.isLowPowerModeEnabled;
+  CFTypeRef info = IOPSCopyPowerSourcesInfo();
+  CFStringRef source = info ? IOPSGetProvidingPowerSourceType(info) : nullptr;
+  *on_battery = source && CFStringCompare(source, CFSTR(kIOPMBatteryPowerKey), 0) == kCFCompareEqualTo;
+  if (info) CFRelease(info);
+}
+
+extern "C" void bay_engine_terminate(void) {
+  [NSApp terminate:nil];
 }
 
 extern "C" void bay_engine_reply_terminate(bool quit) {

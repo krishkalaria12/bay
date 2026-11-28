@@ -14,6 +14,13 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 #[cfg(not(bay_engine_stub))]
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
+    fn bay_shell_confirm(
+        title: *const c_char,
+        message: *const c_char,
+        confirm: *const c_char,
+        suppression: *const c_char,
+        suppressed: *mut bool,
+    ) -> bool;
     fn bay_shell_window_make(
         id: *const c_char,
         profile: *const c_char,
@@ -107,6 +114,15 @@ mod stub {
     use std::ptr;
 
     pub(super) unsafe fn bay_shell_set_window_handler(_: Option<WindowHandler>) {}
+    pub(super) unsafe fn bay_shell_confirm(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *mut bool,
+    ) -> bool {
+        true
+    }
     pub(super) unsafe fn bay_shell_window_make(
         _: *const c_char,
         _: *const c_char,
@@ -252,8 +268,10 @@ pub enum WindowEventKind {
     Focus,
     /// The user moved or sized it.
     Frame,
-    /// The user closed it (its close button); a close the app asked for isn't reported.
+    /// The user closed it; a close the app asked for isn't reported.
     Close,
+    /// Its close button was clicked: the app closes it, after asking if it has to.
+    CloseRequest,
     FullscreenEntered,
     FullscreenExited,
 }
@@ -286,6 +304,7 @@ unsafe extern "C" fn window_event(
         "focus" => WindowEventKind::Focus,
         "frame" => WindowEventKind::Frame,
         "close" => WindowEventKind::Close,
+        "closeRequest" => WindowEventKind::CloseRequest,
         "fullscreenEntered" => WindowEventKind::FullscreenEntered,
         "fullscreenExited" => WindowEventKind::FullscreenExited,
         _ => return,
@@ -302,6 +321,30 @@ unsafe extern "C" fn window_event(
             let _ = catch_unwind(AssertUnwindSafe(|| sink(event)));
         }
     });
+}
+
+/// Asks a question with a confirming answer and Cancel; `suppression` adds "Don't ask me again". (confirmed, suppressed)
+pub fn confirm(
+    title: &str,
+    message: &str,
+    confirm: &str,
+    suppression: Option<&str>,
+) -> (bool, bool) {
+    let (title, message, confirm) = (c(title), c(message), c(confirm));
+    let suppression = suppression.map(c);
+    let mut suppressed = false;
+    let pointer = suppression.as_ref().map_or(ptr::null(), |s| s.as_ptr());
+    // SAFETY: main thread; the strings outlive the call.
+    let ok = unsafe {
+        bay_shell_confirm(
+            title.as_ptr(),
+            message.as_ptr(),
+            confirm.as_ptr(),
+            pointer,
+            &mut suppressed,
+        )
+    };
+    (ok, suppressed)
 }
 
 /// Every window's events go to `handler` from now on.

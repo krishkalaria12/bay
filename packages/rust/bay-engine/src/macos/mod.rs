@@ -59,6 +59,8 @@ unsafe extern "C" {
     fn bay_engine_set_event_handler(handler: Option<EventHandler>, context: *mut c_void);
     fn bay_engine_set_app_handler(handler: Option<AppHandler>);
     fn bay_engine_reply_terminate(quit: bool);
+    fn bay_engine_system_state(memory: *mut u64, low_power: *mut bool, on_battery: *mut bool);
+    fn bay_engine_terminate();
 }
 
 type AppHandler = unsafe extern "C" fn(kind: *const c_char);
@@ -134,6 +136,8 @@ mod stub {
     }
     pub(super) unsafe fn bay_engine_set_app_handler(_: Option<super::AppHandler>) {}
     pub(super) unsafe fn bay_engine_reply_terminate(_: bool) {}
+    pub(super) unsafe fn bay_engine_system_state(_: *mut u64, _: *mut bool, _: *mut bool) {}
+    pub(super) unsafe fn bay_engine_terminate() {}
 }
 
 /// Runs Chromium on this thread (the process's main thread) and returns its exit code when the app quits.
@@ -375,6 +379,10 @@ pub enum AppEvent {
     Quit,
     /// The Dock icon was clicked with no window open.
     Reopen,
+    /// The app came to the front, or went out of use (resigned, or the screen locked).
+    Active(bool),
+    /// The Mac's memory pressure: 0 normal, 1 warning, 2 critical.
+    Pressure(u8),
 }
 
 type AppSink = Box<dyn Fn(AppEvent)>;
@@ -387,6 +395,11 @@ unsafe extern "C" fn app_event(kind: *const c_char) {
     let event = match text(kind).as_str() {
         "quit" => AppEvent::Quit,
         "reopen" => AppEvent::Reopen,
+        "active" => AppEvent::Active(true),
+        "inactive" => AppEvent::Active(false),
+        "pressure:normal" => AppEvent::Pressure(0),
+        "pressure:warning" => AppEvent::Pressure(1),
+        "pressure:critical" => AppEvent::Pressure(2),
         _ => return,
     };
     APP_SINK.with(|sink| {
@@ -403,6 +416,20 @@ pub fn on_app_event(handler: impl Fn(AppEvent) + 'static) {
     APP_SINK.with_borrow_mut(|sink| *sink = Some(Box::new(handler)));
     // SAFETY: `app_event` reads the sink this thread keeps.
     unsafe { bay_engine_set_app_handler(Some(app_event)) };
+}
+
+/// The Mac's memory (bytes), and whether it's in Low Power Mode or on battery.
+pub fn system_state() -> (u64, bool, bool) {
+    let (mut memory, mut low_power, mut on_battery) = (0u64, false, false);
+    // SAFETY: plain out-parameters, main thread.
+    unsafe { bay_engine_system_state(&mut memory, &mut low_power, &mut on_battery) };
+    (memory, low_power, on_battery)
+}
+
+/// Quits: the app's quit flow (AppEvent::Quit) follows.
+pub fn terminate() {
+    // SAFETY: main thread.
+    unsafe { bay_engine_terminate() }
 }
 
 /// The answer to a quit: true goes on quitting, false cancels it.

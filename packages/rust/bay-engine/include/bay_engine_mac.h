@@ -21,6 +21,10 @@ int bay_engine_run(int argc, char **argv, BayEngineLaunched launched, void *cont
 typedef void (*BayAppEvent)(const char *type);
 void bay_engine_set_app_handler(BayAppEvent handler);
 void bay_engine_reply_terminate(bool quit);
+// Quits (the app's own ⌘Q, after its warning): applicationShouldTerminate: follows.
+void bay_engine_terminate(void);
+// The app's events also report "active", "inactive" (resigned or the screen locked) and "pressure:normal|warning|critical".
+void bay_engine_system_state(uint64_t *memory, bool *low_power, bool *on_battery);
 
 // An NNCoreWindow: its AppKit window and the host's root view in it. Release with bay_engine_release.
 void *bay_engine_window_open(double x, double y, double width, double height);
@@ -67,6 +71,8 @@ void bay_engine_set_event_handler(BayEngineEvent handler, void *context);
 typedef void (*BayWindowEvent)(const char *window_id, const char *type, double x, double y, double width, double height);
 void bay_shell_set_window_handler(BayWindowEvent handler);
 
+// "closeRequest" also comes: the window's close button was clicked, and the app decides (bay_shell_window_close).
+bool bay_shell_confirm(const char *title, const char *message, const char *confirm, const char *suppression, bool *suppressed);
 // A Chrome-hosted window for `profile`, with a root view GPUI draws in (bay_shell_window_root). Retained.
 void *bay_shell_window_make(const char *window_id, const char *profile, bool incognito, bool small);
 void *bay_shell_window_root(void *window);

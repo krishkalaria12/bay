@@ -137,6 +137,29 @@ void ReportFrame(NSWindow *window) {
 
 extern "C" void bay_shell_set_window_handler(BayWindowEvent handler) {
   gWindowHandler = handler;
+  // A click on a window's close button asks the app ("closeRequest"), which closes it or not (lib/windowClose.ts).
+  NNChromeWindowHost.shouldCloseHandler = ^BOOL(NSWindow *window) {
+    if (!WindowId(window) || !gWindowHandler) return YES;
+    Report(window, "closeRequest");
+    return NO;
+  };
+}
+
+// A question with two answers (an NSAlert): whether the first was chosen, and whether "Don't ask me again" was ticked
+// (`suppression` NULL for none). Main thread; it returns once answered.
+extern "C" bool bay_shell_confirm(const char *title, const char *message, const char *confirm, const char *suppression, bool *suppressed) {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = Text(title);
+  alert.informativeText = Text(message);
+  [alert addButtonWithTitle:Text(confirm)];
+  [alert addButtonWithTitle:@"Cancel"];
+  if (suppression) {
+    alert.showsSuppressionButton = YES;
+    alert.suppressionButton.title = Text(suppression);
+  }
+  const NSModalResponse response = [alert runModal];
+  if (suppressed) *suppressed = alert.suppressionButton.state == NSControlStateValueOn;
+  return response == NSAlertFirstButtonReturn;
 }
 
 extern "C" void *bay_shell_window_make(const char *window_id, const char *profile, bool incognito, bool small) {
