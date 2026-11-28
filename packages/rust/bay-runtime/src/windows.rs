@@ -222,3 +222,67 @@ fn little_bay_size(b: &Browser) -> Option<[f64; 2]> {
         _ => None,
     }
 }
+
+/// Tabs dragged out of their window and let go at `x`, `y` (points from its content's top-left; windowDrop.ts
+/// dropTabsOutside): over another of the app's windows they move there; elsewhere they open in a new window whose top
+/// left is near the pointer, the size of theirs. A private window keeps its tabs, as does one whose every tab went.
+/// The window they're in now.
+pub fn drop_tabs_outside(
+    b: &mut bay_state::Browser,
+    tab_ids: &[String],
+    source: &str,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    use bay_state::number::JsNumber;
+    let from = b.windows.get(source)?;
+    if from.incognito || tab_ids.is_empty() {
+        return None;
+    }
+    let frame = from.frame.map(|f| f.map(|v| v.0));
+    // AppKit's screen points, from the bottom-left.
+    let point = frame.map(|[fx, fy, _, height]| (fx + x, fy + height - y));
+    let over = point.and_then(|(px, py)| {
+        b.ui.focus_order.iter().find(|id| {
+            *id != source
+                && b.windows.get(*id).is_some_and(|w| {
+                    !w.incognito
+                        && !w.is_small()
+                        && w.frame.is_some_and(|[fx, fy, fw, fh]| {
+                            px >= fx.0 && px <= fx.0 + fw.0 && py >= fy.0 && py <= fy.0 + fh.0
+                        })
+                })
+        })
+    });
+    if let Some(over) = over.cloned() {
+        b.move_tabs_to_window(tab_ids, Some(&over));
+        return Some(over);
+    }
+    if b.view_tab_ids(source, None)
+        .iter()
+        .all(|id| tab_ids.contains(id))
+    {
+        return None;
+    }
+    let space_id = b.tabs.get(tab_ids.first()?)?.space_id.clone();
+    let (width, height) = frame.map_or((1200., 800.), |[_, _, w, h]| (w, h));
+    let frame = point.map(|(px, py)| {
+        [
+            JsNumber((px - 90.).round()),
+            JsNumber((py - height + 70.).round()),
+            JsNumber(width),
+            JsNumber(height),
+        ]
+    });
+    Some(
+        b.create_window(bay_state::store::CreateWindow {
+            space_id: Some(space_id),
+            tab_ids: tab_ids.to_vec(),
+            frame,
+            size: frame
+                .is_none()
+                .then_some([JsNumber(width), JsNumber(height)]),
+            ..Default::default()
+        }),
+    )
+}

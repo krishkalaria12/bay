@@ -152,3 +152,68 @@ fn the_session_saves_once_the_store_is_quiet() {
         "the same session isn't written again"
     );
 }
+
+#[test]
+fn a_tab_dragged_out_opens_a_window_at_the_pointer_or_joins_the_one_under_it() {
+    use bay_state::number::JsNumber;
+    let mut b = browser();
+    let one = b.create_window(CreateWindow {
+        url: Some("https://a.com".into()),
+        frame: Some([0., 0., 1000., 800.].map(JsNumber)),
+        ..Default::default()
+    });
+    let tab = b
+        .new_tab(
+            &one,
+            bay_state::store::NewTab {
+                url: Some("https://b.com".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let two = b.create_window(CreateWindow {
+        url: Some("https://c.com".into()),
+        frame: Some([1200., 0., 800., 600.].map(JsNumber)),
+        ..Default::default()
+    });
+    b.ui.focus_order = vec![two.clone(), one.clone()];
+
+    // Let go over the second window: the tab moves there.
+    let to = bay_runtime::windows::drop_tabs_outside(
+        &mut b,
+        std::slice::from_ref(&tab),
+        &one,
+        1400.,
+        500.,
+    );
+    assert_eq!(to.as_deref(), Some(two.as_str()));
+    assert_eq!(b.tabs[&tab].window_id, two);
+
+    // Let go over nothing: a new window, the dragging window's size, its corner near the pointer.
+    let back = b.active_tab_id(&two, None).unwrap();
+    let made = bay_runtime::windows::drop_tabs_outside(
+        &mut b,
+        std::slice::from_ref(&back),
+        &two,
+        900.,
+        100.,
+    )
+    .expect("a new window");
+    assert!(made != one && made != two);
+    let frame = b.windows[&made].frame.expect("placed").map(|v| v.0);
+    assert_eq!(
+        frame,
+        [1200. + 900. - 90., 600. - 100. - 600. + 70., 800., 600.]
+    );
+}
+
+#[test]
+fn a_window_dragging_out_its_only_tab_keeps_it() {
+    let mut b = browser();
+    let one = window(&mut b, "https://a.com");
+    let tab = b.active_tab_id(&one, None).unwrap();
+    assert_eq!(
+        bay_runtime::windows::drop_tabs_outside(&mut b, &[tab], &one, -50., 10.),
+        None
+    );
+}
