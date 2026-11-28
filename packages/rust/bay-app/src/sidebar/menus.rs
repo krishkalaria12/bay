@@ -1,0 +1,852 @@
+//! The sidebar's menus (components/sidebar/contextMenus.ts, spaces/SpaceSwitcher.tsx, sidebar/NewMenu.tsx): a tab's,
+//! a group's, a folder's, the space's, the sidebar's own and the + menu. Native menus at the pointer; the choice runs
+//! on the store as one sidebar edit, so ⌘Z takes it back.
+
+use bay_state::Browser;
+use bay_state::store::{CreateWindow, GroupPatch, OpenPane, TabPlacement};
+use bay_widgets::{MenuItem, show_menu};
+use gpui::{App, ClipboardItem, Entity};
+
+use super::tab_title;
+use crate::app::{Shell, update_store};
+use crate::tokens::GROUP_COLORS;
+
+fn item(id: &str, title: &str, symbol: &str) -> MenuItem {
+    MenuItem::action(id, title).symbol(symbol)
+}
+
+/// Runs the choice as one sidebar edit of the window.
+fn edit(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    cx: &mut App,
+    change: impl FnOnce(&mut Browser, &str),
+) {
+    let w = window_id.to_owned();
+    update_store(shell, cx, |b| {
+        b.record_sidebar_edit(Some(&w), |b| change(b, &w))
+    });
+}
+
+/// The folders a tab or folder can move into, and New Folder.
+fn folder_items(b: &Browser, window_id: &str, prefix: &str, except: Option<&str>) -> Vec<MenuItem> {
+    let space = b
+        .windows
+        .get(window_id)
+        .map(|w| w.space_id.clone())
+        .unwrap_or_default();
+    let mut items: Vec<MenuItem> = b
+        .pinned_folders
+        .values()
+        .filter(|f| f.space_id == space && Some(f.id.as_str()) != except)
+        .map(|f| MenuItem::action(format!("{prefix}{}", f.id), f.name.clone()).symbol("folder"))
+        .collect();
+    if !items.is_empty() {
+        items.push(MenuItem::separator());
+    }
+    items.push(item(
+        &format!("{prefix}new"),
+        "New Folder",
+        "folder.badge.plus",
+    ));
+    items
+}
+
+fn links(b: &Browser, ids: &[String], markdown: bool) -> String {
+    ids.iter()
+        .filter_map(|id| b.tabs.get(id))
+        .filter(|t| !t.url.is_empty())
+        .map(|t| {
+            if markdown {
+                format!("- [{}]({})", tab_title(t), t.url)
+            } else {
+                t.url.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A tab's menu (openTabMenu), or a selection's when the tab is part of one.
+pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut App) {
+    let items = {
+        let b = &shell.read(cx).store;
+        let Some(t) = b.tabs.get(tab_id) else {
+            return;
+        };
+        let selection = b.selection.get(window_id).cloned().unwrap_or_default();
+        if selection.len() > 1 && selection.contains(&t.id) {
+            return selection_menu(shell, window_id, selection, cx);
+        }
+        let away = bay_state::store::away_from_pin(t);
+        let group = b
+            .groups
+            .values()
+            .find(|g| g.tab_ids.contains(&t.id))
+            .map(|g| g.id.clone());
+        let split = b.split_of(&t.id).cloned();
+        let active = b.active_tab_id(window_id, None);
+        let current = active.as_deref() == Some(t.id.as_str());
+        let private = bay_state::store::is_incognito_space(&t.space_id);
+        let view = b.view_tab_ids(window_id, None);
+        let list: Vec<&String> = view
+            .iter()
+            .filter(|id| b.tabs.get(*id).is_some_and(|o| !o.pinned_page()))
+            .collect();
+        let at = list.iter().position(|id| **id == t.id);
+        let above = at.is_some_and(|i| i > 0) && !t.pinned_page();
+        let below = at.is_some_and(|i| i + 1 < list.len()) && !t.pinned_page();
+        let others = list.iter().any(|id| **id != t.id);
+        let spaces: Vec<MenuItem> = b
+            .space_order
+            .iter()
+            .filter_map(|id| b.spaces.get(id))
+            .map(|s| {
+                MenuItem::action(format!("space:{}", s.id), s.name.clone())
+                    .checked(s.id == t.space_id)
+                    .enabled(s.id != t.space_id)
+            })
+            .collect();
+        let groups: Vec<MenuItem> = b
+            .groups
+            .values()
+            .filter(|g| g.space_id == t.space_id && Some(&g.id) != group.as_ref())
+            .map(|g| MenuItem::action(format!("group:{}", g.id), b.group_label(g)))
+            .collect();
+        let windows: Vec<MenuItem> = b
+            .window_order
+            .iter()
+            .filter(|w| {
+                *w != window_id
+                    && b.windows
+                        .get(*w)
+                        .is_some_and(|w| !w.incognito && !w.is_small())
+            })
+            .map(|w| MenuItem::action(format!("window:{w}"), b.window_title(w)))
+            .collect();
+        let folder = t.is_row().then(|| t.folder_id.clone()).flatten();
+        let has_page = !t.url.is_empty();
+        let mut more = Vec::new();
+        if !t.pinned_page() {
+            more.push(item(
+                "keep",
+                if t.kept == Some(true) {
+                    "Don’t Keep Tab"
+                } else {
+                    "Keep Tab"
+                },
+                "anchor",
+            ));
+        }
+        if t.custom_title.is_some() {
+            more.push(item("resetName", "Reset Name", "arrow.counterclockwise"));
+        }
+        if t.custom_icon.is_some() {
+            more.push(item("resetIcon", "Reset Icon", "arrow.counterclockwise"));
+        }
+        more.push(
+            item("copyMd", "Copy Markdown Link", "m.square")
+                .enabled(has_page)
+                .shortcut("c", &["option", "shift", "command"]),
+        );
+        more.push(MenuItem::separator());
+        more.push(
+            item(
+                "mute",
+                if t.muted { "Unmute Site" } else { "Mute Site" },
+                if t.muted {
+                    "speaker.wave.2"
+                } else {
+                    "speaker.slash"
+                },
+            )
+            .enabled(has_page),
+        );
+        more.push(
+            item("sleep", "Put Tab to Sleep", "moon")
+                .enabled(!current && shell.read(cx).live(&t.id).is_some()),
+        );
+        more.push(MenuItem::separator());
+        if !t.pinned_page() {
+            match &group {
+                Some(_) => more.push(item("ungroup", "Remove from Group", "folder.badge.minus")),
+                None => more.push(
+                    item(
+                        "newGroup",
+                        "New Group with Tab",
+                        "plus.rectangle.on.rectangle",
+                    )
+                    .shortcut("n", &["control", "command"]),
+                ),
+            }
+            if !groups.is_empty() {
+                more.push(MenuItem::submenu("Move to Group", groups).symbol("rectangle.stack"));
+            }
+        }
+        more.push(MenuItem::separator());
+        more.push(
+            item("window:new", "Move to New Window", "macwindow.on.rectangle")
+                .enabled(!private)
+                .shortcut("n", &["option", "shift", "command"]),
+        );
+        if !windows.is_empty() && !private {
+            more.push(MenuItem::submenu("Move to Window", windows).symbol("macwindow"));
+        }
+        more.push(
+            item(
+                "copyToWindow",
+                "Open Copy in New Window",
+                "macwindow.badge.plus",
+            )
+            .enabled(has_page),
+        );
+        more.push(MenuItem::separator());
+        more.push(
+            item("closeOthers", "Close Other Tabs", "xmark.square")
+                .enabled(others)
+                .shortcut("w", &["option", "command"]),
+        );
+        more.push(item("closeAbove", "Close Tabs Above", "arrow.up").enabled(above));
+        let mut items = Vec::new();
+        if t.pinned_page() {
+            items.push(
+                item("backToPin", "Back to Pinned URL", "arrow.uturn.backward")
+                    .enabled(away)
+                    .shortcut("\r", &["command"]),
+            );
+            items.push(item("replacePin", "Replace Pin with Current Page", "pin").enabled(away));
+            items.push(MenuItem::separator());
+        }
+        items.push(
+            item(
+                "pinRow",
+                if t.is_row() { "Unpin Tab" } else { "Pin Tab" },
+                if t.is_row() { "pin.slash" } else { "pin" },
+            )
+            .shortcut("d", &["shift", "command"]),
+        );
+        items.push(item(
+            "essential",
+            if t.pinned {
+                "Remove from Essentials"
+            } else {
+                "Add to Essentials"
+            },
+            "square.grid.2x2",
+        ));
+        items.push(
+            MenuItem::submenu(
+                "Move to Folder",
+                folder_items(b, window_id, "folder:", folder.as_deref()),
+            )
+            .symbol("folder"),
+        );
+        if folder.is_some() {
+            items.push(item(
+                "leaveFolder",
+                "Remove from Folder",
+                "folder.badge.minus",
+            ));
+        }
+        items.push(
+            MenuItem::submenu("Move to Space", spaces)
+                .symbol("square.stack.3d.up")
+                .enabled(!private),
+        );
+        items.push(MenuItem::separator());
+        items.push(
+            item("copy", "Copy Address", "link")
+                .enabled(has_page)
+                .shortcut("c", &["shift", "command"]),
+        );
+        items.push(item("rename", "Rename…", "pencil").shortcut("r", &["control", "command"]));
+        items.push(item("duplicate", "Duplicate", "plus.square.on.square"));
+        if !current
+            && active.is_some()
+            && !split
+                .as_ref()
+                .is_some_and(|s| active.as_ref().is_some_and(|a| s.tab_ids.contains(a)))
+        {
+            items.push(item(
+                "split",
+                "Split with Current Tab",
+                "rectangle.split.2x1",
+            ));
+        }
+        if split.is_some() {
+            items.push(
+                item(
+                    "unsplit",
+                    "Remove from Split View",
+                    "rectangle.split.2x1.slash",
+                )
+                .shortcut("-", &["shift", "control"]),
+            );
+        }
+        items.push(MenuItem::submenu("More", more).symbol("ellipsis.circle"));
+        items.push(MenuItem::separator());
+        items.push(item("close", "Close Tab", "xmark").shortcut("w", &["command"]));
+        items.push(item("closeBelow", "Close Tabs Below", "arrow.down").enabled(below));
+        items
+    };
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let tab = tab_id.to_owned();
+    match choice.as_str() {
+        "rename" => {
+            let key = format!("t:{tab}");
+            return begin_rename_in(shell, window_id, &key, cx);
+        }
+        "copy" | "copyMd" => {
+            let b = &shell.read(cx).store;
+            let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
+            return cx.write_to_clipboard(ClipboardItem::new_string(
+                text.trim_start_matches("- ").to_owned(),
+            ));
+        }
+        "sleep" => {
+            return shell.update(cx, |shell, cx| {
+                shell.put_to_sleep(&tab);
+                shell.changed(cx);
+            });
+        }
+        _ => {}
+    }
+    edit(shell, window_id, cx, |b, w| {
+        let ids = vec![tab.clone()];
+        match choice.as_str() {
+            "backToPin" => b.return_to_pinned_url(&tab),
+            "replacePin" => {
+                let url = b.tabs.get(&tab).map(|t| t.url.clone());
+                b.set_pinned_url(&tab, url.as_deref());
+            }
+            "pinRow" => {
+                let row = b.tabs.get(&tab).is_some_and(|t| t.is_row());
+                b.pin_rows(&ids, !row);
+            }
+            "essential" => b.toggle_pin(&tab),
+            "leaveFolder" => {
+                let parent = b
+                    .tabs
+                    .get(&tab)
+                    .and_then(|t| t.folder_id.clone())
+                    .and_then(|f| b.pinned_folders.get(&f))
+                    .and_then(|f| f.parent_id.clone());
+                b.place_tabs(
+                    &ids,
+                    TabPlacement {
+                        row: Some(true),
+                        folder_id: parent,
+                        ..Default::default()
+                    },
+                );
+            }
+            "keep" => {
+                let kept = b.tabs.get(&tab).is_some_and(|t| t.kept == Some(true));
+                b.update_tab(
+                    &tab,
+                    bay_state::store::TabPatch {
+                        kept: Some((!kept).then_some(true)),
+                        ..Default::default()
+                    },
+                    None,
+                );
+            }
+            "resetName" => b.update_tab(
+                &tab,
+                bay_state::store::TabPatch {
+                    custom_title: Some(None),
+                    ..Default::default()
+                },
+                None,
+            ),
+            "resetIcon" => b.update_tab(
+                &tab,
+                bay_state::store::TabPatch {
+                    custom_icon: Some(None),
+                    ..Default::default()
+                },
+                None,
+            ),
+            "mute" => {
+                let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
+                b.set_muted(&ids, !muted);
+            }
+            "ungroup" => b.remove_tabs_from_group(&ids),
+            "newGroup" => {
+                b.create_group(&ids, None, None, None);
+            }
+            "window:new" => {
+                b.move_tabs_to_window(&ids, None);
+            }
+            "copyToWindow" => {
+                if let Some(t) = b.tabs.get(&tab).cloned() {
+                    let private = bay_state::store::is_incognito_space(&t.space_id);
+                    b.create_window(CreateWindow {
+                        incognito: private,
+                        space_id: (!private).then_some(t.space_id),
+                        url: Some(t.url),
+                        ..Default::default()
+                    });
+                }
+            }
+            "closeOthers" | "closeAbove" | "closeBelow" => {
+                let view = b.view_tab_ids(w, None);
+                let list: Vec<String> = view
+                    .into_iter()
+                    .filter(|id| b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
+                    .collect();
+                let at = list.iter().position(|id| *id == tab).unwrap_or(0);
+                let closing: Vec<String> = match choice.as_str() {
+                    "closeAbove" => list[..at].to_vec(),
+                    "closeBelow" => list
+                        .get(at + 1..)
+                        .map(<[String]>::to_vec)
+                        .unwrap_or_default(),
+                    _ => list.into_iter().filter(|id| *id != tab).collect(),
+                };
+                b.close_tabs(&closing);
+            }
+            "duplicate" => {
+                b.duplicate_tab(&tab);
+            }
+            "split" => {
+                let _ = b.open_split_pane(
+                    w,
+                    OpenPane {
+                        tab_id: Some(tab.clone()),
+                        ..Default::default()
+                    },
+                );
+            }
+            "unsplit" => b.remove_tab_from_split(&tab),
+            "close" => b.close_tab(&tab),
+            other => {
+                if let Some(space) = other.strip_prefix("space:") {
+                    b.move_tab_to_space(&tab, space, Some(w));
+                } else if let Some(group) = other.strip_prefix("group:") {
+                    b.add_tabs_to_group(group, &ids);
+                } else if let Some(target) = other.strip_prefix("window:") {
+                    b.move_tabs_to_window(&ids, Some(target));
+                } else if let Some(folder) = other.strip_prefix("folder:") {
+                    into_folder(b, w, &ids, folder);
+                }
+            }
+        }
+    });
+}
+
+/// Rows into a folder, or a new one made for them (named "New Folder").
+fn into_folder(b: &mut Browser, window_id: &str, ids: &[String], folder: &str) {
+    if folder == "new" {
+        b.new_pinned_folder(window_id, ids, "New Folder", None, None, None);
+    } else {
+        b.place_tabs(
+            ids,
+            TabPlacement {
+                row: Some(true),
+                folder_id: Some(folder.to_owned()),
+                ..Default::default()
+            },
+        );
+    }
+}
+
+/// A selection's menu (openMultiMenu).
+fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: &mut App) {
+    let count = ids.len();
+    let items = vec![
+        item(
+            "group",
+            &format!("New Group with {count} Tabs"),
+            "plus.rectangle.on.rectangle",
+        ),
+        item("pinRows", &format!("Pin {count} Tabs"), "pin"),
+        item("split", "Open in Split View", "rectangle.split.2x1")
+            .enabled((2..=4).contains(&count)),
+        item("window", "Move to New Window", "macwindow.on.rectangle"),
+        item("copy", "Copy Addresses", "link"),
+        MenuItem::separator(),
+        item("close", &format!("Close {count} Tabs"), "xmark"),
+    ];
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    if choice == "copy" {
+        let text = links(&shell.read(cx).store, &ids, false);
+        return cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    edit(shell, window_id, cx, |b, w| {
+        match choice.as_str() {
+            "group" => {
+                b.create_group(&ids, None, None, None);
+            }
+            "pinRows" => b.pin_rows(&ids, true),
+            "split" => {
+                if let Some(split) = b.create_split(&ids, "horizontal")
+                    && let Some(first) = b
+                        .splits
+                        .get(&split)
+                        .and_then(|s| s.tab_ids.first().cloned())
+                {
+                    b.activate(&first, Some(w));
+                }
+            }
+            "window" => {
+                b.move_tabs_to_window(&ids, None);
+            }
+            "close" => b.close_tabs(&ids),
+            _ => {}
+        }
+        b.set_selection(w, &[]);
+    });
+}
+
+/// A group's menu (openGroupMenu).
+pub fn group_menu(shell: &Entity<Shell>, window_id: &str, group_id: &str, cx: &mut App) {
+    let items = {
+        let b = &shell.read(cx).store;
+        let Some(g) = b.groups.get(group_id) else {
+            return;
+        };
+        let mut colors = vec![
+            MenuItem::action("color:", "Neutral").checked(g.color.is_none()),
+            MenuItem::separator(),
+        ];
+        colors.extend(GROUP_COLORS.iter().map(|(id, name, hex)| {
+            MenuItem::action(format!("color:{id}"), *name)
+                .swatch(&format!("#{hex:06X}"))
+                .checked(g.color.as_deref() == Some(*id))
+        }));
+        vec![
+            item("rename", "Rename…", "character.cursor.ibeam"),
+            MenuItem::submenu("Color", colors).symbol("paintpalette"),
+            MenuItem::separator(),
+            item("newTab", "New Tab in Group", "plus").shortcut("t", &["option", "command"]),
+            item(
+                "pin",
+                if g.pinned { "Unpin Group" } else { "Pin Group" },
+                if g.pinned { "pin.slash" } else { "pin" },
+            ),
+            item(
+                "collapse",
+                if g.collapsed {
+                    "Expand Group"
+                } else {
+                    "Collapse Group"
+                },
+                if g.collapsed {
+                    "chevron.down"
+                } else {
+                    "chevron.up"
+                },
+            ),
+            MenuItem::separator(),
+            item("copy", "Copy All Links", "link"),
+            item(
+                "copyMd",
+                "Copy All Links as Markdown",
+                "text.badge.checkmark",
+            ),
+            MenuItem::separator(),
+            item("ungroup", "Ungroup", "folder.badge.minus"),
+            item("bookmarkBar", "Move to Bookmark Bar", "bookmark"),
+            item("close", "Close Group", "xmark"),
+            item("delete", "Delete Group", "trash"),
+        ]
+    };
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let group = group_id.to_owned();
+    match choice.as_str() {
+        "rename" => return begin_rename_in(shell, window_id, &format!("g:{group}"), cx),
+        "copy" | "copyMd" => {
+            let b = &shell.read(cx).store;
+            let ids = b
+                .groups
+                .get(&group)
+                .map(|g| g.tab_ids.clone())
+                .unwrap_or_default();
+            let text = links(b, &ids, choice == "copyMd");
+            return cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        "newTab" => {
+            let w = window_id.to_owned();
+            return update_store(shell, cx, |b| b.open_new_tab_panel(&w, Some(&group)));
+        }
+        _ => {}
+    }
+    edit(shell, window_id, cx, |b, _| {
+        let g = b.groups.get(&group).cloned();
+        match choice.as_str() {
+            "pin" => b.update_group(
+                &group,
+                GroupPatch {
+                    pinned: Some(!g.as_ref().is_some_and(|g| g.pinned)),
+                    ..Default::default()
+                },
+            ),
+            "collapse" => b.update_group(
+                &group,
+                GroupPatch {
+                    collapsed: Some(!g.as_ref().is_some_and(|g| g.collapsed)),
+                    ..Default::default()
+                },
+            ),
+            "ungroup" => b.ungroup(&group),
+            "bookmarkBar" => b.move_group_to_bookmarks_bar(&group),
+            "close" => b.close_group(&group),
+            "delete" => b.delete_group(&group),
+            other => {
+                if let Some(color) = other.strip_prefix("color:") {
+                    let color = (!color.is_empty()).then(|| color.to_owned());
+                    b.update_group(
+                        &group,
+                        GroupPatch {
+                            color: Some(color),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// A folder's menu (openFolderMenu).
+pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: &mut App) {
+    let items = {
+        let b = &shell.read(cx).store;
+        let Some(f) = b.pinned_folders.get(folder_id) else {
+            return;
+        };
+        let members = !b.folder_tab_ids(folder_id, true).is_empty();
+        let depth = bay_state::store::folder_depth(&b.pinned_folders, folder_id);
+        let mut items = vec![
+            item(
+                "collapse",
+                if f.collapsed {
+                    "Open Folder"
+                } else {
+                    "Close Folder"
+                },
+                if f.collapsed { "folder" } else { "folder.fill" },
+            ),
+            item("rename", "Rename…", "character.cursor.ibeam"),
+        ];
+        if f.icon.is_some() {
+            items.push(item("resetIcon", "Reset Icon", "arrow.counterclockwise"));
+        }
+        items.push(MenuItem::separator());
+        items.push(
+            item("newFolder", "New Folder Inside", "folder.badge.plus")
+                .enabled(depth < bay_state::store::MAX_FOLDER_DEPTH),
+        );
+        items.push(
+            MenuItem::submenu(
+                "Move to Folder",
+                folder_items(b, window_id, "folder:", Some(folder_id)),
+            )
+            .symbol("folder"),
+        );
+        if f.parent_id.is_some() {
+            items.push(item("moveOut", "Move Out of Folder", "folder.badge.minus"));
+        }
+        items.push(item("copy", "Copy All Links", "link").enabled(members));
+        items.push(
+            item(
+                "copyMd",
+                "Copy All Links as Markdown",
+                "text.badge.checkmark",
+            )
+            .enabled(members),
+        );
+        items.push(MenuItem::separator());
+        items.push(item("delete", "Remove Folder", "trash"));
+        items
+    };
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let folder = folder_id.to_owned();
+    match choice.as_str() {
+        "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
+        "copy" | "copyMd" => {
+            let b = &shell.read(cx).store;
+            let text = links(b, &b.folder_tab_ids(&folder, true), choice == "copyMd");
+            return cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        _ => {}
+    }
+    edit(shell, window_id, cx, |b, w| {
+        let f = b.pinned_folders.get(&folder).cloned();
+        match choice.as_str() {
+            "collapse" => b.update_pinned_folder(
+                &folder,
+                None,
+                None,
+                Some(!f.as_ref().is_some_and(|f| f.collapsed)),
+            ),
+            "resetIcon" => b.update_pinned_folder(&folder, None, Some(None), None),
+            "newFolder" => {
+                b.new_pinned_folder(w, &[], "New Folder", Some(&folder), None, None);
+            }
+            "moveOut" => {
+                let grand = f
+                    .and_then(|f| f.parent_id)
+                    .and_then(|p| b.pinned_folders.get(&p))
+                    .and_then(|p| p.parent_id.clone());
+                b.move_pinned_folder(&folder, None, Some(grand.as_deref()));
+            }
+            "delete" => b.delete_pinned_folder(&folder),
+            other => {
+                if let Some(target) = other.strip_prefix("folder:") {
+                    let parent = if target == "new" {
+                        b.new_pinned_folder(w, &[], "New Folder", None, None, None)
+                    } else {
+                        Some(target.to_owned())
+                    };
+                    b.move_pinned_folder(&folder, None, Some(parent.as_deref()));
+                }
+            }
+        }
+    });
+}
+
+/// The space's menu (SpaceSwitcher.tsx, its title's ellipsis).
+pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
+    let more_than_one = shell.read(cx).store.space_order.len() > 1;
+    let items = vec![
+        item("rename", "Rename…", "character.cursor.ibeam"),
+        item("look", "Edit Theme…", "paintpalette"),
+        MenuItem::separator(),
+        item("newFolder", "New Folder", "folder.badge.plus"),
+        MenuItem::separator(),
+        item("delete", "Delete Space…", "trash").enabled(more_than_one),
+    ];
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let space = space_id.to_owned();
+    match choice.as_str() {
+        "rename" | "look" => {
+            let w = window_id.to_owned();
+            return shell.update(cx, |shell, cx| {
+                shell.edit_space = Some((w, space, choice == "look"));
+                shell.changed(cx);
+            });
+        }
+        "delete" => {
+            let w = window_id.to_owned();
+            return update_store(shell, cx, |b| {
+                b.delete_space(&space);
+                let _ = w;
+            });
+        }
+        _ => {}
+    }
+    edit(shell, window_id, cx, |b, w| {
+        if choice == "newFolder" {
+            b.new_pinned_folder(w, &[], "New Folder", None, Some(&space), None);
+        }
+    });
+}
+
+/// The sidebar's own menu, on its empty room (openSidebarMenu).
+pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+    let muted = {
+        let b = &shell.read(cx).store;
+        let view = b.view_tab_ids(window_id, None);
+        !view.is_empty()
+            && view
+                .iter()
+                .all(|id| b.tabs.get(id).is_some_and(|t| t.muted))
+    };
+    let items = vec![
+        item("newTab", "New Tab", "plus").shortcut("t", &["command"]),
+        MenuItem::separator(),
+        item("clean", "Clean Up Tabs", "wand.and.stars").shortcut("k", &["option", "command"]),
+        item(
+            "mute",
+            if muted {
+                "Unmute All Tabs"
+            } else {
+                "Mute All Tabs"
+            },
+            if muted {
+                "speaker.wave.2"
+            } else {
+                "speaker.slash"
+            },
+        ),
+        item("closeAll", "Close All Tabs", "xmark").shortcut("k", &["shift", "command"]),
+        MenuItem::separator(),
+        item("newFolder", "New Folder", "folder.badge.plus"),
+    ];
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    if choice == "newTab" {
+        let w = window_id.to_owned();
+        return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));
+    }
+    edit(shell, window_id, cx, |b, w| match choice.as_str() {
+        "clean" => {
+            b.clean_up_tabs(w, None, None);
+        }
+        "mute" => {
+            let view = b.view_tab_ids(w, None);
+            b.set_muted(&view, !muted);
+        }
+        "closeAll" => {
+            let all: Vec<String> = b
+                .view_tab_ids(w, None)
+                .into_iter()
+                .filter(|id| !b.in_pinned_container(id))
+                .collect();
+            b.close_tabs(&all);
+        }
+        "newFolder" => {
+            b.new_pinned_folder(w, &[], "New Folder", None, None, None);
+        }
+        _ => {}
+    });
+}
+
+/// The footer's + (sidebar/NewMenu.tsx): a space, a folder, a split, a tab.
+pub fn new_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+    let items = vec![
+        item("space", "New Space", "plus.square.on.square"),
+        item("folder", "New Folder", "folder.badge.plus"),
+        item("split", "Split View", "rectangle.split.2x1").shortcut("=", &["control", "shift"]),
+        item("tab", "New Tab", "plus").shortcut("t", &["command"]),
+    ];
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    let w = window_id.to_owned();
+    match choice.as_str() {
+        "space" => shell.update(cx, |shell, cx| {
+            shell.edit_space = Some((w, String::new(), false));
+            shell.changed(cx);
+        }),
+        "tab" => update_store(shell, cx, |b| b.open_new_tab_panel(&w, None)),
+        "split" => update_store(shell, cx, |b| {
+            let _ = b.open_split_pane(&w, OpenPane::default());
+        }),
+        "folder" => edit(shell, window_id, cx, |b, w| {
+            b.new_pinned_folder(w, &[], "New Folder", None, None, None);
+        }),
+        _ => {}
+    }
+}
+
+/// Renaming a row from a menu: the window's view starts it.
+fn begin_rename_in(shell: &Entity<Shell>, window_id: &str, key: &str, cx: &mut App) {
+    shell.update(cx, |shell, cx| {
+        shell.rename_request = Some((window_id.to_owned(), key.to_owned()));
+        shell.changed(cx);
+    });
+}

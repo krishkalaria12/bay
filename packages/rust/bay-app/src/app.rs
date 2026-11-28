@@ -170,6 +170,14 @@ pub struct Shell {
     next_token: u64,
     menu: MenuBar,
     pub engine: crate::engine::EngineLink,
+    /// The tab a window's last plain or ⌘ click was on, for ⇧'s range (sidebar/actions.ts anchors).
+    pub anchors: HashMap<String, String>,
+    /// A window ⌘. gave the sidebar to, for it to take the keyboard.
+    pub focus_sidebar_request: Option<String>,
+    /// A row a menu asked to rename, for its window to start: (window, row key).
+    pub rename_request: Option<(String, String)>,
+    /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
+    pub edit_space: Option<(String, String, bool)>,
     /// The windows whose traffic lights sit on the top strip's middle.
     lights_on_strip: std::collections::HashSet<String>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
@@ -197,6 +205,10 @@ impl Shell {
             tokens: HashMap::new(),
             next_token: 1,
             engine: crate::engine::EngineLink::new(sender.clone()),
+            anchors: HashMap::new(),
+            rename_request: None,
+            focus_sidebar_request: None,
+            edit_space: None,
             lights_on_strip: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
@@ -232,6 +244,13 @@ impl Shell {
     /// The tab's page is in its own full screen (a video's).
     pub fn pages_fullscreen(&self, tab_id: &str) -> bool {
         self.pages.facts(tab_id).fullscreen
+    }
+
+    /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
+    pub fn put_to_sleep(&mut self, tab_id: &str) {
+        if let Some(live) = self.live.get(tab_id) {
+            live.page.discard(true);
+        }
     }
 
     /// Where queued work goes (the app's inbound queue).

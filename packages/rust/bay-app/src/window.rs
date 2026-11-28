@@ -17,7 +17,16 @@ use crate::card::{self, CardLayout};
 use crate::command_bar::CommandBar;
 use crate::sidebar;
 
-actions!(bay_window, [CloseFind, FindNext, FindPrevious]);
+actions!(
+    bay_window,
+    [
+        CloseFind,
+        FindNext,
+        FindPrevious,
+        CommitRename,
+        CancelRename
+    ]
+);
 
 /// The window's metrics (apps/browser/src/lib/constants.ts layout).
 pub mod layout {
@@ -25,7 +34,6 @@ pub mod layout {
     pub const SIDEBAR_HEADER: f32 = 46.;
     pub const SIDEBAR_INSET: f32 = 6.;
     pub const ROW_HEIGHT: f32 = 36.;
-    pub const ROW_GAP: f32 = 2.;
     pub const PINNED_HEIGHT: f32 = 41.;
     pub const CARD_TOP: f32 = 6.;
     pub const CARD_INSET: f32 = 7.;
@@ -37,6 +45,11 @@ pub mod layout {
 pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
     card::bind_keys(cx);
+    sidebar::bind_keys(cx);
+    cx.bind_keys([
+        gpui::KeyBinding::new("enter", CommitRename, Some("RenameField")),
+        gpui::KeyBinding::new("escape", CancelRename, Some("RenameField")),
+    ]);
 }
 
 pub struct BrowserWindow {
@@ -48,7 +61,10 @@ pub struct BrowserWindow {
     focused_tab: Option<String>,
     /// Whether the window's background is see-through now (a glass theme's material needs it).
     see_through: bool,
-    pub scroll: gpui::ScrollHandle,
+    /// The sidebar's scroll, drag, keyboard and rename state.
+    pub sidebar: sidebar::SidebarState,
+    pub sidebar_focus: FocusHandle,
+    pub rename_field: Entity<TextInput>,
     /// Find on the shown tab: its field, and the request it was last focused for.
     pub find_field: Entity<TextInput>,
     pub replace_field: Entity<TextInput>,
@@ -99,7 +115,9 @@ impl BrowserWindow {
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
-            scroll: gpui::ScrollHandle::new(),
+            sidebar: sidebar::SidebarState::default(),
+            sidebar_focus: cx.focus_handle(),
+            rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
             find_request: None,
@@ -114,6 +132,27 @@ impl BrowserWindow {
     /// page (as in Chrome, so Space reaches the page rather than the row that was clicked). A blank tab switched to opens
     /// the command bar (BlankTabSurface), unless the window opened showing it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
+        let (rename, focus) = self.shell.update(cx, |shell, _| {
+            let rename = shell
+                .rename_request
+                .take_if(|(w, _)| *w == self.id)
+                .map(|(_, key)| key);
+            let focus = shell
+                .focus_sidebar_request
+                .take_if(|w| *w == self.id)
+                .is_some();
+            (rename, focus)
+        });
+        if focus {
+            self.focus_sidebar(window, cx);
+        }
+        if let Some(key) = rename {
+            return self.begin_rename(&key, window, cx);
+        }
+        if self.sidebar.renaming.is_some() || self.sidebar.keyboard_row.is_some() {
+            return;
+        }
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
@@ -178,6 +217,83 @@ impl BrowserWindow {
                 None => {}
             }
         }
+    }
+
+    /// The shown page's keyboard focus, else the window's.
+    pub fn focus_handle_for_page(&self, cx: &App) -> FocusHandle {
+        let shell = self.shell.read(cx);
+        shell
+            .store
+            .active_tab_id(&self.id, None)
+            .and_then(|id| shell.live(&id))
+            .map_or_else(|| self.focus.clone(), |live| live.native.focus_handle(cx))
+    }
+
+    /// Renames the row (`t:`, `g:` or `f:`) in place: its field holds its name, selected, and takes the keyboard.
+    pub fn begin_rename(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = {
+            let b = &self.shell.read(cx).store;
+            match key.split_once(':') {
+                Some(("t", id)) => b
+                    .tabs
+                    .get(id)
+                    .map(|t| t.custom_title.clone().unwrap_or_else(|| t.title.clone())),
+                Some(("g", id)) => b.groups.get(id).map(|g| g.name.clone()),
+                Some(("f", id)) => b.pinned_folders.get(id).map(|f| f.name.clone()),
+                _ => None,
+            }
+        };
+        let Some(name) = name else {
+            return;
+        };
+        self.sidebar.renaming = Some(key.to_owned());
+        self.rename_field
+            .update(cx, |field, cx| field.set_text(name, cx));
+        window.focus(&self.rename_field.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, _: &CommitRename, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.sidebar.renaming.take() else {
+            return;
+        };
+        let text = self.rename_field.read(cx).text().trim().to_owned();
+        let (shell, w) = (self.shell.clone(), self.id.clone());
+        update_store(&shell, cx, |b| {
+            b.record_sidebar_edit(Some(&w), |b| match key.split_once(':') {
+                Some(("t", id)) => {
+                    let title = b.tabs.get(id).map(|t| t.title.clone()).unwrap_or_default();
+                    // A name that's the page's own (or nothing) is no name of its own.
+                    let custom = (!text.is_empty() && text != title).then_some(text);
+                    b.update_tab(
+                        id,
+                        bay_state::store::TabPatch {
+                            custom_title: Some(custom),
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                }
+                Some(("g", id)) => b.update_group(
+                    id,
+                    bay_state::store::GroupPatch {
+                        name: Some(text),
+                        ..Default::default()
+                    },
+                ),
+                Some(("f", id)) if !text.is_empty() => {
+                    b.update_pinned_folder(id, Some(text), None, None)
+                }
+                _ => {}
+            })
+        });
+        window.focus(&self.focus_handle_for_page(cx), cx);
+    }
+
+    fn cancel_rename(&mut self, _: &CancelRename, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar.renaming = None;
+        window.focus(&self.focus_handle_for_page(cx), cx);
+        cx.notify();
     }
 
     pub fn theme(&self, window: &Window, cx: &App) -> Theme {
@@ -358,6 +474,8 @@ impl Render for BrowserWindow {
         for field in [&self.find_field, &self.replace_field] {
             field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
         }
+        self.rename_field
+            .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let Some(w) = b.windows.get(&self.id) else {
@@ -430,6 +548,9 @@ impl Render for BrowserWindow {
             .on_action(cx.listener(Self::on_close_find))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
+            .on_action(cx.listener(Self::undo_edit))
+            .on_action(cx.listener(Self::commit_rename))
+            .on_action(cx.listener(Self::cancel_rename))
             .child(WindowBackdrop::new(&theme))
             .track_focus(&self.focus)
             .child(div().h_full().w(px(slot)).flex_none().children(sidebar))

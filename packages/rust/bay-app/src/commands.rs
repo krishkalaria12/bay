@@ -85,6 +85,9 @@ const RUNS: &[&str] = &[
     "setAppearance",
     "toggleOpenLinksInLittleBay",
     "undoPinnedFolderMove",
+    "focusSidebar",
+    "renameTab",
+    "newSpace",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -475,6 +478,13 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             }
         }
         "toggleKeepOnTop" => shell.toggle_keep_on_top(&window_id),
+        "focusSidebar" => shell.focus_sidebar_request = Some(window_id.clone()),
+        "renameTab" => {
+            if let Some(t) = &tab {
+                shell.rename_request = Some((window_id.clone(), format!("t:{}", t.id)));
+            }
+        }
+        "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
         "undoPinnedFolderMove" => {
             let _ = b.undo_sidebar_edit(&window_id);
         }
@@ -611,4 +621,14 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
             .is_some_and(|t| t.muted),
         _ => return None,
     })
+}
+
+/// The space before or after the window's, as ⌥⌘← and → and a mouse's side buttons go.
+pub fn cycle_space(shell: &gpui::Entity<Shell>, window_id: &str, delta: isize, cx: &mut gpui::App) {
+    let w = window_id.to_owned();
+    crate::app::update_store(shell, cx, |b| {
+        if let Some(space) = space_after(b, &w, delta) {
+            b.switch_space(&w, &space);
+        }
+    });
 }

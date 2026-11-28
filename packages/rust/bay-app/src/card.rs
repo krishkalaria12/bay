@@ -110,7 +110,7 @@ pub struct DividerDrag {
 }
 
 /// What the drag shows under the pointer: nothing (the panes move instead).
-struct NoPreview;
+pub struct NoPreview;
 
 impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -178,10 +178,56 @@ pub fn render(
         .shown_peek(&view.id)
         .cloned()
         .filter(|_| fullscreen.is_none());
+    let drop_shell = view.shell.clone();
+    let drop_window = view.id.clone();
+    let card_width = card.width;
+    let accent = color(&theme.accent);
     let mut root = div()
         .id("card")
         .relative()
         .size_full()
+        // A tab dragged from the sidebar onto the page opens beside it in Split View, on the side it's dropped.
+        .drag_over::<crate::sidebar::SidebarDrag>(move |style, _, _, _| {
+            style
+                .border_2()
+                .border_color(accent)
+                .rounded(px(layout::CARD_RADIUS))
+        })
+        .on_drop::<crate::sidebar::SidebarDrag>(move |drag, window, cx| {
+            let bay_runtime::sidebar::DragSource::Tabs {
+                ids, split: false, ..
+            } = &drag.source
+            else {
+                return;
+            };
+            let Some(tab) = ids
+                .first()
+                .cloned()
+                .filter(|_| ids.len() == 1 && drag.window_id == drop_window)
+            else {
+                return;
+            };
+            let x = f32::from(window.mouse_position().x);
+            let side = if x < f32::from(window.viewport_size().width) - card_width / 2. {
+                bay_state::store::SplitSide::Left
+            } else {
+                bay_state::store::SplitSide::Right
+            };
+            let w = drop_window.clone();
+            update_store(&drop_shell, cx, |b| {
+                if b.active_tab_id(&w, None).as_deref() == Some(tab.as_str()) {
+                    return;
+                }
+                let pane = bay_state::store::OpenPane {
+                    tab_id: Some(tab),
+                    side,
+                    ..Default::default()
+                };
+                b.record_sidebar_edit(Some(&w), |b| {
+                    let _ = b.open_split_pane(&w, pane);
+                });
+            });
+        })
         .on_drag_move::<DividerDrag>(cx.listener(
             |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
