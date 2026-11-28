@@ -734,6 +734,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-theme"
+version = "0.1.0"
+dependencies = [
+ "bay-state",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bip39"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
