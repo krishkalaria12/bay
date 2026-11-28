@@ -1,13 +1,17 @@
 <p align="center">
-  <img src="apps/web/public/bay-cover.png" alt="Bay: your tabs, finally in order. A beautiful, fast browser for Mac, on Chrome's own engine. Bay's window shows its sidebar of spaces, folders and pinned tabs beside a Wikipedia page, with ads blocked out of the box">
+  <img src="apps/browser/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
+<h1 align="center">Bay</h1>
+
 <p align="center">
-  A beautiful, fast browser for Mac that brings everything you loved about Arc.<br>
+  <b>Your tabs, finally in order.</b><br>
+  A beautiful, fast browser for Mac and Linux that brings everything you loved about Arc.<br>
   Built on Chrome's own engine, so every site works the way it does in Chrome.
 </p>
 
 <p align="center">
+  <a href="https://baybrowser.in/downloads/">Download</a> ·
   <a href="https://baybrowser.in">Website</a> ·
   <a href="https://github.com/krishkalaria12/bay/releases">Releases</a> ·
   <a href="#reporting-issues">Report an issue</a> ·
@@ -18,13 +22,93 @@
 
 ## What Bay is
 
-Bay is a Mac browser built around a sidebar. Your favorites sit on top, pinned tabs and folders under
+Bay is a browser for Mac and Linux built around a sidebar. Your favorites sit on top, pinned tabs and folders under
 them, and the day's tabs below. Spaces keep work and home apart, each with its own theme and its own
 sign-ins. Tabs you stop using are put away for you, but you can still find them with a search.
 
 Under the window is Chrome's own framework, a patched Chromium. Pages render, sign in and behave as
 they do in Chrome, and Chrome Web Store extensions install as they would there. Everything you touch is
 Bay's own: the window, sidebar, command bar, menus and animations.
+
+## Download
+
+[baybrowser.in/downloads](https://baybrowser.in/downloads/) picks the right download for your computer.
+
+### Mac
+
+[**Download Bay for Mac**](https://baybrowser.in/download): a Mac with Apple silicon, running macOS 14 Sonoma or
+later. Bay updates itself. Want the newest changes first? Get the [Nightly](https://baybrowser.in/nightly); it may
+have bugs.
+
+<details>
+<summary><b>From the terminal</b></summary>
+
+```bash
+curl -fsSL -o /tmp/Bay.dmg https://baybrowser.in/download
+mnt=$(mktemp -d) && hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" /tmp/Bay.dmg
+ditto "$mnt/Bay.app" /Applications/Bay.app && hdiutil detach -quiet "$mnt"
+open -a Bay
+```
+
+</details>
+
+### Linux
+
+Bay runs on x86_64 distributions with glibc. Install it from Bay's signed repository and it updates with the rest
+of your system. Every package is signed with [Bay's key](https://baybrowser.in/linux/bay.asc).
+
+<details open>
+<summary><b>Ubuntu, Debian, Linux Mint, Pop!_OS</b></summary>
+
+```bash
+curl -fsSL https://baybrowser.in/linux/bay.gpg | sudo tee /usr/share/keyrings/bay.gpg >/dev/null
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/bay.gpg] https://baybrowser.in/linux/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/bay.list
+sudo apt update && sudo apt install bay-browser
+```
+
+</details>
+
+<details>
+<summary><b>Fedora, RHEL, CentOS Stream</b></summary>
+
+```bash
+sudo curl -fsSL -o /etc/yum.repos.d/bay.repo https://baybrowser.in/linux/bay.repo
+sudo dnf install bay-browser
+```
+
+</details>
+
+<details>
+<summary><b>openSUSE</b></summary>
+
+```bash
+sudo zypper addrepo https://baybrowser.in/linux/bay.repo
+sudo zypper install bay-browser
+```
+
+</details>
+
+<details>
+<summary><b>Arch, Manjaro, EndeavourOS (AUR)</b></summary>
+
+Bay is [`bay-browser-bin`](https://aur.archlinux.org/packages/bay-browser-bin) in the AUR:
+
+```bash
+yay -S bay-browser-bin
+# or: paru -S bay-browser-bin
+```
+
+</details>
+
+<details>
+<summary><b>AppImage, .deb, .rpm, tarball or NixOS</b></summary>
+
+Download them from [baybrowser.in/downloads](https://baybrowser.in/downloads/#linux) or the
+[Linux releases](https://github.com/krishkalaria12/bay/releases?q=linux-v&expanded=true) on GitHub.
+[docs/linux-install.md](docs/linux-install.md) covers each one and how to check a download.
+
+</details>
 
 ## Features
 
@@ -98,29 +182,62 @@ Bay's own: the window, sidebar, command bar, menus and animations.
   </tr>
 </table>
 
-### Requirements
-
-A Mac with Apple silicon, running macOS 14 Sonoma or later.
-
 ### Shortcuts
+
+<details open>
+<summary><b>Tabs</b></summary>
 
 | Shortcut | Action |
 |---|---|
 | ⌘T | New tab (command bar) |
-| ⌘L | Command bar for the current tab |
 | ⌘W / ⇧⌘T | Close tab / reopen it |
+| ⌘1 – ⌘8 | Select a tab |
+| ⌃Tab | Switch between recent tabs |
+| ⌃⇧= | Add a split pane |
+
+</details>
+
+<details>
+<summary><b>Command bar</b></summary>
+
+| Shortcut | Action |
+|---|---|
+| ⌘L | Command bar for the current tab |
+| ⇧↩ | Open a search's top result |
+
+</details>
+
+<details>
+<summary><b>Sidebar</b></summary>
+
+| Shortcut | Action |
+|---|---|
 | ⌘. | Focus sidebar, then use arrow keys |
 | ⌘Z | Undo a sidebar edit |
 | ⌘S | Auto-hide the sidebar |
 | ⇧⌘S | Tabs in the sidebar or along the top |
+
+</details>
+
+<details>
+<summary><b>Pages</b></summary>
+
+| Shortcut | Action |
+|---|---|
 | ⌘[ / ⌘] | Back / forward |
 | ⌘R / ⇧⌘R | Reload / reload without the cache |
-| ⌘1 – ⌘8 | Select a tab |
-| ⌃Tab | Switch between recent tabs |
-| ⇧↩ | Open a search's top result (command bar) |
+
+</details>
+
+<details>
+<summary><b>Everything else</b></summary>
+
+| Shortcut | Action |
+|---|---|
 | ⌃⌘J | Join the meeting that's on now |
-| ⌃⇧= | Add a split pane |
 | ⌥⇧⌘I | Send feedback |
+
+</details>
 
 ## Reporting issues
 
@@ -297,16 +414,6 @@ scripts/make-icon.sh
 It renders each SVG through headless Chrome at 1024 and downsamples with Lanczos, so it needs
 Chrome and ImageMagick. The geometry in the SVGs is computed, not drawn by hand: the squircle is
 `|x/a|⁵ + |y/a|⁵ = 1`, and the cable hangers sit on the same cubic béziers the cable is drawn from.
-
-## Windows port
-
-Bay targets desktop macOS and Windows 11 x64. The Windows port is in progress: on
-Windows, Bay's React UI runs on react-native-web as a Chrome WebUI page, with tabs
-embedded through SurfaceEmbed, on the same NNCore engine as macOS. See the
-[port plan](docs/windows-port-plan.html) and the
-[implementation status and Windows commands](docs/windows-implementation-status.md).
-Mobile application targets are disabled. Native macOS code remains in packages'
-existing `ios` source directories.
 
 ## License
 
