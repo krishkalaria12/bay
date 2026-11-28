@@ -242,6 +242,12 @@ extern "C" void bay_shell_window_place(void *pointer, bool has_frame, double x, 
   gLastPlaced = window;
 }
 
+// Held clear until its content has drawn (Windows.swift holdUntilContent), then shown.
+extern "C" void bay_shell_window_set_alpha(void *pointer, double alpha) {
+  Object<NSWindow>(pointer).alphaValue = alpha;
+  if (alpha > 0) [CATransaction flush];
+}
+
 extern "C" void bay_shell_window_show(void *pointer, bool focus) {
   NSWindow *window = Object<NSWindow>(pointer);
   [BayWindowObserver.shared observe:window];

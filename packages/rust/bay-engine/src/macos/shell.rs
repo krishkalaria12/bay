@@ -50,6 +50,7 @@ unsafe extern "C" {
         count: i32,
     );
     fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
+    fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
     fn bay_shell_window_set_lights_mode(
         window: *mut c_void,
         mode: i32,
@@ -175,6 +176,7 @@ mod stub {
         _: f64,
     ) {
     }
+    pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
         _: *mut c_void,
         _: i32,
@@ -451,6 +453,12 @@ impl ChromeWindow {
     pub fn show(&self, focus: bool) {
         // SAFETY: a live window, main thread.
         unsafe { bay_shell_window_show(self.0.as_ptr(), focus) }
+    }
+
+    /// The window's opacity: a new one is held clear until its content has drawn.
+    pub fn set_alpha(&self, alpha: f64) {
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_set_alpha(self.0.as_ptr(), alpha) }
     }
 
     pub fn focus(&self) {
