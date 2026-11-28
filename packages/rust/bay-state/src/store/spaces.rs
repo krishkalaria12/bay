@@ -201,7 +201,7 @@ pub fn isolate_saved_spaces(
 
 impl Browser {
     /// A new space's icon: one of the emoji no other space has, at random (any of them once all are taken).
-    pub(crate) fn unused_space_icon(&self, spaces: &IndexMap<String, Space>) -> String {
+    pub fn unused_space_icon(&self, spaces: &IndexMap<String, Space>) -> String {
         let used: HashSet<&str> = spaces.values().filter_map(|s| s.icon.as_deref()).collect();
         let free: Vec<&str> = SPACE_EMOJI
             .iter()
