@@ -1,0 +1,16 @@
+[package]
+name = "bay-runtime"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "What the desktop app's store asks of the engine and the windows, and what their reports change in it: windows to open and close, pages to mount and load, page events, saving. No GPUI and no engine here: the app runs the plans this crate makes."
+
+[dependencies]
+bay-core = { path = "../../mobile-core/crates/bay-core" }
+bay-state = { path = "../bay-state" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

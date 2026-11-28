@@ -1,0 +1,16 @@
+//! Between the store and the platform. The store (bay-state) says what should be: which windows, which tabs, which
+//! pages. This crate works out what the platform must do to match it, as plans of plain operations the app runs
+//! (macOS's windows and NNCore's page views in bay-app), and turns the platform's reports (a page navigated, a
+//! window moved or closed) into store commands. Everything is synchronous and deterministic, so the tests run it
+//! against the store alone (decision D12).
+//!
+//! The React Native app's counterparts: lib/nativeWindows.ts and lib/shellService.ts (windows),
+//! components/window/TabPageCard.tsx and lib/tabNavigation.ts (pages), lib/persist.ts (saving).
+
+pub mod pages;
+pub mod saver;
+pub mod windows;
+
+pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};
+pub use saver::Saver;
+pub use windows::{WindowOp, WindowSpec, Windows};

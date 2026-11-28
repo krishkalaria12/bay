@@ -12,6 +12,7 @@ members = [
   "bay-import",
   "bay-lists",
   "bay-plugins",
+  "bay-runtime",
   "bay-secrets",
   "bay-state",
   "bay-switches",

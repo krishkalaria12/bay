@@ -704,6 +704,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-runtime"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-state",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bay-secrets"
 version = "0.1.0"
 dependencies = [
