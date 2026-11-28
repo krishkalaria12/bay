@@ -920,11 +920,7 @@ impl MacWindowState {
     /// weakly to deliver frames.
     fn start_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         self.stop_display_link();
-        if !self
-            .native_window()
-            .occlusionState()
-            .contains(NSWindowOcclusionState::Visible)
-        {
+        if !self.is_occlusion_visible() {
             return;
         }
         match &mut self.frame_source {
@@ -961,9 +957,11 @@ impl MacWindowState {
     }
 
     fn is_occlusion_visible(&self) -> bool {
-        self.native_window()
-            .occlusionState()
-            .contains(NSWindowOcclusionState::Visible)
+        render_hidden()
+            || self
+                .native_window()
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible)
     }
 
     fn park_drawables(&mut self) {
@@ -3594,6 +3592,13 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
             }
         })
         .detach();
+}
+
+/// Development only (`BAY_DEV_RENDER_HIDDEN=1`): a covered or other-Space window keeps drawing, so checks can capture it
+/// without bringing it in front (as Chromium's `--disable-features=MacWebContentsOcclusion` does for pages).
+fn render_hidden() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BAY_DEV_RENDER_HIDDEN").is_some_and(|v| v == "1"))
 }
 
 extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mut AnyObject) {
