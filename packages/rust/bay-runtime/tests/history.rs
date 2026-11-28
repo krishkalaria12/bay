@@ -65,8 +65,5 @@ fn the_new_tab_from_the_first_page_is_plain_back() {
     assert_eq!(items.len(), 1);
     assert_eq!(choose(&list, &items[0], false), HistoryStep::Back);
     assert!(parse_entries(Some("not json")).is_empty());
-    assert_eq!(
-        parse_entries(Some(r#"[{"url":"https://a.com/","current":true}]"#))[0].current,
-        true
-    );
+    assert!(parse_entries(Some(r#"[{"url":"https://a.com/","current":true}]"#))[0].current);
 }
