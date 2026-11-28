@@ -1245,8 +1245,10 @@ impl MacWindow {
             let native_view: *mut AnyObject = msg_send![native_view, initWithFrame: content_bounds];
             assert!(!native_view.is_null());
 
-            let metal_frames =
-                MetalFrameSource::is_available().then(|| Rc::new(MetalFrames::from_env()));
+            // A hidden window kept drawing (render_hidden) runs on the display link, which keeps ticking while it's
+            // covered; Metal's own frames stop for a layer no one sees.
+            let metal_frames = (MetalFrameSource::is_available() && !render_hidden())
+                .then(|| Rc::new(MetalFrames::from_env()));
             let state = Rc::new(Mutex::new(MacWindowState {
                 handle,
                 foreground_executor,
