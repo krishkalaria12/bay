@@ -66,6 +66,8 @@ pub struct BrowserWindow {
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
+    /// The tabs a drag from this window's sidebar holds, for a release outside the window.
+    drag_out: Option<Vec<String>>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
     peek_out: bool,
     pointer_in_peek: bool,
@@ -129,6 +131,7 @@ impl BrowserWindow {
             space_panel: None,
             swipe: (0., None),
             switcher: None,
+            drag_out: None,
             peek_out: false,
             pointer_in_peek: false,
             peek_hide: None,
@@ -848,6 +851,44 @@ impl Render for BrowserWindow {
             .when(!right, |root| root.flex_row())
             .text_color(color(&theme.text_primary))
             .key_context("BrowserWindow")
+            // Tabs dragged out of the window and let go there: another window takes them, or a new one opens.
+            .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
+                |this, event: &gpui::DragMoveEvent<sidebar::SidebarDrag>, _, cx| {
+                    let drag = event.drag(cx);
+                    this.drag_out = match &drag.source {
+                        bay_runtime::sidebar::DragSource::Tabs { ids, .. }
+                            if drag.window_id == this.id =>
+                        {
+                            Some(ids.clone())
+                        }
+                        _ => None,
+                    };
+                },
+            ))
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.drag_out = None))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                    let Some(ids) = this.drag_out.take() else {
+                        return;
+                    };
+                    let size = window.viewport_size();
+                    let (x, y) = (
+                        f64::from(f32::from(event.position.x)),
+                        f64::from(f32::from(event.position.y)),
+                    );
+                    let outside = x < 0.
+                        || y < 0.
+                        || x > f64::from(f32::from(size.width))
+                        || y > f64::from(f32::from(size.height));
+                    if outside {
+                        let w = this.id.clone();
+                        crate::app::update_store(&this.shell, cx, |b| {
+                            bay_runtime::windows::drop_tabs_outside(b, &ids, &w, x, y);
+                        });
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::on_close_find))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))

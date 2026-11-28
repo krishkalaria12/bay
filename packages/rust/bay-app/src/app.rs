@@ -1085,6 +1085,7 @@ impl Shell {
         let mut keys: Vec<String> = Vec::new();
         let mut hover: Option<String> = None;
         let mut swipe: Option<(f64, f64, String)> = None;
+        let mut mouse: Option<String> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1131,6 +1132,12 @@ impl Shell {
                         ));
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // Mouse events sent to the focused window alone: `{"app": "mouse", "steps": [{"type": "down",
+                    // "x": 100, "y": 200}, …]}` (points from its content's top-left).
+                    "mouse" => {
+                        mouse = command.get("steps").map(|s| s.to_string());
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // The pointer resting on a sidebar row ("t:<tab>", "f:<folder>", "g:<group>"): its card.
                     "hover" => {
                         hover = command
@@ -1152,6 +1159,16 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_swipe(x, y, &steps);
+        }
+        if let Some(steps) = mouse
+            && let Some(open) = self
+                .store
+                .ui
+                .focused_window_id
+                .as_ref()
+                .and_then(|id| self.open.get(id))
+        {
+            open.chrome.simulate_mouse(&steps);
         }
         if let Some(row) = hover {
             let target = self
