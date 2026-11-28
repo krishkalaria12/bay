@@ -140,6 +140,24 @@ impl Browser {
         self.close_panel(&tab.window_id);
     }
 
+    /// A tab shown with an address and no page yet loads it (runtime/tabCommands.ts wakeTab).
+    pub fn wake_tab(&mut self, id: &str) {
+        let Some(mut t) = self.tabs.get(id).cloned() else {
+            return;
+        };
+        if t.url.is_empty() || t.navigation.is_some() || t.adopt_id.is_some() {
+            return;
+        }
+        super::model::wake(self, &mut t);
+        let patch = TabPatch {
+            navigation: Some(t.navigation),
+            adopt_id: Some(t.adopt_id),
+            wake_adopt_id: Some(t.wake_adopt_id),
+            ..Default::default()
+        };
+        self.update_tab(id, patch, None);
+    }
+
     /// Changes the tab, and its live state in the same update.
     pub fn update_tab(&mut self, id: &str, patch: TabPatch, live: Option<LivePatch>) {
         let Some(tab) = self.tabs.get(id).cloned() else {

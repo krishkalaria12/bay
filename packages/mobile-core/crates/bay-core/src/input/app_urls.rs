@@ -56,6 +56,16 @@ pub fn to_app_url(url: &str) -> String {
     }
 }
 
+/// What the engine loads for an app page's address: `bay://x` becomes `chrome://x`; anything else is as it is.
+pub fn to_engine_url(url: &str) -> String {
+    match split(url, &APP_PREFIX) {
+        Some(parts) if !parts.host.is_empty() => {
+            format!("{}chrome://{}{}", parts.view_source, parts.host, parts.rest)
+        }
+        _ => url.to_owned(),
+    }
+}
+
 pub fn is_app_url(url: &str) -> bool {
     APP_URL.is_match(url)
 }

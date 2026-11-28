@@ -187,6 +187,105 @@ impl Tab {
     pub fn is_loaded(&self) -> bool {
         !self.url.is_empty() && (self.navigation.is_some() || self.adopt_id.is_some())
     }
+
+    /// Where the tab is going: its pending navigation's address, else its own (store/internalPages.ts).
+    pub fn destination(&self) -> &str {
+        self.navigation.as_ref().map_or(&self.url, |n| &n.url)
+    }
+
+    /// It has a web page in its window: a load or a page to adopt, and not one of the app's own pages
+    /// (lib/tabNavigation.ts wantsPage).
+    pub fn wants_page(&self) -> bool {
+        (self.navigation.is_some() || self.adopt_id.is_some())
+            && internal_page_of(self.destination()).is_none()
+    }
+
+    /// The tab's name in the sidebar and the window's title: its own name, else its site (store/model.ts tabLabel).
+    pub fn label(&self) -> String {
+        if let Some(title) = self.custom_title.as_ref().filter(|t| !t.is_empty()) {
+            return title.clone();
+        }
+        if self.url.is_empty() {
+            return "New Tab".to_owned();
+        }
+        if let Some(app) = bay_core::input::app_urls::app_url_origin(&self.url) {
+            return app;
+        }
+        let Some(parsed) = bay_core::input::url::parse_url(&self.url) else {
+            return self.title_or_url();
+        };
+        if parsed.scheme == "file" {
+            if !self.title.is_empty() {
+                return self.title.clone();
+            }
+            let name = parsed.path.rsplit('/').next().unwrap_or_default();
+            return percent_decode(name);
+        }
+        let host = bay_core::input::idn::display_host(&parsed.host);
+        let host = host.strip_prefix("www.").unwrap_or(&host);
+        if host.is_empty() {
+            self.title_or_url()
+        } else {
+            host.to_owned()
+        }
+    }
+
+    fn title_or_url(&self) -> String {
+        if self.title.is_empty() {
+            self.url.clone()
+        } else {
+            self.title.clone()
+        }
+    }
+}
+
+/// The app's own pages (store/internalPages.ts): drawn by the app, never in a web page.
+pub const INTERNAL_PAGES: [(&str, &str); 5] = [
+    ("library", "Library"),
+    ("easel", "Easel"),
+    ("history", "History"),
+    ("bookmarks", "Bookmarks"),
+    ("downloads", "Downloads"),
+];
+
+/// The app page `url` opens (`bay://history?q=…` is "history"), if it is one.
+pub fn internal_page_of(url: &str) -> Option<&'static str> {
+    let rest = url
+        .get(..6)
+        .filter(|s| s.eq_ignore_ascii_case("bay://"))
+        .map(|_| &url[6..])?;
+    let page = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    INTERNAL_PAGES
+        .iter()
+        .find(|(id, _)| *id == page)
+        .map(|(id, _)| *id)
+}
+
+/// `%XX` escapes decoded (as decodeURIComponent, keeping what isn't valid UTF-8 as it was).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match (bytes[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
 impl BrowserWindow {

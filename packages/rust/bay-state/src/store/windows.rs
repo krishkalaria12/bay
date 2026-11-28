@@ -250,6 +250,59 @@ impl Browser {
         self.without_windows(&[id.to_owned()]);
     }
 
+    /// Where the user moved or sized the window (macOS's global coordinates, origin bottom-left). Little Bay keeps its
+    /// size, not its place: it always opens centred.
+    pub fn set_window_frame(&mut self, id: &str, frame: [f64; 4]) {
+        let Some(w) = self.windows.get_mut(id) else {
+            return;
+        };
+        let frame = frame.map(JsNumber);
+        if w.frame == Some(frame) {
+            return;
+        }
+        w.frame = Some(frame);
+        if !w.is_small() {
+            return;
+        }
+        let size = [frame[2].0.round(), frame[3].0.round()];
+        let saved = self.settings.value("littleBaySize");
+        let same = saved
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|s| {
+                s.len() == 2 && s[0].as_f64() == Some(size[0]) && s[1].as_f64() == Some(size[1])
+            });
+        if !same {
+            self.settings
+                .set("littleBaySize", serde_json::json!([size[0], size[1]]));
+        }
+    }
+
+    /// The window's name in the Window menu and Mission Control: "Personal — wikipedia.org & 3 Tabs"
+    /// (store/model.ts windowTitle).
+    pub fn window_title(&self, window_id: &str) -> String {
+        let Some(w) = self.windows.get(window_id) else {
+            return String::new();
+        };
+        let space = if super::model::is_incognito_space(&w.space_id) {
+            "Incognito".to_owned()
+        } else {
+            self.spaces
+                .get(&w.space_id)
+                .or_else(|| self.spaces.get(self.settings.default_space_id()))
+                .map_or_else(|| "Incognito".to_owned(), |s| s.name.clone())
+        };
+        let label = self
+            .active_tab_id(window_id, None)
+            .and_then(|id| self.tabs.get(&id))
+            .map_or_else(|| "New Tab".to_owned(), |t| t.label());
+        let others = self.view_tab_ids(window_id, None).len().saturating_sub(1);
+        match others {
+            0 => format!("{space} — {label}"),
+            1 => format!("{space} — {label} & 1 Tab"),
+            n => format!("{space} — {label} & {n} Tabs"),
+        }
+    }
+
     pub fn toggle_sidebar(&mut self, window_id: &str) {
         if let Some(w) = self.windows.get_mut(window_id) {
             w.sidebar_open = !w.sidebar_open;
