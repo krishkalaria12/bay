@@ -1835,7 +1835,7 @@ void AddServices(base::DictValue& state) {
     "calendar":{"access":"authorized","calendars":[],"events":[],"loading":false,"error":null,"lastFetch":null},
     "alerts":{"event":null},
     "sync":{"status":"off","enabled":false,"folder":null,"profiles":{"default":{"syncId":"s","enabled":true}},
-      "lastSyncedAt":null,"error":null,"pending":0,"devices":[],"remoteTabs":{},"remoteProfiles":[]},
+      "lastSyncedAt":null,"error":null,"pending":0,"devices":[],"remoteTabs":{},"remoteProfiles":[],"relay":false},
     "telemetry":{"sharing":false,"decided":true,"askDone":true},
     "onboarding":{"windowId":"normal","step":"search","picked":{"import":["Your things from Chrome"]},"session":1},
     "cli":{"state":"on","connections":1,"generation":2,"port":9222}
@@ -1881,6 +1881,9 @@ TEST(RuntimeStateTest, ServicesAllowlistUiFieldsAndProjectWithBrowserPrivacy) {
   auto unknown = state.Clone();
   unknown.FindDict("services")->Set("vault", base::DictValue());
   EXPECT_FALSE(IsRuntimeState(unknown));
+  auto relay = state.Clone();
+  relay.FindDictByDottedPath("services.sync")->Set("relay", "yes");
+  EXPECT_FALSE(IsRuntimeState(relay));
   auto item = state.Clone();
   item.FindDictByDottedPath("services.live.items")->FindList("public-folder")->front().GetDict().Set("authToken", "x");
   EXPECT_FALSE(IsRuntimeState(item));

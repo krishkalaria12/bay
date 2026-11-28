@@ -453,7 +453,8 @@ bool SafeServices(const base::DictValue& services) {
         return false;
     } else if (name == "sync") {
       if (!ServiceFields(d, {"status", "enabled", "folder", "types", "profiles", "lastSyncedAt",
-                              "error", "pending", "devices", "remoteTabs", "remoteProfiles"}) ||
+                              "error", "pending", "devices", "remoteTabs", "remoteProfiles", "relay"}) ||
+          (d.contains("relay") && !d.FindBool("relay")) ||
           !ServiceChildren(d, "profiles", "profile", true) ||
           !ServiceChildren(d, "devices", "device") ||
           !ServiceChildren(d, "remoteProfiles", "remoteProfile"))
