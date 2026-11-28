@@ -22,6 +22,7 @@ bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }
 bay-theme = { path = "../bay-theme" }
 bay-widgets = { path = "../bay-widgets" }
+base64 = "0.22"
 futures = "0.3"
 serde_json.workspace = true
 gpui.workspace = true

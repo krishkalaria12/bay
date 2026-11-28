@@ -4,13 +4,23 @@
 #[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
+mod card;
+#[cfg(target_os = "macos")]
+mod command_bar;
+#[cfg(target_os = "macos")]
 mod commands;
+#[cfg(target_os = "macos")]
+mod engine;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod routes;
 #[cfg(target_os = "macos")]
 mod sidebar;
+#[cfg(target_os = "macos")]
+mod tab_strip;
+#[cfg(target_os = "macos")]
+mod tokens;
 #[cfg(target_os = "macos")]
 mod window;
 

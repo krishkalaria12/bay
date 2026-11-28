@@ -1,0 +1,336 @@
+//! The engine's services for the app (lib/historyService.ts, lib/favicons.ts, runtime effects): what the store asks of
+//! the engine (bay_engine_api::dispatch), each profile's history read from Chrome and kept current from its change
+//! events, and the favicons the sidebar and command bar show, by page, from Chrome's favicon store.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use base64::Engine as _;
+use bay_engine::api::{Call, Engine, Event, call, dispatch};
+use bay_engine::macos::NativeEngine;
+use bay_state::store::{Effect, HistoryChange, HistoryEntry};
+use bay_state::{Browser, JsNumber};
+use futures::channel::mpsc::UnboundedSender;
+use gpui::{Image, ImageFormat};
+use serde_json::{Value, json};
+
+use crate::app::Inbound;
+
+/// What an engine answer brings back to the app's queue.
+pub enum Answer {
+    History {
+        profile: String,
+        answer: Value,
+    },
+    Favicons {
+        profile: String,
+        pages: Vec<String>,
+        icons: Vec<String>,
+        answer: Value,
+    },
+}
+
+/// A page's icon as the app shows it: Chrome's, decoded once.
+pub type Favicon = Arc<Image>;
+
+pub struct EngineLink {
+    engine: NativeEngine,
+    sender: UnboundedSender<Inbound>,
+    /// Profiles whose history is watched and read.
+    watched: HashSet<String>,
+    /// Icons by (profile, page without its fragment, or icon address): None when Chrome has none.
+    favicons: HashMap<(String, String), Option<Favicon>>,
+    /// Asked for and not answered yet, and asked for since the last batch.
+    asking: HashSet<(String, String)>,
+    wanted: Vec<(String, String, bool)>,
+}
+
+fn page_key(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).to_owned()
+}
+
+impl EngineLink {
+    pub fn new(sender: UnboundedSender<Inbound>) -> Self {
+        let engine = NativeEngine;
+        let to = sender.clone();
+        engine.set_sink(Rc::new(move |event: Event| {
+            let _ = to.unbounded_send(Inbound::Engine(event));
+        }));
+        Self {
+            engine,
+            sender,
+            watched: HashSet::new(),
+            favicons: HashMap::new(),
+            asking: HashSet::new(),
+            wanted: Vec::new(),
+        }
+    }
+
+    fn send(&self, name: &str, profile: &str, args: Value, reply: impl FnOnce(Value) + 'static) {
+        call(
+            &self.engine,
+            Call {
+                name: name.to_owned(),
+                profile: profile.to_owned(),
+                args,
+            },
+            Box::new(reply),
+        );
+    }
+
+    /// Runs what the store asked of the engine; the requests only the app handles come back.
+    pub fn dispatch(&self, effects: Vec<Effect>) -> Vec<Effect> {
+        if effects.is_empty() {
+            return effects;
+        }
+        dispatch(
+            &self.engine,
+            effects,
+            Rc::new(|call: &Call, answer: &Value| {
+                eprintln!("bay: the engine refused {}: {answer}", call.name)
+            }),
+        )
+    }
+
+    /// Watches and reads each profile's history the first time a space uses it.
+    pub fn follow_profiles(&mut self, b: &Browser) {
+        for profile in b.engine_profiles() {
+            if self.watched.insert(profile.clone()) {
+                self.send("nn_history_watch", &profile, json!({}), |_| {});
+                self.read_history(&profile);
+            }
+        }
+    }
+
+    fn read_history(&self, profile: &str) {
+        let to = self.sender.clone();
+        let owner = profile.to_owned();
+        self.send(
+            "nn_history_query",
+            profile,
+            json!({ "maxUrls": bay_state::store::MAX_HISTORY, "maxVisits": 50 }),
+            move |answer| {
+                let _ = to.unbounded_send(Inbound::Answer(Answer::History {
+                    profile: owner,
+                    answer,
+                }));
+            },
+        );
+    }
+
+    /// An answer the queue brought back: into the store, or the icon cache.
+    pub fn answered(&mut self, b: &mut Browser, answer: Answer) {
+        match answer {
+            Answer::History { profile, answer } => {
+                let Some(entries) = answer.get("entries").and_then(Value::as_array) else {
+                    return;
+                };
+                let list = entries
+                    .iter()
+                    .filter_map(|e| {
+                        let times: Vec<f64> = e
+                            .get("v")
+                            .and_then(Value::as_array)
+                            .map(|v| v.iter().filter_map(Value::as_f64).collect())
+                            .unwrap_or_default();
+                        Some(HistoryEntry {
+                            url: e.get("u")?.as_str()?.to_owned(),
+                            title: e
+                                .get("t")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            favicon: None,
+                            visits: JsNumber(e.get("n").and_then(Value::as_f64).unwrap_or(0.)),
+                            last_visit: JsNumber(times.last().copied().unwrap_or(0.)),
+                            visit_times: Some(times.into_iter().map(JsNumber).collect()),
+                        })
+                    })
+                    .collect();
+                b.set_history_view(&profile, list);
+            }
+            Answer::Favicons {
+                profile,
+                pages,
+                icons,
+                answer,
+            } => {
+                let decode = |png: &str| {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(png)
+                        .ok()
+                        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+                };
+                for (key, list) in [("pages", &pages), ("icons", &icons)] {
+                    for url in list {
+                        let image = answer
+                            .get(key)
+                            .and_then(|m| m.get(url))
+                            .and_then(|r| r.get("png"))
+                            .and_then(Value::as_str)
+                            .and_then(decode);
+                        self.asking.remove(&(profile.clone(), url.clone()));
+                        self.favicons.insert((profile.clone(), url.clone()), image);
+                    }
+                }
+            }
+        }
+    }
+
+    /// An engine event: history changes go into the profile's view (a range deleted reads it again).
+    pub fn event(&mut self, b: &mut Browser, event: Event) {
+        if event.topic != "history.changed" {
+            return;
+        }
+        let profile = event
+            .payload
+            .get("profile")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let changes: Vec<&Value> = match event.payload.get("kind").and_then(Value::as_str) {
+            Some("batch") => event
+                .payload
+                .get("changes")
+                .and_then(Value::as_array)
+                .map(|c| c.iter().collect())
+                .unwrap_or_default(),
+            Some(_) => vec![&event.payload],
+            None => return,
+        };
+        let mut read_again = false;
+        for change in changes {
+            let Some(change) = history_change(change) else {
+                continue;
+            };
+            if !b.apply_history_change(&profile, &change) {
+                read_again = true;
+            }
+        }
+        if read_again {
+            self.read_history(&profile);
+        }
+    }
+
+    /// The icon for a page of `profile` (its tab's reported icon address first), asked of Chrome when not known yet.
+    pub fn favicon(&mut self, profile: &str, page: &str, icon: Option<&str>) -> Option<Favicon> {
+        if let Some(icon) = icon.filter(|i| !i.is_empty())
+            && let Some(found) = self.lookup(profile, icon, false)
+        {
+            return Some(found);
+        }
+        if page.is_empty() {
+            return None;
+        }
+        self.lookup(profile, &page_key(page), true)
+    }
+
+    fn lookup(&mut self, profile: &str, url: &str, page: bool) -> Option<Favicon> {
+        let key = (profile.to_owned(), url.to_owned());
+        if let Some(found) = self.favicons.get(&key) {
+            return found.clone();
+        }
+        if let Some(png) = url.strip_prefix("data:image/png;base64,") {
+            let image = base64::engine::general_purpose::STANDARD
+                .decode(png)
+                .ok()
+                .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b)));
+            self.favicons.insert(key, image.clone());
+            return image;
+        }
+        if self.asking.insert(key) {
+            self.wanted.push((profile.to_owned(), url.to_owned(), page));
+        }
+        None
+    }
+
+    /// Asks Chrome for the icons asked for since the last batch, one call per profile.
+    pub fn flush(&mut self) {
+        if self.wanted.is_empty() {
+            return;
+        }
+        let mut by_profile: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+        for (profile, url, page) in self.wanted.drain(..) {
+            let entry = by_profile.entry(profile).or_default();
+            if page {
+                entry.0.push(url)
+            } else {
+                entry.1.push(url)
+            }
+        }
+        for (profile, (pages, icons)) in by_profile {
+            // A private profile has no store: it shows the icons pages report, nothing more.
+            if profile.starts_with("incognito") {
+                for url in pages.iter().chain(&icons) {
+                    self.favicons.insert((profile.clone(), url.clone()), None);
+                }
+                continue;
+            }
+            let to = self.sender.clone();
+            let owner = profile.clone();
+            self.send(
+                "nn_favicons_get",
+                &profile,
+                json!({ "pages": pages, "icons": icons, "size": 32 }),
+                move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::Favicons {
+                        profile: owner,
+                        pages,
+                        icons,
+                        answer,
+                    }));
+                },
+            );
+        }
+    }
+}
+
+fn history_change(change: &Value) -> Option<HistoryChange> {
+    let text = |key: &str| {
+        change
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let number = |key: &str| change.get(key).and_then(Value::as_f64).unwrap_or(0.);
+    match change.get("kind")?.as_str()? {
+        "visit" => Some(HistoryChange::Visit {
+            url: text("u"),
+            title: text("t"),
+            visits: number("n"),
+            at: number("at"),
+        }),
+        "modified" => Some(HistoryChange::Modified(
+            change
+                .get("rows")?
+                .as_array()?
+                .iter()
+                .filter_map(|r| {
+                    Some((
+                        r.get("u")?.as_str()?.to_owned(),
+                        r.get("t")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        r.get("n").and_then(Value::as_f64).unwrap_or(0.),
+                    ))
+                })
+                .collect(),
+        )),
+        "deleted" => Some(HistoryChange::Deleted {
+            all: change.get("all").and_then(Value::as_bool).unwrap_or(false),
+            urls: change
+                .get("urls")
+                .and_then(Value::as_array)
+                .map(|u| {
+                    u.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }),
+        _ => None,
+    }
+}

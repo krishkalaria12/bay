@@ -113,6 +113,11 @@ impl MenuBar {
         }
     }
 
+    /// Where queued commands go (the app's inbound queue).
+    pub fn sender(&self) -> UnboundedSender<Inbound> {
+        self.sender.clone()
+    }
+
     /// Builds the bar.
     pub fn install(&mut self, b: &Browser) {
         let dynamic = Dynamic::of(b);

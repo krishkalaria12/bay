@@ -582,6 +582,7 @@ dependencies = [
 name = "bay-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bay-core",
  "bay-dev",
  "bay-engine",

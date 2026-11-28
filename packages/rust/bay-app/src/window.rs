@@ -1,18 +1,23 @@
-//! A browser window (apps/browser/src/App.tsx BrowserWindow): the backdrop, the sidebar, the page card holding the shown
-//! tab's page, and the command bar over it. It draws from the shell's store and changes it through `app::update_store`.
+//! A browser window (apps/browser/src/App.tsx BrowserWindow): the backdrop, the sidebar, the page card, and the command
+//! bar over it. It draws from the shell's store and changes it through `app::update_store`.
+
+use std::collections::HashSet;
 
 use bay_theme::{LookInputs, Theme, theme_for, theme_key};
-use bay_widgets::text_input::TextInput;
-use bay_widgets::{GlassPanel, WindowBackdrop, color};
+use bay_widgets::WindowBackdrop;
+use bay_widgets::color;
+use bay_widgets::text_input::{TextChanged, TextInput};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton, Role, SharedString,
-    Window, WindowAppearance, WindowBackgroundAppearance, actions, deferred, div, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
+    WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
 };
 
 use crate::app::{Shell, update_store};
+use crate::card::{self, CardLayout};
+use crate::command_bar::CommandBar;
 use crate::sidebar;
 
-actions!(bay_window, [CloseCommandBar, SubmitCommandBar]);
+actions!(bay_window, [CloseFind, FindNext, FindPrevious]);
 
 /// The window's metrics (apps/browser/src/lib/constants.ts layout).
 pub mod layout {
@@ -25,29 +30,36 @@ pub mod layout {
     pub const CARD_TOP: f32 = 6.;
     pub const CARD_INSET: f32 = 7.;
     pub const CARD_RADIUS: f32 = 10.;
+    /// The top tab strip's height, and the card's inset under it (window/constants.ts).
+    pub const TOP_STRIP_HEIGHT: f32 = 42.;
 }
 
-const BAR_WIDTH: f32 = 620.;
-
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", CloseCommandBar, Some("CommandBar")),
-        KeyBinding::new("enter", SubmitCommandBar, Some("CommandBar")),
-    ]);
+    crate::command_bar::bind_keys(cx);
+    card::bind_keys(cx);
 }
 
 pub struct BrowserWindow {
     pub shell: Entity<Shell>,
     pub id: String,
-    bar: Entity<TextInput>,
+    pub command_bar: Entity<CommandBar>,
     focus: FocusHandle,
-    /// The command bar session the field was last opened for.
-    bar_session: Option<String>,
     /// The tab whose page last had the keyboard.
     focused_tab: Option<String>,
     /// Whether the window's background is see-through now (a glass theme's material needs it).
     see_through: bool,
     pub scroll: gpui::ScrollHandle,
+    /// Find on the shown tab: its field, and the request it was last focused for.
+    pub find_field: Entity<TextInput>,
+    pub replace_field: Entity<TextInput>,
+    find_request: Option<(String, u64)>,
+    /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
+    pub find_note: Option<(String, bool)>,
+    /// Where a divider drag started.
+    pub divider_origin: Option<Point<Pixels>>,
+    /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
+    launch_tabs: HashSet<String>,
+    bar_was_open: bool,
 }
 
 impl BrowserWindow {
@@ -62,45 +74,104 @@ impl BrowserWindow {
             cx.notify();
         })
         .detach();
+        let find_field = cx.new(|cx| TextInput::new("Find on Page", cx));
+        let replace_field = cx.new(|cx| TextInput::new("Replace", cx));
+        cx.subscribe_in(
+            &find_field,
+            window,
+            |this, field, _: &TextChanged, _, cx| {
+                let query = field.read(cx).text().to_owned();
+                this.find_changed(query, cx);
+            },
+        )
+        .detach();
+        let launch_tabs = shell
+            .read(cx)
+            .store
+            .active_tab_id(&id, None)
+            .into_iter()
+            .collect();
+        let command_bar = cx.new(|cx| CommandBar::new(shell.clone(), id.clone(), window, cx));
         Self {
             shell,
             id,
-            bar: cx.new(|cx| TextInput::new("Search or enter address", cx)),
+            command_bar,
             focus: cx.focus_handle(),
-            bar_session: None,
             focused_tab: None,
             see_through: false,
             scroll: gpui::ScrollHandle::new(),
+            find_field,
+            replace_field,
+            find_request: None,
+            find_note: None,
+            divider_origin: None,
+            launch_tabs,
+            bar_was_open: false,
         }
     }
 
-    /// The keyboard follows the store: an opened command bar takes it, and a tab switched to gives it to its page (as in
-    /// Chrome, so Space reaches the page rather than the row that was clicked).
+    /// The keyboard follows the store: an opened command bar or Find takes it, and a tab switched to gives it to its
+    /// page (as in Chrome, so Space reaches the page rather than the row that was clicked). A blank tab switched to opens
+    /// the command bar (BlankTabSurface), unless the window opened showing it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shell = self.shell.read(cx);
-        let panel = shell
-            .store
-            .window_ui
-            .get(&self.id)
-            .map(|ui| ui.panel.clone())
-            .unwrap_or_default();
-        let active = shell.store.active_tab_id(&self.id, None);
+        let b = &shell.store;
+        let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
+        let active = b.active_tab_id(&self.id, None);
         let page = active
             .as_ref()
             .and_then(|id| shell.live(id))
             .map(|live| live.native.clone());
-        if panel.open {
-            if self.bar_session != panel.session_id {
-                self.bar_session.clone_from(&panel.session_id);
-                let text = panel.initial_text.clone();
-                self.bar.update(cx, |bar, cx| bar.set_text(text, cx));
-                window.focus(&self.bar.focus_handle(cx), cx);
-            }
+        let blank = active
+            .as_ref()
+            .and_then(|id| b.tabs.get(id))
+            .is_some_and(|t| t.url.is_empty());
+        let find = active
+            .as_ref()
+            .and_then(|id| b.find.get(id).map(|f| (id.clone(), f.clone())));
+        if panel_open {
+            self.bar_was_open = true;
             return;
         }
-        let bar_was_open = self.bar_session.take().is_some();
+        // Find asked for (⌘F): its field takes the keyboard with the query selected.
+        if let Some((tab, f)) = find.filter(|(_, f)| f.open)
+            && let Some(request) = f.focus_request
+            && self.find_request.as_ref() != Some(&(tab.clone(), request))
+        {
+            let query = f.query.clone();
+            // Opened with a query (⌘E, ⌘G with nothing found yet): the page looks for it at once.
+            if !query.is_empty()
+                && let Some(live) = shell.live(&tab)
+            {
+                live.page().find(&query, true, false);
+            }
+            self.find_request = Some((tab, request));
+            self.find_field
+                .update(cx, |field, cx| field.set_text(query, cx));
+            window.focus(&self.find_field.focus_handle(cx), cx);
+            return;
+        }
+        let bar_was_open = std::mem::take(&mut self.bar_was_open);
         if bar_was_open || self.focused_tab != active {
+            let switched = self.focused_tab != active;
             self.focused_tab.clone_from(&active);
+            if switched
+                && blank
+                && let Some(tab) = active.as_ref().filter(|id| !self.launch_tabs.contains(*id))
+            {
+                let (w, t) = (self.id.clone(), tab.clone());
+                let shell = self.shell.clone();
+                cx.defer(move |cx| {
+                    update_store(&shell, cx, |b| {
+                        if b.active_tab_id(&w, None).as_deref() == Some(t.as_str())
+                            && b.tabs.get(&t).is_some_and(|t| t.url.is_empty())
+                        {
+                            b.open_panel(&w, "");
+                        }
+                    })
+                });
+                return;
+            }
             match page {
                 Some(page) => window.focus(&page.focus_handle(cx), cx),
                 None if bar_was_open => window.focus(&self.focus, cx),
@@ -109,7 +180,7 @@ impl BrowserWindow {
         }
     }
 
-    fn theme(&self, window: &Window, cx: &App) -> Theme {
+    pub fn theme(&self, window: &Window, cx: &App) -> Theme {
         let dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -126,107 +197,143 @@ impl BrowserWindow {
         ))
     }
 
-    fn close_bar(&mut self, _: &CloseCommandBar, _: &mut Window, cx: &mut Context<Self>) {
-        let id = self.id.clone();
-        update_store(&self.shell, cx, |b| b.close_panel(&id));
+    fn shown_find_tab(&self, cx: &App) -> Option<String> {
+        let b = &self.shell.read(cx).store;
+        b.active_tab_id(&self.id, None)
+            .filter(|id| b.find.get(id).is_some_and(|f| f.open))
     }
 
-    fn submit_bar(&mut self, _: &SubmitCommandBar, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.bar.read(cx).text().trim().to_owned();
-        self.bar.update(cx, |bar, cx| bar.reset(window, cx));
-        let id = self.id.clone();
-        update_store(&self.shell, cx, |b| {
-            let mode = b.window_ui.get(&id).and_then(|ui| ui.panel.mode.clone());
-            if typed.is_empty() {
-                return b.close_panel(&id);
-            }
-            if mode.as_deref() == Some("newTab") {
-                b.submit_new_tab_panel(&id, &typed);
-                return;
-            }
-            b.close_panel(&id);
-            match b.active_tab_id(&id, None) {
-                Some(tab) => b.navigate(&tab, &typed, true),
-                None => {
-                    b.new_tab(
-                        &id,
-                        bay_state::store::NewTab {
-                            url: Some(typed),
-                            ..Default::default()
-                        },
-                    );
+    /// The query changed: the page looks for it as it's typed.
+    fn find_changed(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.shown_find_tab(cx) else {
+            return;
+        };
+        let shell = self.shell.clone();
+        shell.update(cx, |shell, cx| {
+            let empty = query.is_empty();
+            shell.store.set_find(&tab, |find| {
+                find.query.clone_from(&query);
+                if empty {
+                    find.count = None;
+                    find.active = 0;
                 }
+            });
+            if let Some(live) = shell.live(&tab) {
+                live.page().find(&query, true, false);
             }
+            shell.changed(cx);
         });
     }
 
-    fn render_card(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn find_step(&mut self, tab: &str, forward: bool, cx: &mut Context<Self>) {
         let shell = self.shell.read(cx);
-        let active = shell.store.active_tab_id(&self.id, None);
-        let page = active
-            .as_ref()
-            .and_then(|id| shell.live(id))
-            .map(|live| live.native.clone());
-        div()
-            .id("card")
-            .size_full()
-            .rounded(px(layout::CARD_RADIUS))
-            .overflow_hidden()
-            .bg(color(&theme.card))
-            .role(Role::Group)
-            .aria_label("Page")
-            .when_some(page, |card, page| card.child(page))
+        let query = shell
+            .store
+            .find
+            .get(tab)
+            .map(|f| f.query.clone())
+            .unwrap_or_default();
+        if let Some(live) = shell.live(tab) {
+            live.page().find(&query, forward, true);
+        }
     }
 
-    fn render_bar(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        sidebar_width: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let width = window.viewport_size().width;
-        let left = (width - px(BAR_WIDTH) + px(sidebar_width)) / 2.;
-        let bar = self.bar.read(cx);
-        let hint = if bar.is_composing() {
-            SharedString::from("Composing…")
-        } else if bar.text().trim().is_empty() {
-            SharedString::from("Type a search or an address")
-        } else {
-            SharedString::from(format!("Enter opens {}", bar.text().trim()))
+    pub fn close_find(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = tab.to_owned();
+        self.find_request = None;
+        self.find_note = None;
+        let shell = self.shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.store.set_find(&tab, |find| {
+                find.open = false;
+                find.count = None;
+                find.active = 0;
+            });
+            if let Some(live) = shell.live(&tab) {
+                live.page().stop_finding(false);
+                let native = live.native.clone();
+                window.focus(&native.focus_handle(cx), cx);
+            }
+            shell.changed(cx);
+        });
+    }
+
+    /// Replace (or Replace All) in the page's focused field (site/selection.ts replaceInField).
+    pub fn replace_in_page(&mut self, tab: &str, all: bool, cx: &mut Context<Self>) {
+        let shell = self.shell.read(cx);
+        let Some(query) = shell
+            .store
+            .find
+            .get(tab)
+            .map(|f| f.query.clone())
+            .filter(|q| !q.is_empty())
+        else {
+            return;
         };
-        deferred(
-            div()
-                .id("command-bar")
-                .absolute()
-                .top(px(96.))
-                .left(left)
-                .w(px(BAR_WIDTH))
-                .key_context("CommandBar")
-                .on_action(cx.listener(Self::close_bar))
-                .on_action(cx.listener(Self::submit_bar))
-                .occlude()
-                .role(Role::Dialog)
-                .aria_label("Command bar")
-                .child(
-                    GlassPanel::new(theme).radius(14.).child(
-                        div()
-                            .p(px(12.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .text_color(color(&theme.text_primary))
-                            .child(self.bar.clone())
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(color(&theme.text_secondary))
-                                    .child(hint),
-                            ),
-                    ),
-                ),
-        )
-        .with_priority(1)
+        let Some(live) = shell.live(tab) else {
+            return;
+        };
+        let replacement = self.replace_field.read(cx).text().to_owned();
+        let args = serde_json::to_string(&(query.clone(), replacement, all)).unwrap_or_default();
+        let code = format!(
+            "({})({})",
+            include_str!(concat!(env!("OUT_DIR"), "/replace.js")),
+            &args[1..args.len() - 1]
+        );
+        let view = cx.entity().downgrade();
+        let tab = tab.to_owned();
+        let async_cx = cx.to_async();
+        live.page().evaluate(&code, move |answer| {
+            let result: Option<serde_json::Value> =
+                answer.and_then(|a| serde_json::from_str(&a).ok());
+            let field = result
+                .as_ref()
+                .and_then(|r| r["field"].as_bool())
+                .unwrap_or(false);
+            let count = result
+                .as_ref()
+                .and_then(|r| r["count"].as_u64())
+                .unwrap_or(0);
+            let note = if !field {
+                Some(("Not in a text field".to_owned(), true))
+            } else if all || count == 0 {
+                Some((
+                    if count > 0 {
+                        format!("{count} replaced")
+                    } else {
+                        "No matches".to_owned()
+                    },
+                    count == 0,
+                ))
+            } else {
+                None
+            };
+            let _ = view.update(&mut async_cx.clone(), |this, cx| {
+                this.find_note = note;
+                if let Some(live) = this.shell.read(cx).live(&tab) {
+                    live.page().find(&query, true, false);
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    fn on_close_find(&mut self, _: &CloseFind, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.shown_find_tab(cx) {
+            self.close_find(&tab, window, cx);
+        }
+    }
+
+    fn on_find_next(&mut self, _: &FindNext, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.shown_find_tab(cx) {
+            self.find_step(&tab, true, cx);
+        }
+    }
+
+    fn on_find_previous(&mut self, _: &FindPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.shown_find_tab(cx) {
+            self.find_step(&tab, false, cx);
+        }
     }
 }
 
@@ -247,44 +354,69 @@ impl Render for BrowserWindow {
                 WindowBackgroundAppearance::Opaque
             });
         }
+        let placeholder = color(&theme.placeholder);
+        for field in [&self.find_field, &self.replace_field] {
+            field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
+        }
         let shell = self.shell.read(cx);
-        let Some(w) = shell.store.windows.get(&self.id) else {
+        let b = &shell.store;
+        let Some(w) = b.windows.get(&self.id) else {
             return div().size_full().into_any_element();
         };
-        let fullscreen_page = shell
-            .store
+        let fullscreen_page = b
             .active_tab_id(&self.id, None)
             .is_some_and(|id| shell.pages_fullscreen(&id));
-        let right = shell.store.settings.str("sidebarPosition") == Some("right");
-        let sidebar_open = w.sidebar_open && !fullscreen_page;
-        let panel_open = shell
-            .store
-            .window_ui
-            .get(&self.id)
-            .is_some_and(|ui| ui.panel.open);
-        let sidebar_width = shell
-            .store
+        let tab_layout_top = w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top");
+        let right = b.settings.str("sidebarPosition") == Some("right") && !tab_layout_top;
+        let sidebar_open = w.sidebar_open && !fullscreen_page && !tab_layout_top;
+        let address_in_sidebar = b.settings.str("addressBar") == Some("sidebar") && !tab_layout_top;
+        let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
+        let small = w.is_small();
+        let sidebar_width = b
             .settings
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
         let slot = if sidebar_open {
             sidebar_width
+        } else if fullscreen_page {
+            0.
         } else {
             layout::CARD_INSET
         };
+        let viewport = window.viewport_size();
+        let (top, bottom, end) = if fullscreen_page {
+            (0., 0., 0.)
+        } else if tab_layout_top {
+            (
+                layout::TOP_STRIP_HEIGHT,
+                layout::CARD_INSET,
+                layout::CARD_INSET,
+            )
+        } else {
+            (layout::CARD_TOP, layout::CARD_INSET, layout::CARD_INSET)
+        };
+        let card_layout = CardLayout {
+            width: (f32::from(viewport.width) - slot - end).max(0.),
+            height: (f32::from(viewport.height) - top - bottom).max(0.),
+            tab_layout_top,
+            sidebar_open: w.sidebar_open,
+            sidebar_right: right,
+            address_in_sidebar,
+            small,
+        };
         let sidebar =
             sidebar_open.then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
-        let card = self.render_card(&theme, cx);
+        let strip = (tab_layout_top && !fullscreen_page)
+            .then(|| crate::tab_strip::render(self, &theme, window, cx));
+        let card = card::render(self, &theme, &card_layout, cx);
         let content = div()
             .flex_1()
             .h_full()
-            .when(!fullscreen_page, |c| {
-                c.pt(px(layout::CARD_TOP))
-                    .pb(px(layout::CARD_INSET))
-                    .when(right, |c| c.pl(px(layout::CARD_INSET)))
-                    .when(!right, |c| c.pr(px(layout::CARD_INSET)))
-            })
+            .pt(px(top))
+            .pb(px(bottom))
+            .when(right, |c| c.pl(px(end)))
+            .when(!right, |c| c.pr(px(end)))
             .child(card);
         let shown_width = if sidebar_open { sidebar_width } else { 0. };
         div()
@@ -294,27 +426,37 @@ impl Render for BrowserWindow {
             .when(right, |root| root.flex_row_reverse())
             .when(!right, |root| root.flex_row())
             .text_color(color(&theme.text_primary))
+            .key_context("BrowserWindow")
+            .on_action(cx.listener(Self::on_close_find))
+            .on_action(cx.listener(Self::on_find_next))
+            .on_action(cx.listener(Self::on_find_previous))
             .child(WindowBackdrop::new(&theme))
             .track_focus(&self.focus)
             .child(div().h_full().w(px(slot)).flex_none().children(sidebar))
             .child(content)
+            .children(strip)
             // No sidebar to move the window by: the gap over the page does.
-            .when(!sidebar_open && !fullscreen_page, |root| {
-                root.child(
-                    div()
-                        .id("drag-top")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(layout::CARD_TOP))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| {
-                            window.start_window_move()
-                        }),
-                )
-            })
+            .when(
+                !sidebar_open && !fullscreen_page && !tab_layout_top,
+                |root| {
+                    root.child(
+                        div()
+                            .id("drag-top")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(layout::CARD_TOP))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.start_window_move()
+                            }),
+                    )
+                },
+            )
             .when(panel_open, |root| {
-                root.child(self.render_bar(window, &theme, shown_width, cx))
+                self.command_bar
+                    .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
+                root.child(self.command_bar.clone())
             })
             .into_any_element()
     }

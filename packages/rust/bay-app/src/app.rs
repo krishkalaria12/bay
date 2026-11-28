@@ -26,6 +26,8 @@ use crate::window::BrowserWindow;
 /// What reaches the app from outside GPUI: queued, then handled one at a time.
 pub enum Inbound {
     Window(WindowEvent),
+    Engine(bay_engine::api::Event),
+    Answer(crate::engine::Answer),
     Page {
         token: u64,
         name: String,
@@ -150,6 +152,12 @@ pub struct Live {
     token: u64,
 }
 
+impl Live {
+    pub fn page(&self) -> &PageView {
+        &self.page
+    }
+}
+
 pub struct Shell {
     pub store: Browser,
     windows: Windows,
@@ -161,6 +169,9 @@ pub struct Shell {
     tokens: HashMap<u64, String>,
     next_token: u64,
     menu: MenuBar,
+    pub engine: crate::engine::EngineLink,
+    /// The windows whose traffic lights sit on the top strip's middle.
+    lights_on_strip: std::collections::HashSet<String>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
@@ -185,6 +196,8 @@ impl Shell {
             live: HashMap::new(),
             tokens: HashMap::new(),
             next_token: 1,
+            engine: crate::engine::EngineLink::new(sender.clone()),
+            lights_on_strip: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
@@ -195,6 +208,7 @@ impl Shell {
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
+        set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
         self.menu.install(&self.store);
         self.sync(cx);
     }
@@ -218,6 +232,64 @@ impl Shell {
     /// The tab's page is in its own full screen (a video's).
     pub fn pages_fullscreen(&self, tab_id: &str) -> bool {
         self.pages.facts(tab_id).fullscreen
+    }
+
+    /// Where queued work goes (the app's inbound queue).
+    pub fn queue(&self) -> UnboundedSender<Inbound> {
+        self.menu.sender()
+    }
+
+    /// One of the shown page's own commands ("savePage", "systemPrint", "caretBrowsing").
+    pub fn page_run(&self, window_id: &str, name: &str) {
+        if let Some(live) = self.shown_page(window_id) {
+            live.page.run_page_command(name);
+        }
+    }
+
+    pub fn page_dev_tools(&self, window_id: &str, panel: Option<&str>) {
+        if let Some(live) = self.shown_page(window_id) {
+            live.page.dev_tools(panel);
+        }
+    }
+
+    pub fn toggle_keep_on_top(&self, window_id: &str) {
+        if let Some(open) = self.open.get(window_id) {
+            open.chrome.toggle_on_top();
+        }
+    }
+
+    /// What the tab's page says of itself (the link under the pointer, a crash…).
+    pub fn page_facts(&self, tab_id: &str) -> bay_runtime::PageFacts {
+        self.pages.facts(tab_id)
+    }
+
+    pub fn page_facts_mut(&mut self, tab_id: &str) -> &mut bay_runtime::PageFacts {
+        self.pages.facts_mut(tab_id)
+    }
+
+    /// A page command on the tab's page: "back", "forward", "reload", "reloadIgnoringCache", "stop", "focus"…
+    pub fn tab_command(&self, tab_id: &str, command: &str) {
+        if let Some(live) = self.live.get(tab_id) {
+            live.page.command(command);
+        }
+    }
+
+    /// Visit Anyway on the tab's blocked page: allowed for this run, then loaded again.
+    pub fn allow_blocked_page(&mut self, tab_id: &str) {
+        let Some(url) = self.pages.facts(tab_id).blocked_page else {
+            return;
+        };
+        let host = bay_core::input::url::parse_url(&url).map_or(url, |p| p.host);
+        self.pages.facts_mut(tab_id).blocked_page = None;
+        // The reload waits for the blocker to take the change: the sender queues it as a menu command.
+        let to = self.menu.sender();
+        let tab = tab_id.to_owned();
+        shell::allow_blocked_page(&host, false, move |error| match error {
+            Some(error) => eprintln!("bay: the page couldn't be allowed: {error}"),
+            None => {
+                let _ = to.unbounded_send(Inbound::Menu(format!("reloadTab|{tab}")));
+            }
+        });
     }
 
     /// Runs a page command ("back", "reload"…) on the window's shown tab.
@@ -244,7 +316,11 @@ impl Shell {
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
         // What the store asks of the app itself waits for the parts that do it (settings, downloads, private data).
-        let _ = self.store.take_effects();
+        let effects = self.store.take_effects();
+        for effect in self.engine.dispatch(effects) {
+            self.app_effect(effect);
+        }
+        self.engine.follow_profiles(&self.store);
         let mut closes = Vec::new();
         let mut opens: Vec<Pending> = Vec::new();
         for op in self.windows.plan(&self.store) {
@@ -307,6 +383,7 @@ impl Shell {
             }
         }
         self.show_pages();
+        self.place_lights();
         self.menu.refresh(&self.store);
         if !self.quitting
             && let Some(saver) = &mut self.saver
@@ -398,6 +475,45 @@ impl Shell {
         }
     }
 
+    /// What the store asks of the app itself (store Effect): the new tab panel an address opens; the rest wait for
+    /// the parts that do them (settings pages, downloads, WebKit's private sessions).
+    fn app_effect(&mut self, effect: bay_state::store::Effect) {
+        use bay_state::store::Effect;
+        match effect {
+            Effect::OpenAppUrl { url, window_id }
+                if url.trim_end_matches('/').ends_with("newtab") =>
+            {
+                self.store.open_new_tab_panel(&window_id, None);
+            }
+            other => log_unhandled(&other),
+        }
+    }
+
+    /// Windows with tabs on top centre their traffic lights on the strip's middle (TopTabStrip's setTrafficLightsCenter).
+    fn place_lights(&mut self) {
+        for (id, open) in &self.open {
+            let top = self.store.windows.get(id).is_some_and(|w| {
+                w.tab_layout
+                    .as_deref()
+                    .or(self.store.settings.str("tabLayout"))
+                    == Some("top")
+                    && !w.is_small()
+            });
+            if top == self.lights_on_strip.contains(id) {
+                continue;
+            }
+            if top {
+                self.lights_on_strip.insert(id.clone());
+                open.chrome
+                    .set_lights_center(Some(crate::tab_strip::LIGHTS_CENTER));
+            } else {
+                self.lights_on_strip.remove(id);
+                open.chrome.set_lights_center(None);
+            }
+        }
+        self.lights_on_strip.retain(|id| self.open.contains_key(id));
+    }
+
     /// The tabs each window shows (its tab, its split's panes, its peek) are told they're seen; the rest aren't.
     fn show_pages(&self) {
         let shown: HashSet<String> = self
@@ -442,10 +558,17 @@ impl Shell {
                 {
                     live.page.set_muted(true);
                 }
+                if let PageEvent::Command { command, .. } = &event
+                    && command == "escape"
+                {
+                    self.escape_in_page(&tab_id);
+                }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
             }
-            Inbound::Menu(id) => crate::commands::run(self, &id),
+            Inbound::Menu(id) => crate::commands::run(self, &id, cx),
+            Inbound::Engine(event) => self.engine.event(&mut self.store, event),
+            Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
             Inbound::App(AppEvent::Reopen) => {
                 if self.store.windows.is_empty() {
@@ -454,6 +577,25 @@ impl Shell {
             }
         }
         self.changed(cx);
+    }
+
+    /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it.
+    fn escape_in_page(&mut self, tab_id: &str) {
+        let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
+            return;
+        };
+        if self.store.shown_peek(&window_id).is_some() {
+            self.store.close_peek(&window_id);
+        } else if self.store.find.get(tab_id).is_some_and(|f| f.open) {
+            self.store.set_find(tab_id, |find| {
+                find.open = false;
+                find.count = None;
+                find.active = 0;
+            });
+            if let Some(live) = self.live.get(tab_id) {
+                live.page.stop_finding(false);
+            }
+        }
     }
 
     fn window_event(&mut self, event: WindowEvent, cx: &mut Context<Self>) {
@@ -488,9 +630,69 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        let mut keys: Vec<String> = Vec::new();
+        let queue = self.queue();
         if let Some(harness) = &mut self.harness {
-            changed = harness.poll(&mut self.store);
+            // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
+            // its key bindings and text fields, as the keyboard does (and never into another app).
+            changed = harness.poll_with(&mut self.store, |command| {
+                match command.get("app").and_then(|v| v.as_str())? {
+                    "keys" => {
+                        keys = command
+                            .get("keys")
+                            .and_then(|k| k.as_array())
+                            .map(|k| {
+                                k.iter()
+                                    .filter_map(|v| v.as_str().map(str::to_owned))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        Some(Ok(serde_json::json!(keys.len())))
+                    }
+                    // A menu item chosen, as a click on it is.
+                    "menu" => {
+                        let id = command
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        Some(
+                            queue
+                                .unbounded_send(Inbound::Menu(id))
+                                .map(|_| serde_json::Value::Null)
+                                .map_err(|e| e.to_string()),
+                        )
+                    }
+                    other => Some(Err(format!("no app command called {other}"))),
+                }
+            });
         }
+        if !keys.is_empty() {
+            let target = self
+                .store
+                .ui
+                .focused_window_id
+                .clone()
+                .and_then(|id| self.open.get(&id))
+                .map(|o| o.handle);
+            if let Some(handle) = target {
+                let typed = std::mem::take(&mut keys);
+                cx.defer(move |cx| {
+                    // Not handle.update: that holds the window's view, which the keys' own handlers update.
+                    let _ = cx.update_window(handle.into(), move |_, window, cx| {
+                        for key in &typed {
+                            let parsed =
+                                gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                                    .ok();
+                            if let Some(keystroke) = parsed {
+                                window.dispatch_keystroke(keystroke, cx);
+                            }
+                        }
+                    });
+                });
+            }
+        }
+        self.engine.flush();
         if !self.quitting
             && let Some(saver) = &mut self.saver
             && let Err(error) = saver.tick(&self.store)
@@ -501,6 +703,10 @@ impl Shell {
             self.changed(cx);
         }
     }
+}
+
+fn log_unhandled(effect: &bay_state::store::Effect) {
+    eprintln!("bay: not handled yet: {effect:?}");
 }
 
 /// A window to open once the shell's update is over, with the profiles to show in it.
@@ -555,6 +761,11 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         }
         shell.changed(cx);
     });
+}
+
+/// The app's appearance, from the setting ("auto", "light", "dark").
+pub fn set_appearance(mode: &str) {
+    shell::set_appearance(mode);
 }
 
 /// Where a shell change goes from a window: the window's own handlers call this, then the windows and pages follow.

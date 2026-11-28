@@ -54,6 +54,37 @@ const RUNS: &[&str] = &[
     "previousSpace",
     "moveTabToSpace",
     "moveTabToWindow",
+    "findInPage",
+    "findAndReplace",
+    "findNext",
+    "findPrevious",
+    "useSelectionForFind",
+    "jumpToSelection",
+    "copyUrl",
+    "copyUrlAsMarkdown",
+    "emailPageLocation",
+    "printWithSystemDialog",
+    "savePage",
+    "caretBrowsing",
+    "inspectElements",
+    "javaScriptConsole",
+    "openSplitPane",
+    "focusNextPane",
+    "focusPreviousPane",
+    "removeFromSplit",
+    "toggleMute",
+    "closeOtherTabs",
+    "closeAllTabs",
+    "cleanUpTabs",
+    "keepTab",
+    "newTabInGroup",
+    "newGroupWithTabs",
+    "closeTabGroup",
+    "returnToPinnedUrl",
+    "toggleKeepOnTop",
+    "setAppearance",
+    "toggleOpenLinksInLittleBay",
+    "undoPinnedFolderMove",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -72,8 +103,15 @@ fn window_of(b: &Browser) -> Option<String> {
     b.resolve_window_id(None)
 }
 
-pub fn run(shell: &mut Shell, id: &str) {
+pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     let (command, arg) = split(id);
+    // The app's own queued work, not menu items.
+    if command == "reloadTab" {
+        if let Some(tab) = arg {
+            shell.tab_command(tab, "reload");
+        }
+        return;
+    }
     let b = &mut shell.store;
     // The commands that need no window.
     match command {
@@ -105,6 +143,33 @@ pub fn run(shell: &mut Shell, id: &str) {
                 "addressBar".to_owned(),
                 json!(if sidebar { "toolbar" } else { "sidebar" }),
             )]);
+        }
+        "setAppearance" => {
+            if let Some(mode) = arg.filter(|a| ["auto", "light", "dark"].contains(a)) {
+                b.update_settings([("appearance".to_owned(), json!(mode))]);
+                crate::app::set_appearance(mode);
+            }
+            return;
+        }
+        "toggleOpenLinksInLittleBay" => {
+            let on = b
+                .settings
+                .value("openLinksInLittleBay")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return b.update_settings([("openLinksInLittleBay".to_owned(), json!(!on))]);
+        }
+        "findQuery" => {
+            if let Some((tab, query)) = arg.and_then(|a| a.split_once('\u{1f}')) {
+                let at = b.now() as u64;
+                let q = query.to_owned();
+                b.set_find(tab, |find| {
+                    find.open = true;
+                    find.query = q;
+                    find.focus_request = Some(at);
+                });
+            }
+            return;
         }
         "toggleFullUrl" => {
             let full = b
@@ -237,6 +302,180 @@ pub fn run(shell: &mut Shell, id: &str) {
             }
         }
         "mergeAllWindows" => b.merge_all_windows(&window_id),
+        "findInPage" | "findAndReplace" => {
+            if let Some(t) = &page {
+                let replace = command == "findAndReplace";
+                let at = b.now() as u64;
+                b.set_find(&t.id, |find| {
+                    find.open = true;
+                    find.replace = Some(replace);
+                    find.focus_request = Some(at);
+                });
+            }
+        }
+        "findNext" | "findPrevious" => {
+            if let Some(t) = &page {
+                let query = b
+                    .find
+                    .get(&t.id)
+                    .map(|f| f.query.clone())
+                    .unwrap_or_default();
+                if query.is_empty() {
+                    let at = b.now() as u64;
+                    b.set_find(&t.id, |find| {
+                        find.open = true;
+                        find.focus_request = Some(at);
+                    });
+                } else if let Some(live) = shell.live(&t.id) {
+                    live.page().find(&query, command == "findNext", true);
+                }
+            }
+        }
+        "useSelectionForFind" => {
+            if let (Some(t), Some(live)) = (&page, page.as_ref().and_then(|t| shell.live(&t.id))) {
+                let tab = t.id.clone();
+                let to = shell.queue();
+                live.page().evaluate("post('result', JSON.stringify(String(getSelection() || '').trim().slice(0, 500)))", move |answer| {
+                    let query: String = answer.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default();
+                    if !query.is_empty() {
+                        let _ = to.unbounded_send(crate::app::Inbound::Menu(format!("findQuery|{tab}\u{1f}{query}")));
+                    }
+                });
+            }
+        }
+        "jumpToSelection" => {
+            if let Some(live) = page.as_ref().and_then(|t| shell.live(&t.id)) {
+                live.page()
+                    .evaluate(include_str!(concat!(env!("OUT_DIR"), "/jump_to_selection.js")), |_| {});
+            }
+        }
+        "copyUrl" | "copyUrlAsMarkdown" => {
+            if let Some(t) = &page {
+                let text = if command == "copyUrl" {
+                    t.url.clone()
+                } else {
+                    let title = [t.custom_title.as_deref(), Some(t.title.as_str())]
+                        .into_iter()
+                        .flatten()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or(&t.url);
+                    format!(
+                        "[{}]({})",
+                        title.replace('[', "\\[").replace(']', "\\]"),
+                        t.url
+                    )
+                };
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
+        }
+        "emailPageLocation" => {
+            if let Some(t) =
+                page.filter(|t| t.url.starts_with("http:") || t.url.starts_with("https:"))
+            {
+                let subject = [t.custom_title.as_deref(), Some(t.title.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or(&t.url)
+                    .to_owned();
+                cx.open_url(&format!(
+                    "mailto:?subject={}&body={}",
+                    encode(&subject),
+                    encode(&t.url)
+                ));
+            }
+        }
+        "printWithSystemDialog" => shell.page_run(&window_id, "systemPrint"),
+        "savePage" => shell.page_run(&window_id, "savePage"),
+        "caretBrowsing" => shell.page_run(&window_id, "caretBrowsing"),
+        "inspectElements" => shell.page_dev_tools(&window_id, Some("inspect")),
+        "javaScriptConsole" => shell.page_dev_tools(&window_id, Some("console")),
+        "openSplitPane" => {
+            let _ = b.open_split_pane(&window_id, bay_state::store::OpenPane::default());
+        }
+        "focusNextPane" => b.focus_pane(&window_id, 1),
+        "focusPreviousPane" => b.focus_pane(&window_id, -1),
+        "removeFromSplit" => {
+            if let Some(t) = &tab {
+                b.remove_tab_from_split(&t.id);
+            }
+        }
+        "toggleMute" => {
+            if let Some(t) = &page {
+                b.set_muted(std::slice::from_ref(&t.id), !t.muted);
+            }
+        }
+        "closeOtherTabs" => {
+            if let Some(t) = &tab {
+                let others: Vec<String> = b
+                    .view_tab_ids(&window_id, None)
+                    .into_iter()
+                    .filter(|id| *id != t.id && b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
+                    .collect();
+                b.close_tabs(&others);
+            }
+        }
+        "closeAllTabs" => {
+            let all: Vec<String> = b
+                .view_tab_ids(&window_id, None)
+                .into_iter()
+                .filter(|id| !b.in_pinned_container(id))
+                .collect();
+            b.close_tabs(&all);
+        }
+        "cleanUpTabs" => {
+            b.clean_up_tabs(&window_id, None, None);
+        }
+        "keepTab" => {
+            if let Some(t) = tab.as_ref().filter(|t| !t.pinned_page()) {
+                let kept = t.kept != Some(true);
+                b.update_tab(
+                    &t.id,
+                    bay_state::store::TabPatch {
+                        kept: Some(kept.then_some(true)),
+                        ..Default::default()
+                    },
+                    None,
+                );
+            }
+        }
+        "newTabInGroup" => {
+            let group = tab
+                .as_ref()
+                .and_then(|t| b.groups.values().find(|g| g.tab_ids.contains(&t.id)))
+                .map(|g| g.id.clone());
+            b.open_new_tab_panel(&window_id, group.as_deref());
+        }
+        "newGroupWithTabs" => {
+            let mut ids: Vec<String> = b.selection.get(&window_id).cloned().unwrap_or_default();
+            if ids.is_empty() {
+                ids.extend(tab.as_ref().map(|t| t.id.clone()));
+            }
+            ids.retain(|id| b.tabs.get(id).is_some_and(|t| !t.pinned_page()));
+            if !ids.is_empty() {
+                b.create_group(&ids, None, None, None);
+            }
+        }
+        "closeTabGroup" => {
+            if let Some(group) = tab
+                .as_ref()
+                .and_then(|t| b.groups.values().find(|g| g.tab_ids.contains(&t.id)))
+                .map(|g| g.id.clone())
+            {
+                b.close_group(&group);
+            }
+        }
+        "returnToPinnedUrl" => {
+            if let Some(t) = &tab
+                && let Some(pinned) = t.pinned_url.clone().filter(|u| *u != t.url)
+            {
+                b.navigate(&t.id, &pinned, true);
+            }
+        }
+        "toggleKeepOnTop" => shell.toggle_keep_on_top(&window_id),
+        "undoPinnedFolderMove" => {
+            let _ = b.undo_sidebar_edit(&window_id);
+        }
         "switchSpace" => {
             if let Some(space) = arg {
                 b.switch_space(&window_id, space);
@@ -311,13 +550,63 @@ pub fn states(b: &Browser) -> BTreeMap<String, MenuState> {
                     "reopenClosedWindow" => !b.closed_windows.is_empty(),
                     _ => true,
                 };
+            let checked = checked(b, window.as_deref(), &id);
             (
                 id,
                 MenuState {
                     enabled: Some(enabled),
+                    checked,
                     ..Default::default()
                 },
             )
         })
         .collect()
+}
+
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// The bar's checkmarks (Menus.swift's state.checked): the setting each item shows.
+fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
+    let (command, arg) = split(id);
+    let flag = |key: &str| {
+        b.settings
+            .value(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    let w = window.and_then(|w| b.windows.get(w));
+    let tab_layout = w
+        .and_then(|w| w.tab_layout.as_deref())
+        .or(b.settings.str("tabLayout"))
+        .unwrap_or("sidebar");
+    Some(match command {
+        "setAppearance" => b.settings.str("appearance").unwrap_or("auto") == arg?,
+        "setBookmarksBar" => b.settings.str("bookmarksBar").unwrap_or("never") == arg?,
+        "toggleFullUrl" => flag("showFullUrl"),
+        "toggleAddressBar" => b.settings.str("addressBar") == Some("sidebar"),
+        "toggleSidebarPosition" => b.settings.str("sidebarPosition") == Some("right"),
+        "toggleTabLayout" => tab_layout == "sidebar",
+        "toggleSidebar" => w.is_some_and(|w| !w.sidebar_open),
+        "toggleOpenLinksInLittleBay" => flag("openLinksInLittleBay"),
+        "keepTab" => window
+            .and_then(|w| b.active_tab_id(w, None))
+            .and_then(|id| b.tabs.get(&id))
+            .is_some_and(|t| t.kept == Some(true)),
+        "toggleMute" => window
+            .and_then(|w| b.active_tab_id(w, None))
+            .and_then(|id| b.tabs.get(&id))
+            .is_some_and(|t| t.muted),
+        _ => return None,
+    })
 }

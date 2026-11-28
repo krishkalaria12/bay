@@ -483,13 +483,24 @@ impl RowContext {
                 .flex()
                 .items_center()
                 .px(px(10.))
-                .child(div().h(px(1.)).w_full().bg(color(&theme.divider)))
+                .child(
+                    div()
+                        .h(px(1.))
+                        .w_full()
+                        .bg(crate::tokens::sidebar_tokens(theme.dark).separator),
+                )
                 .into_any_element(),
             Row::NewTab => {
                 let ctx = self.clone();
+                let tokens = crate::tokens::sidebar_tokens(theme.dark);
                 self.row_frame("new-tab".to_owned(), 0, false)
-                    .text_color(color(&theme.text_secondary))
-                    .child(Icon::new("plus").size(14.).color(color(&theme.icon)))
+                    .group("new-tab")
+                    .text_color(tokens.new_tab_label)
+                    .hover(|row| {
+                        row.bg(tokens.new_tab_hover)
+                            .text_color(tokens.new_tab_label_hover)
+                    })
+                    .child(Icon::new("plus").size(14.).color(tokens.new_tab_icon))
                     .child(label("New Tab"))
                     .on_click(move |_, _, cx| ctx.store(cx, |b, w| b.open_new_tab_panel(w, None)))
                     .into_any_element()

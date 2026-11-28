@@ -1,0 +1,1385 @@
+//! The page card (components/window/TabPageCard.tsx ContentCard and TabPane): the shown tab's pane, or its split's
+//! panes with the dividers between them, each with its toolbar (when the address isn't in the sidebar), its page, and
+//! what sits on the page (Find, the link under the pointer, a crashed or blocked page, the load glow); and a link's peek
+//! over the pane it came from (linkOverlay/PeekLayer.tsx).
+
+use std::time::Duration;
+
+use bay_runtime::layout::{Divider, DividerKind, Rect, resize, split_geometry};
+use bay_state::Browser;
+use bay_theme::Theme;
+use bay_widgets::{GlassPanel, Icon, color};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
+    SharedString, Stateful, Window, div, ease_in_out, prelude::*, px, rgb, rgba,
+};
+
+use crate::app::update_store;
+use crate::window::{BrowserWindow, layout};
+
+/// The toolbar's height and buttons (lib/constants.ts layout, window/constants.ts).
+pub const TOOLBAR_HEIGHT: f32 = 41.;
+const TOOLBAR_BUTTON: f32 = 30.;
+const TOOLBAR_BUTTON_MID: f32 = 21.2;
+const ICON_CENTERS: [f32; 4] = [21., 56., 92., 127.];
+const BREADCRUMB_X: f32 = 153.;
+/// The traffic lights' room in a toolbar.
+pub const TRAFFIC_LIGHTS_OFFSET: f32 = 70.;
+
+const PEEK_INSET_SHARE: f32 = 0.09;
+const PEEK_INSET_MIN: f32 = 48.;
+const PEEK_CARD_GAP: f32 = 8.;
+const PEEK_BUTTON: f32 = 26.;
+const PEEK_FROM_SCALE: f32 = 0.12;
+
+/// Where a pane's toolbar puts its controls (window/geometry.ts ToolbarGeometry).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolbarGeometry {
+    pub toolbar: bool,
+    pub sidebar_button: Option<f32>,
+    pub sidebar_button_end: bool,
+    pub back: f32,
+    pub forward: f32,
+    pub reload: f32,
+    /// Where the address starts; without a toolbar, where what starts at the pane's top-left must start.
+    pub url_left: f32,
+}
+
+/// What the card's layout depends on, read once per frame.
+pub struct CardLayout {
+    pub width: f32,
+    pub height: f32,
+    pub tab_layout_top: bool,
+    pub sidebar_open: bool,
+    pub sidebar_right: bool,
+    pub address_in_sidebar: bool,
+    pub small: bool,
+}
+
+impl CardLayout {
+    /// The pane at `rect`'s toolbar geometry (geometryFor and toolbarGeometry).
+    fn geometry(&self, rect: Rect) -> ToolbarGeometry {
+        let leading = rect.x == 0. && rect.y == 0.;
+        let trailing = rect.y == 0. && (rect.x + rect.width) as f32 >= self.width - 1.;
+        let strip = self.tab_layout_top && self.sidebar_open;
+        let clear_lights =
+            leading && !self.tab_layout_top && !strip && (!self.sidebar_open || self.sidebar_right);
+        let offset = if clear_lights {
+            TRAFFIC_LIGHTS_OFFSET
+        } else {
+            0.
+        };
+        if self.small || self.address_in_sidebar {
+            return ToolbarGeometry {
+                toolbar: false,
+                sidebar_button: None,
+                sidebar_button_end: false,
+                back: 21.,
+                forward: 21.,
+                reload: 21.,
+                url_left: if clear_lights {
+                    TRAFFIC_LIGHTS_OFFSET
+                } else {
+                    8.
+                },
+            };
+        }
+        let [c0, c1, c2, c3] = ICON_CENTERS;
+        let button = leading && !self.tab_layout_top && !self.sidebar_right;
+        let shift = if button { 0. } else { c1 - c0 };
+        ToolbarGeometry {
+            toolbar: true,
+            sidebar_button: button.then_some(offset + c0),
+            sidebar_button_end: trailing && self.sidebar_right,
+            back: offset + c1 - shift,
+            forward: offset + c2 - shift,
+            reload: offset + c3 - shift,
+            url_left: offset + BREADCRUMB_X - 8. - shift,
+        }
+    }
+}
+
+/// A divider being dragged: where the drag started, and the shares then.
+#[derive(Clone, Debug)]
+pub struct DividerDrag {
+    split_id: String,
+    kind: DividerKind,
+    vertical: bool,
+    sizes: Vec<f64>,
+    total: f64,
+}
+
+/// What the drag shows under the pointer: nothing (the panes move instead).
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The panes the card shows and their places: the full-screen page over everything, else the shown tab's split, else
+/// the tab alone (cardPanes).
+pub fn panes(
+    b: &Browser,
+    window_id: &str,
+    fullscreen: Option<&str>,
+    width: f64,
+    height: f64,
+) -> (Vec<(String, Rect)>, Vec<Divider>, Option<String>) {
+    let full = Rect {
+        x: 0.,
+        y: 0.,
+        width,
+        height,
+    };
+    let Some(active) = b.active_tab_id(window_id, None) else {
+        return (Vec::new(), Vec::new(), None);
+    };
+    let split = b.split_of(&active).cloned();
+    if let Some(tab) = fullscreen {
+        return (
+            vec![(tab.to_owned(), full)],
+            Vec::new(),
+            split.map(|s| s.id),
+        );
+    }
+    match split {
+        Some(split) => {
+            let g = split_geometry(&split, width, height);
+            (g.panes, g.dividers, Some(split.id))
+        }
+        None => (vec![(active, full)], Vec::new(), None),
+    }
+}
+
+pub fn render(
+    view: &BrowserWindow,
+    theme: &Theme,
+    card: &CardLayout,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let shell = view.shell.read(cx);
+    let b = &shell.store;
+    let active = b.active_tab_id(&view.id, None);
+    let fullscreen = active
+        .as_ref()
+        .filter(|id| shell.pages_fullscreen(id))
+        .cloned();
+    let (panes, dividers, split_id) = panes(
+        b,
+        &view.id,
+        fullscreen.as_deref(),
+        card.width as f64,
+        card.height as f64,
+    );
+    let in_split = split_id.is_some() && fullscreen.is_none();
+    let peek = b
+        .shown_peek(&view.id)
+        .cloned()
+        .filter(|_| fullscreen.is_none());
+    let mut root = div()
+        .id("card")
+        .relative()
+        .size_full()
+        .on_drag_move::<DividerDrag>(cx.listener(
+            |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
+                let drag = event.drag(cx).clone();
+                let Some(origin) = this.divider_origin else {
+                    return;
+                };
+                let pos = event.event.position;
+                let delta = if drag.vertical {
+                    f32::from(pos.x - origin.x)
+                } else {
+                    f32::from(pos.y - origin.y)
+                } as f64;
+                let shell = this.shell.clone();
+                update_store(&shell, cx, |b| match drag.kind {
+                    DividerKind::Root(i) => b.update_split(
+                        &drag.split_id,
+                        Some(resize(&drag.sizes, i, delta, drag.total)),
+                        None,
+                    ),
+                    DividerKind::Stack => {
+                        let next = resize(&drag.sizes, 0, delta, drag.total);
+                        b.update_split(&drag.split_id, None, Some([next[0], next[1]]));
+                    }
+                });
+            },
+        ));
+    for (tab_id, rect) in &panes {
+        let focused = active.as_deref() == Some(tab_id.as_str());
+        root = root.child(pane(
+            view,
+            theme,
+            card,
+            tab_id,
+            *rect,
+            focused,
+            in_split,
+            fullscreen.as_deref() == Some(tab_id),
+            cx,
+        ));
+    }
+    if let (Some(split_id), false) = (split_id, dividers.is_empty() || fullscreen.is_some()) {
+        let split = view.shell.read(cx).store.splits.get(&split_id).cloned();
+        for (i, d) in dividers.iter().enumerate() {
+            root = root.child(divider(view, split.as_ref(), &split_id, i, *d, card, cx));
+        }
+    }
+    if let Some(peek) = peek
+        && let Some((_, rect)) = panes.iter().find(|(id, _)| *id == peek.from_id)
+    {
+        root = root.child(peek_layer(view, theme, &peek, *rect, cx));
+    }
+    root.into_any_element()
+}
+
+fn divider(
+    _view: &BrowserWindow,
+    split: Option<&bay_state::model::SplitView>,
+    split_id: &str,
+    i: usize,
+    d: Divider,
+    card: &CardLayout,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let sizes: Vec<f64> = match (d.kind, split) {
+        (DividerKind::Root(_), Some(s)) => s.sizes.iter().map(|v| v.0).collect(),
+        (DividerKind::Stack, Some(s)) => s
+            .stack
+            .as_ref()
+            .map_or(vec![0.5, 0.5], |st| vec![st.sizes[0].0, st.sizes[1].0]),
+        _ => Vec::new(),
+    };
+    // A divider moves along the card's width (a vertical one) or its height, a stacked pair's too.
+    let total = if d.vertical { card.width } else { card.height } as f64;
+    let drag = DividerDrag {
+        split_id: split_id.to_owned(),
+        kind: d.kind,
+        vertical: d.vertical,
+        sizes,
+        total,
+    };
+    div()
+        .id(("divider", i))
+        .absolute()
+        .left(px(d.rect.x as f32 - 2.))
+        .top(px(d.rect.y as f32 - 2.))
+        .w(px(d.rect.width as f32 + 4.))
+        .h(px(d.rect.height as f32 + 4.))
+        .cursor(if d.vertical {
+            CursorStyle::ResizeLeftRight
+        } else {
+            CursorStyle::ResizeUpDown
+        })
+        .role(Role::Splitter)
+        .aria_label("Resize panes")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                this.divider_origin = Some(event.position);
+            }),
+        )
+        .on_drag(drag, |_, _, _, cx| cx.new(|_| NoPreview))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pane(
+    view: &BrowserWindow,
+    theme: &Theme,
+    card: &CardLayout,
+    tab_id: &str,
+    rect: Rect,
+    focused: bool,
+    in_split: bool,
+    fullscreen: bool,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let shell = view.shell.read(cx);
+    let b = &shell.store;
+    let Some(tab) = b.tabs.get(tab_id).cloned() else {
+        return div().into_any_element();
+    };
+    let geometry = card.geometry(rect);
+    let toolbar = geometry.toolbar && !fullscreen;
+    let facts = shell.page_facts(tab_id);
+    let page = shell.live(tab_id).map(|live| live.native.clone());
+    let internal = bay_state::model::internal_page_of(&tab.url);
+    let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
+    let blank = tab.url.is_empty();
+    let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
+    let find = b.find.get(tab_id).cloned().filter(|f| f.open && !blank);
+    let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
+    let mut body = div().id("pane-body").relative().flex_1().min_h_0();
+    if elsewhere {
+        body = body.child(open_elsewhere(view, theme, tab_id));
+    } else if blank {
+        body = body.child(if in_split {
+            split_empty(view, theme, tab_id)
+        } else {
+            blank_surface(view, theme)
+        });
+    } else if let Some(page_name) = internal {
+        body = body.child(internal_page(theme, page_name));
+    } else if let Some(page) = page {
+        body = body.child(page);
+    }
+    if !elsewhere && !blank {
+        if (!toolbar || fullscreen) && !card.small && loading {
+            body = body.child(load_glow(theme));
+        }
+        if let Some(find) = find {
+            body = body.child(find_bar(view, theme, tab_id, &find, cx));
+        }
+        if !facts.status.is_empty() {
+            body = body.child(status_bubble(theme, &facts.status, rect.width as f32 / 2.));
+        }
+        if facts.crashed {
+            body = body.child(sad_tab(view, theme, tab_id));
+        } else if facts.unresponsive {
+            body = body.child(unresponsive(view, theme, tab_id));
+        }
+        if let Some(blocked) = facts.blocked_page.clone() {
+            body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
+        }
+    }
+    let activate = view.shell.clone();
+    let activate_id = tab_id.to_owned();
+    div()
+        .id(SharedString::from(format!("pane:{tab_id}")))
+        .absolute()
+        .left(px(rect.x as f32))
+        .top(px(rect.y as f32))
+        .w(px(rect.width as f32))
+        .h(px(rect.height as f32))
+        .flex()
+        .flex_col()
+        .when(!fullscreen, |p| {
+            p.rounded(px(layout::CARD_RADIUS)).bg(color(&theme.card))
+        })
+        .overflow_hidden()
+        .role(Role::Group)
+        .aria_label(SharedString::from(crate::sidebar::tab_title(&tab)))
+        // A click on a split's other pane (outside its page, which reports its own) shows it.
+        .when(in_split && !focused, |p| {
+            p.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let id = activate_id.clone();
+                update_store(&activate, cx, |b| b.activate(&id, None));
+            })
+        })
+        .when(toolbar, |p| {
+            p.child(toolbar_bar(
+                view, theme, &geometry, &tab, in_split, focused, cx,
+            ))
+        })
+        .child(body)
+        .into_any_element()
+}
+
+// MARK: Toolbar (toolbar/Toolbar.tsx)
+
+fn toolbar_button(
+    id: impl Into<gpui::ElementId>,
+    symbol: &str,
+    theme: &Theme,
+    enabled: bool,
+    center: f32,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .absolute()
+        .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
+        .left(px(center - TOOLBAR_BUTTON / 2.))
+        .size(px(TOOLBAR_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .role(Role::Button)
+        .when(enabled, |b| {
+            b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        })
+        .child(Icon::new(symbol).size(15.).color(color(if enabled {
+            &theme.icon
+        } else {
+            &theme.icon_disabled
+        })))
+}
+
+fn toolbar_bar(
+    view: &BrowserWindow,
+    theme: &Theme,
+    g: &ToolbarGeometry,
+    tab: &bay_state::model::Tab,
+    in_split: bool,
+    focused: bool,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let shell = view.shell.read(cx);
+    let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
+    let window_id = view.id.clone();
+    let has_page = !tab.url.is_empty();
+    let progress = live.progress.clamp(0.08, 1.) as f32;
+    let url = if has_page {
+        bay_core::input::url::url_for_display(&tab.url)
+    } else {
+        "Search or enter address".to_owned()
+    };
+    let (s1, s2, s3, s4, s5, s6) = (
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+    );
+    let (w1, w2, w3) = (window_id.clone(), window_id.clone(), window_id);
+    let (t1, t2, t3, t4, t5) = (
+        tab.id.clone(),
+        tab.id.clone(),
+        tab.id.clone(),
+        tab.id.clone(),
+        tab.id.clone(),
+    );
+    let url_for_bar = tab.url.clone();
+    let right = if in_split { 12. + 2. * 28. } else { 12. }
+        + if g.sidebar_button_end {
+            TOOLBAR_BUTTON + 2.
+        } else {
+            0.
+        };
+    let mut bar = div()
+        .id("toolbar")
+        .relative()
+        .h(px(TOOLBAR_HEIGHT))
+        .flex_none()
+        .w_full()
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .child(
+            div()
+                .size_full()
+                .relative()
+                .opacity(if focused || !in_split { 1. } else { 0.5 })
+                .when_some(g.sidebar_button, |d, center| {
+                    d.child(
+                        toolbar_button("toolbar-sidebar", "sidebar.left", theme, true, center)
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let w = w1.clone();
+                                update_store(&s1, cx, |b| b.toggle_sidebar(&w));
+                            }),
+                    )
+                })
+                .child(
+                    toolbar_button(
+                        "toolbar-back",
+                        "chevron.left",
+                        theme,
+                        live.can_go_back,
+                        g.back,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        s2.update(cx, |shell, _| shell.tab_command(&t1, "back"));
+                    }),
+                )
+                .child(
+                    toolbar_button(
+                        "toolbar-forward",
+                        "chevron.right",
+                        theme,
+                        live.can_go_forward,
+                        g.forward,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        s3.update(cx, |shell, _| shell.tab_command(&t2, "forward"));
+                    }),
+                )
+                .child(
+                    toolbar_button(
+                        "toolbar-reload",
+                        if live.is_loading {
+                            "xmark"
+                        } else {
+                            "arrow.clockwise"
+                        },
+                        theme,
+                        has_page,
+                        g.reload,
+                    )
+                    .aria_label(if live.is_loading { "Stop" } else { "Reload" })
+                    .on_click(move |event, _, cx| {
+                        cx.stop_propagation();
+                        let command = if live.is_loading {
+                            "stop"
+                        } else if event.modifiers().shift {
+                            "reloadIgnoringCache"
+                        } else {
+                            "reload"
+                        };
+                        s4.update(cx, |shell, _| shell.tab_command(&t3, command));
+                    }),
+                )
+                .child(
+                    div()
+                        .id("toolbar-url")
+                        .absolute()
+                        .left(px(g.url_left))
+                        .right(px(right))
+                        .top(px(TOOLBAR_BUTTON_MID - 15.))
+                        .h(px(30.))
+                        .flex()
+                        .items_center()
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(color(&theme.url_pill))
+                        .text_size(px(13.))
+                        .text_color(color(if has_page {
+                            &theme.text_primary
+                        } else {
+                            &theme.placeholder
+                        }))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .role(Role::Button)
+                        .aria_label("Address")
+                        .child(SharedString::from(url))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let (w, t, u) = (w2.clone(), t4.clone(), url_for_bar.clone());
+                            update_store(&s5, cx, |b| {
+                                b.activate(&t, Some(&w));
+                                b.open_panel(&w, &u);
+                            });
+                        }),
+                )
+                .when(in_split, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
+                            .right(px(8.))
+                            .flex()
+                            .child(
+                                toolbar_button("toolbar-split-close", "xmark", theme, true, 0.)
+                                    .relative()
+                                    .left_0()
+                                    .top_0()
+                                    .aria_label("Close Pane")
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let t = t5.clone();
+                                        update_store(&s6, cx, |b| b.close_tab(&t));
+                                    }),
+                            ),
+                    )
+                })
+                .when(g.sidebar_button_end, |d| {
+                    let shell = view.shell.clone();
+                    d.child(
+                        toolbar_button("toolbar-sidebar-end", "sidebar.right", theme, true, 0.)
+                            .left_auto()
+                            .right(px(8.))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let w = w3.clone();
+                                update_store(&shell, cx, |b| b.toggle_sidebar(&w));
+                            }),
+                    )
+                }),
+        );
+    if has_page {
+        bar = bar.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(0.5))
+                .bg(color(&theme.divider)),
+        );
+    }
+    if live.is_loading {
+        bar = bar.child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .h(px(1.5))
+                .w(gpui::relative(progress))
+                .bg(color(&theme.accent))
+                .opacity(0.85),
+        );
+    }
+    bar.into_any_element()
+}
+
+// MARK: What sits on a page
+
+fn overlay_page(theme: &Theme) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p(px(24.))
+        .bg(if theme.dark {
+            rgb(0x1c1a1b)
+        } else {
+            rgb(0xf6f5f6)
+        })
+}
+
+fn prompt_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    primary: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .h(px(28.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .text_size(px(13.))
+        .role(Role::Button)
+        .when(primary, |b| {
+            b.bg(color(&theme.go_button))
+                .text_color(color(&theme.go_button_text))
+        })
+        .when(!primary, |b| {
+            b.bg(color(&theme.toolbar_hover))
+                .text_color(color(&theme.text_primary))
+        })
+        .hover(|b| b.opacity(0.9))
+        .child(SharedString::from(title.to_owned()))
+}
+
+fn headline(theme: &Theme, symbol: &str, title: &str, text: &str) -> Vec<AnyElement> {
+    vec![
+        Icon::new(symbol)
+            .size(30.)
+            .weight(300)
+            .color(color(&theme.text_secondary))
+            .into_any_element(),
+        div().h(px(14.)).into_any_element(),
+        div()
+            .text_size(px(17.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(color(&theme.text_primary))
+            .child(SharedString::from(title.to_owned()))
+            .into_any_element(),
+        div().h(px(6.)).into_any_element(),
+        div()
+            .max_w(px(360.))
+            .text_size(px(13.))
+            .text_center()
+            .text_color(color(&theme.text_secondary))
+            .child(SharedString::from(text.to_owned()))
+            .into_any_element(),
+        div().h(px(18.)).into_any_element(),
+    ]
+}
+
+fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let shell = view.shell.clone();
+    let tab = tab_id.to_owned();
+    overlay_page(theme)
+        .children(headline(
+            theme,
+            "exclamationmark.triangle",
+            "This tab needs to reload",
+            "Something went wrong with this tab. Reloading often fixes it.",
+        ))
+        .child(
+            prompt_button("sad-reload", "Reload", true, theme).on_click(move |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.page_facts_mut(&tab).crashed = false;
+                    shell.tab_command(&tab, "reload");
+                    cx.notify();
+                })
+            }),
+        )
+        .into_any_element()
+}
+
+fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let (exit, wait) = (view.shell.clone(), view.shell.clone());
+    let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if theme.dark {
+            rgba(0x00000059)
+        } else {
+            rgba(0x0000001f)
+        })
+        .child(
+            GlassPanel::new(theme).radius(14.).child(
+                div()
+                    .w(px(320.))
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Page Unresponsive"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(&theme.text_secondary))
+                            .child("You can wait for it to become responsive or exit the page."),
+                    )
+                    .child(
+                        div()
+                            .mt(px(10.))
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                prompt_button("unresponsive-exit", "Exit Page", false, theme)
+                                    .on_click(move |_, _, cx| {
+                                        exit.update(cx, |shell, cx| {
+                                            shell.page_facts_mut(&t1).unresponsive = false;
+                                            if let Some(live) = shell.live(&t1) {
+                                                live.page().resolve_unresponsive(true);
+                                            }
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                            .child(
+                                prompt_button("unresponsive-wait", "Wait", true, theme).on_click(
+                                    move |_, _, cx| {
+                                        wait.update(cx, |shell, cx| {
+                                            shell.page_facts_mut(&t2).unresponsive = false;
+                                            if let Some(live) = shell.live(&t2) {
+                                                live.page().resolve_unresponsive(false);
+                                            }
+                                            cx.notify();
+                                        })
+                                    },
+                                ),
+                            ),
+                    ),
+            ),
+        )
+        .into_any_element()
+}
+
+fn blocked_page(
+    view: &BrowserWindow,
+    theme: &Theme,
+    tab_id: &str,
+    url: &str,
+    can_go_back: bool,
+) -> AnyElement {
+    let host = bay_core::input::url::parse_url(url).map_or_else(|| url.to_owned(), |p| p.host);
+    let (back, visit) = (view.shell.clone(), view.shell.clone());
+    let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
+    overlay_page(theme)
+        .children(headline(
+            theme,
+            "hand.raised",
+            "Bay blocked this page",
+            &format!("{host} is on one of Bay's filter lists, which cover malware, ads and trackers. It may not be safe to visit."),
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(prompt_button("blocked-back", if can_go_back { "Go Back" } else { "Close Tab" }, true, theme).on_click(move |_, _, cx| {
+                    let t = t1.clone();
+                    back.update(cx, |shell, cx| {
+                        if can_go_back {
+                            shell.tab_command(&t, "back");
+                        } else {
+                            shell.store.close_tab(&t);
+                            shell.changed(cx);
+                        }
+                    })
+                }))
+                .child(prompt_button("blocked-visit", "Visit Anyway", false, theme).on_click(move |_, _, cx| {
+                    visit.update(cx, |shell, cx| {
+                        shell.allow_blocked_page(&t2);
+                        cx.notify();
+                    })
+                })),
+        )
+        .into_any_element()
+}
+
+fn open_elsewhere(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let shell = view.shell.clone();
+    let (tab, window_id) = (tab_id.to_owned(), view.id.clone());
+    overlay_page(theme)
+        .children(headline(
+            theme,
+            "macwindow.on.rectangle",
+            "Open in another window",
+            "This tab is showing in another window. Show it here to move it, as it is.",
+        ))
+        .child(
+            prompt_button("show-here", "Show Here", true, theme).on_click(move |_, _, cx| {
+                let (t, w) = (tab.clone(), window_id.clone());
+                update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+            }),
+        )
+        .into_any_element()
+}
+
+/// A blank tab (window/BlankTabSurface.tsx): Open search.
+fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
+    let shell = view.shell.clone();
+    let window_id = view.id.clone();
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("open-search")
+                .group("open-search")
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(20.))
+                .role(Role::Button)
+                .aria_label("Open search")
+                .child(
+                    Icon::new("plus")
+                        .size(34.)
+                        .weight(300)
+                        .color(color(&theme.text_tertiary)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .px(px(16.))
+                        .py(px(10.))
+                        .rounded(px(12.))
+                        .group_hover("open-search", |b| b.bg(color(&theme.toolbar_hover)))
+                        .child(
+                            Icon::new("magnifyingglass")
+                                .size(14.)
+                                .color(color(&theme.text_secondary)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .text_color(color(&theme.text_secondary))
+                                .child("Open search"),
+                        )
+                        .child(
+                            div()
+                                .ml(px(10.))
+                                .text_size(px(12.))
+                                .text_color(color(&theme.text_tertiary))
+                                .child("⌘L"),
+                        ),
+                )
+                .on_click(move |_, _, cx| {
+                    let w = window_id.clone();
+                    update_store(&shell, cx, |b| b.open_panel(&w, ""));
+                }),
+        )
+        .into_any_element()
+}
+
+/// A split's pane with no page yet (split/SplitEmptyState.tsx): what to show in it.
+fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let shell = view.shell.clone();
+    let (window_id, tab) = (view.id.clone(), tab_id.to_owned());
+    overlay_page(theme)
+        .bg(color(&theme.card))
+        .children(headline(
+            theme,
+            "rectangle.split.2x1",
+            "Choose what goes here",
+            "Search, enter an address, or drag a tab from the sidebar onto this pane.",
+        ))
+        .child(
+            prompt_button("split-search", "Open search", true, theme).on_click(move |_, _, cx| {
+                let (w, t) = (window_id.clone(), tab.clone());
+                update_store(&shell, cx, |b| {
+                    b.activate(&t, Some(&w));
+                    b.open_panel(&w, "");
+                });
+            }),
+        )
+        .into_any_element()
+}
+
+/// One of the app's own pages (Library, History…): Phase 3a draws them.
+fn internal_page(theme: &Theme, page: &str) -> AnyElement {
+    let title = bay_state::model::INTERNAL_PAGES
+        .iter()
+        .find(|(id, _)| *id == page)
+        .map_or(page, |(_, title)| title);
+    overlay_page(theme)
+        .bg(color(&theme.card))
+        .children(headline(
+            theme,
+            "books.vertical",
+            title,
+            "This page comes with the next part of the GPUI app.",
+        ))
+        .into_any_element()
+}
+
+/// The link under the pointer (PaneOverlays.tsx StatusBubble).
+fn status_bubble(theme: &Theme, status: &str, max_width: f32) -> AnyElement {
+    let shown = if status.starts_with("http://") || status.starts_with("https://") {
+        bay_core::input::url::url_for_display(status)
+    } else {
+        bay_core::input::app_urls::to_app_url(status)
+    };
+    div()
+        .absolute()
+        .left(px(6.))
+        .bottom(px(6.))
+        .max_w(px(max_width.max(160.)))
+        .h(px(22.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .border(px(0.5))
+        .border_color(if theme.dark {
+            rgba(0xffffff1f)
+        } else {
+            rgba(0x0000001f)
+        })
+        .bg(if theme.dark {
+            rgba(0x282627f5)
+        } else {
+            rgba(0xfaf9faf7)
+        })
+        .shadow_sm()
+        .text_size(px(12.))
+        .text_color(if theme.dark {
+            rgba(0xffffffd9)
+        } else {
+            rgba(0x000000c7)
+        })
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(SharedString::from(shown))
+        .into_any_element()
+}
+
+/// Arc's loading pill at the page's top centre, for a page without a toolbar (window/PageLoadGlow.tsx).
+fn load_glow(theme: &Theme) -> AnyElement {
+    let fill: Hsla = if theme.dark {
+        rgb(0xffffff).into()
+    } else {
+        rgb(0x8e8e93).into()
+    };
+    div()
+        .absolute()
+        .top(px(3.))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div().h(px(3.)).rounded(px(1.5)).bg(fill).with_animation(
+                "load-glow",
+                Animation::new(Duration::from_millis(560))
+                    .repeat()
+                    .with_easing(gpui::pulsating_between(0., 1.)),
+                |pill, t| pill.w(px(30. + 34. * t)),
+            ),
+        )
+        .into_any_element()
+}
+
+// MARK: Find (find/FindBar.tsx)
+
+fn find_bar(
+    view: &BrowserWindow,
+    theme: &Theme,
+    tab_id: &str,
+    find: &bay_state::store::FindState,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let none = find.count == Some(0) && !find.query.is_empty();
+    let separator = if theme.dark {
+        rgba(0xffffff1f)
+    } else {
+        rgba(0x0000001a)
+    };
+    let error = if theme.dark {
+        rgb(0xff6b63)
+    } else {
+        rgb(0xc93333)
+    };
+    let has_matches = find.count.is_some_and(|c| c > 0);
+    let (up, down, close) = (cx.entity(), cx.entity(), cx.entity());
+    let (t1, t2, t3) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
+    let small = |id: &'static str, symbol: &'static str, enabled: bool| {
+        div()
+            .id(id)
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .role(Role::Button)
+            .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+            .child(Icon::new(symbol).size(11.).color(color(if enabled {
+                &theme.icon
+            } else {
+                &theme.icon_disabled
+            })))
+    };
+    let count: AnyElement = if none {
+        div()
+            .mr(px(6.))
+            .text_size(px(12.))
+            .text_color(error)
+            .child("No results")
+            .into_any_element()
+    } else if let (Some(count), false) = (find.count, find.query.is_empty()) {
+        div()
+            .mr(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .text_color(color(&theme.text_primary))
+                    .child(SharedString::from(find.active.to_string())),
+            )
+            .child(div().w(px(1.)).h(px(12.)).bg(separator))
+            .child(
+                div()
+                    .text_color(color(&theme.text_secondary))
+                    .child(SharedString::from(count.to_string())),
+            )
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    let replace_row = find.replace.unwrap_or(false).then(|| {
+        let (one, all) = (cx.entity(), cx.entity());
+        let (r1, r2) = (tab_id.to_owned(), tab_id.to_owned());
+        let enabled = !find.query.is_empty();
+        div()
+            .border_t(px(1.))
+            .border_color(separator)
+            .h(px(38.))
+            .pl(px(11.))
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                Icon::new("arrow.triangle.swap")
+                    .size(12.)
+                    .color(color(&theme.text_secondary)),
+            )
+            .child(div().flex_1().child(view.replace_field.clone()))
+            .when_some(view.find_note.clone(), |row, (text, is_error)| {
+                row.child(
+                    div()
+                        .mr(px(2.))
+                        .text_size(px(12.))
+                        .text_color(if is_error {
+                            error
+                        } else {
+                            color(&theme.text_secondary)
+                        })
+                        .child(SharedString::from(text)),
+                )
+            })
+            .child(
+                text_button("replace-one", "Replace", enabled, theme).on_click(move |_, _, cx| {
+                    one.update(cx, |view, cx| view.replace_in_page(&r1, false, cx))
+                }),
+            )
+            .child(
+                text_button("replace-all", "All", enabled, theme).on_click(move |_, _, cx| {
+                    all.update(cx, |view, cx| view.replace_in_page(&r2, true, cx))
+                }),
+            )
+    });
+    div()
+        .id("find-bar")
+        .absolute()
+        .top(px(10.))
+        .right(px(12.))
+        .w(px(340.))
+        .key_context("FindBar")
+        .occlude()
+        .role(Role::Search)
+        .aria_label("Find on Page")
+        .with_animation(
+            SharedString::from(format!("find-in:{tab_id}")),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_in_out),
+            |bar, t| bar.opacity(t).mt(px(-6. * (1. - t))),
+        )
+        .child(
+            GlassPanel::new(theme).radius(12.).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(40.))
+                            .pl(px(11.))
+                            .pr(px(4.))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                Icon::new("magnifyingglass")
+                                    .size(13.)
+                                    .color(color(&theme.text_secondary)),
+                            )
+                            .child(div().ml(px(5.)).flex_1().child(view.find_field.clone()))
+                            .child(count)
+                            .child(small("find-up", "chevron.up", has_matches).on_click(
+                                move |_, _, cx| up.update(cx, |v, cx| v.find_step(&t1, false, cx)),
+                            ))
+                            .child(small("find-down", "chevron.down", has_matches).on_click(
+                                move |_, _, cx| down.update(cx, |v, cx| v.find_step(&t2, true, cx)),
+                            ))
+                            .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
+                            .child(
+                                small("find-close", "xmark", true)
+                                    .aria_label("Done")
+                                    .on_click(move |_, window, cx| {
+                                        close.update(cx, |v, cx| v.close_find(&t3, window, cx))
+                                    }),
+                            ),
+                    )
+                    .children(replace_row),
+            ),
+        )
+        .into_any_element()
+}
+
+fn text_button(
+    id: &'static str,
+    title: &'static str,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(26.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .role(Role::Button)
+        .text_color(color(if enabled {
+            &theme.text_primary
+        } else {
+            &theme.icon_disabled
+        }))
+        .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+        .child(title)
+}
+
+// MARK: Peek (linkOverlay/PeekLayer.tsx)
+
+fn peek_layer(
+    view: &BrowserWindow,
+    theme: &Theme,
+    peek: &bay_state::store::Peek,
+    rect: Rect,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let shell = view.shell.read(cx);
+    let page = shell.live(&peek.tab_id).map(|live| live.native.clone());
+    let width = rect.width as f32;
+    let inset = (width * PEEK_INSET_SHARE).max(PEEK_INSET_MIN).round();
+    let (dim, close, keep, split) = (
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+        view.shell.clone(),
+    );
+    let (w1, w2, w3, w4) = (
+        view.id.clone(),
+        view.id.clone(),
+        view.id.clone(),
+        view.id.clone(),
+    );
+    let button = |id: &'static str, symbol: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .size(px(PEEK_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color(&theme.panel))
+            .border(px(0.5))
+            .border_color(color(&theme.panel_border))
+            .shadow_sm()
+            .role(Role::Button)
+            .aria_label(label)
+            .hover(|b| {
+                b.bg(if theme.dark {
+                    rgb(0x3a3a3d)
+                } else {
+                    rgb(0xf2f2f4)
+                })
+            })
+            .active(|b| b.opacity(0.85))
+            .child(
+                Icon::new(symbol)
+                    .size(11.)
+                    .weight(600)
+                    .color(color(&theme.text_primary)),
+            )
+    };
+    let animation = Animation::new(Duration::from_millis(300)).with_easing(gpui::ease_out_quint());
+    div()
+        .absolute()
+        .left(px(rect.x as f32))
+        .top(px(rect.y as f32))
+        .w(px(width))
+        .h(px(rect.height as f32))
+        .child(
+            div()
+                .id("peek-dim")
+                .absolute()
+                .inset_0()
+                .rounded(px(layout::CARD_RADIUS))
+                .bg(if theme.dark {
+                    rgba(0x161618d6)
+                } else {
+                    rgba(0xeeeef1db)
+                })
+                .role(Role::Button)
+                .aria_label("Close Peek")
+                .on_click(move |_, _, cx| {
+                    let w = w1.clone();
+                    update_store(&dim, cx, |b| b.close_peek(&w));
+                })
+                .with_animation(
+                    SharedString::from(format!("peek-dim:{}", peek.tab_id)),
+                    animation.clone(),
+                    |d, t| d.opacity(t),
+                ),
+        )
+        .child(
+            div()
+                .id("peek-card")
+                .absolute()
+                .left(px(inset))
+                .right(px(inset))
+                .top(px(PEEK_CARD_GAP))
+                .bottom(px(PEEK_CARD_GAP))
+                .rounded(px(layout::CARD_RADIUS + 2.))
+                .overflow_hidden()
+                .bg(if theme.dark {
+                    rgb(0x1e1e20)
+                } else {
+                    rgb(0xffffff)
+                })
+                .border(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .shadow_lg()
+                .occlude()
+                .children(page)
+                .with_animation(
+                    SharedString::from(format!("peek-card:{}", peek.tab_id)),
+                    animation.clone(),
+                    |card, t| {
+                        card.opacity((t / 0.3).min(1.))
+                            .scale(PEEK_FROM_SCALE + (1. - PEEK_FROM_SCALE) * t)
+                    },
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(PEEK_CARD_GAP))
+                .left(px(width - inset + 10.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    button("peek-close", "xmark", "Close").on_click(move |_, _, cx| {
+                        let w = w2.clone();
+                        update_store(&close, cx, |b| b.close_peek(&w));
+                    }),
+                )
+                .child(
+                    button(
+                        "peek-keep",
+                        "arrow.up.left.and.arrow.down.right",
+                        "Open as Tab",
+                    )
+                    .on_click(move |_, _, cx| {
+                        let w = w3.clone();
+                        update_store(&keep, cx, |b| {
+                            b.keep_peek(&w);
+                        });
+                    }),
+                )
+                .child(
+                    button("peek-split", "rectangle.split.2x1", "Split View").on_click(
+                        move |_, _, cx| {
+                            let w = w4.clone();
+                            update_store(&split, cx, |b| b.split_peek(&w));
+                        },
+                    ),
+                )
+                .with_animation(
+                    SharedString::from(format!("peek-buttons:{}", peek.tab_id)),
+                    animation,
+                    |d, t| {
+                        let t = ((t - 0.6) / 0.4).clamp(0., 1.);
+                        d.opacity(t).ml(px((1. - t) * -8.))
+                    },
+                ),
+        )
+        .into_any_element()
+}
+
+/// The keys the card's fields take.
+pub fn bind_keys(cx: &mut App) {
+    use gpui::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("escape", crate::window::CloseFind, Some("FindBar")),
+        KeyBinding::new("enter", crate::window::FindNext, Some("FindBar")),
+        KeyBinding::new("shift-enter", crate::window::FindPrevious, Some("FindBar")),
+    ]);
+}
