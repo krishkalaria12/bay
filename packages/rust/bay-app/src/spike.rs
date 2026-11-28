@@ -3,19 +3,20 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::ops::Range;
 use std::ptr::NonNull;
 
 use bay_engine::macos::{self as engine, HostedRoutes};
 use gpui::{
     App, ApplicationHandle, Context, Div, Entity, ExternalWindowHandle, FocusHandle, Focusable,
     KeyBinding, NativeView, Role, SharedString, Stateful, Window, WindowOptions, actions, deferred,
-    div, prelude::*, px, rgb, rgba,
+    div, prelude::*, px, rgb,
 };
 use gpui_platform::macos_hosted_window;
 
 use bay_widgets::text_input::{self, TextInput};
-use bay_widgets::{Icon, color};
+use bay_widgets::{
+    GlassPanel, Icon, ListItem, MenuItem, WindowBackdrop, color, show_menu, virtual_list,
+};
 
 actions!(
     bay_spike,
@@ -173,8 +174,13 @@ struct Spike {
     bar: Entity<TextInput>,
     bar_open: bool,
     focus: FocusHandle,
-    /// The default space's look (Bay's own theme, dark), from bay-theme.
-    theme: bay_theme::Theme,
+    /// The store, loaded from the data folder (BAY_DATA_DIR); the window's look comes from it.
+    store: bay_state::Browser,
+    /// Test scripts' requests about the store (bay-dev), answered every 50 ms.
+    harness: Option<bay_dev::Harness>,
+    scroll: gpui::ScrollHandle,
+    /// Whether the window's background is see-through now (a glass theme's material needs it).
+    see_through: bool,
 }
 
 impl Spike {
@@ -197,6 +203,31 @@ impl Spike {
         let rows = (0..ROWS)
             .map(|index| SharedString::from(format!("Tab {} · a page in the sidebar", index + 1)))
             .collect();
+        let data = std::env::var_os("BAY_DATA_DIR").map(std::path::PathBuf::from);
+        let mut store = bay_state::Browser::new(bay_state::store::resolve_typed);
+        if let Some(dir) = &data
+            && let Err(error) = store.launch(&bay_state::DataDir::new(dir), false)
+        {
+            eprintln!("bay: the saved session couldn't be read: {error}");
+        }
+        let harness = data.map(bay_dev::Harness::new);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(50))
+                    .await;
+                let answered = this.update(cx, |this, cx| {
+                    let Self { harness, store, .. } = this;
+                    if harness.as_mut().is_some_and(|h| h.poll(store)) {
+                        cx.notify();
+                    }
+                });
+                if answered.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             tab,
             page,
@@ -206,7 +237,37 @@ impl Spike {
             // BAY_SPIKE_BAR=1 starts with the bar open, for screenshots taken without sending keys.
             bar_open: std::env::var_os("BAY_SPIKE_BAR").is_some_and(|value| value == "1"),
             focus: cx.focus_handle(),
-            theme: bay_theme::theme_for(&bay_theme::space_theme_key(None, true, false)),
+            store,
+            harness,
+            scroll: gpui::ScrollHandle::new(),
+            see_through: false,
+        }
+    }
+
+    /// The window's look: its space's theme from the store, in dark.
+    fn theme(&self) -> bay_theme::Theme {
+        let look = bay_theme::LookInputs {
+            app_dark: true,
+            ..Default::default()
+        };
+        bay_theme::theme_for(&bay_theme::theme_key(&self.store, None, None, &look))
+    }
+
+    /// A row's menu, as the sidebar's: what's chosen is printed (the spike's rows aren't the store's tabs).
+    fn row_menu(&mut self, index: usize) {
+        let items = vec![
+            MenuItem::action("pin", "Pin Tab").symbol("pin"),
+            MenuItem::action("duplicate", "Duplicate").shortcut("d", &["command", "shift"]),
+            MenuItem::separator(),
+            MenuItem::submenu(
+                "Move to Space",
+                vec![MenuItem::action("space:personal", "Personal").swatch("#7873AF")],
+            ),
+            MenuItem::separator(),
+            MenuItem::action("close", "Close Tab").shortcut("w", &["command"]),
+        ];
+        if let Some(chosen) = show_menu(&items) {
+            eprintln!("bay: row {index} menu: {chosen}");
         }
     }
 
@@ -238,7 +299,12 @@ impl Spike {
         self.close_bar(&CloseCommandBar, window, cx);
     }
 
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_row(
+        &self,
+        index: usize,
+        theme: &bay_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let selected = index == self.selected;
         div()
             .id(index)
@@ -252,12 +318,12 @@ impl Spike {
             .rounded(px(7.))
             .text_size(px(13.))
             .gap(px(8.))
-            .text_color(color(&self.theme.text_tab))
+            .text_color(color(&theme.text_tab))
             .when(selected, |row| {
-                row.bg(color(&self.theme.tab_selected))
-                    .text_color(color(&self.theme.tab_selected_text))
+                row.bg(color(&theme.tab_selected))
+                    .text_color(color(&theme.tab_selected_text))
             })
-            .hover(|row| row.bg(color(&self.theme.tab_hover)))
+            .hover(|row| row.bg(color(&theme.tab_hover)))
             .child(
                 Icon::new(if index.is_multiple_of(3) {
                     "globe"
@@ -267,13 +333,17 @@ impl Spike {
                     "star.fill"
                 })
                 .size(13.)
-                .color(color(&self.theme.icon)),
+                .color(color(&theme.icon)),
             )
             .child(self.rows[index].clone())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = index;
                 cx.notify();
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, _, _, _| this.row_menu(index)),
+            )
     }
 
     fn render_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -285,6 +355,7 @@ impl Spike {
         } else {
             SharedString::from(format!("Enter opens {}", address(bar.text())))
         };
+        let theme = self.theme();
         deferred(
             div()
                 .id("command-bar")
@@ -296,24 +367,24 @@ impl Spike {
                 .on_action(cx.listener(Self::close_bar))
                 .on_action(cx.listener(Self::submit_bar))
                 .occlude()
-                .p(px(12.))
-                .rounded(px(14.))
-                .bg(rgba(0x1d262cf2))
-                .border_1()
-                .border_color(rgba(0xffffff22))
-                .shadow_lg()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .text_color(rgb(0xf2f2f2))
                 .role(Role::Dialog)
                 .aria_label("Command bar")
-                .child(self.bar.clone())
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgba(0xffffff99))
-                        .child(status),
+                    GlassPanel::new(&theme).radius(14.).child(
+                        div()
+                            .p(px(12.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .text_color(color(&theme.text_primary))
+                            .child(self.bar.clone())
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(color(&theme.text_secondary))
+                                    .child(status),
+                            ),
+                    ),
                 ),
         )
         .with_priority(1)
@@ -328,6 +399,21 @@ impl Focusable for Spike {
 
 impl Render for Spike {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme();
+        if theme.glass != self.see_through {
+            self.see_through = theme.glass;
+            let appearance = if theme.glass {
+                gpui::WindowBackgroundAppearance::Transparent
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            };
+            window.set_background_appearance(appearance);
+        }
+        let theme_rows = theme.clone();
+        let spike = cx.weak_entity();
+        let items: Vec<ListItem> = (0..ROWS)
+            .map(|i| ListItem::new(i.to_string(), 32.))
+            .collect();
         let sidebar = div()
             .id("sidebar")
             .w(px(SIDEBAR_WIDTH))
@@ -338,18 +424,22 @@ impl Render for Spike {
             .px(px(8.))
             .role(Role::List)
             .aria_label("Tabs")
-            .child(
-                gpui::uniform_list(
-                    "tabs",
-                    ROWS,
-                    cx.processor(|this, range: Range<usize>, _window, cx| {
-                        range
-                            .map(|index| this.render_row(index, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
-            );
+            .child(virtual_list(
+                "tabs",
+                &items,
+                &self.scroll,
+                move |range, _window, cx| {
+                    spike
+                        .update(cx, |this, cx| {
+                            range
+                                .map(|index| {
+                                    this.render_row(index, &theme_rows, cx).into_any_element()
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                },
+            ));
         let content = div().flex_1().h_full().py(px(8.)).pr(px(8.)).child(
             div()
                 .size_full()
@@ -363,8 +453,8 @@ impl Render for Spike {
             .size_full()
             .flex()
             .flex_row()
-            .bg(color(&self.theme.window_tint[0]))
-            .text_color(color(&self.theme.text_primary))
+            .text_color(color(&theme.text_primary))
+            .child(WindowBackdrop::new(&theme))
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_bar))
             .child(sidebar)

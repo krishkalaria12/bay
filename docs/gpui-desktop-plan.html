@@ -545,9 +545,14 @@
                     the system at a size, weight and colour (D16's recommendation, macOS), the text field with IME, and the theme's colours as GPUI's; the
                     spike's sidebar uses them (checked on screen 28 Nov). Secrets (<code>bay-secrets</code>): connected accounts and the sync key in the login
                     Keychain as the Mac app writes them, or a test instance's data folder (checked against the Keychain 28 Nov). Windows and Linux CI install
-                    the workspace's pinned Rust, and the shared crates check for both targets. <code>pnpm gpui</code> builds and runs the app. Next: native
-                    menus, glass, the list primitives and the dev-eval harness; Sparkle waits for a signed app (it needs Sparkle's framework in the bundle,
-                    which the GPUI build doesn't fetch yet).
+                    the workspace's pinned Rust, and the shared crates check for both targets. <code>pnpm gpui</code> builds and runs the app. Then the rest of
+                    the primitives in <code>bay-widgets</code>: the window's backdrop (a solid window's OKLab gradient and film grain, a glass one's
+                    behind-window material under its space's tint; WindowBackdropView's), glass panels (Liquid Glass where macOS has it, tinted as
+                    <code>glassTint</code>, else the theme's panel), native context menus built from the Mac app's item description (<code>contextMenu</code>),
+                    and a keyed virtual list (rows by key and height, only the visible ones and their overscan drawn). The dev harness (<code>bay-dev</code>)
+                    answers test scripts through <code>dev-eval.js</code> and <code>dev-eval-result.json</code> in the data folder, as the React Native app's
+                    does, with JSON commands for the store. The spike uses all of it: checked 28 Nov, solid and, switched through the harness, glass. Phase 1 is
+                    done but for Sparkle, which waits for a signed app.
                   </td>
                 </tr>
                 <tr>
@@ -621,7 +626,7 @@
                 </tr>
                 <tr>
                   <td>Backdrop and grain</td>
-                  <td>Not built.</td>
+                  <td>Built (<code>bay-widgets</code> <code>WindowBackdrop</code>), solid and glass, in the spike (28 Nov).</td>
                 </tr>
               </tbody>
             </table>
@@ -641,6 +646,10 @@
               <code>restoreSettings</code> does. A shared folder's share link (<code>@bay/core</code> <code>sharedCollection.ts</code>: LZ-compressed JSON and
               its checks) isn't ported; the store adds a collection it's given. Addresses, search and URLs come from the mobile core's Rust port of
               <code>@bay/core</code>'s input (<code>bay-core</code>, a path dependency), shared rather than copied.
+            </li>
+            <li>
+              The dev harness takes JSON commands, not JavaScript: <code>scripts/lib/instance.mjs</code>'s scripts need a GPUI body for each check they port.
+              The glass backdrop uses AppKit's HUD material in both appearances, where the Mac app's dark one is a private material (29).
             </li>
             <li>
               Updates (Sparkle) aren't in the GPUI app: <code>packages/desktop/ios/Updater.swift</code> (channels, deferral, the pending-update button) needs
