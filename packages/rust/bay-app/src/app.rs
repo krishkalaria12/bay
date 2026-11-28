@@ -26,6 +26,11 @@ use crate::window::BrowserWindow;
 /// What reaches the app from outside GPUI: queued, then handled one at a time.
 pub enum Inbound {
     Window(WindowEvent),
+    /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
+    SleepChecked {
+        tab_id: String,
+        unsaved: Option<bool>,
+    },
     Engine(bay_engine::api::Event),
     Answer(crate::engine::Answer),
     Page {
@@ -150,6 +155,8 @@ pub struct Live {
     page: PageView,
     pub native: NativeView,
     token: u64,
+    /// A neighbouring space's shown tab, painting while hidden.
+    pub warm: bool,
 }
 
 impl Live {
@@ -172,6 +179,12 @@ pub struct Shell {
     pub engine: crate::engine::EngineLink,
     /// The tab a window's last plain or ⌘ click was on, for ⇧'s range (sidebar/actions.ts anchors).
     pub anchors: HashMap<String, String>,
+    /// When tabs sleep (bay_runtime::lifecycle), and when the next sweep and clean-up are due.
+    pub lifecycle: bay_runtime::lifecycle::Lifecycle,
+    next_sweep: f64,
+    next_clean_up: f64,
+    /// The recent tabs still to reopen at launch, and when the next one does.
+    reopening: (Vec<String>, f64),
     /// A window ⌘. gave the sidebar to, for it to take the keyboard.
     pub focus_sidebar_request: Option<String>,
     /// A row a menu asked to rename, for its window to start: (window, row key).
@@ -208,6 +221,10 @@ impl Shell {
             anchors: HashMap::new(),
             rename_request: None,
             focus_sidebar_request: None,
+            lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
+            next_sweep: 0.,
+            next_clean_up: 0.,
+            reopening: (Vec::new(), 0.),
             edit_space: None,
             lights_on_strip: Default::default(),
             menu: MenuBar::new(sender),
@@ -222,7 +239,66 @@ impl Shell {
         }
         set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
         self.menu.install(&self.store);
+        // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
+        let now = self.store.now();
+        let (memory, low_power, on_battery) = engine::system_state();
+        self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
+        self.lifecycle.system.physical_memory = memory;
+        self.lifecycle.system.low_power = low_power;
+        self.lifecycle.system.on_battery = on_battery;
+        self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
+        self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
+        let recent = self.lifecycle.recent_to_reload(&self.store, now);
+        self.reopening = (recent, now + 3000.);
         self.sync(cx);
+    }
+
+    /// The tabs with a page in memory.
+    fn loaded_tabs(&self) -> Vec<String> {
+        self.live
+            .keys()
+            .filter(|id| !self.lifecycle.discarded.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the tab's page is out of memory (never loaded, or asleep): its icon dims.
+    pub fn is_asleep(&self, tab_id: &str) -> bool {
+        !self.live.contains_key(tab_id) || self.lifecycle.discarded.contains(tab_id)
+    }
+
+    /// A sweep (lib/tabLifecycle.ts sweep): each candidate's page is asked whether it holds unsaved input, and sleeps
+    /// only on a no.
+    fn sweep(&mut self) {
+        let now = self.store.now();
+        let loaded = self.loaded_tabs();
+        self.lifecycle.track_shown(&self.store, &loaded, now);
+        for tab_id in self.lifecycle.candidates(&self.store, &loaded, now) {
+            let Some(live) = self.live.get(&tab_id) else {
+                continue;
+            };
+            let to = self.queue();
+            live.page
+                .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
+                    let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
+                    let _ = to.unbounded_send(Inbound::SleepChecked { tab_id, unsaved });
+                });
+        }
+    }
+
+    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
+    fn sleep_checked(&mut self, tab_id: &str, unsaved: Option<bool>) {
+        if unsaved != Some(false)
+            || bay_runtime::lifecycle::shown_tabs(&self.store).contains(tab_id)
+        {
+            return;
+        }
+        if bay_runtime::lifecycle::keep_alive_reason(&self.store, tab_id).is_some() {
+            return;
+        }
+        if let Some(live) = self.live.get(tab_id) {
+            live.page.discard(false);
+        }
     }
 
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
@@ -236,6 +312,22 @@ impl Shell {
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.sync(cx)));
     }
 
+    /// The window's warm pages (its neighbouring spaces' shown tabs), to draw out of sight.
+    pub fn warm_pages(&self, window_id: &str) -> Vec<NativeView> {
+        self.live
+            .iter()
+            .filter(|(id, live)| {
+                live.warm
+                    && self
+                        .store
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|t| t.window_id == window_id)
+            })
+            .map(|(_, live)| live.native.clone())
+            .collect()
+    }
+
     /// The page view of the tab, if it has one.
     pub fn live(&self, tab_id: &str) -> Option<&Live> {
         self.live.get(tab_id)
@@ -244,6 +336,97 @@ impl Shell {
     /// The tab's page is in its own full screen (a video's).
     pub fn pages_fullscreen(&self, tab_id: &str) -> bool {
         self.pages.facts(tab_id).fullscreen
+    }
+
+    /// The tabs closing the window goes with (lib/windowClose.ts closingTabs): a private window's, else the open ones
+    /// it shows, its pinned ones aside.
+    fn closing_tabs(&self, window_id: &str) -> Vec<String> {
+        let b = &self.store;
+        let Some(w) = b.windows.get(window_id) else {
+            return Vec::new();
+        };
+        let ids: Vec<String> = if w.incognito {
+            b.window_tab_ids(window_id)
+        } else {
+            b.view_tab_ids(window_id, None)
+                .into_iter()
+                .filter(|id| b.tabs.get(id).is_some_and(|t| !t.is_unloaded()))
+                .collect()
+        };
+        ids.into_iter()
+            .filter(|id| !b.in_pinned_container(id))
+            .collect()
+    }
+
+    /// "Close N tabs?", if the setting asks and the window takes tabs with it; false if the answer was no.
+    pub fn confirm_closing(&mut self, window_id: &str, setting: &str) -> bool {
+        let closing = self.closing_tabs(window_id);
+        let count = closing.len();
+        let b = &self.store;
+        if b.settings.value(setting).and_then(|v| v.as_bool()) != Some(true) || count < 2 {
+            return true;
+        }
+        let space = b
+            .windows
+            .get(window_id)
+            .and_then(|w| b.spaces.get(&w.space_id))
+            .map_or("Incognito".to_owned(), |s| s.name.clone());
+        let title = format!("Close {count} tabs?");
+        let message = format!("This window has {count} tabs open in your {space} space.");
+        let (ok, suppressed) = shell::confirm(
+            &title,
+            &message,
+            "Close All Tabs",
+            Some("Don’t ask me again"),
+        );
+        if suppressed {
+            self.store
+                .update_settings([(setting.to_owned(), serde_json::json!(false))]);
+        }
+        ok
+    }
+
+    /// Closes a tab, asking first when it's the window's last and the setting asks (lib/actions.ts closeTab).
+    pub fn close_tab(&mut self, tab_id: &str) {
+        let Some(w) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
+            return;
+        };
+        let private = self.store.windows.get(&w).is_some_and(|w| w.incognito);
+        if self.store.closes_window(tab_id)
+            && !private
+            && !self.confirm_closing(&w, "warnBeforeClosingLastTab")
+        {
+            return;
+        }
+        let window = Some(w.as_str());
+        self.store
+            .record_sidebar_edit(window, |b| b.close_tab(tab_id));
+    }
+
+    /// ⌘Q (Windows.swift confirmQuit): "Are you sure?" when the setting asks, then the quit.
+    pub fn quit_asking(&mut self) {
+        if self
+            .store
+            .settings
+            .value("warnBeforeQuitting")
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
+            let (ok, suppressed) = shell::confirm(
+                "Are you sure you want to quit Bay?",
+                "Your windows and tabs will be restored the next time you open it.",
+                "Quit",
+                Some("Don't ask again"),
+            );
+            if suppressed {
+                self.store
+                    .update_settings([("warnBeforeQuitting".to_owned(), serde_json::json!(false))]);
+            }
+            if !ok {
+                return;
+            }
+        }
+        engine::terminate();
     }
 
     /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
@@ -402,6 +585,9 @@ impl Shell {
             }
         }
         self.show_pages();
+        let loaded = self.loaded_tabs();
+        let now = self.store.now();
+        self.lifecycle.track_shown(&self.store, &loaded, now);
         self.place_lights();
         self.menu.refresh(&self.store);
         if !self.quitting
@@ -444,6 +630,12 @@ impl Shell {
                     live.page.set_peek_links(peek_links);
                 }
             }
+            PageOp::SetWarm { tab_id, warm } => {
+                if let Some(live) = self.live.get_mut(&tab_id) {
+                    live.warm = warm;
+                    live.page.set_warm(warm);
+                }
+            }
             PageOp::Release { tab_id } => shell::release_transfer(&tab_id),
         }
     }
@@ -479,6 +671,7 @@ impl Shell {
             Ok(Ok(native)) => {
                 // Sites without a background of their own expect white (TabPageCard keeps the engine's canvas).
                 native.set_background(rgb(0xffffff), cx);
+                page.set_warm(spec.warm);
                 self.tokens.insert(token, spec.tab_id.clone());
                 self.live.insert(
                     spec.tab_id,
@@ -486,6 +679,7 @@ impl Shell {
                         page,
                         native,
                         token,
+                        warm: spec.warm,
                     },
                 );
             }
@@ -577,6 +771,15 @@ impl Shell {
                 {
                     live.page.set_muted(true);
                 }
+                match &event {
+                    PageEvent::Discarded { .. } => {
+                        self.lifecycle.discarded.insert(tab_id.clone());
+                    }
+                    PageEvent::Ready { .. } => {
+                        self.lifecycle.discarded.remove(&tab_id);
+                    }
+                    _ => {}
+                }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                 {
@@ -589,6 +792,26 @@ impl Shell {
             Inbound::Engine(event) => self.engine.event(&mut self.store, event),
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
+            Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),
+            Inbound::App(AppEvent::Active(active)) => {
+                let now = self.store.now();
+                self.lifecycle.set_active(active, now);
+            }
+            Inbound::App(AppEvent::Pressure(level)) => {
+                use bay_runtime::lifecycle::Pressure;
+                let pressure = match level {
+                    2 => Pressure::Critical,
+                    1 => Pressure::Warning,
+                    _ => Pressure::Normal,
+                };
+                let rose =
+                    pressure != Pressure::Normal && pressure != self.lifecycle.system.pressure;
+                self.lifecycle.system.pressure = pressure;
+                // Pressure that just rose sweeps at once.
+                if rose {
+                    self.sweep();
+                }
+            }
             Inbound::App(AppEvent::Reopen) => {
                 if self.store.windows.is_empty() {
                     self.store.create_window(CreateWindow::default());
@@ -631,6 +854,13 @@ impl Shell {
                 }
                 self.windows.closed(&mut self.store, &id, self.quitting);
             }
+            // Its close button: a private window with tabs asks first (lib/windowClose.ts requestClose).
+            WindowEventKind::CloseRequest => {
+                let private = self.store.windows.get(&id).is_some_and(|w| w.incognito);
+                if !private || self.confirm_closing(&id, "warnBeforeClosingWindow") {
+                    self.store.close_window(&id);
+                }
+            }
             // The window's own full screen changes nothing in the store.
             WindowEventKind::FullscreenEntered | WindowEventKind::FullscreenExited => {}
         }
@@ -649,6 +879,28 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        let now = self.store.now();
+        if now >= self.next_sweep && !self.quitting {
+            self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
+            self.sweep();
+        }
+        // Bay's archive: tabs left long enough are cleaned up (runtime/services.ts, every half hour).
+        if now >= self.next_clean_up && !self.quitting {
+            self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
+            changed |= self.store.clean_up_inactive_tabs() > 0;
+        }
+        // The recent tabs reopening at launch, one at a time, while the Mac stays free.
+        if !self.reopening.0.is_empty() && now >= self.reopening.1 {
+            let tab = self.reopening.0.remove(0);
+            self.reopening.1 = now + bay_runtime::lifecycle::RELOAD_SPACING_MS;
+            let (memory, low_power, on_battery) = engine::system_state();
+            let s = &mut self.lifecycle.system;
+            (s.physical_memory, s.low_power, s.on_battery) = (memory, low_power, on_battery);
+            if !low_power && !on_battery && s.pressure == bay_runtime::lifecycle::Pressure::Normal {
+                self.store.wake_tab(&tab);
+                changed = true;
+            }
+        }
         let mut keys: Vec<String> = Vec::new();
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {

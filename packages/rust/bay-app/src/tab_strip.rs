@@ -194,6 +194,7 @@ pub fn render(
                 window.start_window_move();
             }
         })
+        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
         .child(
             div()
                 .id("strip-items")

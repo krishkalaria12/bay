@@ -8,7 +8,7 @@ use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
+    AnimationExt, App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
     WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
 };
 
@@ -46,6 +46,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
     card::bind_keys(cx);
     sidebar::bind_keys(cx);
+    crate::space_panel::bind_keys(cx);
     cx.bind_keys([
         gpui::KeyBinding::new("enter", CommitRename, Some("RenameField")),
         gpui::KeyBinding::new("escape", CancelRename, Some("RenameField")),
@@ -61,6 +62,14 @@ pub struct BrowserWindow {
     focused_tab: Option<String>,
     /// Whether the window's background is see-through now (a glass theme's material needs it).
     see_through: bool,
+    /// New Space, or a space's name and look, at the sidebar's foot.
+    pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
+    /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
+    peek_out: bool,
+    pointer_in_peek: bool,
+    peek_hide: Option<gpui::Task<()>>,
+    /// Horizontal scroll gathered toward a swipe between spaces, and when the last one switched.
+    swipe: (f32, Option<std::time::Instant>),
     /// The sidebar's scroll, drag, keyboard and rename state.
     pub sidebar: sidebar::SidebarState,
     pub sidebar_focus: FocusHandle,
@@ -115,6 +124,11 @@ impl BrowserWindow {
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
+            space_panel: None,
+            swipe: (0., None),
+            peek_out: false,
+            pointer_in_peek: false,
+            peek_hide: None,
             sidebar: sidebar::SidebarState::default(),
             sidebar_focus: cx.focus_handle(),
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
@@ -146,6 +160,27 @@ impl BrowserWindow {
         });
         if focus {
             self.focus_sidebar(window, cx);
+        }
+        // The space panel this window shows, if any.
+        let wanted = self
+            .shell
+            .read(cx)
+            .edit_space
+            .clone()
+            .filter(|(w, _, _)| *w == self.id);
+        match wanted {
+            Some((_, space, at_look)) if self.space_panel.is_none() => {
+                let (shell, w) = (self.shell.clone(), self.id.clone());
+                let space = (!space.is_empty()).then_some(space);
+                self.space_panel = Some(cx.new(|cx| {
+                    crate::space_panel::SpacePanel::new(shell, w, space, at_look, window, cx)
+                }));
+            }
+            None if self.space_panel.is_some() => {
+                self.space_panel = None;
+                window.focus(&self.focus_handle_for_page(cx), cx);
+            }
+            _ => {}
         }
         if let Some(key) = rename {
             return self.begin_rename(&key, window, cx);
@@ -217,6 +252,61 @@ impl BrowserWindow {
                 None => {}
             }
         }
+    }
+
+    /// Two fingers sideways over the sidebar or strip page between spaces (spaces/SpaceSwipe.tsx): past 60 points one
+    /// way, the next or the previous space, once a gesture, a quarter second apart (Dia's cooldown).
+    pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        let delta = match event.delta {
+            gpui::ScrollDelta::Pixels(p) => p,
+            gpui::ScrollDelta::Lines(l) => gpui::point(px(l.x * 20.), px(l.y * 20.)),
+        };
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if event.touch_phase == gpui::TouchPhase::Started {
+            self.swipe.0 = 0.;
+        }
+        if dx.abs() <= dy.abs() {
+            return;
+        }
+        self.swipe.0 += dx;
+        let cooling = self
+            .swipe
+            .1
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250));
+        if self.swipe.0.abs() < 60. || cooling {
+            return;
+        }
+        let step = if self.swipe.0 < 0. { 1 } else { -1 };
+        self.swipe = (0., Some(std::time::Instant::now()));
+        crate::commands::cycle_space(&self.shell, &self.id, step, cx);
+    }
+
+    /// Shows the hidden sidebar over the page.
+    fn show_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek_hide = None;
+        if !self.peek_out {
+            self.peek_out = true;
+            cx.notify();
+        }
+    }
+
+    /// Hides it a moment later (PEEK_HIDE_DELAY_MS), unless the pointer comes back meanwhile.
+    fn hide_peek(&mut self, cx: &mut Context<Self>) {
+        if !self.peek_out || self.peek_hide.is_some() {
+            return;
+        }
+        self.peek_hide = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.peek_hide = None;
+                if !this.pointer_in_peek {
+                    this.peek_out = false;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// The shown page's keyboard focus, else the window's.
@@ -486,6 +576,7 @@ impl Render for BrowserWindow {
             .is_some_and(|id| shell.pages_fullscreen(&id));
         let tab_layout_top = w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top");
         let right = b.settings.str("sidebarPosition") == Some("right") && !tab_layout_top;
+        let w_sidebar_open = w.sidebar_open;
         let sidebar_open = w.sidebar_open && !fullscreen_page && !tab_layout_top;
         let address_in_sidebar = b.settings.str("addressBar") == Some("sidebar") && !tab_layout_top;
         let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
@@ -525,6 +616,13 @@ impl Render for BrowserWindow {
         };
         let sidebar =
             sidebar_open.then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
+        // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
+        let can_peek = !w_sidebar_open && !tab_layout_top && !fullscreen_page && !small;
+        if !can_peek {
+            self.peek_out = false;
+        }
+        let peek = (can_peek && self.peek_out)
+            .then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
         let strip = (tab_layout_top && !fullscreen_page)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let card = card::render(self, &theme, &card_layout, cx);
@@ -574,6 +672,113 @@ impl Render for BrowserWindow {
                     )
                 },
             )
+            .children(self.space_panel.clone())
+            .when(can_peek, |root| {
+                let strip = div()
+                    .id("peek-strip")
+                    .absolute()
+                    .top(px(layout::SIDEBAR_HEADER))
+                    .bottom_0()
+                    .w(px(8.))
+                    .when(right, |d| d.right_0())
+                    .when(!right, |d| d.left_0())
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.show_peek(cx)
+                        } else {
+                            this.hide_peek(cx)
+                        }
+                    }));
+                root.child(strip)
+            })
+            .when_some(peek, |root, peek| {
+                let tint = color(&theme.window_tint[0]);
+                root.child(
+                    // The rest of the window hides it: the pointer reaching the page, or a click there.
+                    div()
+                        .id("peek-away")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .when(right, |d| d.left_0().right(px(6. + sidebar_width)))
+                        .when(!right, |d| d.right_0().left(px(6. + sidebar_width)))
+                        .on_mouse_move(cx.listener(|this, _, _, cx| {
+                            this.pointer_in_peek = false;
+                            this.hide_peek(cx);
+                        }))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.pointer_in_peek = false;
+                                this.peek_out = false;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("sidebar-peek")
+                        .absolute()
+                        .top(px(layout::CARD_TOP))
+                        .bottom(px(layout::CARD_INSET))
+                        .w(px(sidebar_width))
+                        .when(right, |d| d.right(px(6.)))
+                        .when(!right, |d| d.left(px(6.)))
+                        .rounded(px(12.))
+                        .overflow_hidden()
+                        .bg(tint)
+                        .border(px(0.5))
+                        .border_color(color(&theme.panel_border))
+                        .shadow_lg()
+                        .occlude()
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.pointer_in_peek = *hovered;
+                            if *hovered {
+                                this.show_peek(cx)
+                            } else {
+                                this.hide_peek(cx)
+                            }
+                        }))
+                        .child(peek)
+                        .with_animation(
+                            "sidebar-peek-in",
+                            gpui::Animation::new(std::time::Duration::from_millis(180))
+                                .with_easing(gpui::ease_in_out),
+                            move |d, t| {
+                                d.opacity(t).ml(px((1. - t)
+                                    * if right {
+                                        sidebar_width + 12.
+                                    } else {
+                                        -(sidebar_width + 12.)
+                                    }))
+                            },
+                        ),
+                )
+            })
+            .on_modifiers_changed(cx.listener(
+                move |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    let option_shows = this
+                        .shell
+                        .read(cx)
+                        .store
+                        .settings
+                        .value("showSidebarOnOption")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    if !can_peek || !option_shows {
+                        return;
+                    }
+                    let only_option = event.modifiers.alt
+                        && !event.modifiers.platform
+                        && !event.modifiers.control
+                        && !event.modifiers.shift;
+                    if only_option {
+                        this.show_peek(cx);
+                    } else if !this.pointer_in_peek {
+                        this.hide_peek(cx);
+                    }
+                },
+            ))
             .when(panel_open, |root| {
                 self.command_bar
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

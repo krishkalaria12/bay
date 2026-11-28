@@ -88,6 +88,7 @@ const RUNS: &[&str] = &[
     "focusSidebar",
     "renameTab",
     "newSpace",
+    "quit",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -108,6 +109,9 @@ fn window_of(b: &Browser) -> Option<String> {
 
 pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     let (command, arg) = split(id);
+    if command == "quit" {
+        return shell.quit_asking();
+    }
     // The app's own queued work, not menu items.
     if command == "reloadTab" {
         if let Some(tab) = arg {
@@ -229,11 +233,16 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 b.close_panel(&window_id);
             } else if let (true, Some(id)) = (find_open, &tab_id) {
                 b.set_find(id, |find| find.open = false);
-            } else if let Some(id) = &tab_id {
-                b.close_tab(id);
+            } else if let Some(id) = tab_id.clone() {
+                shell.close_tab(&id);
             }
         }
-        "closeWindow" => b.close_window(&window_id),
+        "closeWindow" => {
+            let private = b.windows.get(&window_id).is_some_and(|w| w.incognito);
+            if !private || shell.confirm_closing(&window_id, "warnBeforeClosingWindow") {
+                shell.store.close_window(&window_id);
+            }
+        }
         "stop" => shell.page_command(&window_id, "stop"),
         "reload" => shell.page_command(&window_id, "reload"),
         "forceReload" => shell.page_command(&window_id, "reloadIgnoringCache"),

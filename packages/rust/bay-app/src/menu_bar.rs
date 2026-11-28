@@ -289,7 +289,7 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
                 key(std("Hide Others", "hideOtherApplications:"), "h", CMD_OPT),
                 std("Show All", "unhideAllApplications:"),
                 MenuItem::separator(),
-                key(std(&format!("Quit {app}"), "terminate:"), "q", CMD),
+                key(cmd(&format!("Quit {app}"), "quit"), "q", CMD),
             ],
         ),
         MenuItem::submenu(

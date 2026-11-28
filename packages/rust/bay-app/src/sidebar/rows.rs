@@ -60,7 +60,7 @@ impl RowContext {
         let asleep = b
             .tabs
             .values()
-            .filter(|t| shell.live(&t.id).is_none() && !t.url.is_empty())
+            .filter(|t| !t.url.is_empty() && shell.is_asleep(&t.id))
             .map(|t| t.id.clone())
             .collect();
         Self {

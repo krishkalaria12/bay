@@ -195,6 +195,7 @@ pub fn render(
         .on_action(cx.listener(BrowserWindow::sidebar_space))
         .on_action(cx.listener(BrowserWindow::sidebar_close))
         .on_action(cx.listener(BrowserWindow::sidebar_escape))
+        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
         // A mouse's side buttons page between spaces here (Arc's, for mice without a trackpad).
         .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), {
             let shell = view.shell.clone();

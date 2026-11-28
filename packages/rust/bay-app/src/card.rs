@@ -254,6 +254,11 @@ pub fn render(
                 });
             },
         ));
+    // Warm pages first, out of sight under the panes: transparent, so Chromium keeps painting them for a switch or a
+    // swipe, and covered, so they take no clicks.
+    for page in view.shell.read(cx).warm_pages(&view.id) {
+        root = root.child(div().absolute().inset_0().opacity(0.).child(page));
+    }
     for (tab_id, rect) in &panes {
         let focused = active.as_deref() == Some(tab_id.as_str());
         root = root.child(pane(

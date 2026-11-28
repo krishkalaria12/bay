@@ -18,6 +18,8 @@ mod routes;
 #[cfg(target_os = "macos")]
 mod sidebar;
 #[cfg(target_os = "macos")]
+mod space_panel;
+#[cfg(target_os = "macos")]
 mod symbol_colors;
 #[cfg(target_os = "macos")]
 mod tab_strip;
