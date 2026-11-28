@@ -50,6 +50,14 @@ unsafe extern "C" {
         count: i32,
     );
     fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
+    fn bay_shell_window_set_lights_mode(
+        window: *mut c_void,
+        mode: i32,
+        r: f64,
+        g: f64,
+        b: f64,
+        a: f64,
+    );
     fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool;
     fn bay_shell_window_toggle_fullscreen(window: *mut c_void);
     fn bay_shell_window_close(window: *mut c_void);
@@ -167,6 +175,15 @@ mod stub {
         _: f64,
     ) {
     }
+    pub(super) unsafe fn bay_shell_window_set_lights_mode(
+        _: *mut c_void,
+        _: i32,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: f64,
+    ) {
+    }
     pub(super) unsafe fn bay_shell_window_is_fullscreen(_: *mut c_void) -> bool {
         false
     }
@@ -278,6 +295,15 @@ pub enum WindowEventKind {
     CloseRequest,
     FullscreenEntered,
     FullscreenExited,
+}
+
+/// Where the traffic lights show (Windows.swift's modes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightsMode {
+    Shown = 0,
+    /// Only while the pointer is over the window's top.
+    Hover = 1,
+    Hidden = 2,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -459,6 +485,14 @@ impl ChromeWindow {
         let (x, y) = center.unwrap_or_default();
         // SAFETY: a live window, main thread.
         unsafe { bay_shell_window_set_lights_center(self.0.as_ptr(), center.is_some(), x, y) }
+    }
+
+    /// The traffic lights shown, shown while the pointer is over the window's top (a strip of `color`, sRGB, behind
+    /// them then), or hidden.
+    pub fn set_lights_mode(&self, mode: LightsMode, color: [f32; 4]) {
+        let [r, g, b, a] = color.map(f64::from);
+        // SAFETY: a live window, main thread.
+        unsafe { bay_shell_window_set_lights_mode(self.0.as_ptr(), mode as i32, r, g, b, a) }
     }
 
     pub fn is_fullscreen(&self) -> bool {

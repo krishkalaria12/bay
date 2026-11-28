@@ -280,6 +280,157 @@ extern "C" void bay_shell_window_set_lights_center(void *window, bool has_center
   [NNChromeWindowHost setTrafficLightsCenter:center inWindow:Object<NSWindow>(window)];
 }
 
+// The traffic lights' modes (Windows.swift setTrafficLightsMode): shown; "hover", shown only while the pointer is over
+// the window's top, a strip of the window's colour behind them then, as Zen has it; or hidden, as Arc has them with the
+// sidebar closed. Full screen keeps them in the menu bar's reveal, never faded there.
+static const CGFloat kLightsStripHeight = 28;
+
+@interface BayLightsStrip : NSView
+@property(nonatomic, copy) void (^onHover)(BOOL inside);
+@end
+
+@implementation BayLightsStrip {
+  NSView *_background;
+}
+
+- (instancetype)initInView:(NSView *)content {
+  NSRect bounds = content.bounds;
+  BOOL flipped = content.isFlipped;
+  self = [super initWithFrame:NSMakeRect(0, flipped ? 0 : NSHeight(bounds) - kLightsStripHeight, NSWidth(bounds), kLightsStripHeight)];
+  self.autoresizingMask = flipped ? (NSViewWidthSizable | NSViewMaxYMargin) : (NSViewWidthSizable | NSViewMinYMargin);
+  _background = [[NSView alloc] initWithFrame:self.bounds];
+  _background.wantsLayer = YES;
+  _background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _background.alphaValue = 0;
+  [self addSubview:_background];
+  [content addSubview:self];
+  return self;
+}
+
+- (void)setColor:(NSColor *)color {
+  _background.layer.backgroundColor = color.CGColor;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+
+- (BOOL)pointerInside {
+  NSWindow *window = self.window;
+  return window && NSPointInRect([self convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil], self.bounds);
+}
+
+- (void)setRevealed:(BOOL)revealed animated:(BOOL)animated {
+  if (!animated) {
+    _background.alphaValue = revealed ? 1 : 0;
+    return;
+  }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+    context.duration = 0.15;
+    self->_background.animator.alphaValue = revealed ? 1 : 0;
+  }];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+  if (self.onHover) self.onHover(YES);
+}
+
+- (void)mouseExited:(NSEvent *)event {
+  if (self.onHover) self.onHover(NO);
+}
+@end
+
+static char kLightsStripKey, kLightsModeKey, kLightsObserversKey;
+
+// Faded out, they're hidden too: a button at no opacity still takes the clicks meant for the page under it.
+static void FadeTrafficLights(NSWindow *window, BOOL hidden, BOOL animated) {
+  NSMutableArray<NSButton *> *buttons = [NSMutableArray array];
+  for (NSNumber *type in @[ @(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton) ]) {
+    NSButton *button = [window standardWindowButton:(NSWindowButton)type.integerValue];
+    if (button) [buttons addObject:button];
+  }
+  BOOL hide = hidden && !(window.styleMask & NSWindowStyleMaskFullScreen);
+  if (!hide)
+    for (NSButton *button in buttons) button.hidden = NO;
+  void (^finish)(void) = ^{
+    if (hide)
+      for (NSButton *button in buttons)
+        if (button.alphaValue == 0) button.hidden = YES;
+  };
+  if (!animated) {
+    for (NSButton *button in buttons) button.alphaValue = hide ? 0 : 1;
+    return finish();
+  }
+  [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0.15;
+        for (NSButton *button in buttons) button.animator.alphaValue = hide ? 0 : 1;
+      }
+      completionHandler:finish];
+}
+
+// mode: 0 shown, 1 hover, 2 hidden. `rgba`: the hover strip's colour.
+extern "C" void bay_shell_window_set_lights_mode(void *pointer, int mode, double r, double g, double b, double a) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  NSColor *color = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+  NSNumber *before = objc_getAssociatedObject(window, &kLightsModeKey);
+  BayLightsStrip *strip = objc_getAssociatedObject(window, &kLightsStripKey);
+  if (before && before.intValue == mode) {
+    [strip setColor:color];
+    return;
+  }
+  objc_setAssociatedObject(window, &kLightsModeKey, @(mode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [strip removeFromSuperview];
+  objc_setAssociatedObject(window, &kLightsStripKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (!objc_getAssociatedObject(window, &kLightsObserversKey)) {
+    // Entering full screen shows them in the menu bar's reveal; leaving puts the mode back.
+    __weak NSWindow *weakWindow = window;
+    void (^changed)(NSNotification *) = ^(NSNotification *note) {
+      NSWindow *w = weakWindow;
+      if (!w) return;
+      int now = [objc_getAssociatedObject(w, &kLightsModeKey) intValue];
+      if (now == 0) return;
+      BOOL entering = [note.name isEqualToString:NSWindowWillEnterFullScreenNotification];
+      BayLightsStrip *s = objc_getAssociatedObject(w, &kLightsStripKey);
+      BOOL hidden = now == 2 || !s.pointerInside;
+      [s setRevealed:!entering && !hidden animated:NO];
+      FadeTrafficLights(w, !entering && hidden, NO);
+    };
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSArray *observers = @[
+      [center addObserverForName:NSWindowWillEnterFullScreenNotification object:window queue:nil usingBlock:changed],
+      [center addObserverForName:NSWindowDidExitFullScreenNotification object:window queue:nil usingBlock:changed],
+    ];
+    objc_setAssociatedObject(window, &kLightsObserversKey, observers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  NSView *content = window.contentView;
+  if (mode != 1 || !content) return FadeTrafficLights(window, mode == 2, YES);
+  strip = [[BayLightsStrip alloc] initInView:content];
+  [strip setColor:color];
+  __weak NSWindow *weakWindow = window;
+  __weak BayLightsStrip *weakStrip = strip;
+  strip.onHover = ^(BOOL inside) {
+    NSWindow *w = weakWindow;
+    if (!w) return;
+    [weakStrip setRevealed:inside && !(w.styleMask & NSWindowStyleMaskFullScreen) animated:YES];
+    FadeTrafficLights(w, !inside, YES);
+  };
+  objc_setAssociatedObject(window, &kLightsStripKey, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  // A window shown, or the mode changed, with the pointer already there shows them.
+  BOOL inside = strip.pointerInside;
+  [strip setRevealed:inside && !(window.styleMask & NSWindowStyleMaskFullScreen) animated:YES];
+  FadeTrafficLights(window, !inside, YES);
+}
+
 extern "C" bool bay_shell_window_is_fullscreen(void *window) {
   return (Object<NSWindow>(window).styleMask & NSWindowStyleMaskFullScreen) != 0;
 }
