@@ -527,14 +527,19 @@
                     typed, nulls and missing fields kept apart, fields it doesn't model carried through. Its fixtures are the React Native app's own output
                     (<code>apps/browser/scripts/state-fixtures.mjs</code>: the 200-tab benchmark seed, and a session holding every optional field), and
                     <code>apps/browser/scripts/state-compare.mjs</code> checks that app loads what <code>bay-state</code> writes to the same state.
-                    <code>bay_state::store</code> holds the store while the app runs and its tab commands: opening (Chrome's opener order), showing, closing
-                    (which tab shows next), moving, pinning, groups, splits, windows, and loading and saving the session. Its tests are the store's own
-                    (<code>store/tabs.test.mjs</code>, ported), and the session it saves after loading the app's matches what the app's store saves (each
-                    fixture's <code>reloaded.json</code>). Ported since: spaces (looks, emoji, shared sign-ins, deleting), bookmarks and the history view (what
-                    the engine is asked goes out as <code>Effect</code>s), page events and which engine a page runs in, moving tabs between windows and spaces,
-                    reopening closed tabs, windows and groups, and the launch: sessions from before spaces migrated, shared profiles split with backups, a
-                    launch that doesn't restore the session. Tests: <code>spaceProfiles</code>, <code>spaceTabs</code> and <code>session</code> from the store's
-                    own.
+                    <code>bay_state::store</code> is the whole store, ported: tabs (Chrome's opener order, which tab shows next), windows, spaces (looks, emoji,
+                    shared sign-ins), groups, splits, pinned folders and local files, peeks and link rules, the clean-up and Tidy Tabs, mutes, the command bar,
+                    Find and Downloads state, bookmarks and the history view, page events and which engine a page runs in, reopening closed tabs, windows and
+                    groups, sidebar undo, shared folders, settings (the app's defaults, older names moved), and the launch (sessions from before spaces
+                    migrated, shared profiles split with backups, a launch that doesn't restore the session). 120 tests, from the store's own
+                    (<code>tabs</code>, <code>spaceProfiles</code>, <code>spaceTabs</code>, <code>session</code>, <code>cleanUp</code>, <code>tidyTabs</code>,
+                    <code>nestedFolders</code>, <code>peeks</code>, <code>externalLinkRules</code>, <code>sidebarUndo</code>, <code>sharedCollections</code> and
+                    more), and the session it saves after loading the app's matches what the app's store saves (each fixture's <code>reloaded.json</code>).
+                    Addresses and search use the mobile core's Rust input (<code>bay-core</code>). The engine interface (<code>bay-engine-api</code>): service
+                    calls and events, the services the app may call, private profiles refused, the store's requests (<code>Effect</code>) turned into calls, and
+                    a stand-in engine; on macOS <code>bay-engine</code>'s <code>NativeEngine</code> reaches NNCore's <code>nn_*</code> exports through the host
+                    glue's engine bridge, checked 28 Nov against the 20 Nov framework (<code>BAY_SPIKE_ENGINE_CHECK=1</code>: interface version 1,
+                    <code>nn_prefs_get</code> answered). Next: primitives and theme, the Swift services, Windows and Linux checks.
                   </td>
                 </tr>
                 <tr>
@@ -628,6 +633,10 @@
               <code>restoreSettings</code> does. A shared folder's share link (<code>@bay/core</code> <code>sharedCollection.ts</code>: LZ-compressed JSON and
               its checks) isn't ported; the store adds a collection it's given. Addresses, search and URLs come from the mobile core's Rust port of
               <code>@bay/core</code>'s input (<code>bay-core</code>, a path dependency), shared rather than copied.
+            </li>
+            <li>
+              The engine interface covers services and events. Windows and tabs still go through NNCore's Objective-C API (the spike's
+              <code>bay-engine</code> calls); their verbs join the interface as Phase 2 builds the window, so nothing needs an engine rebuild yet.
             </li>
             <li>
               One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed

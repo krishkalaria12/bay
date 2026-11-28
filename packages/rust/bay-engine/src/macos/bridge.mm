@@ -10,8 +10,10 @@
 #import <pthread.h>
 
 #import "NNCore.h"
+#import "NNCoreEngineBridge.h"
 #import "NNCoreHost.h"
 
+#include <dlfcn.h>
 #include <map>
 #include <utility>
 
@@ -253,4 +255,32 @@ extern "C" bool bay_engine_route_window(void *ns_window, const BayHostedHooks *h
   if (!Install(window.class)) return false;
   objc_setAssociatedObject(window, kRoutedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   return true;
+}
+
+// MARK: Engine services
+
+extern "C" int bay_engine_abi_version(void) {
+  auto version = (int (*)(void))dlsym(RTLD_DEFAULT, "nncore_engine_abi_version");
+  return version ? version() : 0;
+}
+
+// A service call through the host glue's bridge (the profile by the app's name, "" the default one); `reply` gets
+// the JSON answer on the main thread, maybe before this returns.
+extern "C" void bay_engine_service_call(const char *name, const char *profile, const char *args, BayEngineReply reply,
+                                        void *context) {
+  NSString *argsString = args ? @(args) : nil;
+  [NNCoreEngineBridge call:@(name ?: "")
+                   profile:@(profile ?: "")
+                      args:argsString
+                completion:^(NSString *json) {
+                  reply(context, json.UTF8String);
+                }];
+}
+
+// Every engine event from now on: its topic and JSON payload (its "profile" the app's name).
+extern "C" void bay_engine_set_event_handler(BayEngineEvent handler, void *context) {
+  if (!handler) return [NNCoreEngineBridge setEventHandler:nil];
+  [NNCoreEngineBridge setEventHandler:^(NSString *topic, NSString *json) {
+    handler(context, topic.UTF8String, json.UTF8String);
+  }];
 }

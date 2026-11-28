@@ -585,6 +585,7 @@ dependencies = [
  "bay-engine",
  "gpui",
  "gpui_platform",
+ "serde_json",
  "unicode-segmentation",
 ]
 
@@ -636,10 +637,20 @@ name = "bay-engine"
 version = "0.1.0"
 dependencies = [
  "bay-adblock",
+ "bay-engine-api",
  "bay-lists",
  "bay-plugins",
  "bay-switches",
  "cc",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-engine-api"
+version = "0.1.0"
+dependencies = [
+ "bay-state",
+ "serde_json",
 ]
 
 [[package]]

@@ -43,6 +43,17 @@ typedef struct BayHostedHooks {
 // Installs the hooks on `ns_window`'s class (once per class) and routes this window through them.
 bool bay_engine_route_window(void *ns_window, const BayHostedHooks *hooks);
 
+// Engine services (NNCore's nn_* exports, through the host glue's NNCoreEngineBridge).
+typedef void (*BayEngineReply)(void *context, const char *json);
+typedef void (*BayEngineEvent)(void *context, const char *topic, const char *json);
+
+// NNCore's engine interface version (nncore_engine.h), or 0 when the framework has none.
+int bay_engine_abi_version(void);
+// Calls the service for the profile (the app's name for it, "" the default one); `reply` gets its JSON answer.
+void bay_engine_service_call(const char *name, const char *profile, const char *args, BayEngineReply reply, void *context);
+// Sends every engine event to `handler` from now on (NULL stops them).
+void bay_engine_set_event_handler(BayEngineEvent handler, void *context);
+
 #ifdef __cplusplus
 }
 #endif

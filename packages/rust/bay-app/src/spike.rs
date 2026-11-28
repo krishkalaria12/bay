@@ -56,6 +56,10 @@ fn use_spike_data_dir() {
 }
 
 fn launch() {
+    // BAY_SPIKE_ENGINE_CHECK=1: one engine service call, its answer printed, then quit (the engine interface's check).
+    if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
+        return check_engine();
+    }
     let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
         text_input::bind_keys(cx);
         cx.bind_keys([
@@ -66,6 +70,25 @@ fn launch() {
         open_window(cx);
     });
     APP.with_borrow_mut(|slot| *slot = Some(app));
+}
+
+fn check_engine() {
+    use bay_engine::api::{Call, Engine, call};
+    let native = engine::NativeEngine;
+    eprintln!("bay: engine interface version {}", native.abi_version());
+    let ask = Call {
+        name: "nn_prefs_get".into(),
+        profile: String::new(),
+        args: serde_json::json!({ "name": "browser.enable_spellchecking" }),
+    };
+    call(
+        &native,
+        ask,
+        Box::new(|answer| {
+            eprintln!("bay: nn_prefs_get answered {answer}");
+            std::process::exit(if answer.get("error").is_some() { 1 } else { 0 });
+        }),
+    );
 }
 
 fn open_window(cx: &mut App) {

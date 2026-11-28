@@ -1,0 +1,219 @@
+//! The engine as the desktop app sees it (docs/gpui-desktop-plan.html, Phase 1 "Engine ABI"): service calls by name
+//! for a profile, with a JSON object in and out, and events by topic. NNCore's are its `nn_*` exports
+//! (engine/nncore/src/bay/core/public/nncore_engine.h, ABI 1), reached on macOS through the host glue's
+//! NNCoreEngineBridge (bay-engine); tests use `StandIn`. Every engine answers the same way to what this crate refuses
+//! itself: a service the app may not call, or a private window's profile.
+//!
+//! What the store asks of the engine (`bay_state::store::Effect`) turns into calls here; what only the app can do
+//! (opening an app address, ending a private WebKit session) comes back as `Routed::App`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use bay_state::JsNumber;
+use bay_state::store::Effect;
+use serde_json::{Value, json};
+
+/// The engine services the app calls (packages/chromium/ios NNCoreEngineCalls.swift): history, icons, closed tabs,
+/// bookmarks, the preferences the engine allows, suggestions, spelling and the command-line agent.
+pub const SERVICES: [&str; 20] = [
+    "nn_history_query",
+    "nn_history_add",
+    "nn_history_import",
+    "nn_history_delete_urls",
+    "nn_history_watch",
+    "nn_favicons_get",
+    "nn_favicons_set",
+    "nn_tab_restore_load",
+    "nn_bookmarks_tree",
+    "nn_bookmarks_apply",
+    "nn_bookmarks_watch",
+    "nn_prefs_get",
+    "nn_prefs_set",
+    "nn_search_suggestions",
+    "nn_spare_warmup",
+    "nn_spell_words",
+    "nn_spell_word",
+    "nn_cli_control",
+    "nn_cli_agents",
+    "nn_cli_agent_answer",
+];
+
+/// The engine C interface's version this app speaks.
+pub const ABI_VERSION: i32 = 1;
+
+/// A service call: its name, the engine profile ("" the default one) and its arguments (a JSON object).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub profile: String,
+    pub args: Value,
+}
+
+/// An event the engine sends: its topic and payload, whose "profile" is the app's name for the profile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub topic: String,
+    pub payload: Value,
+}
+
+pub type Reply = Box<dyn FnOnce(Value)>;
+pub type Sink = Rc<dyn Fn(Event)>;
+/// Hears a store request's call the engine answered with an error.
+pub type OnError = Rc<dyn Fn(&Call, &Value)>;
+
+/// An engine: where service calls go and events come from. Main thread only, as the engine's UI thread is.
+pub trait Engine {
+    /// The engine's interface version, to refuse an engine this app doesn't speak.
+    fn abi_version(&self) -> i32;
+    /// Runs a call the app may make; `reply` gets its JSON answer (`{"error": …}` on failure), maybe before this
+    /// returns.
+    fn send(&self, call: Call, reply: Reply);
+    /// Where the engine's events go from now on.
+    fn set_sink(&self, sink: Sink);
+}
+
+/// What a store request needs: an engine call, or the app's own handling.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Routed {
+    Engine(Call),
+    App(Effect),
+}
+
+fn error(message: &str) -> Value {
+    json!({ "error": message })
+}
+
+/// Why a call doesn't go to the engine at all: one the app may not make, or a private window's profile (the engine
+/// would answer with, or write to, its parent profile's data).
+pub fn refusal(call: &Call) -> Option<Value> {
+    if !SERVICES.contains(&call.name.as_str()) {
+        return Some(error(&format!("not an engine call: {}", call.name)));
+    }
+    if call.profile.starts_with("incognito") {
+        return Some(error("no engine data for a private profile"));
+    }
+    (!call.args.is_object()).then(|| error("arguments must be a JSON object"))
+}
+
+/// Sends the call unless it's refused, which answers at once.
+pub fn call(engine: &dyn Engine, call: Call, reply: Reply) {
+    match refusal(&call) {
+        Some(answer) => reply(answer),
+        None => engine.send(call, reply),
+    }
+}
+
+/// What a store request becomes.
+pub fn route(effect: Effect) -> Routed {
+    match effect {
+        Effect::DeleteHistoryUrls { profile, urls } => Routed::Engine(Call {
+            name: "nn_history_delete_urls".into(),
+            profile,
+            args: json!({ "urls": urls }),
+        }),
+        Effect::ImportHistory { profile, rows } => {
+            // Whole numbers go as integers, as the React Native app's JSON writes them.
+            let number = |n: f64| serde_json::to_value(JsNumber(n)).unwrap_or(Value::Null);
+            let rows: Vec<Value> =
+                rows.iter().map(|r| json!({ "u": r.url, "t": r.title, "n": number(r.visits), "l": number(r.last_visit) })).collect();
+            Routed::Engine(Call {
+                name: "nn_history_import".into(),
+                profile,
+                args: json!({ "rows": rows }),
+            })
+        }
+        other => Routed::App(other),
+    }
+}
+
+/// A history request with no rows or addresses: the React Native app doesn't call the engine for one.
+fn nothing_to_send(call: &Call) -> bool {
+    ["urls", "rows"].iter().any(|key| {
+        call.args
+            .get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    })
+}
+
+/// Sends what the store asked of the engine; the requests only the app can handle, in order. A request with nothing
+/// to send is dropped.
+pub fn dispatch(engine: &dyn Engine, effects: Vec<Effect>, on_error: OnError) -> Vec<Effect> {
+    let mut app = Vec::new();
+    for effect in effects {
+        match route(effect) {
+            Routed::Engine(c) => {
+                if nothing_to_send(&c) {
+                    continue;
+                }
+                let failed = on_error.clone();
+                let sent = c.clone();
+                call(
+                    engine,
+                    c,
+                    Box::new(move |answer| {
+                        if answer.get("error").is_some() {
+                            failed(&sent, &answer);
+                        }
+                    }),
+                );
+            }
+            Routed::App(e) => app.push(e),
+        }
+    }
+    app
+}
+
+/// An engine for tests: it records calls, answers each from what it was told for its name (`{}` otherwise), and sends
+/// events when told to.
+#[derive(Default)]
+pub struct StandIn {
+    pub calls: RefCell<Vec<Call>>,
+    answers: RefCell<HashMap<String, Value>>,
+    sink: RefCell<Option<Sink>>,
+}
+
+impl StandIn {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// What the service answers from now on.
+    pub fn answer(&self, name: &str, value: Value) {
+        self.answers.borrow_mut().insert(name.to_owned(), value);
+    }
+
+    /// The engine sends an event.
+    pub fn emit(&self, topic: &str, payload: Value) {
+        let sink = self.sink.borrow().clone();
+        if let Some(sink) = sink {
+            sink(Event {
+                topic: topic.to_owned(),
+                payload,
+            });
+        }
+    }
+}
+
+impl Engine for StandIn {
+    fn abi_version(&self) -> i32 {
+        ABI_VERSION
+    }
+
+    fn send(&self, call: Call, reply: Reply) {
+        let answer = self
+            .answers
+            .borrow()
+            .get(&call.name)
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        self.calls.borrow_mut().push(call);
+        reply(answer);
+    }
+
+    fn set_sink(&self, sink: Sink) {
+        *self.sink.borrow_mut() = Some(sink);
+    }
+}

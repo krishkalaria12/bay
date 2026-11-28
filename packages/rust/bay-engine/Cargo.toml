@@ -13,6 +13,10 @@ name = "bay_engine"
 test = false
 doctest = false
 
+[dependencies]
+bay-engine-api = { path = "../bay-engine-api" }
+serde_json.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # The host glue compiled in (packages/chromium/ios) calls these crates' C functions.
 bay-adblock.workspace = true

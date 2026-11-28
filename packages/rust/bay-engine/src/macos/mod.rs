@@ -48,7 +48,20 @@ unsafe extern "C" {
     fn bay_engine_tab_navigate(tab: *mut c_void, url: *const c_char);
     fn bay_engine_release(object: *mut c_void);
     fn bay_engine_route_window(ns_window: *mut c_void, hooks: *const HostedHooks) -> bool;
+    fn bay_engine_abi_version() -> c_int;
+    fn bay_engine_service_call(
+        name: *const c_char,
+        profile: *const c_char,
+        args: *const c_char,
+        reply: ServiceReply,
+        context: *mut c_void,
+    );
+    fn bay_engine_set_event_handler(handler: Option<EventHandler>, context: *mut c_void);
 }
+
+type ServiceReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
+type EventHandler =
+    unsafe extern "C" fn(context: *mut c_void, topic: *const c_char, json: *const c_char);
 
 #[cfg(bay_engine_stub)]
 use stub::*;
@@ -96,6 +109,24 @@ mod stub {
     pub(super) unsafe fn bay_engine_release(_: *mut c_void) {}
     pub(super) unsafe fn bay_engine_route_window(_: *mut c_void, _: *const HostedHooks) -> bool {
         false
+    }
+    pub(super) unsafe fn bay_engine_abi_version() -> c_int {
+        0
+    }
+    pub(super) unsafe fn bay_engine_service_call(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        reply: super::ServiceReply,
+        context: *mut c_void,
+    ) {
+        let answer = c"{\"error\":\"built without the engine\"}";
+        unsafe { reply(context, answer.as_ptr()) };
+    }
+    pub(super) unsafe fn bay_engine_set_event_handler(
+        _: Option<super::EventHandler>,
+        _: *mut c_void,
+    ) {
     }
 }
 
@@ -321,5 +352,78 @@ unsafe extern "C" fn perform_key_equivalent_hook(
             || unsafe { call_super(thunk) },
         ),
         _ => call(),
+    }
+}
+
+// MARK: Engine services
+
+fn text(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    // SAFETY: the bridge passes a NUL-terminated UTF-8 string valid for the callback.
+    unsafe { std::ffi::CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+unsafe extern "C" fn service_replied(context: *mut c_void, json: *const c_char) {
+    // SAFETY: `context` is the boxed reply `NativeEngine::send` leaked for this call, taken back exactly once.
+    let reply = unsafe { Box::from_raw(context.cast::<bay_engine_api::Reply>()) };
+    let answer = serde_json::from_str(&text(json))
+        .unwrap_or_else(|_| serde_json::json!({ "error": "bad reply from the engine" }));
+    let _ = catch_unwind(AssertUnwindSafe(move || reply(answer)));
+}
+
+thread_local! {
+    static SINK: RefCell<Option<bay_engine_api::Sink>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C" fn event_arrived(_: *mut c_void, topic: *const c_char, json: *const c_char) {
+    let event = bay_engine_api::Event {
+        topic: text(topic),
+        payload: serde_json::from_str(&text(json)).unwrap_or(serde_json::Value::Null),
+    };
+    let sink = SINK.with(|s| s.borrow().clone());
+    if let Some(sink) = sink {
+        let _ = catch_unwind(AssertUnwindSafe(|| sink(event)));
+    }
+}
+
+/// NNCore's services, through the host glue's bridge. Main thread only.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NativeEngine;
+
+impl bay_engine_api::Engine for NativeEngine {
+    fn abi_version(&self) -> i32 {
+        // SAFETY: a plain C call with no arguments.
+        unsafe { bay_engine_abi_version() }
+    }
+
+    fn send(&self, call: bay_engine_api::Call, reply: bay_engine_api::Reply) {
+        let (Ok(name), Ok(profile), Ok(args)) = (
+            CString::new(call.name),
+            CString::new(call.profile),
+            CString::new(call.args.to_string()),
+        ) else {
+            return reply(serde_json::json!({ "error": "a call can't hold a NUL" }));
+        };
+        let context = Box::into_raw(Box::new(reply)).cast::<c_void>();
+        // SAFETY: the strings outlive the call (the bridge copies them), and `context` goes back to `service_replied`.
+        unsafe {
+            bay_engine_service_call(
+                name.as_ptr(),
+                profile.as_ptr(),
+                args.as_ptr(),
+                service_replied,
+                context,
+            )
+        };
+    }
+
+    fn set_sink(&self, sink: bay_engine_api::Sink) {
+        SINK.with(|s| *s.borrow_mut() = Some(sink));
+        // SAFETY: `event_arrived` reads the sink this thread keeps; it needs no context.
+        unsafe { bay_engine_set_event_handler(Some(event_arrived), ptr::null_mut()) };
     }
 }
