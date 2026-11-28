@@ -25,6 +25,7 @@ mod peeks;
 mod placing;
 mod settings;
 mod shared;
+mod sidebar;
 mod sidebar_undo;
 mod spaces;
 mod splits;
@@ -73,6 +74,7 @@ pub use peeks::{ClosedPeek, Peek, peek_site_of};
 pub use placing::TabPlacement;
 pub use settings::{normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
+pub use sidebar::{Entry, SidebarEntries};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
 pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
@@ -187,7 +189,7 @@ impl Settings {
         self.0.get(key).or_else(|| Self::defaults().get(key))
     }
 
-    pub(crate) fn str(&self, key: &str) -> Option<&str> {
+    pub fn str(&self, key: &str) -> Option<&str> {
         self.value(key).and_then(Value::as_str)
     }
 
