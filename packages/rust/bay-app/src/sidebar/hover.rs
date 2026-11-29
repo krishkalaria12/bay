@@ -1,6 +1,7 @@
-//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state, a pinned Gmail or
-//! GitHub tab's preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at once while one already shows, and stays while the
-//! pointer moves onto it. Clicks, drags and scrolling end it. A background tab's last picture comes with previews.
+//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state, a calendar
+//! favorite's agenda (calendar/preview.rs), a pinned Gmail or GitHub tab's
+//! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at
+//! once while one already shows, and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
 
 use std::time::Duration;
 
@@ -95,6 +96,35 @@ impl BrowserWindow {
         .detach();
     }
 
+    /// A sidebar row's top in the window, by its key.
+    pub fn row_top(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
+        let scroll = &self.sidebar.scroll;
+        let y = self.list_row_y(key, cx)?;
+        Some(f32::from(scroll.bounds().origin.y + scroll.offset().y) + y)
+    }
+
+    /// A sidebar row's top in its list.
+    fn list_row_y(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
+        let b = &self.shell.read(cx).store;
+        let width = b
+            .settings
+            .value("sidebarWidth")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::from(crate::window::layout::SIDEBAR_WIDTH));
+        let layout = super::sidebar_layout(
+            b,
+            &self.id,
+            None,
+            f64::from(super::inner_width(width as f32)),
+            super::field_shown(b, &self.id),
+        );
+        // A favorite's tile: its grid's row.
+        layout
+            .row(key)
+            .or_else(|| layout.row_of_tab(key.strip_prefix("t:")?))
+            .map(|r| r.y as f32)
+    }
+
     /// The dev harness's hover on a row, by its key.
     pub fn dev_hover(&mut self, key: &str, cx: &mut Context<Self>) {
         let target = match key.split_once(':') {
@@ -103,22 +133,7 @@ impl BrowserWindow {
             Some(("g", id)) => HoverTarget::Group(id.to_owned()),
             _ => return,
         };
-        let y = {
-            let b = &self.shell.read(cx).store;
-            let width = b
-                .settings
-                .value("sidebarWidth")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(f64::from(crate::window::layout::SIDEBAR_WIDTH));
-            let layout = super::sidebar_layout(
-                b,
-                &self.id,
-                None,
-                f64::from(super::inner_width(width as f32)),
-                super::field_shown(b, &self.id),
-            );
-            layout.row(key).map_or(0., |r| r.y as f32)
-        };
+        let y = self.list_row_y(key, cx).unwrap_or(0.);
         self.row_hover(target, y, true, cx);
     }
 
@@ -142,7 +157,15 @@ impl BrowserWindow {
         let card = self.sidebar.hover.clone()?;
         let inset = crate::window::layout::SIDEBAR_INSET;
         let mut width = CARD_WIDTH;
+        let mut pad = CARD_PAD;
         let body = match &card.target {
+            HoverTarget::Tab(id) if crate::calendar::preview::shows(self, id, cx) => {
+                (width, pad) = (
+                    crate::calendar::preview::WIDTH,
+                    crate::calendar::preview::PAD,
+                );
+                crate::calendar::preview::card(self, theme, id, cx)
+            }
             HoverTarget::Tab(id) => match super::site_preview::site_of(self, id, cx) {
                 Some(site) => {
                     let (body, w) = super::site_preview::card(self, theme, id, site, cx);
@@ -189,7 +212,7 @@ impl BrowserWindow {
             .left(px(left))
             .top(px((card.top - 6.).max(8.)))
             .w(px(width))
-            .p(px(CARD_PAD))
+            .p(px(pad))
             .rounded(px(12.))
             .bg(color(&theme.panel))
             .border(px(0.5))

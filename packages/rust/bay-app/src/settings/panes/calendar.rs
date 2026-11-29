@@ -206,8 +206,19 @@ pub(super) fn pane(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let settings = live_doc::calendar(live_text().as_deref());
-    let access = system::calendar_access();
-    let calendars = system::calendars();
+    // The development fixture's calendars stand in for the Mac's (crate::calendar).
+    let fixture = crate::calendar::with(|c| {
+        (c.access == crate::calendar::Access::Fixture).then(|| c.calendars.clone())
+    });
+    let (access, calendars) = match fixture {
+        Some(list) => (
+            CalendarAccess::Full,
+            list.iter()
+                .filter_map(|c| serde_json::to_value(c).ok())
+                .collect(),
+        ),
+        None => (system::calendar_access(), system::calendars()),
+    };
     let lead = {
         let options = ALERT_LEADS
             .iter()

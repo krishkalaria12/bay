@@ -108,6 +108,7 @@ const RUNS: &[&str] = &[
     "openLibrary",
     "importBrowserData",
     "showOnboarding",
+    "joinMeeting",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -154,6 +155,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     if command == "importBrowserData" {
         return crate::import::open(arg.map(str::to_owned), cx);
+    }
+    if command == "joinMeeting" {
+        crate::calendar::join_now(&mut shell.store, cx);
+        return;
     }
     if command == "showOnboarding" {
         return crate::onboarding::start(shell, None, cx);

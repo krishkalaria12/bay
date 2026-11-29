@@ -785,6 +785,8 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
+        // The call groups follow the tabs.
+        crate::calendar::follow(&mut self.store, cx);
         self.little_bay.follow(&self.store);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
@@ -1423,6 +1425,10 @@ impl Shell {
         if now >= self.next_clean_up && !self.quitting {
             self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
             changed |= self.store.clean_up_inactive_tabs() > 0;
+        }
+        // The calendar's reads and alert, and the sweep of the call groups.
+        if !self.quitting {
+            changed |= crate::calendar::tick(&mut self.store, cx);
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {

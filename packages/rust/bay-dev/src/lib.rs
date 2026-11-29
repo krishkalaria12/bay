@@ -198,6 +198,16 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             b.navigate(text(&args, "id")?, text(&args, "url")?, true);
             Ok(Value::Null)
         }
+        // The page's own report that it went to an address, as the engine sends it: nothing loads.
+        "navigated" => {
+            b.navigated(
+                text(&args, "id")?,
+                text(&args, "url")?,
+                optional(&args, "title").unwrap_or_default(),
+                Default::default(),
+            );
+            Ok(Value::Null)
+        }
         "switchSpace" => {
             b.switch_space(&window.ok_or("no window")?, text(&args, "space")?);
             Ok(Value::Null)

@@ -928,6 +928,19 @@ impl Render for BrowserWindow {
         } else {
             None
         };
+        let meeting_alert = crate::calendar::alert::render(
+            self,
+            &theme,
+            sidebar_open.then_some(if right {
+                viewport_width - sidebar_width
+            } else {
+                0.
+            }),
+            sidebar_width,
+            right,
+            viewport_width,
+            cx,
+        );
         let id = self.id.clone();
         self.shell
             .update(cx, |shell, _| shell.set_lights(&id, lights));
@@ -1039,6 +1052,7 @@ impl Render for BrowserWindow {
             }))
             .children(switcher)
             .children(hover_card)
+            .children(meeting_alert)
             .when(can_peek, |root| {
                 let strip = div()
                     .id("peek-strip")

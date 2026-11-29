@@ -271,7 +271,7 @@ impl RowContext {
                 let selected = self.active.as_deref() == Some(id.as_str());
                 let multi = self.selection.contains(id);
                 let keyboard = self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str());
-                let (title, away, unread) = {
+                let (title, away, unread, meeting) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id);
                     let badges = b
@@ -283,6 +283,7 @@ impl RowContext {
                         t.is_some_and(bay_state::store::away_from_pin),
                         t.filter(|_| badges)
                             .and_then(|t| bay_runtime::unread::unread_from_title(&t.url, &t.title)),
+                        t.and_then(|t| crate::calendar::badge_text(t, b.now())),
                     )
                 };
                 let icon = self.favicon(id, 16., cx);
@@ -327,6 +328,9 @@ impl RowContext {
                     })
                     .when_some(unread, |t, unread| {
                         t.child(unread_badge(unread, away, theme.dark))
+                    })
+                    .when_some(meeting, |t, text| {
+                        t.child(crate::calendar::preview::badge(text, theme))
                     })
                     .when(line, |t| {
                         t.child(
