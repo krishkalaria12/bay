@@ -592,10 +592,15 @@
                     before the first read merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every
                     match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and
                     deletes with Undo. The bookmark dialogs: the sheet that adds, edits and renames (with its folder picker), ⌘D's panel under the address that
-                    names and files the page's bookmark, with New Folder, and Bookmark All Tabs…. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel,
-                    ⌘- and middle-click on History; on Bookmarks a round trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree
-                    folder, a double-click and a search; ⌘D with a rename, a new folder and Escape, the sheet adding a folder and moving a bookmark, and
-                    Bookmark All Tabs….
+                    names and files the page's bookmark, with New Folder, and Bookmark All Tabs…. Downloads: the engine's reports followed (<code
+                      >nn_downloads_list</code
+                    >
+                    and <code>downloads.changed</code>), pause, resume and cancel (and a private window's cancel when it closes), and the page's cards with the
+                    Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the file or its path, Move to Trash,
+                    remove). Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click on History; on Bookmarks a round trip through
+                    Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new folder
+                    and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch
+                    folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All.
                   </td>
                 </tr>
                 <tr>
@@ -715,11 +720,12 @@
               pointer, where the React Native rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
               change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
-              first row that isn't moving.
+              first row that isn't moving. Downloads has no panel yet (the sidebar's and the strip's Downloads buttons open it in the React Native app), no Open
+              When Done, Tidy Name, file dragging out of a card or flight to the button, and a tab opened only to download stays open.
             </li>
             <li>
-              The store's requests of the app (<code>Effect</code>) for a cancelled download (a private window closed while it ran) and a private session's end
-              (WebKit's in-memory data) are dropped until downloads (3a) and WebKit tabs (3e) exist. Commands the menu bar holds for later phases stay disabled.
+              The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
+              exist. Commands the menu bar holds for later phases stay disabled.
             </li>
             <li>
               The find bar's page scripts (<code>REPLACE</code>, <code>JUMP_TO_SELECTION</code>) are read at build time from the React Native app's
@@ -1537,7 +1543,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Library, downloads, history, bookmarks</td>
                   <td><code>components/library</code>, <code>downloads</code>, <code>bookmarks</code>, <code>pages</code></td>
                   <td>3a</td>
-                  <td>In progress: history, bookmarks</td>
+                  <td>In progress: history, bookmarks, downloads</td>
                 </tr>
                 <tr>
                   <td>Settings and onboarding</td>

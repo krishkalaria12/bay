@@ -1,9 +1,10 @@
-//! The app's own pages, shown in a tab in place of a web page (components/pages): History and Bookmarks so far;
-//! Downloads and the Library follow. Each tab showing one keeps its page view, with its search and selection, while
+//! The app's own pages, shown in a tab in place of a web page (components/pages): History, Bookmarks and
+//! Downloads so far; the Library follows. Each tab showing one keeps its page view, with its search and selection, while
 //! the window lives.
 
 pub mod bookmark_dialog;
 mod bookmarks;
+pub mod downloads;
 mod history;
 
 use std::collections::HashMap;
@@ -46,6 +47,9 @@ impl Pages {
                 .into(),
             "bookmarks" => cx
                 .new(|cx| bookmarks::BookmarksPage::new(shell.clone(), window_id, window, cx))
+                .into(),
+            "downloads" => cx
+                .new(|cx| downloads::DownloadsPage::new(shell.clone(), window_id, window, cx))
                 .into(),
             _ => return None,
         };

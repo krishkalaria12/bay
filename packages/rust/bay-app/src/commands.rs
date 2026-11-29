@@ -710,7 +710,7 @@ pub fn cycle_space(shell: &gpui::Entity<Shell>, window_id: &str, delta: isize, c
 }
 
 /// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
-fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
     let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
         b.tabs
             .get(id)
