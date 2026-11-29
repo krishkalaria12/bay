@@ -23,6 +23,7 @@ pub mod palette_menu;
 pub mod saver;
 pub mod settings_nav;
 pub mod sidebar;
+pub mod theme_controls;
 pub mod tidy;
 pub mod windows;
 
