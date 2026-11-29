@@ -38,6 +38,10 @@ pub enum Answer {
         profile: String,
         answer: Value,
     },
+    Downloads {
+        profile: String,
+        answer: Value,
+    },
 }
 
 /// A page's icon as the app shows it: Chrome's, decoded once.
@@ -113,6 +117,14 @@ impl EngineLink {
             if self.watched.insert(profile.clone()) {
                 self.send("nn_history_watch", &profile, json!({}), |_| {});
                 self.read_history(&profile);
+                // The list starts the profile's download events, and reports what's in flight now.
+                let (to, owner) = (self.sender.clone(), profile.clone());
+                self.send("nn_downloads_list", &profile, json!({}), move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::Downloads {
+                        profile: owner,
+                        answer,
+                    }));
+                });
             }
         }
     }
@@ -165,6 +177,22 @@ impl EngineLink {
         }
     }
 
+    /// Pauses, resumes or cancels a download (nn_downloads_pause, _resume, _cancel), in the profile that has it.
+    pub fn download_command(&self, b: &Browser, command: &str, id: &str) {
+        let profile = b
+            .downloads
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.profile.clone())
+            .unwrap_or_default();
+        self.send(
+            &format!("nn_downloads_{command}"),
+            &profile,
+            json!({ "id": id }),
+            |_| {},
+        );
+    }
+
     fn read_history(&self, profile: &str) {
         let to = self.sender.clone();
         let owner = profile.to_owned();
@@ -211,6 +239,18 @@ impl EngineLink {
                     })
                     .collect();
                 b.set_history_view(&profile, list);
+            }
+            Answer::Downloads { profile, answer } => {
+                for d in answer
+                    .get("downloads")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(d) = bay_runtime::downloads::parse_download(d, &profile) {
+                        b.upsert_download(d);
+                    }
+                }
             }
             Answer::BookmarkTree { profile, answer } => {
                 let tree = answer.get("bar").is_some().then_some(&answer);
@@ -263,6 +303,21 @@ impl EngineLink {
 
     /// An engine event: history changes go into the profile's view (a range deleted reads it again).
     pub fn event(&mut self, b: &mut Browser, event: Event) {
+        if event.topic == "downloads.changed" {
+            let profile = event
+                .payload
+                .get("profile")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(d) = event
+                .payload
+                .get("download")
+                .and_then(|d| bay_runtime::downloads::parse_download(d, profile))
+            {
+                b.upsert_download(d);
+            }
+            return;
+        }
         if event.topic == "bookmarks.changed" {
             if let Some(profile) = event.payload.get("profile").and_then(Value::as_str) {
                 self.bookmarks.changed(profile);

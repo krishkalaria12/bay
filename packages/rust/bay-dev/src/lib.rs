@@ -78,6 +78,7 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             "session" => serde_json::to_value(b.to_session()).map_err(|e| e.to_string()),
             "windows" => Ok(windows(b)),
             "settings" => Ok(Value::Object(b.settings.0.clone())),
+            "downloads" => serde_json::to_value(&b.downloads).map_err(|e| e.to_string()),
             "tab" => {
                 let id = text(command, "id")?;
                 serde_json::to_value(b.tabs.get(id).ok_or("no such tab")?)

@@ -867,6 +867,9 @@ impl Shell {
             {
                 self.store.open_new_tab_panel(&window_id, None);
             }
+            Effect::CancelDownload { id } => {
+                self.engine.download_command(&self.store, "cancel", &id)
+            }
             other => log_unhandled(&other),
         }
     }
