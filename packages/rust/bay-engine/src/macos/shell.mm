@@ -1050,6 +1050,69 @@ extern "C" void bay_shell_allow_blocked_page(const char *host, bool allowed, boo
                             }];
 }
 
+// Settings' content blocker (NNCoreContentBlocker): `command` with its JSON arguments; `done` gets a JSON answer, with
+// "error" when the change failed (and changed nothing).
+extern "C" void bay_shell_content_blocker(const char *command, const char *args, void *context,
+                                          void (*done)(void *, const char *)) {
+  NSString *name = Text(command);
+  NSData *data = [Text(args) dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  NSDictionary *a = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+  NSString *(^string)(NSString *) = ^NSString *(NSString *key) {
+    return [a[key] isKindOfClass:NSString.class] ? a[key] : @"";
+  };
+  BOOL (^boolean)(NSString *) = ^BOOL(NSString *key) {
+    return [a[key] respondsToSelector:@selector(boolValue)] && [a[key] boolValue];
+  };
+  void (^answer)(NSDictionary *) = ^(NSDictionary *value) {
+    NSString *json = Json(value);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(context, json.UTF8String);
+    });
+  };
+  void (^changed)(NSString *) = ^(NSString *error) {
+    answer(error ? @{@"error" : error} : @{});
+  };
+  if ([name isEqualToString:@"state"]) {
+    [NNCoreContentBlocker state:^(NSDictionary *state) { answer(state ?: @{@"error" : @"no state"}); }];
+  } else if ([name isEqualToString:@"setEnabled"]) {
+    [NNCoreContentBlocker setEnabled:boolean(@"enabled") completion:changed];
+  } else if ([name isEqualToString:@"setList"]) {
+    [NNCoreContentBlocker setList:string(@"id") enabled:boolean(@"enabled") completion:changed];
+  } else if ([name isEqualToString:@"setAllowed"]) {
+    [NNCoreContentBlocker setAllowed:boolean(@"allowed") onHost:string(@"host") completion:changed];
+  } else if ([name isEqualToString:@"setPageAllowed"]) {
+    [NNCoreContentBlocker setPageAllowed:boolean(@"allowed") onHost:string(@"host") remember:boolean(@"remember") completion:changed];
+  } else if ([name isEqualToString:@"addList"]) {
+    [NNCoreContentBlocker addListWithURL:string(@"url")
+                                   title:string(@"title")
+                              completion:^(NSString *listId, NSString *error) {
+                                answer(error ? @{@"error" : error} : @{@"id" : listId ?: @""});
+                              }];
+  } else if ([name isEqualToString:@"removeList"]) {
+    [NNCoreContentBlocker removeList:string(@"id") completion:changed];
+  } else if ([name isEqualToString:@"userFilters"]) {
+    answer(@{@"text" : NNCoreContentBlocker.userFilters ?: @""});
+  } else if ([name isEqualToString:@"setUserFilters"]) {
+    [NNCoreContentBlocker setUserFilters:string(@"text") completion:changed];
+  } else {
+    answer(@{@"error" : [@"no content blocker command " stringByAppendingString:name]});
+  }
+}
+
+// Export Passwords (NNCoreServices exportPasswords): asks where to save, then for Touch ID; `done` gets
+// {status, path?}.
+extern "C" void bay_shell_export_passwords(const char *profile, void *context, void (*done)(void *, const char *)) {
+  [NNCoreServices exportPasswords:Text(profile)
+                             path:nil
+                       completion:^(NSDictionary *result) {
+                         NSString *json = Json(result);
+                         dispatch_async(dispatch_get_main_queue(), ^{
+                           done(context, json.UTF8String);
+                         });
+                       }];
+}
+
 extern "C" void bay_shell_page_prepare_transfer(const char *transfer_key) {
   [NNCoreWebView prepareTransfer:Text(transfer_key)];
 }

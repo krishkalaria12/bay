@@ -1338,6 +1338,28 @@ impl Shell {
                             .map(str::to_owned);
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // An engine call for a test's data: `{"app": "engine", "name": "nn_…", "profile": "", "args": {…}}`;
+                    // its answer goes to the log.
+                    "engine" => {
+                        let name = command
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        let profile = command
+                            .get("profile")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let args = command
+                            .get("args")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        self.engine
+                            .call(&name.clone(), profile, args, move |answer| {
+                                eprintln!("bay-dev engine {name}: {answer}")
+                            });
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
