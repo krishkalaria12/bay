@@ -36,6 +36,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod theme_controls;
 pub mod tidy;
+pub mod unread;
 pub mod windows;
 
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};

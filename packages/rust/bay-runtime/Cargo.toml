@@ -10,6 +10,7 @@ description = "What the desktop app's store asks of the engine and the windows, 
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-state = { path = "../bay-state" }
 indexmap = { version = "2", features = ["serde"] }
+regex.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -271,12 +271,18 @@ impl RowContext {
                 let selected = self.active.as_deref() == Some(id.as_str());
                 let multi = self.selection.contains(id);
                 let keyboard = self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str());
-                let (title, away) = {
+                let (title, away, unread) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id);
+                    let badges = b
+                        .settings
+                        .value("unreadBadges")
+                        .is_none_or(|v| v.as_bool() != Some(false));
                     (
                         t.map(tab_title).unwrap_or_default(),
                         t.is_some_and(bay_state::store::away_from_pin),
+                        t.filter(|_| badges)
+                            .and_then(|t| bay_runtime::unread::unread_from_title(&t.url, &t.title)),
                     )
                 };
                 let icon = self.favicon(id, 16., cx);
@@ -318,6 +324,9 @@ impl RowContext {
                                 .rounded_full()
                                 .bg(color(&theme.text_secondary)),
                         )
+                    })
+                    .when_some(unread, |t, unread| {
+                        t.child(unread_badge(unread, away, theme.dark))
                     })
                     .when(line, |t| {
                         t.child(
@@ -1108,3 +1117,52 @@ pub fn start_rename(
     let key = key.to_owned();
     let _ = view.update(cx, |view, cx| view.begin_rename(&key, window, cx));
 }
+
+/// A favorite's unread count, or a dot, in the tile's top corner (UnreadBadge): the left one while the tile is away
+/// from its pinned page, whose way back holds the right.
+fn unread_badge(unread: bay_runtime::unread::Unread, away: bool, dark: bool) -> AnyElement {
+    use bay_runtime::unread::{Unread, unread_label};
+    let ring = color(if dark {
+        "rgba(0,0,0,0.45)"
+    } else {
+        "rgba(255,255,255,0.9)"
+    });
+    let (body, label) = match unread {
+        Unread::Count(count) => {
+            let text = unread_label(count);
+            (
+                div()
+                    .h(px(15.))
+                    .min_w(px(15.))
+                    .px(px(4.))
+                    .rounded(px(7.5))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(9.))
+                    .line_height(px(11.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(gpui::white())
+                    .child(SharedString::from(text.clone())),
+                format!("{text} unread"),
+            )
+        }
+        Unread::Dot => (div().size(px(9.)).rounded(px(4.5)), "Unread".to_owned()),
+    };
+    div()
+        .absolute()
+        .top(px(2.))
+        .when(away, |d| d.left(px(2.)))
+        .when(!away, |d| d.right(px(2.)))
+        .child(
+            body.id("unread")
+                .bg(color(UNREAD_BADGE_RED))
+                .border(px(1.5))
+                .border_color(ring)
+                .aria_label(SharedString::from(label)),
+        )
+        .into_any_element()
+}
+
+/// The system's notification red (sidebar/constants.ts UNREAD_BADGE_RED).
+const UNREAD_BADGE_RED: &str = "#FF3B30";
