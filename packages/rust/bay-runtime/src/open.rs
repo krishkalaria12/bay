@@ -88,3 +88,84 @@ pub fn open_url(b: &mut Browser, url: &str, window_id: Option<&str>, mode: OpenM
         },
     );
 }
+
+/// How a folder's bookmarks open (openFolder's mode): as tabs in the window, or in a new window, private or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderMode {
+    Tabs,
+    Window,
+    Incognito,
+}
+
+/// More links than this ask first (openFolder's "Open N tabs?").
+pub const FOLDER_CONFIRM_OVER: usize = 15;
+
+/// The folder's links, every level down, in order.
+pub fn folder_urls(b: &Browser, folder_id: &str) -> Vec<String> {
+    b.bookmarks
+        .folder_links(folder_id)
+        .into_iter()
+        .filter_map(|n| match n {
+            bay_state::store::BookmarkNode::Url { url, .. } => Some(url.clone()),
+            bay_state::store::BookmarkNode::Folder { .. } => None,
+        })
+        .collect()
+}
+
+/// Opens every link in the folder (openFolder), in the folder's order whatever the new-tab position setting: the first
+/// in front, the rest behind it. A new window from a private one stays private.
+pub fn open_folder(b: &mut Browser, folder_id: &str, window_id: Option<&str>, mode: FolderMode) {
+    let urls = folder_urls(b, folder_id);
+    let Some((first, rest)) = urls.split_first() else {
+        return;
+    };
+    let id = b.resolve_window_id(window_id);
+    let source = id.as_ref().and_then(|id| b.windows.get(id)).cloned();
+    let (window, mut after) = match id.filter(|_| mode == FolderMode::Tabs) {
+        Some(id) => {
+            let first = b.new_tab(
+                &id,
+                NewTab {
+                    url: Some(first.clone()),
+                    ..Default::default()
+                },
+            );
+            (id, first)
+        }
+        None => {
+            let incognito =
+                mode == FolderMode::Incognito || source.as_ref().is_some_and(|w| w.incognito);
+            let created = b.create_window(CreateWindow {
+                incognito,
+                space_id: source.filter(|_| !incognito).map(|w| w.space_id),
+                url: Some(first.clone()),
+                ..Default::default()
+            });
+            b.set_focused_window(&created);
+            let shown = b.active_tab_id(&created, None);
+            (created, shown)
+        }
+    };
+    for url in rest {
+        let key = b
+            .windows
+            .get(&window)
+            .map(|w| b.window_list_key(w))
+            .unwrap_or_default();
+        let ids = b.list_ids(&key);
+        let index = after
+            .as_ref()
+            .and_then(|a| ids.iter().position(|t| t == a))
+            .map(|i| i + 1);
+        let opened = b.new_tab(
+            &window,
+            NewTab {
+                url: Some(url.clone()),
+                background: true,
+                index,
+                ..Default::default()
+            },
+        );
+        after = opened.or(after);
+    }
+}
