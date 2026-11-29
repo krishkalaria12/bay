@@ -1,7 +1,8 @@
-//! The app's own pages, shown in a tab in place of a web page (components/pages): History so far; Bookmarks,
+//! The app's own pages, shown in a tab in place of a web page (components/pages): History and Bookmarks so far;
 //! Downloads and the Library follow. Each tab showing one keeps its page view, with its search and selection, while
 //! the window lives.
 
+mod bookmarks;
 mod history;
 
 use std::collections::HashMap;
@@ -41,6 +42,9 @@ impl Pages {
         let view: AnyView = match page {
             "history" => cx
                 .new(|cx| history::HistoryPage::new(shell.clone(), window_id, tab_id, window, cx))
+                .into(),
+            "bookmarks" => cx
+                .new(|cx| bookmarks::BookmarksPage::new(shell.clone(), window_id, window, cx))
                 .into(),
             _ => return None,
         };

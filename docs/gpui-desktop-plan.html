@@ -587,7 +587,12 @@
                     address and title synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local time),
                     searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in
                     <code>bay-runtime</code>'s <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu opens,
-                    copies, narrows to the site or removes. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click.
+                    copies, narrows to the site or removes. Bookmarks: Chrome's tree and the store's kept alike as <code>bookmarkService.ts</code> does
+                    (<code>bay-runtime</code>'s <code>bookmark_sync</code>: a read at launch and on Chrome's change events, the store's edits as ops, edits made
+                    before the first read merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every
+                    match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and
+                    deletes with Undo. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click on History; on Bookmarks a round trip
+                    through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search.
                   </td>
                 </tr>
                 <tr>
@@ -701,8 +706,12 @@
             </li>
             <li>
               Phase 3a against the React Native app: History has no Clear Browsing Data… button or dialog yet (<code>ClearDataDialog.tsx</code>), its
-              confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Its row menu is native and unchecked by
-              the harness, which can't answer a menu without a person.
+              confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by
+              the harness, which can't answer a menu without a person. On Bookmarks, adding, editing and renaming wait for the bookmark dialog, and Import for
+              the import screens; a dragged row leaves its place and a card follows the pointer, where the React Native rows slide. The old
+              <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
+              change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
+              first row that isn't moving.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a cancelled download (a private window closed while it ran) and a private session's end
@@ -1524,7 +1533,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Library, downloads, history, bookmarks</td>
                   <td><code>components/library</code>, <code>downloads</code>, <code>bookmarks</code>, <code>pages</code></td>
                   <td>3a</td>
-                  <td>In progress: history</td>
+                  <td>In progress: history, bookmarks</td>
                 </tr>
                 <tr>
                   <td>Settings and onboarding</td>
