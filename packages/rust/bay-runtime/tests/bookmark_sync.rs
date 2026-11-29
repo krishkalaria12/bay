@@ -1,0 +1,284 @@
+//! Chrome's bookmarks and the store's tree kept alike (lib/bookmarkService.test.mjs, store/bookmarks.test.mjs), against
+//! a stand-in Chrome that applies ops as nn_bookmarks_apply does.
+
+use std::cell::Cell;
+
+use bay_runtime::bookmark_sync::{
+    BookmarkSync, Flat, Job, apply_ops, apply_ops_counted, flat_from_store,
+};
+use bay_state::Browser;
+use bay_state::store::{BookmarkNode, Clock, CreateWindow, root_ids_for};
+use serde_json::{Value, json};
+
+fn browser() -> (Browser, String) {
+    let mut b = Browser::with_clock(
+        bay_state::store::resolve_typed,
+        Clock::Manual(Cell::new(1_764_000_000_000.0)),
+    );
+    let w = b.create_window(CreateWindow::default());
+    let space = b.windows[&w].space_id.clone();
+    (b, space)
+}
+
+/// Chrome's side: its tree, and the ops it was sent.
+struct Chrome {
+    tree: Flat,
+    sent: Vec<Job>,
+}
+
+impl Chrome {
+    fn new(profile: &str) -> Self {
+        let mut empty = bay_state::store::Bookmarks::default();
+        empty.engine_roots("x", profile);
+        Self {
+            tree: flat_from_store(&empty, profile),
+            sent: Vec::new(),
+        }
+    }
+
+    fn json(&self, profile: &str) -> Value {
+        let roots = root_ids_for(profile);
+        fn node(tree: &Flat, id: &str, out_id: &str) -> Value {
+            let n = &tree.nodes[id];
+            if n.folder {
+                let kids: Vec<Value> = tree.children[id].iter().map(|c| node(tree, c, c)).collect();
+                json!({"id": out_id, "k": "f", "t": n.title, "a": n.added_at, "c": kids})
+            } else {
+                json!({"id": out_id, "k": "u", "t": n.title, "u": n.url, "a": n.added_at})
+            }
+        }
+        json!({"bar": node(&self.tree, &roots.bar, "bar"), "other": node(&self.tree, &roots.other, "other")})
+    }
+
+    /// Runs the jobs as the app does, answering each, until nothing is asked.
+    fn run(&mut self, sync: &mut BookmarkSync, b: &mut Browser, profile: &str) {
+        for _ in 0..10 {
+            let jobs = sync.jobs(b);
+            if jobs.is_empty() {
+                return;
+            }
+            for job in jobs {
+                self.answer(sync, b, profile, job);
+            }
+        }
+        panic!("the sync kept asking");
+    }
+
+    fn answer(&mut self, sync: &mut BookmarkSync, b: &mut Browser, profile: &str, job: Job) {
+        self.sent.push(job.clone());
+        match job {
+            Job::Read { .. } => {
+                let tree = self.json(profile);
+                if let Some(next) = sync.read_done(b, profile, Some(&tree)) {
+                    self.answer(sync, b, profile, next);
+                }
+            }
+            Job::Apply { ops, .. } => {
+                let (tree, ok) = apply_ops_counted(&self.tree, &ops, profile);
+                self.tree = tree;
+                sync.apply_done(profile, ok);
+            }
+        }
+    }
+}
+
+/// A tree as "title=url" for a link and {title: [...]} for a folder.
+fn shape(tree: &Flat, id: &str) -> Value {
+    let n = &tree.nodes[id];
+    if n.folder {
+        json!({ n.title.clone(): tree.children[id].iter().map(|c| shape(tree, c)).collect::<Vec<_>>() })
+    } else {
+        json!(format!("{}={}", n.title, n.url.clone().unwrap_or_default()))
+    }
+}
+
+fn same(chrome: &Chrome, b: &Browser, profile: &str) {
+    let roots = root_ids_for(profile);
+    let store = flat_from_store(&b.bookmarks, profile);
+    // Chrome's roots are titled by Chrome; the store names them as the app does.
+    for root in [&roots.bar, &roots.other] {
+        let a = shape(&chrome.tree, root);
+        let s = shape(&store, root);
+        assert_eq!(
+            a.as_object().unwrap().values().next(),
+            s.as_object().unwrap().values().next()
+        );
+    }
+}
+
+#[test]
+fn a_read_shows_chromes_tree() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let roots = root_ids_for(&profile);
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(json!({"op": "add", "id": "a", "k": "u", "t": "A", "u": "https://a.example/", "a": 1, "parent": "bar"})).unwrap()],
+        &profile,
+    );
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(matches!(&b.bookmarks.nodes["a"], BookmarkNode::Url { title, .. } if title == "A"));
+    assert_eq!(b.bookmarks.roots[&space], roots);
+    assert!(b.bookmarks_ready.contains(&space));
+}
+
+#[test]
+fn the_stores_edits_go_to_chrome_and_an_extensions_come_back() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+
+    let a = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
+    let f = b.add_bookmark_folder(&space, "F", None, None);
+    let g = b.add_bookmark_folder(&space, "G", Some(&f), None);
+    let bb = b.add_bookmark(&space, "https://b.example/", "B", None, Some(&g), None);
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+
+    let other = b.bookmarks.roots[&space].other.clone();
+    let bar = b.bookmarks.roots[&space].bar.clone();
+    b.move_bookmark(&a, &f, Some(0));
+    b.move_bookmark(&g, &other, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+
+    // A folder deleted with a link moved out of it first.
+    b.move_bookmark(&a, &bar, Some(0));
+    b.remove_bookmark(&f);
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+
+    // Undo puts the same ids back.
+    let removed = b.remove_bookmarks(std::slice::from_ref(&g));
+    chrome.run(&mut sync, &mut b, &profile);
+    b.restore_bookmarks(&removed);
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+    assert!(chrome.tree.nodes.contains_key(&bb), "ids are Chrome's");
+
+    // An extension adds a bookmark: it shows in the store, and nothing echoes back.
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(
+            json!({"op": "add", "id": "ext", "k": "u", "t": "Ext", "u": "https://ext.example/", "a": 1, "parent": "bar", "index": 1}),
+        )
+        .unwrap()],
+        &profile,
+    );
+    sync.changed(&profile);
+    let sent = chrome.sent.len();
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+    assert!(b.bookmarks.nodes.contains_key("ext"));
+    assert_eq!(chrome.sent.len(), sent + 1, "a read, and nothing sent back");
+}
+
+#[test]
+fn an_edit_made_before_chromes_tree_is_read_reaches_chrome_and_stays() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(
+            json!({"op": "add", "id": "c1", "k": "u", "t": "In Chrome", "u": "https://chrome.example/", "a": 1, "parent": "bar"}),
+        )
+        .unwrap()],
+        &profile,
+    );
+    b.add_bookmark(&space, "https://early.example/", "Early", None, None, None);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    let roots = root_ids_for(&profile);
+    assert_eq!(
+        shape(&chrome.tree, &roots.bar),
+        json!({"Bookmarks Bar": ["Early=https://early.example/", "In Chrome=https://chrome.example/"]})
+    );
+    same(&chrome, &b, &profile);
+}
+
+#[test]
+fn the_cache_shows_until_chromes_tree_loads_and_isnt_written_back() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let roots = root_ids_for(&profile);
+    let mut chrome = Chrome::new(&profile);
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(json!({"op": "add", "id": "now", "k": "u", "t": "Now", "u": "https://now.example/", "a": 1, "parent": "bar"}))
+            .unwrap()],
+        &profile,
+    );
+    let node = |id: &str, parent: Option<&str>, extra: Value| {
+        let mut n = json!({"id": id, "parentId": parent, "addedAt": 1});
+        n.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        n
+    };
+    let cache = json!({"version": 1, "trees": {profile.clone(): [
+        node(&roots.bar, None, json!({"kind": "folder", "title": "Bookmarks Bar", "children": ["gone"]})),
+        node(&roots.other, None, json!({"kind": "folder", "title": "Other Bookmarks", "children": []})),
+        node("gone", Some(&roots.bar), json!({"kind": "url", "title": "Deleted since", "url": "https://gone.example/", "favicon": null})),
+    ]}})
+    .to_string();
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, Some(&cache));
+    assert!(
+        b.bookmarks.nodes.contains_key("gone"),
+        "the cache shows at once"
+    );
+    assert!(
+        !b.bookmarks_ready.contains(&space),
+        "sync waits for Chrome's tree"
+    );
+    chrome.run(&mut sync, &mut b, &profile);
+    same(&chrome, &b, &profile);
+    assert!(
+        !chrome.tree.nodes.contains_key("gone"),
+        "the cache's stale bookmark isn't written back"
+    );
+    let written = sync.take_cache(&b).expect("the trees changed");
+    assert!(written.contains("https://now.example/") && !written.contains("gone.example"));
+}
+
+#[test]
+fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    let bf = b.add_bookmark_folder(&space, "B", None, None);
+    let f = b.add_bookmark_folder(&space, "F", None, None);
+    let a = b.add_bookmark_folder(&space, "A", Some(&f), None);
+    chrome.run(&mut sync, &mut b, &profile);
+    // An extension puts B inside A; before the app hears of it, the app moves A into B and deletes F.
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[bay_runtime::bookmark_sync::BookmarkOp::Move {
+            id: bf.clone(),
+            parent: a.clone(),
+            index: 0,
+        }],
+        &profile,
+    );
+    b.move_bookmark(&a, &bf, Some(0));
+    b.remove_bookmark(&f);
+    chrome.run(&mut sync, &mut b, &profile);
+    sync.changed(&profile);
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(
+        chrome.tree.nodes.contains_key(&a) && chrome.tree.nodes.contains_key(&bf),
+        "A and B are still in Chrome"
+    );
+    same(&chrome, &b, &profile);
+}
