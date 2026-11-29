@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn bay_system_default_string(key: *const c_char) -> *mut c_char;
     fn bay_system_set_default_string(key: *const c_char, value: *const c_char);
     fn bay_system_open_url(address: *const c_char) -> bool;
+    fn bay_system_choose_folder(prompt: *const c_char) -> *mut c_char;
     fn free(pointer: *mut c_void);
 }
 
@@ -44,6 +45,9 @@ mod stub {
     pub(super) unsafe fn bay_system_set_default_string(_: *const c_char, _: *const c_char) {}
     pub(super) unsafe fn bay_system_open_url(_: *const c_char) -> bool {
         false
+    }
+    pub(super) unsafe fn bay_system_choose_folder(_: *const c_char) -> *mut c_char {
+        ptr::null_mut()
     }
     pub(super) unsafe fn free(_: *mut c_void) {}
 }
@@ -134,4 +138,11 @@ pub fn open_url(address: &str) -> bool {
     let address = c(address);
     // SAFETY: main thread; the string lives through the call.
     unsafe { bay_system_open_url(address.as_ptr()) }
+}
+
+/// A folder the person picks in an open panel (None when they cancel).
+pub fn choose_folder(prompt: &str) -> Option<String> {
+    let prompt = c(prompt);
+    // SAFETY: main thread; a strdup'd path or null comes back.
+    owned_text(unsafe { bay_system_choose_folder(prompt.as_ptr()) })
 }

@@ -20,6 +20,7 @@ pub mod live_doc;
 pub mod menu_lists;
 pub mod open;
 pub mod pages;
+pub mod plugins_pane;
 pub mod saver;
 pub mod settings_nav;
 pub mod shortcuts;

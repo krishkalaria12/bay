@@ -81,3 +81,13 @@ extern "C" bool bay_system_open_url(const char *address) {
   NSURL *url = [NSURL URLWithString:@(address)];
   return url && [NSWorkspace.sharedWorkspace openURL:url];
 }
+
+// A folder the person picks (strdup'd path), or NULL when they cancel.
+extern "C" char *bay_system_choose_folder(const char *prompt) {
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = NO;
+  panel.canChooseDirectories = YES;
+  panel.allowsMultipleSelection = NO;
+  panel.prompt = @(prompt);
+  return [panel runModal] == NSModalResponseOK && panel.URL ? strdup(panel.URL.path.UTF8String) : nullptr;
+}

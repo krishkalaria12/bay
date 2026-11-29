@@ -38,6 +38,8 @@ pub struct PaneState {
     /// The shortcut field the pointer is over (its Remove button shows).
     pub hovered_field: Option<String>,
     pub rule_sheet: Option<RuleSheet>,
+    /// The plugin whose details show (PluginSheet), by id.
+    pub plugin_sheet: Option<String>,
 }
 
 impl PaneState {

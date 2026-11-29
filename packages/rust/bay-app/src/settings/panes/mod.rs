@@ -181,5 +181,5 @@ pub fn pane_sheet(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    links::rule_sheet(view, theme, cx)
+    links::rule_sheet(view, theme, cx).or_else(|| plugins::plugin_sheet(view, theme, cx))
 }
