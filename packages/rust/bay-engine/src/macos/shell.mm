@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 
 #import "NNChromeWindow.h"
+#import "NNCoreHost.h"
 #import "NNCoreServices.h"
 #import "NNCoreWebView.h"
 #import "NNSwipe.h"
@@ -222,6 +223,21 @@ extern "C" uint8_t *bay_shell_file_icon(const char *path, double size, size_t *l
   uint8_t *bytes = (uint8_t *)malloc(png.length);
   memcpy(bytes, png.bytes, png.length);
   return bytes;
+}
+
+// The engine's facts (NNCoreHost.engineInfo: its Chromium version and the rest) as JSON; malloc'd.
+extern "C" char *bay_shell_engine_info(void) {
+  return strdup(Json(NNCoreHost.engineInfo).UTF8String);
+}
+
+// The engine's components (Widevine…) as a JSON array, to `done` on the main thread.
+extern "C" void bay_shell_components(void *context, void (*done)(void *, const char *)) {
+  [NNCoreServices components:^(NSArray *components) {
+    NSString *json = Json(components ?: @[]);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(context, json.UTF8String);
+    });
+  }];
 }
 
 // Whether this app opens web links (System.swift isDefaultBrowser).

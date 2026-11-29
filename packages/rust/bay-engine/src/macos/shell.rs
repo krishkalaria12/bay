@@ -15,6 +15,8 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
+    fn bay_shell_engine_info() -> *mut c_char;
+    fn bay_shell_components(context: *mut c_void, done: Done);
     fn bay_shell_is_default_browser() -> bool;
     fn bay_shell_set_default_browser(context: *mut c_void, done: Done);
     fn bay_shell_login_item_status() -> i32;
@@ -159,6 +161,13 @@ mod stub {
     }
     pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
         ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_engine_info() -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_components(context: *mut c_void, done: super::Done) {
+        // SAFETY: the context is the reply the caller boxed; answering takes it back.
+        unsafe { done(context, ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_is_default_browser() -> bool {
         false
@@ -484,6 +493,27 @@ pub fn info_string(key: &str) -> Option<String> {
     // SAFETY: the string bay_shell_info_string allocated with strdup.
     unsafe { libc_free(raw.cast()) };
     Some(value)
+}
+
+/// The engine's facts (its Chromium version, …), as NNCoreHost reports them.
+pub fn engine_info() -> Option<serde_json::Value> {
+    // SAFETY: main thread; a malloc'd string or null comes back, freed here.
+    let raw = unsafe { bay_shell_engine_info() };
+    if raw.is_null() {
+        return None;
+    }
+    let json = text(raw);
+    // SAFETY: the string bay_shell_engine_info allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    serde_json::from_str(&json).ok()
+}
+
+/// The engine's components (Widevine, …), each `{id, name, version}`; `done` gets them, or None.
+pub fn components(done: impl FnOnce(Option<serde_json::Value>) + 'static) {
+    let done: Reply = Box::new(move |json| done(json.and_then(|j| serde_json::from_str(&j).ok())));
+    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe { bay_shell_components(context, reply) }
 }
 
 /// Whether this app opens web links.
