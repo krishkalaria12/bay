@@ -683,6 +683,7 @@ impl Shell {
             self.app_effect(effect);
         }
         self.engine.follow_profiles(&self.store);
+        self.engine.follow_bookmarks(&mut self.store);
         let mut closes = Vec::new();
         let mut opens: Vec<Pending> = Vec::new();
         for op in self.windows.plan(&self.store) {

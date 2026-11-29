@@ -9,8 +9,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use bay_engine::api::{Call, Engine, Event, call, dispatch};
 use bay_engine::macos::NativeEngine;
+use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
 use bay_state::store::{Effect, HistoryChange, HistoryEntry};
-use bay_state::{Browser, JsNumber};
+use bay_state::{Browser, DataDir, JsNumber};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{Image, ImageFormat};
 use serde_json::{Value, json};
@@ -29,6 +30,14 @@ pub enum Answer {
         icons: Vec<String>,
         answer: Value,
     },
+    BookmarkTree {
+        profile: String,
+        answer: Value,
+    },
+    BookmarkApply {
+        profile: String,
+        answer: Value,
+    },
 }
 
 /// A page's icon as the app shows it: Chrome's, decoded once.
@@ -44,6 +53,9 @@ pub struct EngineLink {
     /// Asked for and not answered yet, and asked for since the last batch.
     asking: HashSet<(String, String)>,
     wanted: Vec<(String, String, bool)>,
+    /// Chrome's bookmarks and the store's tree, kept alike; the cache is in the data folder.
+    bookmarks: BookmarkSync,
+    data: Option<DataDir>,
 }
 
 fn page_key(url: &str) -> String {
@@ -64,6 +76,8 @@ impl EngineLink {
             favicons: HashMap::new(),
             asking: HashSet::new(),
             wanted: Vec::new(),
+            bookmarks: BookmarkSync::default(),
+            data: std::env::var_os("BAY_DATA_DIR").map(DataDir::new),
         }
     }
 
@@ -99,6 +113,54 @@ impl EngineLink {
             if self.watched.insert(profile.clone()) {
                 self.send("nn_history_watch", &profile, json!({}), |_| {});
                 self.read_history(&profile);
+            }
+        }
+    }
+
+    /// Starts the bookmarks at launch (the cache shows until Chrome's trees arrive), then asks Chrome for what the
+    /// store's changes need: a tree read, or its edits as ops. The cache is written when the trees changed.
+    pub fn follow_bookmarks(&mut self, b: &mut Browser) {
+        let cache = self
+            .data
+            .as_ref()
+            .and_then(|d| d.read(CACHE_FILE).ok().flatten());
+        self.bookmarks.start(b, cache.as_deref());
+        for job in self.bookmarks.jobs(b) {
+            self.run_bookmark_job(job);
+        }
+        if let (Some(data), Some(json)) = (&self.data, self.bookmarks.take_cache(b))
+            && let Err(error) = data.write(CACHE_FILE, &json)
+        {
+            eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
+        }
+    }
+
+    fn run_bookmark_job(&self, job: Job) {
+        let to = self.sender.clone();
+        match job {
+            Job::Read { profile } => {
+                self.send("nn_bookmarks_watch", &profile, json!({}), |_| {});
+                let owner = profile.clone();
+                self.send("nn_bookmarks_tree", &profile, json!({}), move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkTree {
+                        profile: owner,
+                        answer,
+                    }));
+                });
+            }
+            Job::Apply { profile, ops } => {
+                let owner = profile.clone();
+                self.send(
+                    "nn_bookmarks_apply",
+                    &profile,
+                    json!({ "ops": ops }),
+                    move |answer| {
+                        let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkApply {
+                            profile: owner,
+                            answer,
+                        }));
+                    },
+                );
             }
         }
     }
@@ -150,6 +212,27 @@ impl EngineLink {
                     .collect();
                 b.set_history_view(&profile, list);
             }
+            Answer::BookmarkTree { profile, answer } => {
+                let tree = answer.get("bar").is_some().then_some(&answer);
+                if tree.is_none() {
+                    eprintln!("bay: Chrome's bookmarks for {profile:?} couldn't be read: {answer}");
+                }
+                if let Some(job) = self.bookmarks.read_done(b, &profile, tree) {
+                    self.run_bookmark_job(job);
+                }
+            }
+            Answer::BookmarkApply { profile, answer } => {
+                let skipped = answer.get("skipped").and_then(Value::as_u64);
+                let invalid = answer
+                    .get("invalid")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                if skipped.is_none() {
+                    eprintln!("bay: Chrome refused bookmark changes for {profile:?}: {answer}");
+                }
+                self.bookmarks
+                    .apply_done(&profile, skipped == Some(0) && invalid == 0);
+            }
             Answer::Favicons {
                 profile,
                 pages,
@@ -180,6 +263,12 @@ impl EngineLink {
 
     /// An engine event: history changes go into the profile's view (a range deleted reads it again).
     pub fn event(&mut self, b: &mut Browser, event: Event) {
+        if event.topic == "bookmarks.changed" {
+            if let Some(profile) = event.payload.get("profile").and_then(Value::as_str) {
+                self.bookmarks.changed(profile);
+            }
+            return;
+        }
         if event.topic != "history.changed" {
             return;
         }
