@@ -558,6 +558,17 @@ impl Browser {
         self.activate(&next, Some(window_id));
     }
 
+    /// The layout chosen for every window (Settings › Tabs, setTabLayout): each window's own choice goes.
+    pub fn set_tab_layout(&mut self, layout: &str) {
+        if layout != "sidebar" && layout != "top" {
+            return;
+        }
+        for w in self.windows.values_mut() {
+            w.tab_layout = Some(layout.to_owned());
+        }
+        self.settings.set("tabLayout", layout);
+    }
+
     /// The tabs in the sidebar or along the top, for the window and as the setting.
     pub fn toggle_tab_layout(&mut self, window_id: &str) {
         let setting = self

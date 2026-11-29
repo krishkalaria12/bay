@@ -101,3 +101,23 @@ fn an_extension_that_took_the_default_search_engine_controls_it_until_it_goes() 
         "a removed engine falls back to Google"
     );
 }
+
+#[test]
+fn choosing_a_tab_layout_sets_every_window_and_the_setting() {
+    let mut b = browser();
+    let one = b.create_window(bay_state::store::CreateWindow::default());
+    let two = b.create_window(bay_state::store::CreateWindow::default());
+    b.toggle_tab_layout(&one);
+    assert_eq!(b.windows[&one].tab_layout.as_deref(), Some("top"));
+    b.set_tab_layout("sidebar");
+    for w in [&one, &two] {
+        assert_eq!(b.windows[w].tab_layout.as_deref(), Some("sidebar"));
+    }
+    assert_eq!(b.settings.str("tabLayout"), Some("sidebar"));
+    b.set_tab_layout("vertical");
+    assert_eq!(
+        b.settings.str("tabLayout"),
+        Some("sidebar"),
+        "an unknown layout changes nothing"
+    );
+}
