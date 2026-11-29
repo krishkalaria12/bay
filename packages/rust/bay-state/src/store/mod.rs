@@ -75,7 +75,7 @@ pub use organize::{
 pub use pages::{LivePatch, TabPatch};
 pub use peeks::{ClosedPeek, Peek, peek_site_of};
 pub use placing::TabPlacement;
-pub use settings::{normalize_awake_site, site_from_input};
+pub use settings::{EngineInput, normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
 pub use sidebar::{Entry, SidebarEntries, StripEntry};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};

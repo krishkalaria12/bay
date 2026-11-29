@@ -121,3 +121,77 @@ fn choosing_a_tab_layout_sets_every_window_and_the_setting() {
         "an unknown layout changes nothing"
     );
 }
+
+#[test]
+fn custom_search_engines_are_checked_added_changed_and_removed() {
+    use bay_state::store::EngineInput;
+    let mut b = browser();
+    let input = |name: &str, keyword: &str, url: &str| EngineInput {
+        name: name.into(),
+        keyword: keyword.into(),
+        url: url.into(),
+    };
+    assert_eq!(
+        b.add_custom_engine(&input("", "w", "https://w.example/?q=%s"))
+            .unwrap_err(),
+        "Enter a name."
+    );
+    assert!(
+        b.add_custom_engine(&input("W", "!w", "https://w.example/?q=%s"))
+            .unwrap_err()
+            .contains("without !")
+    );
+    assert!(
+        b.add_custom_engine(&input("W", "w", "ftp://w.example/%s"))
+            .unwrap_err()
+            .contains("http://")
+    );
+    assert!(
+        b.add_custom_engine(&input("W", "w", "https://w.example/"))
+            .unwrap_err()
+            .contains("%s")
+    );
+    let id = b
+        .add_custom_engine(&input(
+            " Wiki ",
+            "W",
+            "https://en.wikipedia.org/w/index.php?search=%s",
+        ))
+        .unwrap();
+    assert!(
+        b.add_custom_engine(&input("Other", "w", "https://o.example/?q=%s"))
+            .unwrap_err()
+            .contains("already used")
+    );
+    let engines = b.settings.search_engines();
+    let wiki = engines.iter().find(|e| e.id == id).unwrap();
+    assert_eq!((wiki.name.as_str(), wiki.keyword.as_str()), ("Wiki", "w"));
+    b.update_custom_engine(
+        &id,
+        &input(
+            "Wikipedia",
+            "w",
+            "https://en.wikipedia.org/w/index.php?search=%s",
+        ),
+    )
+    .unwrap();
+    b.set_search_engine(&id);
+    assert_eq!(b.settings.str("searchEngine"), Some(id.as_str()));
+    b.set_search_engine("nope");
+    assert_eq!(
+        b.settings.str("searchEngine"),
+        Some(id.as_str()),
+        "an unknown engine isn't chosen"
+    );
+    b.remove_custom_engine(&id);
+    assert!(b.settings.search_engines().iter().all(|e| e.id != id));
+    assert_ne!(
+        b.settings.str("searchEngine"),
+        Some(id.as_str()),
+        "the default goes back to the app's"
+    );
+    assert!(
+        b.update_custom_engine(&id, &input("x", "x", "https://x.example/%s"))
+            .is_err()
+    );
+}

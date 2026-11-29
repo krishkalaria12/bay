@@ -267,3 +267,98 @@ pub(crate) fn link_destination_value(d: &super::LinkDestination) -> Value {
         D::NewWindow => json!({ "kind": "newWindow" }),
     }
 }
+
+/// A custom search engine as Settings › Search edits it: name, shortcut and address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineInput {
+    pub name: String,
+    pub keyword: String,
+    pub url: String,
+}
+
+impl super::Browser {
+    /// Makes an engine the default (setSearchEngine), if there is one by that id.
+    pub fn set_search_engine(&mut self, id: &str) {
+        if self.settings.search_engines().iter().any(|e| e.id == id) {
+            self.update_settings([("searchEngine".to_owned(), json!(id))]);
+        }
+    }
+
+    fn custom_engines(&self) -> Vec<Value> {
+        self.settings
+            .value("customSearchEngines")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn engine_record(input: &EngineInput, id: &str) -> Value {
+        json!({
+            "id": id,
+            "name": input.name.trim(),
+            "keyword": input.keyword.trim().to_lowercase(),
+            "url": input.url.trim(),
+        })
+    }
+
+    /// Adds a custom engine (addCustomEngine): its id, or why it can't be saved.
+    pub fn add_custom_engine(&mut self, input: &EngineInput) -> Result<String, String> {
+        let engines = self.settings.search_engines();
+        if let Some(error) = bay_core::input::engines::validate_engine(
+            &input.name,
+            &input.keyword,
+            &input.url,
+            &engines,
+            None,
+        ) {
+            return Err(error);
+        }
+        let id = self.new_id("engine");
+        let mut list = self.custom_engines();
+        list.push(Self::engine_record(input, &id));
+        self.update_settings([("customSearchEngines".to_owned(), Value::Array(list))]);
+        Ok(id)
+    }
+
+    /// Changes a custom engine (updateCustomEngine); why not, when it can't.
+    pub fn update_custom_engine(&mut self, id: &str, input: &EngineInput) -> Result<(), String> {
+        let mut list = self.custom_engines();
+        let Some(at) = list
+            .iter()
+            .position(|e| e.get("id").and_then(Value::as_str) == Some(id))
+        else {
+            return Err("This search engine no longer exists.".to_owned());
+        };
+        let engines = self.settings.search_engines();
+        if let Some(error) = bay_core::input::engines::validate_engine(
+            &input.name,
+            &input.keyword,
+            &input.url,
+            &engines,
+            Some(id),
+        ) {
+            return Err(error);
+        }
+        list[at] = Self::engine_record(input, id);
+        self.update_settings([("customSearchEngines".to_owned(), Value::Array(list))]);
+        Ok(())
+    }
+
+    /// Removes a custom engine (removeCustomEngine); the default goes back to the app's when it was this one.
+    pub fn remove_custom_engine(&mut self, id: &str) {
+        let list: Vec<Value> = self
+            .custom_engines()
+            .into_iter()
+            .filter(|e| e.get("id").and_then(Value::as_str) != Some(id))
+            .collect();
+        let mut patch = vec![("customSearchEngines".to_owned(), Value::Array(list))];
+        if self.settings.str("searchEngine") == Some(id) {
+            let default = Settings::defaults()
+                .get("searchEngine")
+                .cloned()
+                .unwrap_or(json!("google"));
+            patch.push(("searchEngine".to_owned(), default));
+        }
+        self.update_settings(patch);
+    }
+}
