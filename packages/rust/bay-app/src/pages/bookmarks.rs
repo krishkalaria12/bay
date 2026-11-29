@@ -537,6 +537,7 @@ impl Render for BookmarksPage {
             vec![
                 div()
                     .id("bookmarks-organize")
+                    .tooltip(bay_widgets::tooltip("Organize"))
                     .size(px(30.))
                     .flex()
                     .items_center()
@@ -1024,6 +1025,7 @@ fn bookmark_row(
         .child(
             div()
                 .id(SharedString::from(format!("bookmark-more-{id}")))
+                .tooltip(bay_widgets::tooltip("More actions"))
                 .flex_none()
                 .size(px(24.))
                 .flex()

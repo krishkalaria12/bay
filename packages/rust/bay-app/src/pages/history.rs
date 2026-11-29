@@ -782,6 +782,7 @@ fn history_row(
         .child(
             div()
                 .id(SharedString::from(format!("history-more-{url}")))
+                .tooltip(bay_widgets::tooltip("More actions"))
                 .flex_none()
                 .size(px(26.))
                 .flex()

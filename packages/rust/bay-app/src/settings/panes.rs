@@ -680,6 +680,7 @@ fn search(
             controls = controls.child(
                 div()
                     .id(SharedString::from(format!("engine-edit-{}", e.id)))
+                    .tooltip(bay_widgets::tooltip("Edit"))
                     .size(px(24.))
                     .flex()
                     .items_center()

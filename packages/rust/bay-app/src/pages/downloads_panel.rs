@@ -435,6 +435,7 @@ impl Render for DownloadsPanel {
             .child(
                 div()
                     .id("downloads-close")
+                    .tooltip(bay_widgets::tooltip("Close (Esc)"))
                     .size(px(30.))
                     .flex()
                     .items_center()
@@ -459,6 +460,7 @@ impl Render for DownloadsPanel {
             .child(
                 div()
                     .id("downloads-filter")
+                    .tooltip(bay_widgets::tooltip("Filter (⌘P)"))
                     .h(px(30.))
                     .px(px(8.))
                     .flex()

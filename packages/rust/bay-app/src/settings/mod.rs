@@ -582,6 +582,7 @@ impl SettingsWindow {
             .child(
                 arrow("settings-back", "chevron.left", self.nav.can_go_back())
                     .aria_label("Back")
+                    .tooltip(bay_widgets::tooltip("Back"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.nav.go_back();
                         cx.notify();
@@ -595,6 +596,7 @@ impl SettingsWindow {
                     self.nav.can_go_forward(),
                 )
                 .aria_label("Forward")
+                .tooltip(bay_widgets::tooltip("Forward"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.nav.go_forward();
                     cx.notify();

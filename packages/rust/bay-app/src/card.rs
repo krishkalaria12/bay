@@ -530,6 +530,7 @@ fn toolbar_bar(
                 .when_some(g.sidebar_button, |d, center| {
                     d.child(
                         toolbar_button("toolbar-sidebar", "sidebar.left", theme, true, center)
+                            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let w = w1.clone();
@@ -539,6 +540,7 @@ fn toolbar_bar(
                 })
                 .child(
                     toolbar_button("toolbar-back", "chevron.left", theme, history.0, g.back)
+                        .tooltip(bay_widgets::tooltip("Go Back (⌘[)"))
                         .on_mouse_down(MouseButton::Right, {
                             let (shell, tab) = (view.shell.clone(), tab.id.clone());
                             move |_, _, cx| {
@@ -563,6 +565,7 @@ fn toolbar_bar(
                         history.1,
                         g.forward,
                     )
+                    .tooltip(bay_widgets::tooltip("Go Forward (⌘])"))
                     .on_mouse_down(MouseButton::Right, {
                         let (shell, tab) = (view.shell.clone(), tab.id.clone());
                         move |_, _, cx| {
@@ -592,6 +595,11 @@ fn toolbar_bar(
                         g.reload,
                     )
                     .aria_label(if live.is_loading { "Stop" } else { "Reload" })
+                    .tooltip(bay_widgets::tooltip(if live.is_loading {
+                        "Stop Loading This Page"
+                    } else {
+                        "Refresh (⌘R)"
+                    }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
                         let command = if live.is_loading {
@@ -651,6 +659,7 @@ fn toolbar_bar(
                                     .left_0()
                                     .top_0()
                                     .aria_label("Close Pane")
+                                    .tooltip(bay_widgets::tooltip("Close Pane"))
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
                                         let t = t5.clone();
@@ -663,6 +672,7 @@ fn toolbar_bar(
                     let shell = view.shell.clone();
                     d.child(
                         toolbar_button("toolbar-sidebar-end", "sidebar.right", theme, true, 0.)
+                            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
                             .left_auto()
                             .right(px(8.))
                             .on_click(move |_, _, cx| {

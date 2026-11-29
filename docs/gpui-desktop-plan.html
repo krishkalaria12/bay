@@ -724,10 +724,10 @@
               until their screens come.
             </li>
             <li>
-              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error), and its
-              row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by the harness, which can't answer a menu without a
-              person; the downloads palette's ⌘K and filter menus are native menus too, where the React Native app draws them in the palette. On Bookmarks,
-              Import waits for the import screens, a dragged row leaves its place and a card follows the pointer, where the React Native rows slide. The old
+              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error). Row menus
+              are native and unchecked by the harness, which can't answer a menu without a person; the downloads palette's ⌘K and filter menus are native menus
+              too, where the React Native app draws them in the palette. On Bookmarks, Import waits for the import screens, a dragged row leaves its place and a
+              card follows the pointer, where the React Native rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
               change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
               first row that isn't moving. Settings has General, Tabs, Search, Appearance, Advanced and Spaces only: the other eleven panes say they come later;
@@ -748,9 +748,9 @@
             </li>
             <li>
               Checks drive the app through its dev harness only, never the system's input: store commands, menu commands, keys typed into the focused window, a
-              row hovered, a swipe replayed through NNSwipe and mouse events sent to the app's own window. A window on another Space or covered draws nothing,
-              so checks run with <code>BAY_DEV_RENDER_HIDDEN=1</code> (a vendored GPUI change that keeps hidden windows on the display link) and
-              <code>--disable-features=MacWebContentsOcclusion</code>.
+              row hovered, a swipe replayed through NNSwipe and mouse events sent to the app's own windows (a pointer move to the view under it, as its tracking
+              area would get it). A window on another Space or covered draws nothing, so checks run with <code>BAY_DEV_RENDER_HIDDEN=1</code> (a vendored GPUI
+              change that keeps hidden windows on the display link) and <code>--disable-features=MacWebContentsOcclusion</code>.
             </li>
             <li>
               One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed

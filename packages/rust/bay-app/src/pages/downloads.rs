@@ -424,17 +424,21 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download) -> AnyE
         )
         .child(div().flex_none().flex().gap(px(8.)).children(buttons))
         .child(
-            small_button(format!("dl-more-{}", d.id), "ellipsis", 13.).on_click({
-                let (shell, w, d) = (shell.clone(), window_id.clone(), d.clone());
-                move |_, _, cx| download_menu(&shell, &w, &d, cx)
-            }),
+            small_button(format!("dl-more-{}", d.id), "ellipsis", 13.)
+                .tooltip(bay_widgets::tooltip("More actions"))
+                .on_click({
+                    let (shell, w, d) = (shell.clone(), window_id.clone(), d.clone());
+                    move |_, _, cx| download_menu(&shell, &w, &d, cx)
+                }),
         )
         .when(!running, |el| {
             el.child(
-                small_button(format!("dl-remove-{}", d.id), "xmark", 11.).on_click({
-                    let (shell, id) = (shell.clone(), d.id.clone());
-                    move |_, _, cx| update_store(&shell, cx, |b| b.remove_download(&id))
-                }),
+                small_button(format!("dl-remove-{}", d.id), "xmark", 11.)
+                    .tooltip(bay_widgets::tooltip("Remove from List"))
+                    .on_click({
+                        let (shell, id) = (shell.clone(), d.id.clone());
+                        move |_, _, cx| update_store(&shell, cx, |b| b.remove_download(&id))
+                    }),
             )
         });
     div()
