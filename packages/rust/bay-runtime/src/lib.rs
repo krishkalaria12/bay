@@ -19,6 +19,7 @@ pub mod menu_lists;
 pub mod motion;
 pub mod open;
 pub mod pages;
+pub mod palette_menu;
 pub mod saver;
 pub mod settings_nav;
 pub mod sidebar;
