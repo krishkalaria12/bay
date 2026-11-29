@@ -583,9 +583,9 @@
                 <tr>
                   <td>3 · Features</td>
                   <td>
-                    3a under way. The app's own pages show in their tab in place of a web page, each tab keeping its page's search and selection, with the
-                    address and title synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local time),
-                    searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in
+                    3a done, its gaps below. The app's own pages show in their tab in place of a web page, each tab keeping its page's search and selection,
+                    with the address and title synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local
+                    time), searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in
                     <code>bay-runtime</code>'s <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu opens,
                     copies, narrows to the site or removes; Clear Browsing Data (its button and ⇧⌘⌫) clears the app's history at once and the engine's history,
                     site data and cache for the range picked. Bookmarks: Chrome's tree and the store's kept alike as <code>bookmarkService.ts</code> does
@@ -614,6 +614,19 @@
                     scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape;
                     Settings opened from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the
                     default engine, Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour.
+                    The rest of 3a, 29 Nov: Settings' other panes, Privacy (the blocker's categories and lists, Secure DNS, site permissions, apps that open
+                    links, zoom levels), Passwords (unlocked with Touch ID, the saved logins and their sheet, CSV import and export), Autofill (addresses and
+                    cards), Extensions (on and off, details) and Sync (off), through 29 more engine services; Shortcuts (the menu bar's items, recorded, with
+                    clashes), Links (rules, the default destination, Little Bay), Calendar (access and calendars from EventKit, <code>live.json</code>'s
+                    settings), Live Folders and Plugins (<code>bay-plugins</code>); and the rows that were missing: Boosts and Terminal in Advanced, calendar
+                    rows in Tabs, updates, spelling and Import in General, Appearance's App Icon picker. The Library as <code>bay://library</code> and in the
+                    sidebar (media, downloads, Easels, spaces, Boosts, archived tabs) on <code>library.json</code> and <code>boosts.json</code>, and the New Tab
+                    page's Personalize. Set up Bay's seven steps over the window with the import handoff, and Import from Another Browser in its own window
+                    (<code>bay-import</code>'s readers for the Chromium family, Firefox, Arc and Zen, written into the store; Bookmarks' Import… takes an HTML
+                    file). And Phase 2's polish: springs and haptics for the swipe capsule and space paging, a torn-off tab's window growing, a dragged bookmark
+                    row sliding, a download's flight to its button, favicons in the Back and Forward menus, Tidy Name (<code>bay-core</code>'s port of
+                    <code>tidyDownloads.ts</code>), the downloads palette's menus drawn in the palette, and the look's wave slider and grain dial. Checked
+                    through the harness on scratch data and fake browser profiles.
                   </td>
                 </tr>
                 <tr>
@@ -692,7 +705,11 @@
 
           <h3 id="gaps">Known gaps</h3>
           <ul class="prose">
-            <li>Settings and downloads are kept as written JSON until each has a typed home; Library, Boosts and the other documents aren't read yet.</li>
+            <li>
+              Settings and downloads are kept as written JSON until each has a typed home. The Library's, Boosts', Live Folders' and plugins' documents
+              (<code>library.json</code>, <code>boosts.json</code>, <code>live.json</code>, <code>plugins.json</code>) are read and written by their pages and
+              panes, only when the app has <code>BAY_DATA_DIR</code>, as the session is; the others aren't read yet.
+            </li>
             <li>
               Settings have no typed fields: each reads its saved value, else the app's default (<code>DEFAULT_SETTINGS</code>, which
               <code>apps/browser/scripts/default-settings.mjs</code> writes into the crate), and loading merges the defaults in and moves older names as
@@ -720,22 +737,59 @@
             </li>
             <li>
               Phase 2 against the React Native app: the hover card has no page picture, players, calendar or site previews, and the sidebar no unread counts
-              (all Phase 3b, with previews). The back and forward lists are native menus without favicons, not <code>HistoryPopover</code>. A swipe across the
-              page and its held history list follow the fingers without springs or haptics. A tab torn off into a new window doesn't grow its picture into the
-              window. The look's intensity and grain are plain bars, not the wave slider and the dial. In the ⌘/ menu, Send Feedback and Set up Bay stay off
-              until their screens come.
+              (all Phase 3b, with previews). A tab torn off into a new window resizes that window live from the card's size, where the React Native app grows a
+              picture of the window and fades it. A swipe between spaces pages the sidebar's rows only: the window's tint doesn't cross-fade, the top strip's
+              pages don't slide, a neighbouring page shows at most 40 rows without its active tab, and the last space no longer wraps to the first (as the React
+              Native pager). The Back and Forward menus show a globe for a favicon not loaded within 150 ms. Animation frames come about 30 ms apart while a
+              test instance draws hidden; a visible window's rate isn't measured. The wave slider and the dial have no VoiceOver increment and decrement. In the
+              ⌘/ menu, Send Feedback stays off until its screen comes.
             </li>
             <li>
               Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error). Row menus
-              are native and unchecked by the harness, which can't answer a menu without a person; the downloads palette's ⌘K and filter menus are native menus
-              too, where the React Native app draws them in the palette. On Bookmarks, Import waits for the import screens, a dragged row leaves its place and a
-              card follows the pointer, where the React Native rows slide. The old
-              <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), Dragging several rows down past
-              others placed them out of order in the React Native app; here each lands before the first row that isn't moving. Settings has General, Tabs,
-              Search, Appearance, Advanced and Spaces only: the other eleven panes say they come later; and deleting the original space doesn't name the
-              extensions it keeps; Advanced has no Boosts or Terminal rows; engines show a favicon only once the site has been visited (the React Native app
-              fetches one), and Appearance has no App Icon picker; General has no updates, spelling or Import, and Tabs no calendar rows. Downloads has no Tidy
-              Name, file dragging out of a card or flight to the button; Open When Done isn't run by the checks, which don't open files.
+              are native and unchecked by the harness, which can't answer a menu without a person. There are no toasts yet: Tidy Name's Renamed with Undo and
+              Couldn't Rename, the Library's media errors (a line on the page, dropped in the sidebar) and a private window's Open Library in a Regular Window.
+              On Bookmarks the lifted row isn't clipped to the list. The old <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that
+              for everyone who ran it). Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
+              first row that isn't moving. Deleting the original space doesn't name the extensions it keeps, and engines show a favicon only once the site has
+              been visited (the React Native app fetches one). Downloads: no file dragged out of a card; Tidy Name doesn't rename as downloads finish and has no
+              on-device model, only the local cleaner; the palette's menus have no error line and fade in rather than grow from their button. Open When Done
+              isn't run by the checks, which don't open files.
+            </li>
+            <li>
+              Settings panes against the React Native app. Privacy: My filters' Edit… does nothing (the text field is single-line), the diagnostics switch is
+              off with no telemetry client, the pane and Extensions don't follow the blocker's or the engine's change events (they read again after their own
+              changes), and adding a list (it downloads) isn't run by the checks. Passwords: no masked field, so a password is edited only once shown; import,
+              export and Delete open panels and alerts the checks don't run. Extensions: Add from a link and Load Unpacked are off; pinning a turned-off one
+              fails as in React. Sync: only its off state, until a GPUI sync engine. ↩ doesn't submit these panes' sheets.
+            </li>
+            <li>
+              More settings gaps. Shortcuts: only actions with a menu item take a recorded shortcut. Links: Little Bay's shortcut is saved but not registered
+              with the system (no taken or unavailable state; key codes from a US keyboard), and Add… has no plus. Calendar: no events, alerts or meeting groups
+              run, the development <code>calendar-fixture.json</code> isn't read, and Connect and Open System Settings aren't run by the checks. Live Folders:
+              Connect…, Disconnect and Refresh are off (no live service or keychain tokens), and every folder reads Not updated yet. Plugins don't run: on is
+              only saved, secret and text settings can't be edited, Bay's kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced:
+              Install the bay command is off, the CLI server doesn't follow <code>cliControl</code>, there is no coding agents list, Show Boosts opens the
+              Library without going to Boosts, and Turned Off by Bay is missing. General's updates are drawn but inert (no Sparkle). The chosen app icon lasts
+              while the app runs: there is no Dock tile plug-in.
+            </li>
+            <li>
+              Library and New Tab against the React Native app: the Easel page (canvas, editing, export, sharing) isn't drawn, so a
+              <code>bay://easel/</code> tab shows the placeholder and deleting an Easel stops no share. The Library button has no hover preview or Show Recent
+              Media and Downloads items; the top strip still has a Downloads button, not the Library's; the sidebar's peek shows tabs, not the Library; a Spaces
+              column's menu has only Open Space and Edit Space…. Media: Copy Image copies the file, Share… isn't offered, an imported image has no source. Easel
+              Rename… shows the name as a placeholder. Boosts: Edit on Site only opens the site, Export Boost… is missing, and the engine doesn't apply Boosts
+              yet. An image loaded while a window draws hidden shows after the next redraw. New Tab has no default-browser check-in, telemetry ask or
+              release-notes card, and its Bay swatch is a two-colour gradient (GPUI can't clip children to a circle).
+            </li>
+            <li>
+              Set up Bay and import against the React Native app: no intro (music and shader) or tool tour (Take the Tour finishes); the backdrop dims rather
+              than blurs; the postcard and receipt aren't tilted; the handoff has no gulp or breathe springs, no fold-away and no nudge on a click. Keychain
+              unlock isn't ported (the step says this build can't open the browser's keychain item, then imports the rest); passwords, cookies, cards and
+              extensions can't be written (no engine services for them); Firefox's primary password step is never reached. Safari isn't read (Full Disk Access
+              isn't checked; its buttons are off), nor are Dia's tabs over AppleScript. A profile named like an existing space always becomes a new space.
+              Browser icons are the bundled pictures. The default browser step has no Dock row or login item; the privacy step writes
+              <code>telemetry.json</code> with no client to send it. The Moved in notice after the card closes isn't ported, and Cancel stops between profiles.
+              Test instances read no browser profile unless <code>BAY_IMPORT_ROOT</code> and <code>BAY_IMPORT_APPS</code> point at fake ones.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
