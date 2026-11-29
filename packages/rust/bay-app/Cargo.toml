@@ -24,6 +24,7 @@ bay-theme = { path = "../bay-theme" }
 bay-widgets = { path = "../bay-widgets" }
 base64 = "0.22"
 futures = "0.3"
+raw-window-handle = "0.6"
 serde_json.workspace = true
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }

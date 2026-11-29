@@ -600,11 +600,13 @@
                     Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the file or its path, Move to Trash,
                     remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J open, searched and filtered by kind, with ↩ for the
                     selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and ⌘K's actions with Ask Where to Save Each File.
-                    Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks
-                    a round trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a
-                    rename, a new folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB
-                    file into a scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and
-                    Escape.
+                    Settings: its own window (⌘,), the sidebar of panes with their search, Back and Forward, and the General and Tabs panes on the store's
+                    settings (the layout chosen for every window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29 Nov
+                    through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round trip
+                    through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new
+                    folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a
+                    scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape;
+                    Settings opened from its command, the Tabs pane picked, top tabs chosen (the browser window followed) and a switch flipped.
                   </td>
                 </tr>
                 <tr>
@@ -725,8 +727,10 @@
               rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
               change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
-              first row that isn't moving. Downloads has no Open When Done, Tidy Name, file dragging out of a card or flight to the button, and a tab opened
-              only to download stays open.
+              first row that isn't moving. Settings has General and Tabs only: the other fifteen panes say they come later; the sidebar's search finds panes but
+              not single settings (and doesn't mark one); General has no default-browser banner, Open at Login, updates, spelling or Import, and Tabs no
+              calendar rows. Downloads has no Open When Done, Tidy Name, file dragging out of a card or flight to the button, and a tab opened only to download
+              stays open.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
@@ -1554,7 +1558,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Settings and onboarding</td>
                   <td><code>components/settings</code>, <code>onboarding</code></td>
                   <td>3a</td>
-                  <td>Not started</td>
+                  <td>In progress: the window, General and Tabs</td>
                 </tr>
                 <tr>
                   <td>Import</td>

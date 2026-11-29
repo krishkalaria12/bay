@@ -593,6 +593,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "raw-window-handle",
  "serde_json",
 ]
 

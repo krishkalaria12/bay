@@ -1,0 +1,413 @@
+//! The Settings window (components/settings/SettingsWindow.tsx): its own window, as macOS's System Settings: a
+//! sidebar of the panes under a search field, and the chosen pane beside it under Back and Forward. One at a time; ⌘,
+//! brings it back.
+
+mod controls;
+mod panes;
+
+use bay_runtime::settings_nav::{Nav, item_of, search};
+use bay_theme::Theme;
+use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::{Icon, color};
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder, px,
+    size,
+};
+
+use crate::app::Shell;
+
+const SIDEBAR_WIDTH: f32 = 220.;
+const TOOLBAR_HEIGHT: f32 = 52.;
+
+pub struct SettingsWindow {
+    shell: Entity<Shell>,
+    pub nav: Nav,
+    search: Entity<TextInput>,
+    scroll: ScrollHandle,
+    awake_field: Entity<TextInput>,
+    awake_error: Option<String>,
+}
+
+/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
+    let existing = shell.read(cx).settings_window;
+    if let Some(handle) = existing
+        && handle
+            .update(cx, |view, window, cx| {
+                if let Some(pane) = pane {
+                    view.nav.go(pane, space_id);
+                }
+                window.activate_window();
+                cx.notify();
+            })
+            .is_ok()
+    {
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Settings".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.), px(18.))),
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(680.), px(420.))),
+        ..WindowOptions::default()
+    };
+    let (shell_for_view, pane, space_id) = (
+        shell.clone(),
+        pane.map(str::to_owned),
+        space_id.map(str::to_owned),
+    );
+    let handle: Option<WindowHandle<SettingsWindow>> = cx
+        .open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let mut view = SettingsWindow::new(shell_for_view, window, cx);
+                if let Some(pane) = pane.as_deref() {
+                    view.nav.go(pane, space_id.as_deref());
+                }
+                view
+            })
+        })
+        .ok();
+    shell.update(cx, |shell, _| shell.settings_window = handle);
+}
+
+impl SettingsWindow {
+    fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search", cx));
+        let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
+        for field in [&search, &awake_field] {
+            cx.subscribe_in(
+                field,
+                window,
+                |this: &mut Self, field, _: &TextChanged, _, cx| {
+                    if *field == this.awake_field {
+                        this.awake_error = None;
+                    }
+                    cx.notify();
+                },
+            )
+            .detach();
+        }
+        cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
+            .detach();
+        // Closed, it's gone: ⌘, makes a new one.
+        let shell_for_close = shell.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            shell_for_close.update(cx, |shell, _| shell.settings_window = None);
+            true
+        });
+        Self {
+            shell,
+            nav: Nav::default(),
+            search,
+            scroll: ScrollHandle::new(),
+            awake_field,
+            awake_error: None,
+        }
+    }
+
+    fn theme(&self, window: &Window, cx: &App) -> Theme {
+        let look = bay_theme::LookInputs {
+            app_dark: matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            ),
+            ..Default::default()
+        };
+        bay_theme::theme_for(&bay_theme::theme_key(
+            &self.shell.read(cx).store,
+            None,
+            None,
+            &look,
+        ))
+    }
+
+    fn go(&mut self, pane: &str, cx: &mut Context<Self>) {
+        // Passwords and Autofill keep the space they were opened for.
+        let space = matches!(pane, "passwords" | "autofill")
+            .then(|| self.nav.space_id.clone())
+            .flatten();
+        self.nav.go(pane, space.as_deref());
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// Keep awake › Add (AwakeSites add): the site as the setting keeps it, once.
+    fn add_awake_site(&mut self, cx: &mut Context<Self>) {
+        let input = self.awake_field.read(cx).text().to_owned();
+        let Some(site) = bay_state::store::normalize_awake_site(&input) else {
+            self.awake_error = Some("Enter a website such as example.com.".to_owned());
+            return cx.notify();
+        };
+        crate::app::update_store(&self.shell, cx, |b| {
+            let mut sites: Vec<serde_json::Value> = b
+                .settings
+                .value("awakeSites")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if !sites.iter().any(|s| s.as_str() == Some(site.as_str())) {
+                sites.push(serde_json::Value::String(site.clone()));
+                b.update_settings([("awakeSites".to_owned(), serde_json::Value::Array(sites))]);
+            }
+        });
+        self.awake_field.update(cx, |f, cx| f.set_text("", cx));
+        self.awake_error = None;
+        cx.notify();
+    }
+
+    fn sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = if theme.dark { "255,255,255" } else { "0,0,0" };
+        let selected_fill = color(&format!(
+            "rgba({ink},{})",
+            if theme.dark { 0.12 } else { 0.08 }
+        ));
+        let hover_fill = color(&format!(
+            "rgba({ink},{})",
+            if theme.dark { 0.05 } else { 0.035 }
+        ));
+        let sections = search(self.search.read(cx).text());
+        let empty = sections.iter().all(Vec::is_empty);
+        let current = self.nav.pane.clone();
+        div()
+            .w(px(SIDEBAR_WIDTH))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(color(if theme.dark { "#2A2A2A" } else { "#E8E8E8" }))
+            .border_r(px(1.))
+            .border_color(color(if theme.dark {
+                "rgba(0,0,0,0.5)"
+            } else {
+                "rgba(0,0,0,0.08)"
+            }))
+            .child(
+                div().mt(px(TOOLBAR_HEIGHT)).px(px(10.)).child(
+                    div()
+                        .h(px(28.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(8.))
+                        .bg(color(if theme.dark {
+                            "rgba(255,255,255,0.08)"
+                        } else {
+                            "rgba(0,0,0,0.06)"
+                        }))
+                        .child(
+                            Icon::new("magnifyingglass")
+                                .size(12.)
+                                .color(color(&theme.text_secondary)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .child(self.search.clone()),
+                        ),
+                ),
+            )
+            .child(
+                div()
+                    .id("settings-sidebar")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px(px(10.))
+                    .pt(px(10.))
+                    .pb(px(16.))
+                    .children(sections.into_iter().enumerate().map(|(i, items)| {
+                        div()
+                            .when(i > 0, |d| d.mt(px(18.)))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(items.into_iter().map(|item| {
+                                let selected = item.id == current;
+                                div()
+                                    .id(item.id)
+                                    .h(px(30.))
+                                    .px(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .rounded(px(8.))
+                                    .when(selected, |d| d.bg(selected_fill))
+                                    .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(item.title)
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
+                                    )
+                                    .child(
+                                        div()
+                                            .size(px(22.))
+                                            .rounded(px(6.))
+                                            .bg(color(item.color))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Icon::new(item.icon)
+                                                    .size(12.)
+                                                    .weight(600)
+                                                    .color(gpui::white().into()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .when(selected, |d| {
+                                                d.font_weight(gpui::FontWeight::SEMIBOLD)
+                                            })
+                                            .text_color(color(&theme.text_primary))
+                                            .child(item.title),
+                                    )
+                            }))
+                    }))
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .p(px(8.))
+                                .text_size(px(12.))
+                                .text_color(color(&theme.text_tertiary))
+                                .child("No Results"),
+                        )
+                    }),
+            )
+    }
+
+    fn back_forward(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = color(if theme.dark {
+            "rgba(255,255,255,0.12)"
+        } else {
+            "rgba(0,0,0,0.1)"
+        });
+        let arrow = |id: &'static str, icon: &'static str, enabled: bool| {
+            div()
+                .id(id)
+                .w(px(34.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .role(gpui::Role::Button)
+                .child(
+                    Icon::new(icon)
+                        .size(13.)
+                        .weight(600)
+                        .color(color(if enabled {
+                            &theme.text_primary
+                        } else {
+                            &theme.icon_disabled
+                        })),
+                )
+        };
+        div()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(15.))
+            .border(px(1.))
+            .border_color(line)
+            .child(
+                arrow("settings-back", "chevron.left", self.nav.can_go_back())
+                    .aria_label("Back")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.nav.go_back();
+                        cx.notify();
+                    })),
+            )
+            .child(div().w(px(1.)).h(px(16.)).bg(line))
+            .child(
+                arrow(
+                    "settings-forward",
+                    "chevron.right",
+                    self.nav.can_go_forward(),
+                )
+                .aria_label("Forward")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.nav.go_forward();
+                    cx.notify();
+                })),
+            )
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme(window, cx);
+        let title = {
+            let b = &self.shell.read(cx).store;
+            match (&self.nav.space_id, self.nav.pane.as_str()) {
+                (Some(space), "spaces") => b
+                    .spaces
+                    .get(space)
+                    .map_or_else(|| "Spaces".to_owned(), |s| s.name.clone()),
+                (_, pane) => item_of(pane).title.to_owned(),
+            }
+        };
+        let body = panes::pane(self, &theme, cx);
+        div()
+            .size_full()
+            .flex()
+            .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
+            .text_color(color(&theme.text_primary))
+            .child(self.sidebar(&theme, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(TOOLBAR_HEIGHT))
+                            .flex_none()
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(self.back_forward(&theme, cx))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(SharedString::from(title)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-pane")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pb(px(40.))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(640.))
+                                    .px(px(24.))
+                                    .flex()
+                                    .flex_col()
+                                    .children(body),
+                            ),
+                    ),
+            )
+    }
+}

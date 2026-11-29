@@ -18,6 +18,8 @@ mod pages;
 #[cfg(target_os = "macos")]
 mod routes;
 #[cfg(target_os = "macos")]
+mod settings;
+#[cfg(target_os = "macos")]
 mod sidebar;
 #[cfg(target_os = "macos")]
 mod space_panel;

@@ -237,6 +237,10 @@ pub struct Shell {
     pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
     /// ⇧⌘⌫: the window whose History shows Clear Browsing Data.
     pub clear_data_request: Option<String>,
+    /// The Settings window, while it's open.
+    pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
+    /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
+    pub settings_request: Option<Option<String>>,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Each window's traffic lights as last sent.
@@ -277,6 +281,8 @@ impl Shell {
             edit_space: None,
             bookmark_dialog: None,
             clear_data_request: None,
+            settings_window: None,
+            settings_request: None,
             lights: Default::default(),
             nav_swipes: Default::default(),
             menu: MenuBar::new(sender),
@@ -672,6 +678,11 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
+        // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
+        if let Some(pane) = self.settings_request.take() {
+            let shell = cx.entity();
+            cx.defer(move |cx| crate::settings::open(&shell, pane.as_deref(), None, cx));
+        }
         // A tab gone to one of the app's pages takes its address and title (InternalPage's syncInternalPage).
         let internal: Vec<String> = self
             .store
@@ -1218,6 +1229,7 @@ impl Shell {
         let mut hover: Option<String> = None;
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
+        let mut mouse_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
@@ -1268,6 +1280,8 @@ impl Shell {
                     // Mouse events sent to the focused window alone: `{"app": "mouse", "steps": [{"type": "down",
                     // "x": 100, "y": 200}, …]}` (points from its content's top-left).
                     "mouse" => {
+                        mouse_in_settings =
+                            command.get("window").and_then(|v| v.as_str()) == Some("settings");
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
@@ -1307,6 +1321,28 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_swipe(x, y, &steps);
+        }
+        if let Some(steps) = mouse.as_ref().filter(|_| mouse_in_settings)
+            && let Some(handle) = self.settings_window
+        {
+            let steps = steps.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| {
+                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    if let Ok(h) = HasWindowHandle::window_handle(window)
+                        && let RawWindowHandle::AppKit(appkit) = h.as_raw()
+                    {
+                        // SAFETY: the settings window's own view, alive while its handle updates; main thread.
+                        unsafe {
+                            bay_engine::macos::shell::simulate_mouse_in_view(
+                                appkit.ns_view.as_ptr(),
+                                &steps,
+                            )
+                        };
+                    }
+                });
+            });
+            mouse = None;
         }
         if let Some(steps) = mouse
             && let Some(open) = self
