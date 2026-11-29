@@ -3,6 +3,7 @@
 // packages/desktop/ios/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
 // view the React Native app's BayCEF component is, with its events sent on as JSON.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
@@ -167,6 +168,59 @@ extern "C" char *bay_shell_choose_files(void) {
   if ([panel runModal] == NSModalResponseOK)
     for (NSURL *url in panel.URLs) [urls addObject:url.absoluteString];
   return strdup(Json(urls).UTF8String);
+}
+
+// A downloaded file (lib/files.ts): "exists", "open" in its app, "reveal" in Finder, "trash", or "copy" to the pasteboard
+// as a file. Whether it was done.
+extern "C" bool bay_shell_file_action(const char *action, const char *path) {
+  NSString *kind = Text(action), *file = Text(path);
+  if (!file.length) return false;
+  NSURL *url = [NSURL fileURLWithPath:file];
+  BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:file];
+  if ([kind isEqualToString:@"exists"]) return exists;
+  if (!exists) return false;
+  if ([kind isEqualToString:@"open"]) return [NSWorkspace.sharedWorkspace openURL:url];
+  if ([kind isEqualToString:@"reveal"]) {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ url ]];
+    return true;
+  }
+  if ([kind isEqualToString:@"trash"]) return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+  if ([kind isEqualToString:@"copy"]) {
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    return [board writeObjects:@[ url ]];
+  }
+  return false;
+}
+
+// The Finder's icon for a file (or for its kind, when it isn't there yet) as PNG bytes at `size` points, drawn at 2x;
+// malloc'd, its length in `length`.
+extern "C" uint8_t *bay_shell_file_icon(const char *path, double size, size_t *length) {
+  NSString *file = Text(path);
+  NSImage *icon = [NSFileManager.defaultManager fileExistsAtPath:file]
+                      ? [NSWorkspace.sharedWorkspace iconForFile:file]
+                      : [NSWorkspace.sharedWorkspace iconForContentType:
+                                                    [UTType typeWithFilenameExtension:file.pathExtension] ?: UTTypeData];
+  NSInteger pixels = (NSInteger)(size * 2);
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                  pixelsWide:pixels
+                                                                  pixelsHigh:pixels
+                                                               bitsPerSample:8
+                                                             samplesPerPixel:4
+                                                                    hasAlpha:YES
+                                                                    isPlanar:NO
+                                                              colorSpaceName:NSCalibratedRGBColorSpace
+                                                                 bytesPerRow:0
+                                                                bitsPerPixel:0];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [icon drawInRect:NSMakeRect(0, 0, pixels, pixels)];
+  [NSGraphicsContext restoreGraphicsState];
+  NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  *length = png.length;
+  uint8_t *bytes = (uint8_t *)malloc(png.length);
+  memcpy(bytes, png.bytes, png.length);
+  return bytes;
 }
 
 // A question with two answers (an NSAlert): whether the first was chosen, and whether "Don't ask me again" was ticked

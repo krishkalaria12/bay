@@ -15,6 +15,8 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
+    fn bay_shell_file_action(action: *const c_char, path: *const c_char) -> bool;
+    fn bay_shell_file_icon(path: *const c_char, size: f64, length: *mut usize) -> *mut u8;
     fn bay_shell_about_panel();
     fn bay_shell_info_string(key: *const c_char) -> *mut c_char;
     fn bay_shell_confirm(
@@ -134,6 +136,12 @@ mod stub {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_file_action(_: *const c_char, _: *const c_char) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_file_icon(_: *const c_char, _: f64, _: *mut usize) -> *mut u8 {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_confirm(
@@ -428,6 +436,46 @@ pub fn choose_files() -> Vec<String> {
     // SAFETY: the string bay_shell_choose_files allocated with strdup.
     unsafe { libc_free(raw.cast()) };
     serde_json::from_str(&json).unwrap_or_default()
+}
+
+/// What can be done with a downloaded file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    Exists,
+    Open,
+    Reveal,
+    Trash,
+    Copy,
+}
+
+/// Does it to the file at `path`; whether it was done (for `Exists`, whether the file is there).
+pub fn file_action(action: FileAction, path: &str) -> bool {
+    let name = match action {
+        FileAction::Exists => "exists",
+        FileAction::Open => "open",
+        FileAction::Reveal => "reveal",
+        FileAction::Trash => "trash",
+        FileAction::Copy => "copy",
+    };
+    let (name, path) = (c(name), c(path));
+    // SAFETY: main thread; the strings outlive the call.
+    unsafe { bay_shell_file_action(name.as_ptr(), path.as_ptr()) }
+}
+
+/// The Finder's icon for the file (or its kind) as PNG bytes, drawn for `size` points.
+pub fn file_icon(path: &str, size: f64) -> Option<Vec<u8>> {
+    let path = c(path);
+    let mut length = 0usize;
+    // SAFETY: main thread; a malloc'd buffer of `length` bytes or null comes back, copied and freed here.
+    unsafe {
+        let raw = bay_shell_file_icon(path.as_ptr(), size, &mut length);
+        if raw.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(raw, length).to_vec();
+        libc_free(raw.cast());
+        Some(bytes)
+    }
 }
 
 unsafe extern "C" {
