@@ -12,6 +12,8 @@ mod menu;
 #[cfg(target_os = "macos")]
 pub mod text_input;
 #[cfg(target_os = "macos")]
+mod tooltip;
+#[cfg(target_os = "macos")]
 mod virtual_list;
 
 #[cfg(target_os = "macos")]
@@ -24,6 +26,8 @@ pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
 pub use menu::{
     MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, show_menu, update_menu_bar,
 };
+#[cfg(target_os = "macos")]
+pub use tooltip::{Tooltip, tooltip};
 #[cfg(target_os = "macos")]
 pub use virtual_list::{VirtualList, virtual_list};
 
