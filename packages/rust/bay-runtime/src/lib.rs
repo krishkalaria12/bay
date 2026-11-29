@@ -20,6 +20,7 @@ pub mod open;
 pub mod pages;
 pub mod saver;
 pub mod settings_nav;
+pub mod settings_panes;
 pub mod sidebar;
 pub mod windows;
 
