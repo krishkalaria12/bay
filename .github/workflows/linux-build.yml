@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: linux-engine-state-1
+  STATE_ARTIFACT: linux-engine-state-2
   ENGINE_ARTIFACT: linux-engine
   # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.
   ENGINE_ROOT: /engine/be
