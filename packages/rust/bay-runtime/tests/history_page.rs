@@ -84,3 +84,27 @@ fn labels_read_as_the_page_writes_them() {
         &["Example", "https://example.com"]
     ));
 }
+
+#[test]
+fn clearing_takes_the_range_and_the_kinds_asked_for() {
+    use bay_runtime::history_page::clear_plan;
+    let now = 1_764_000_000_000.;
+    assert_eq!(
+        clear_plan("default", "hour", now, true, false),
+        (Some(now - 3_600_000.), vec!["history"])
+    );
+    assert_eq!(
+        clear_plan("default", "all", now, true, true),
+        (None, vec!["history", "siteData", "cache"])
+    );
+    assert_eq!(
+        clear_plan("default", "week", now, false, true).1,
+        vec!["siteData", "cache"]
+    );
+    assert!(
+        clear_plan("incognito:w1", "all", now, true, true)
+            .1
+            .is_empty(),
+        "a private space's data goes with it"
+    );
+}

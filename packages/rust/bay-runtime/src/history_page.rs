@@ -177,3 +177,39 @@ pub fn list_items(history: &[HistoryEntry], query: &str, now: f64) -> Vec<Histor
     }
     out
 }
+
+/// Clear Browsing Data's time ranges (ClearDataDialog RANGES): id, title, and how far back (None: all time).
+pub const CLEAR_RANGES: [(&str, &str, Option<f64>); 5] = [
+    ("hour", "Last hour", Some(3_600_000.)),
+    ("day", "Last 24 hours", Some(86_400_000.)),
+    ("week", "Last 7 days", Some(7. * 86_400_000.)),
+    ("month", "Last 4 weeks", Some(28. * 86_400_000.)),
+    ("all", "All time", None),
+];
+
+/// What clearing does (clearData): from when (None: all time), and the kinds of the engine's data that go; none for
+/// a private space, whose data is the engine's own and goes with its window.
+pub fn clear_plan(
+    space_id: &str,
+    range: &str,
+    now: f64,
+    history: bool,
+    site_data: bool,
+) -> (Option<f64>, Vec<&'static str>) {
+    let since = CLEAR_RANGES
+        .iter()
+        .find(|(id, _, _)| *id == range)
+        .and_then(|(_, _, back)| *back)
+        .map(|back| now - back);
+    let mut types = Vec::new();
+    if history {
+        types.push("history");
+    }
+    if site_data {
+        types.extend(["siteData", "cache"]);
+    }
+    if bay_state::store::is_incognito_space(space_id) {
+        types.clear();
+    }
+    (since, types)
+}
