@@ -1230,6 +1230,7 @@ impl Shell {
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
         let mut mouse_in_settings = false;
+        let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
@@ -1238,6 +1239,8 @@ impl Shell {
             changed = harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "keys" => {
+                        keys_in_settings =
+                            command.get("window").and_then(|v| v.as_str()) == Some("settings");
                         keys = command
                             .get("keys")
                             .and_then(|k| k.as_array())
@@ -1383,18 +1386,21 @@ impl Shell {
             }
         }
         if !keys.is_empty() {
-            let target = self
-                .store
-                .ui
-                .focused_window_id
-                .clone()
-                .and_then(|id| self.open.get(&id))
-                .map(|o| o.handle);
+            let target: Option<gpui::AnyWindowHandle> = if keys_in_settings {
+                self.settings_window.map(Into::into)
+            } else {
+                self.store
+                    .ui
+                    .focused_window_id
+                    .clone()
+                    .and_then(|id| self.open.get(&id))
+                    .map(|o| o.handle.into())
+            };
             if let Some(handle) = target {
                 let typed = std::mem::take(&mut keys);
                 cx.defer(move |cx| {
                     // Not handle.update: that holds the window's view, which the keys' own handlers update.
-                    let _ = cx.update_window(handle.into(), move |_, window, cx| {
+                    let _ = cx.update_window(handle, move |_, window, cx| {
                         for key in &typed {
                             let parsed =
                                 gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)

@@ -10,10 +10,10 @@ use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, color};
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder, px,
-    size,
+    App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
+    prelude::FluentBuilder, px, size,
 };
 
 use crate::app::Shell;
@@ -28,6 +28,18 @@ pub struct SettingsWindow {
     scroll: ScrollHandle,
     awake_field: Entity<TextInput>,
     awake_error: Option<String>,
+    /// Add Search Engine, or one being edited (Search's EngineSheet).
+    engine_sheet: Option<EngineSheet>,
+}
+
+/// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
+pub struct EngineSheet {
+    editing: Option<String>,
+    preset: bool,
+    name: Entity<TextInput>,
+    keyword: Entity<TextInput>,
+    url: Entity<TextInput>,
+    error: Option<String>,
 }
 
 /// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
@@ -108,7 +120,204 @@ impl SettingsWindow {
             scroll: ScrollHandle::new(),
             awake_field,
             awake_error: None,
+            engine_sheet: None,
         }
+    }
+
+    /// Opens the engine sheet on a custom engine (`editing`), a common shortcut's (`preset`), or empty.
+    pub fn open_engine_sheet(
+        &mut self,
+        editing: Option<String>,
+        preset: bool,
+        values: (&str, &str, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
+            let value = value.to_owned();
+            cx.new(|cx| {
+                let mut f = TextInput::new(placeholder, cx);
+                f.set_text(value, cx);
+                f.move_to_end(cx);
+                f
+            })
+        };
+        let name = field("Wikipedia", values.0, cx);
+        let keyword = field("w", values.1, cx);
+        let url = field(
+            "https://en.wikipedia.org/w/index.php?search=%s",
+            values.2,
+            cx,
+        );
+        window.focus(&name.focus_handle(cx), cx);
+        self.engine_sheet = Some(EngineSheet {
+            editing,
+            preset,
+            name,
+            keyword,
+            url,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    fn save_engine(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.engine_sheet else {
+            return;
+        };
+        let input = bay_state::store::EngineInput {
+            name: sheet.name.read(cx).text().to_owned(),
+            keyword: sheet.keyword.read(cx).text().to_owned(),
+            url: sheet.url.read(cx).text().to_owned(),
+        };
+        let editing = sheet.editing.clone();
+        let mut result = Ok(());
+        crate::app::update_store(&self.shell, cx, |b| {
+            result = match &editing {
+                Some(id) => b.update_custom_engine(id, &input),
+                None => b.add_custom_engine(&input).map(|_| ()),
+            };
+        });
+        match result {
+            Ok(()) => self.engine_sheet = None,
+            Err(error) => {
+                if let Some(sheet) = self.engine_sheet.as_mut() {
+                    sheet.error = Some(error);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn delete_engine(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.engine_sheet.as_ref().and_then(|s| s.editing.clone()) {
+            crate::app::update_store(&self.shell, cx, |b| b.remove_custom_engine(&id));
+        }
+        self.engine_sheet = None;
+        cx.notify();
+    }
+
+    fn close_engine_sheet(&mut self, cx: &mut Context<Self>) {
+        self.engine_sheet = None;
+        cx.notify();
+    }
+
+    fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let sheet = self.engine_sheet.as_ref()?;
+        let form = bay_theme::form::form_colors(theme.dark);
+        let title = match (&sheet.editing, sheet.preset) {
+            (Some(_), _) => "Edit Search Engine",
+            (None, true) => "Customize Search Shortcut",
+            (None, false) => "Add Search Engine",
+        };
+        let field = |label: &str, input: &Entity<TextInput>| {
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .mb(px(5.))
+                        .text_size(px(11.5))
+                        .text_color(color(&theme.text_secondary))
+                        .child(SharedString::from(label.to_owned())),
+                )
+                .child(
+                    div()
+                        .h(px(28.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(color(form.field))
+                        .border(px(1.))
+                        .border_color(color(form.field_border))
+                        .text_size(px(13.))
+                        .child(input.clone()),
+                )
+        };
+        let editing = sheet.editing.is_some();
+        let panel = div()
+            .id("engine-sheet")
+            .w(px(440.))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .rounded(px(14.))
+            .bg(color(&theme.panel))
+            .border(px(0.5))
+            .border_color(color(&theme.panel_border))
+            .shadow_lg()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(field("Name", &sheet.name))
+            .child(field("Shortcut", &sheet.keyword))
+            .child(
+                div()
+                    .mt(px(5.))
+                    .text_size(px(11.5))
+                    .text_color(color(&theme.text_secondary))
+                    .child("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode."),
+            )
+            .child(field("URL with %s in place of the query", &sheet.url))
+            .when_some(sheet.error.clone(), |d, error| {
+                d.child(
+                    div()
+                        .mt(px(10.))
+                        .text_size(px(12.))
+                        .text_color(color(form.destructive))
+                        .child(SharedString::from(error)),
+                )
+            })
+            .child(
+                div()
+                    .mt(px(18.))
+                    .flex()
+                    .gap(px(8.))
+                    .when(editing, |d| {
+                        d.child(
+                            crate::pages::button("engine-delete", "Delete", false, theme)
+                                .text_color(color(form.destructive))
+                                .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        crate::pages::button("engine-cancel", "Cancel", false, theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
+                    )
+                    .child(
+                        crate::pages::button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
+                    ),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .id("engine-sheet-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(color(if theme.dark {
+                            "rgba(0,0,0,0.35)"
+                        } else {
+                            "rgba(0,0,0,0.15)"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(panel),
+                )
+                .into_any_element(),
+        )
     }
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
@@ -357,7 +566,9 @@ impl Render for SettingsWindow {
             }
         };
         let body = panes::pane(self, &theme, cx);
+        let sheet = self.engine_sheet_view(&theme, cx);
         div()
+            .relative()
             .size_full()
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
@@ -409,5 +620,6 @@ impl Render for SettingsWindow {
                             ),
                     ),
             )
+            .children(sheet)
     }
 }
