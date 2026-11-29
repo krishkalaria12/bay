@@ -48,6 +48,7 @@ pub fn bind_keys(cx: &mut App) {
     sidebar::bind_keys(cx);
     crate::space_panel::bind_keys(cx);
     crate::pages::bookmark_dialog::bind_keys(cx);
+    crate::settings::bind_keys(cx);
     crate::pages::downloads_panel::bind_keys(cx);
     cx.bind_keys([
         gpui::KeyBinding::new("enter", CommitRename, Some("RenameField")),

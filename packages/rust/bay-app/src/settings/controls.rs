@@ -12,9 +12,49 @@ use serde_json::Value;
 
 use crate::app::{Shell, update_store};
 
+thread_local! {
+    /// The setting the sidebar's search chose, by title, and where its row was last drawn (useSearchHighlight).
+    static MARK: std::cell::RefCell<Option<(String, Option<gpui::Bounds<gpui::Pixels>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Marks the setting with this title for a moment (None: none).
+pub fn set_mark(title: Option<String>) {
+    MARK.with_borrow_mut(|m| *m = title.map(|t| (t, None)));
+}
+
+/// Where the marked setting's row was drawn, once it has been.
+pub fn mark_bounds() -> Option<gpui::Bounds<gpui::Pixels>> {
+    MARK.with_borrow(|m| m.as_ref().and_then(|(_, b)| *b))
+}
+
+fn marked(title: &str) -> bool {
+    MARK.with_borrow(|m| m.as_ref().is_some_and(|(t, _)| t == title))
+}
+
+/// Records where the marked row is drawn, so the pane can scroll to it.
+fn mark_probe() -> AnyElement {
+    gpui::canvas(
+        |bounds, _, _| {
+            MARK.with_borrow_mut(|m| {
+                if let Some((_, b)) = m.as_mut() {
+                    *b = Some(bounds);
+                }
+            })
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
+}
+
 /// A section's title over its group, with what it's for under it (SectionHeader).
 pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> AnyElement {
+    let mark = marked(title);
     div()
+        .relative()
+        .when(mark, |d| d.child(mark_probe()))
         .mt(px(22.))
         .mb(px(8.))
         .px(px(2.))
@@ -24,7 +64,11 @@ pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> 
             div()
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_primary))
+                .text_color(if mark {
+                    color(form_colors(theme.dark).accent)
+                } else {
+                    color(&theme.text_primary)
+                })
                 .child(SharedString::from(title.to_owned())),
         )
         .when_some(description, |d, text| {
@@ -70,7 +114,13 @@ pub fn row(
     description: Option<&str>,
     control: Option<AnyElement>,
 ) -> AnyElement {
+    let mark = marked(title);
     div()
+        .relative()
+        .when(mark, |d| {
+            d.bg(color(&format!("{}2E", form_colors(theme.dark).accent)))
+                .child(mark_probe())
+        })
         .min_h(px(40.))
         .px(px(12.))
         .py(px(9.))

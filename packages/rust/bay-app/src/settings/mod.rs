@@ -19,6 +19,16 @@ use gpui::{
 use crate::app::Shell;
 
 const SIDEBAR_WIDTH: f32 = 220.;
+
+gpui::actions!(settings_window, [SubmitSearch]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        SubmitSearch,
+        Some("SettingsSearch"),
+    )]);
+}
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
@@ -34,6 +44,9 @@ pub struct SettingsWindow {
     space_name: Option<(String, Entity<TextInput>)>,
     /// Clear Browsing Data for a space, while it shows.
     clear: Option<Entity<crate::pages::clear_data::ClearData>>,
+    /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
+    scroll_to_mark: bool,
+    marks: u64,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -127,6 +140,8 @@ impl SettingsWindow {
             engine_sheet: None,
             space_name: None,
             clear: None,
+            scroll_to_mark: false,
+            marks: 0,
         }
     }
 
@@ -249,6 +264,69 @@ impl SettingsWindow {
             .detach();
             (id, field)
         });
+    }
+
+    /// A setting the search found: its pane, scrolled to it, and marked for a moment (useSearchHighlight).
+    fn go_setting(
+        &mut self,
+        entry: &bay_runtime::settings_nav::SettingEntry,
+        cx: &mut Context<Self>,
+    ) {
+        self.go(&entry.pane, cx);
+        let top = self.shell.read(cx).store.settings.str("tabLayout") == Some("top");
+        let title = entry
+            .top_tabs_title
+            .clone()
+            .filter(|_| top)
+            .unwrap_or_else(|| entry.title.clone());
+        controls::set_mark(Some(title));
+        self.scroll_to_mark = true;
+        self.marks += 1;
+        let mark = self.marks;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.marks == mark {
+                    controls::set_mark(None);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Scrolls the marked row into view once it has been drawn (60 points under the top, as the React app's).
+    fn follow_mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.scroll_to_mark {
+            return;
+        }
+        match controls::mark_bounds() {
+            Some(row) => {
+                self.scroll_to_mark = false;
+                let view = self.scroll.bounds();
+                let offset = self.scroll.offset();
+                let top = f32::from(row.top() - view.top() - offset.y);
+                self.scroll
+                    .set_offset(point(px(0.), px(-(top - 60.).max(0.))));
+                cx.notify();
+            }
+            None => cx.on_next_frame(window, |_, _, cx| cx.notify()),
+        }
+    }
+
+    /// ↩ in the search: the first pane it names, else the first setting it found.
+    fn submit_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).text().to_owned();
+        if let Some(pane) = search(&query).into_iter().flatten().next() {
+            return self.go(pane.id, cx);
+        }
+        if let Some(entry) = bay_runtime::settings_nav::find_settings(&query).first() {
+            let entry = (*entry).clone();
+            self.go_setting(&entry, cx);
+        }
     }
 
     /// A space's Clear… (ClearDataDialog over Settings).
@@ -451,7 +529,9 @@ impl SettingsWindow {
             "rgba({ink},{})",
             if theme.dark { 0.05 } else { 0.035 }
         ));
-        let sections = search(self.search.read(cx).text());
+        let query = self.search.read(cx).text().to_owned();
+        let sections = search(&query);
+        let found = bay_runtime::settings_nav::find_settings(&query);
         let empty = sections.iter().all(Vec::is_empty);
         let current = self.nav.pane.clone();
         div()
@@ -491,6 +571,10 @@ impl SettingsWindow {
                                 .flex_1()
                                 .min_w_0()
                                 .text_size(px(13.))
+                                .key_context("SettingsSearch")
+                                .on_action(cx.listener(|this, _: &SubmitSearch, _, cx| {
+                                    this.submit_search(cx)
+                                }))
                                 .child(self.search.clone()),
                         ),
                 ),
@@ -554,7 +638,79 @@ impl SettingsWindow {
                                     )
                             }))
                     }))
-                    .when(empty, |d| {
+                    .when(!found.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .when(!empty, |d| d.mt(px(18.)))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .px(px(6.))
+                                        .pb(px(4.))
+                                        .text_size(px(11.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(color(&theme.text_tertiary))
+                                        .child("Settings"),
+                                )
+                                .children(found.iter().map(|entry| {
+                                    let pane = item_of(&entry.pane);
+                                    let entry = (*entry).clone();
+                                    let title = entry_title(&entry);
+                                    div()
+                                        .id(SharedString::from(format!("found-{}", entry.id)))
+                                        .px(px(6.))
+                                        .py(px(5.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(9.))
+                                        .rounded(px(8.))
+                                        .hover(move |d| d.bg(hover_fill))
+                                        .role(gpui::Role::Button)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.go_setting(&entry, cx)
+                                        }))
+                                        .child(
+                                            div()
+                                                .size(px(22.))
+                                                .flex_none()
+                                                .rounded(px(6.))
+                                                .bg(color(pane.color))
+                                                .opacity(0.85)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    Icon::new(pane.icon)
+                                                        .size(12.)
+                                                        .weight(600)
+                                                        .color(gpui::white().into()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.5))
+                                                        .text_color(color(&theme.text_primary))
+                                                        .child(SharedString::from(title)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(color(&theme.text_tertiary))
+                                                        .child(pane.title),
+                                                ),
+                                        )
+                                })),
+                        )
+                    })
+                    .when(empty && found.is_empty(), |d| {
                         d.child(
                             div()
                                 .p(px(8.))
@@ -639,6 +795,7 @@ impl Render for SettingsWindow {
             }
         };
         self.follow_space_name(window, cx);
+        self.follow_mark(window, cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         div()
@@ -697,4 +854,8 @@ impl Render for SettingsWindow {
             .children(sheet)
             .children(self.clear.clone())
     }
+}
+
+fn entry_title(entry: &bay_runtime::settings_nav::SettingEntry) -> String {
+    entry.title.clone()
 }
