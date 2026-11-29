@@ -374,3 +374,30 @@ pub fn close_button(
         }))
         .into_any_element()
 }
+
+/// A row with an icon wider than a symbol before its title (a card's badge, sync's circle).
+pub fn wide_icon_row(
+    theme: &Theme,
+    icon: AnyElement,
+    title: &str,
+    description: Option<&str>,
+    control: Option<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .pl(px(12.))
+        .child(div().flex_none().child(icon))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::settings::controls::row(
+                    theme,
+                    title,
+                    description,
+                    control,
+                )),
+        )
+        .into_any_element()
+}

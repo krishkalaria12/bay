@@ -55,11 +55,17 @@ fn open_tab(shell: &Entity<Shell>, url: &str, cx: &mut App) {
     });
 }
 
-fn icon(view: &mut SettingsWindow, ext: &Extension, size: f32, theme: &Theme) -> AnyElement {
+fn icon(
+    view: &mut SettingsWindow,
+    ext: &Extension,
+    size: f32,
+    dim: bool,
+    theme: &Theme,
+) -> AnyElement {
     match kit::data_image(&mut view.data.images, &ext.icon) {
         Some(image) => gpui::img(image)
             .size(px(size))
-            .when(!ext.enabled, |i| i.opacity(0.5))
+            .when(dim && !ext.enabled, |i| i.opacity(0.5))
             .into_any_element(),
         None => Icon::new("puzzlepiece.extension")
             .size(size * 0.7)
@@ -131,7 +137,7 @@ pub(super) fn pane(
     } else {
         list.iter()
             .map(|ext| {
-                let picture = icon(view, ext, 24., theme);
+                let picture = icon(view, ext, 24., true, theme);
                 let switch = enabled_switch(&ext.id, ext.enabled, &profile, theme, cx);
                 let id = ext.id.clone();
                 let body = div()
@@ -157,13 +163,22 @@ pub(super) fn pane(
                             .flex_col()
                             .child(
                                 div()
-                                    .truncate()
+                                    .flex()
+                                    .min_w_0()
                                     .text_size(px(13.))
-                                    .child(SharedString::from(ext.name.clone()))
                                     .child(
                                         div()
+                                            .flex_none()
+                                            .child(SharedString::from(ext.name.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .ml(px(6.))
+                                            .truncate()
                                             .text_color(color(&theme.text_tertiary))
-                                            .child(SharedString::from(ext.version_note())),
+                                            .child(SharedString::from(
+                                                ext.version_note().trim_start().to_owned(),
+                                            )),
                                     ),
                             )
                             .when(!ext.row_description().is_empty(), |d| {
@@ -283,7 +298,7 @@ fn details(
             cx.notify();
         }))
         .into_any_element();
-    let picture = icon(view, ext, 48., theme);
+    let picture = icon(view, ext, 48., false, theme);
     let heading = div()
         .mt(px(14.))
         .flex()

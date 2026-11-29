@@ -70,19 +70,13 @@ pub(super) fn pane(
         ))
         .into_any_element();
     let mut rows = vec![
-        // The icon's 28 points sit beside the title, as the React row's.
-        div()
-            .pl(px(12.))
-            .flex()
-            .items_center()
-            .child(sync_icon(false, theme))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(row(theme, "Sync", Some("Off"), Some(buttons))),
-            )
-            .into_any_element(),
+        kit::wide_icon_row(
+            theme,
+            sync_icon(false, theme),
+            "Sync",
+            Some("Off"),
+            Some(buttons),
+        ),
         row(
             theme,
             "Sync folder",
