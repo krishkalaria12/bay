@@ -75,12 +75,12 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
 }
 
 pub(super) fn general(
-    view: &SettingsWindow,
+    view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     use bay_engine::macos::shell::{LoginItem, login_item, set_login_item};
-    let shell = &view.shell;
+    let shell = &view.shell.clone();
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
     let login_row = row(
@@ -97,7 +97,7 @@ pub(super) fn general(
                 .into_any_element(),
         ),
     );
-    vec![
+    let mut out = vec![
         default_browser_banner(theme, cx),
         section_header(theme, "General", None),
         group(
@@ -217,5 +217,8 @@ pub(super) fn general(
                 cx,
             )],
         ),
-    ]
+    ];
+    out.extend(super::general_rows::updates(theme));
+    out.extend(super::general_rows::spelling(view, theme, cx));
+    out
 }

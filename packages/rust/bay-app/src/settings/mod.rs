@@ -18,6 +18,8 @@ use gpui::{
 
 use crate::app::Shell;
 
+pub use panes::restore_app_icon;
+
 const SIDEBAR_WIDTH: f32 = 220.;
 /// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
 const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";

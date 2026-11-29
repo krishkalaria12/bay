@@ -40,6 +40,9 @@ pub struct PaneState {
     pub rule_sheet: Option<RuleSheet>,
     /// The plugin whose details show (PluginSheet), by id.
     pub plugin_sheet: Option<String>,
+    /// Spelling's switch, as the engine's first profile has it (None until it answers).
+    pub spell_check: Option<bool>,
+    pub asked_spelling: bool,
 }
 
 impl PaneState {

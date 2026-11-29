@@ -299,6 +299,7 @@ impl Shell {
             self.store.create_window(CreateWindow::default());
         }
         set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
+        crate::settings::restore_app_icon();
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
