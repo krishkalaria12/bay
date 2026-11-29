@@ -831,16 +831,36 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
         event = [NSEvent eventWithCGEvent:copy];
         CFRelease(copy);
       }
-      // A move goes to the view under the pointer, as its tracking area's would; sent to the window it would reach the
-      // first responder (the web page, once it has the keyboard) instead.
-      if (type == NSEventTypeMouseMoved) {
-        NSView *under = [content hitTest:[content.superview convertPoint:at fromView:nil]];
-        if (under) {
+      // Each event goes straight to a view, never through the window: AppKit takes a click a window is sent as the
+      // person's, which can make the app active and take the screen from whatever the person is using. A move goes
+      // to the view under the pointer (as its tracking area's would), a press too, and a drag or release to the view
+      // the press went to.
+      static NSView *pressed = nil;
+      NSView *under = [content hitTest:[content.superview convertPoint:at fromView:nil]];
+      switch (type) {
+        case NSEventTypeMouseMoved:
           [under mouseMoved:event];
-          return;
-        }
+          break;
+        case NSEventTypeLeftMouseDown:
+          pressed = under;
+          [under mouseDown:event];
+          break;
+        case NSEventTypeLeftMouseDragged:
+          [(pressed ?: under) mouseDragged:event];
+          break;
+        case NSEventTypeLeftMouseUp:
+          [(pressed ?: under) mouseUp:event];
+          pressed = nil;
+          break;
+        case NSEventTypeOtherMouseDown:
+          [under otherMouseDown:event];
+          break;
+        case NSEventTypeOtherMouseUp:
+          [under otherMouseUp:event];
+          break;
+        default:
+          break;
       }
-      [window sendEvent:event];
     });
   }
 }
