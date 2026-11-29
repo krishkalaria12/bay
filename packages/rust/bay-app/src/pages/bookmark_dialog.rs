@@ -376,7 +376,7 @@ fn field(theme: &Theme, input: &Entity<TextInput>) -> impl IntoElement {
         .border(px(1.))
         .border_color(color(form.field_border))
         .text_size(px(13.))
-        .child(input.clone())
+        .child(div().flex_1().min_w_0().child(input.clone()))
 }
 
 impl Render for BookmarkDialogView {

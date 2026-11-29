@@ -30,6 +30,8 @@ pub struct SettingsWindow {
     awake_error: Option<String>,
     /// Add Search Engine, or one being edited (Search's EngineSheet).
     engine_sheet: Option<EngineSheet>,
+    /// The space whose details show, and its name field (renamed as typed).
+    space_name: Option<(String, Entity<TextInput>)>,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -121,6 +123,7 @@ impl SettingsWindow {
             awake_field,
             awake_error: None,
             engine_sheet: None,
+            space_name: None,
         }
     }
 
@@ -197,6 +200,54 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// The details' name field follows the space shown; what's typed renames it (a blank name doesn't).
+    fn follow_space_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = (self.nav.pane == "spaces")
+            .then(|| self.nav.space_id.clone())
+            .flatten();
+        if self.space_name.as_ref().map(|(id, _)| id) == shown.as_ref() {
+            return;
+        }
+        self.space_name = shown.map(|id| {
+            let name = self
+                .shell
+                .read(cx)
+                .store
+                .spaces
+                .get(&id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            let field = cx.new(|cx| {
+                let mut f = TextInput::new("Name", cx);
+                f.set_text(name, cx);
+                f.move_to_end(cx);
+                f
+            });
+            let space = id.clone();
+            cx.subscribe_in(
+                &field,
+                window,
+                move |this: &mut Self, field, _: &TextChanged, _, cx| {
+                    let name = field.read(cx).text().trim().to_owned();
+                    if !name.is_empty() {
+                        let space = space.clone();
+                        crate::app::update_store(&this.shell, cx, |b| {
+                            b.update_space(
+                                &space,
+                                bay_state::store::SpacePatch {
+                                    name: Some(name),
+                                    ..Default::default()
+                                },
+                            )
+                        });
+                    }
+                },
+            )
+            .detach();
+            (id, field)
+        });
+    }
+
     fn close_engine_sheet(&mut self, cx: &mut Context<Self>) {
         self.engine_sheet = None;
         cx.notify();
@@ -233,7 +284,7 @@ impl SettingsWindow {
                         .border(px(1.))
                         .border_color(color(form.field_border))
                         .text_size(px(13.))
-                        .child(input.clone()),
+                        .child(div().flex_1().min_w_0().child(input.clone())),
                 )
         };
         let editing = sheet.editing.is_some();
@@ -565,6 +616,7 @@ impl Render for SettingsWindow {
                 (_, pane) => item_of(pane).title.to_owned(),
             }
         };
+        self.follow_space_name(window, cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         div()

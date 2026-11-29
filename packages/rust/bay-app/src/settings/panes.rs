@@ -29,6 +29,10 @@ pub fn pane(
         "search" => search(view, theme, cx),
         "appearance" => appearance(view, theme, cx),
         "advanced" => advanced(view, theme, cx),
+        "spaces" => match view.nav.space_id.clone() {
+            Some(space) => space_details(view, &space, theme, cx),
+            None => spaces(view, theme, cx),
+        },
         other => {
             let item = bay_runtime::settings_nav::item_of(other);
             vec![not_yet(theme, item.icon, item.title)]
@@ -347,7 +351,7 @@ fn tabs(
                     .border(px(1.))
                     .border_color(color(form.field_border))
                     .text_size(px(13.))
-                    .child(view.awake_field.clone()),
+                    .child(div().flex_1().min_w_0().child(view.awake_field.clone())),
             )
             .child(
                 button("awake-add", "Add", false, theme)
@@ -1248,6 +1252,480 @@ fn advanced(
                         "Show Downloads",
                         "downloads",
                     )),
+                ),
+            ],
+        ),
+    ]
+}
+
+/// Opens the New Space panel, or a space's look, in the frontmost browser window (the editor shows there, on the
+/// window it tints).
+fn edit_space_in_window(
+    shell: &gpui::Entity<crate::app::Shell>,
+    space: &str,
+    at_look: bool,
+    cx: &mut gpui::App,
+) {
+    let space = space.to_owned();
+    shell.update(cx, |shell, cx| {
+        if let Some(w) = shell.store.resolve_window_id(None) {
+            shell.edit_space = Some((w, space, at_look));
+            cx.notify();
+        }
+    });
+}
+
+/// Delete Space… (deleteSpace): asks first; the store queues its engine data for deletion.
+fn delete_space(shell: &gpui::Entity<crate::app::Shell>, space: &str, cx: &mut gpui::App) -> bool {
+    let (name, only) = {
+        let b = &shell.read(cx).store;
+        (
+            b.spaces
+                .get(space)
+                .map(|s| s.name.clone())
+                .unwrap_or_default(),
+            b.space_order.len() <= 1,
+        )
+    };
+    if only {
+        return false;
+    }
+    let (ok, _) = bay_engine::macos::shell::confirm(
+        &format!("Delete \u{201c}{name}\u{201d}?"),
+        "Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.",
+        "Delete Space",
+        None,
+    );
+    if ok {
+        let space = space.to_owned();
+        update_store(shell, cx, |b| b.delete_space(&space));
+    }
+    ok
+}
+
+/// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
+fn spaces(
+    view: &SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let shell = view.shell.clone();
+    let form = form_colors(theme.dark);
+    let (list, default) = {
+        let b = &shell.read(cx).store;
+        let list: Vec<(String, String, Option<String>)> = b
+            .space_order
+            .iter()
+            .filter_map(|id| b.spaces.get(id))
+            .map(|s| (s.id.clone(), s.name.clone(), s.icon.clone()))
+            .collect();
+        (
+            list,
+            b.settings
+                .str("defaultSpaceId")
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    };
+    let default_name = list
+        .iter()
+        .find(|(id, _, _)| *id == default)
+        .map_or("", |(_, n, _)| n.as_str())
+        .to_owned();
+    let picker = {
+        let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
+        crate::pages::pop_up("default-space", &default_name, 160., theme)
+            .on_click(move |_, _, cx| {
+                let items: Vec<bay_widgets::MenuItem> = list
+                    .iter()
+                    .map(|(id, name, _)| {
+                        bay_widgets::MenuItem::action(id.clone(), name.clone())
+                            .checked(*id == default)
+                    })
+                    .collect();
+                if let Some(id) = bay_widgets::show_menu(&items) {
+                    update_store(&shell, cx, |b| b.set_default_space(&id));
+                }
+            })
+            .into_any_element()
+    };
+    let rows: Vec<AnyElement> = list
+        .iter()
+        .map(|(id, name, icon)| {
+            let is_default = *id == default;
+            let (open_id, menu_id, shell_menu) = (id.clone(), id.clone(), shell.clone());
+            div()
+                .id(SharedString::from(format!("space-row-{id}")))
+                .h(px(44.))
+                .pl(px(12.))
+                .pr(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .hover(|d| d.bg(color(form.selected)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.nav.go("spaces", Some(&open_id));
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        let only = shell_menu.read(cx).store.space_order.len() <= 1;
+                        let items = [
+                            bay_widgets::MenuItem::action("details", "Show Space Details"),
+                            bay_widgets::MenuItem::action("default", "Make Default Space")
+                                .enabled(!is_default),
+                            bay_widgets::MenuItem::separator(),
+                            bay_widgets::MenuItem::action("delete", "Delete Space…").enabled(!only),
+                        ];
+                        match bay_widgets::show_menu(&items).as_deref() {
+                            Some("details") => this.nav.go("spaces", Some(&menu_id)),
+                            Some("default") => {
+                                update_store(&shell_menu, cx, |b| b.set_default_space(&menu_id))
+                            }
+                            Some("delete") => {
+                                delete_space(&shell_menu, &menu_id, cx);
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .size(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::sidebar::space_glyph(
+                            icon.as_deref(),
+                            name,
+                            15.,
+                            theme,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(color(&theme.text_primary))
+                                .child(SharedString::from(name.clone())),
+                        )
+                        .when(is_default, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(color(&theme.text_secondary))
+                                    .child("Default"),
+                            )
+                        }),
+                )
+                .child(
+                    Icon::new("chevron.right")
+                        .size(11.)
+                        .weight(600)
+                        .color(color(&theme.text_tertiary)),
+                )
+                .into_any_element()
+        })
+        .collect();
+    vec![
+        div()
+            .mt(px(20.))
+            .text_size(px(12.5))
+            .line_height(px(17.))
+            .text_color(color(&theme.text_secondary))
+            .child("Each space has its own browsing profile, with separate tabs, pinned tabs, history, logins, cookies, passwords, extensions and bookmarks. Its icon and theme help you tell it apart.")
+            .into_any_element(),
+        section_header(theme, "New windows open with", None),
+        group(theme, vec![row(theme, "Default space", Some("Used for new windows."), Some(picker))]),
+        div()
+            .flex()
+            .items_end()
+            .child(div().flex_1().child(section_header(theme, "Spaces", Some("⌃1–⌃9 switch to the first nine."))))
+            .child(div().mb(px(8.)).child(button("space-create", "Create Space", false, theme).on_click({
+                let shell = shell.clone();
+                move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
+            })))
+            .into_any_element(),
+        group(theme, rows),
+    ]
+}
+
+const SPACE_CLEAN_UP: [(&str, &str); 6] = [
+    ("app", "Tabs setting"),
+    ("12", "12 hours"),
+    ("24", "24 hours"),
+    ("168", "7 days"),
+    ("720", "30 days"),
+    ("never", "Never"),
+];
+
+/// A space's details (SpaceDetailsPane): its name, colour and theme, its clean-up time, and making it the default
+/// or deleting it.
+fn space_details(
+    view: &SettingsWindow,
+    space: &str,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let shell = view.shell.clone();
+    let form = form_colors(theme.dark);
+    let Some(profile) = shell.read(cx).store.spaces.get(space).cloned() else {
+        return vec![not_yet(theme, "square.stack.fill", "This space is gone")];
+    };
+    let (is_default, only) = {
+        let b = &shell.read(cx).store;
+        (
+            b.settings.str("defaultSpaceId") == Some(space),
+            b.space_order.len() <= 1,
+        )
+    };
+    let space_owned = space.to_owned();
+    let custom_theme = profile.theme.clone().flatten();
+    let swatches = bay_theme::look::SPACE_COLORS
+        .iter()
+        .map(|(id, name, swatch)| {
+            let chosen = custom_theme.is_none() && profile.color == *id;
+            let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());
+            div()
+                .id(SharedString::from(format!("swatch-{id}")))
+                .size(px(20.))
+                .rounded(px(10.))
+                .p(px(2.))
+                .border(px(2.))
+                .border_color(if chosen {
+                    color(swatch)
+                } else {
+                    color("#00000000")
+                })
+                .aria_label(*name)
+                .on_click(move |_, _, cx| {
+                    let (space, id) = (space.clone(), id.clone());
+                    update_store(&shell, cx, |b| {
+                        b.update_space(
+                            &space,
+                            bay_state::store::SpacePatch {
+                                color: Some(id),
+                                theme: Some(None),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                })
+                .child(div().size_full().rounded(px(8.)).bg(color(swatch)))
+        });
+    let clean_up = match profile.clean_up_after_hours {
+        None => "app".to_owned(),
+        Some(None) => "never".to_owned(),
+        Some(Some(h)) => format!("{}", h.0),
+    };
+    let name_field = view
+        .space_name
+        .as_ref()
+        .filter(|(id, _)| id == space)
+        .map(|(_, f)| f.clone());
+    let patch = |patch: bay_state::store::SpacePatch| {
+        let (shell, space) = (shell.clone(), space_owned.clone());
+        move |cx: &mut gpui::App| {
+            let (space, patch) = (space.clone(), patch.clone());
+            update_store(&shell, cx, |b| b.update_space(&space, patch))
+        }
+    };
+    let remove_theme = patch(bay_state::store::SpacePatch {
+        theme: Some(None),
+        ..Default::default()
+    });
+    vec![
+        div()
+            .mt(px(6.))
+            .flex()
+            .child(
+                button("spaces-all", "All Spaces", false, theme).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.nav.go("spaces", None);
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element(),
+        div()
+            .mt(px(18.))
+            .flex()
+            .justify_center()
+            .child(crate::sidebar::space_glyph(
+                profile.icon.as_deref(),
+                &profile.name,
+                48.,
+                theme,
+            ))
+            .into_any_element(),
+        section_header(theme, "Space", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "Name",
+                    None,
+                    name_field.map(|field| {
+                        div()
+                            .w(px(220.))
+                            .h(px(26.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .bg(color(form.field))
+                            .border(px(1.))
+                            .border_color(color(form.field_border))
+                            .text_size(px(13.))
+                            .child(div().flex_1().min_w_0().child(field))
+                            .into_any_element()
+                    }),
+                ),
+                row(
+                    theme,
+                    "Theme colour",
+                    Some("Tints this space's windows and New Tab page."),
+                    Some(
+                        div()
+                            .flex()
+                            .gap(px(4.))
+                            .children(swatches)
+                            .into_any_element(),
+                    ),
+                ),
+                row(
+                    theme,
+                    "Custom theme",
+                    Some(&match &custom_theme {
+                        Some(t) => format!(
+                            "{} colour{}, its own intensity and grain.",
+                            t.colors.len(),
+                            if t.colors.len() == 1 { "" } else { "s" }
+                        ),
+                        None => "Your own colours, intensity and grain, as Arc's theme editor."
+                            .to_owned(),
+                    }),
+                    Some(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .when(custom_theme.is_some(), |d| {
+                                d.child(
+                                    button("theme-remove", "Remove", false, theme)
+                                        .on_click(move |_, _, cx| remove_theme(cx)),
+                                )
+                            })
+                            .child(
+                                button(
+                                    "theme-edit",
+                                    if custom_theme.is_some() {
+                                        "Edit…"
+                                    } else {
+                                        "Customize…"
+                                    },
+                                    false,
+                                    theme,
+                                )
+                                .on_click({
+                                    let (shell, space) = (shell.clone(), space_owned.clone());
+                                    move |_, _, cx| edit_space_in_window(&shell, &space, true, cx)
+                                }),
+                            )
+                            .into_any_element(),
+                    ),
+                ),
+            ],
+        ),
+        section_header(theme, "Tabs", None),
+        group(
+            theme,
+            vec![{
+                let (shell, space) = (shell.clone(), space_owned.clone());
+                pop_up_row(
+                    theme,
+                    "Clean up tabs I haven't used in",
+                    Some(
+                        "Pinned, kept, grouped and playing tabs stay. Cleaned tabs are listed under Recently Cleaned.",
+                    ),
+                    &SPACE_CLEAN_UP,
+                    &clean_up,
+                    180.,
+                    move |v, cx| {
+                        let hours = match v {
+                            "app" => None,
+                            "never" => Some(None),
+                            n => n.parse::<f64>().ok().map(Some),
+                        };
+                        let space = space.clone();
+                        update_store(&shell, cx, |b| {
+                            b.update_space(
+                                &space,
+                                bay_state::store::SpacePatch {
+                                    clean_up_after_hours: hours,
+                                    ..Default::default()
+                                },
+                            )
+                        })
+                    },
+                )
+            }],
+        ),
+        section_header(theme, "Browsing Data", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "Make Default Space",
+                    Some(if is_default {
+                        "New windows already open with this space."
+                    } else {
+                        "Open new windows with this space."
+                    }),
+                    Some(
+                        button("space-default", "Make Default", false, theme)
+                            .when(is_default, |b| b.opacity(0.5))
+                            .on_click({
+                                let (shell, space) = (shell.clone(), space_owned.clone());
+                                move |_, _, cx| {
+                                    if !is_default {
+                                        update_store(&shell, cx, |b| b.set_default_space(&space));
+                                    }
+                                }
+                            })
+                            .into_any_element(),
+                    ),
+                ),
+                row(
+                    theme,
+                    "Delete Selected Space",
+                    Some(if only {
+                        "You can't delete your only space."
+                    } else {
+                        "Removes its tabs, history, bookmarks, passwords, extensions and site data."
+                    }),
+                    Some(
+                        button("space-delete", "Delete…", false, theme)
+                            .text_color(color(form.destructive))
+                            .when(only, |b| b.opacity(0.5))
+                            .on_click(cx.listener({
+                                let (shell, space) = (shell.clone(), space_owned.clone());
+                                move |this, _, _, cx| {
+                                    if !only && delete_space(&shell, &space, cx) {
+                                        this.nav.go("spaces", None);
+                                        cx.notify();
+                                    }
+                                }
+                            }))
+                            .into_any_element(),
+                    ),
                 ),
             ],
         ),
