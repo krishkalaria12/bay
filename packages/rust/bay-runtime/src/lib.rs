@@ -15,11 +15,13 @@ pub mod history;
 pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
+pub mod links_pane;
 pub mod menu_lists;
 pub mod open;
 pub mod pages;
 pub mod saver;
 pub mod settings_nav;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod windows;
 

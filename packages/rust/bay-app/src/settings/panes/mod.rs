@@ -8,6 +8,8 @@ mod extensions;
 mod general;
 mod links;
 mod live_folders;
+mod pane_state;
+mod parts;
 mod passwords;
 mod plugins;
 mod privacy;
@@ -27,6 +29,8 @@ use gpui::{
 
 use super::SettingsWindow;
 use super::controls::not_yet;
+
+pub use pane_state::PaneState;
 
 pub fn pane(
     view: &mut SettingsWindow,
@@ -169,4 +173,13 @@ pub(super) fn site_icon(
             .color(color(&theme.text_secondary))
             .into_any_element(),
     }
+}
+
+/// The sheet one of the later panes has open over the window (a link rule's editor, a plugin's details), if any.
+pub fn pane_sheet(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    links::rule_sheet(view, theme, cx)
 }

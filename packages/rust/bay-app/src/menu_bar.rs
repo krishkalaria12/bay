@@ -60,6 +60,8 @@ struct Dynamic {
     closed_groups: Vec<(String, String)>,
     /// Bookmarks' lists, for the focused window's space.
     bookmarks: bay_runtime::menu_lists::BookmarkMenus,
+    /// The person's shortcuts (Settings › Shortcuts).
+    shortcuts: bay_runtime::shortcuts::Overrides,
 }
 
 impl Dynamic {
@@ -97,6 +99,7 @@ impl Dynamic {
             closed: bay_runtime::menu_lists::recently_closed(b),
             closed_groups: bay_runtime::menu_lists::recently_closed_groups(b),
             bookmarks,
+            shortcuts: bay_runtime::shortcuts::overrides_of(b.settings.value("shortcuts")),
         }
     }
 }
@@ -107,6 +110,7 @@ impl PartialEq for Dynamic {
             && self.closed == other.closed
             && self.closed_groups == other.closed_groups
             && self.bookmarks == other.bookmarks
+            && self.shortcuts == other.shortcuts
             && self.windows.len() == other.windows.len()
             && self
                 .windows
@@ -140,7 +144,8 @@ impl MenuBar {
     pub fn install(&mut self, b: &Browser, app: &commands::AppFacts) {
         let dynamic = Dynamic::of(b);
         let to = self.sender.clone();
-        set_menu_bar(&bar(&dynamic), move |id| {
+        let items = with_shortcuts(bar(&dynamic), &dynamic.shortcuts);
+        set_menu_bar(&items, move |id| {
             let _ = to.unbounded_send(Inbound::Menu(id.to_owned()));
         });
         self.built = Some(dynamic);
@@ -720,6 +725,40 @@ fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
                 .iter()
                 .map(|(id, title)| cmd_arg(title, "restoreClosed", id)),
         );
+    }
+    items
+}
+
+/// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
+pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
+    let items = serde_json::to_value(bar(&Dynamic::of(b))).unwrap_or_default();
+    bay_runtime::shortcuts::shortcut_list(&items)
+}
+
+/// The bar with the person's keys on its commands (Menus.swift applyShortcuts).
+fn with_shortcuts(
+    mut items: Vec<MenuItem>,
+    overrides: &bay_runtime::shortcuts::Overrides,
+) -> Vec<MenuItem> {
+    fn apply(items: &mut [MenuItem], overrides: &bay_runtime::shortcuts::Overrides) {
+        for item in items {
+            if let Some(children) = item.children.as_mut() {
+                apply(children, overrides);
+            } else if let Some(id) = item.id.as_deref()
+                && item.selector.is_none()
+            {
+                let own = bay_runtime::shortcuts::Combo {
+                    key: item.key.clone(),
+                    modifiers: item.modifiers.clone(),
+                };
+                let keys = bay_runtime::shortcuts::bar_keys(id, item.hidden, &own, overrides);
+                item.key = keys.key;
+                item.modifiers = keys.modifiers;
+            }
+        }
+    }
+    if !overrides.is_empty() {
+        apply(&mut items, overrides);
     }
     items
 }

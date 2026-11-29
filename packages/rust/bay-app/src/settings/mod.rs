@@ -57,6 +57,8 @@ pub struct SettingsWindow {
     pub chromium_version: Option<String>,
     pub widevine: Option<Option<String>>,
     asked_engine: bool,
+    /// The later panes' fields, recording and sheets.
+    pub pane_state: panes::PaneState,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -157,6 +159,7 @@ impl SettingsWindow {
             chromium_version: None,
             widevine: None,
             asked_engine: false,
+            pane_state: panes::PaneState::default(),
         }
     }
 
@@ -587,6 +590,7 @@ impl SettingsWindow {
             .then(|| self.nav.space_id.clone())
             .flatten();
         self.nav.go(pane, space.as_deref());
+        self.pane_state.recording = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -895,6 +899,7 @@ impl Render for SettingsWindow {
         self.ask_engine(cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
+        let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
             .relative()
             .size_full()
@@ -949,6 +954,7 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(pane_sheet)
             .children(self.clear.clone())
     }
 }

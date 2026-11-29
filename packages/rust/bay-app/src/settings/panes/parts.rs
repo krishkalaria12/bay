@@ -1,0 +1,333 @@
+//! Form pieces the later panes share (settings/controls.tsx): a row with any description and several controls, a
+//! section header with an action, small icon buttons, buttons that can be off, pop-ups of options made at run time,
+//! labelled text fields and the sheet a pane's editor opens in.
+
+use bay_theme::Theme;
+use bay_theme::form::form_colors;
+use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::{Icon, MenuItem, color, show_menu};
+use gpui::{
+    AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
+};
+
+use crate::settings::SettingsWindow;
+use crate::settings::controls::section_header;
+
+/// The orange a clash is written in (#FF9F0A).
+pub const WARNING: &str = "#FF9F0A";
+
+/// A row (Row) whose description is any element, with its controls side by side.
+pub fn rich_row(
+    theme: &Theme,
+    title: impl IntoElement,
+    description: Option<AnyElement>,
+    controls: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .min_h(px(40.))
+        .px(px(12.))
+        .py(px(9.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(color(&theme.text_primary))
+                        .child(title),
+                )
+                .children(description),
+        )
+        .when(!controls.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(controls),
+            )
+        })
+        .into_any_element()
+}
+
+/// A description line under a row's title, in `ink` (the theme's secondary when None).
+pub fn description(theme: &Theme, text: impl Into<SharedString>, ink: Option<&str>) -> AnyElement {
+    div()
+        .mt(px(2.))
+        .text_size(px(11.5))
+        .line_height(px(15.))
+        .text_color(color(ink.unwrap_or(&theme.text_secondary)))
+        .child(text.into())
+        .into_any_element()
+}
+
+/// A section header with its action on the right (SectionHeader's `action`).
+pub fn header_with_action(
+    theme: &Theme,
+    title: &str,
+    text: Option<&str>,
+    action: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_end()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(section_header(theme, title, text)),
+        )
+        .child(div().mb(px(8.)).flex().gap(px(6.)).children(action))
+        .into_any_element()
+}
+
+/// A push button that may be off: dimmed, and its clicks not heard.
+pub fn push_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    primary: bool,
+    disabled: bool,
+    theme: &Theme,
+    pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    crate::pages::button(id, title, primary, theme)
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| {
+            d.on_click(move |_, window, cx| pressed(window, cx))
+        })
+        .into_any_element()
+}
+
+/// A destructive push button (Button kind="destructive").
+pub fn destructive_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    theme: &Theme,
+    pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    crate::pages::button(id, title, false, theme)
+        .text_color(color(form_colors(theme.dark).destructive))
+        .on_click(move |_, window, cx| pressed(window, cx))
+        .into_any_element()
+}
+
+/// A small square button with a symbol (IconButton), with its tooltip; dimmed and deaf when off.
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    icon: &str,
+    tip: &str,
+    disabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .flex_none()
+        .size(px(24.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(!disabled, |d| {
+            d.hover(move |d| d.bg(color(form.control_hover)))
+        })
+        .when(disabled, |d| d.opacity(0.35))
+        .role(gpui::Role::Button)
+        .tooltip(bay_widgets::tooltip(tip.to_owned()))
+        .child(
+            Icon::new(icon)
+                .size(11.)
+                .color(color(&theme.text_secondary)),
+        )
+}
+
+/// An option of a pop-up made at run time: (value, title), or a line between options.
+pub enum Choice {
+    Option(String, String),
+    Separator,
+}
+
+/// A pop-up (PopUp) of `options`, `current` chosen; `chosen` hears a different one. Dimmed and deaf when off.
+pub fn pop_up(
+    id: impl Into<SharedString>,
+    options: Vec<Choice>,
+    current: &str,
+    min_width: f32,
+    disabled: bool,
+    theme: &Theme,
+    chosen: impl Fn(&str, &mut App) + 'static,
+) -> AnyElement {
+    let shown = options
+        .iter()
+        .find_map(|c| match c {
+            Choice::Option(v, t) if v == current => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let current = current.to_owned();
+    crate::pages::pop_up(id.into(), &shown, min_width, theme)
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| {
+            d.on_click(move |_, _, cx| {
+                let items: Vec<MenuItem> = options
+                    .iter()
+                    .map(|c| match c {
+                        Choice::Option(v, t) => {
+                            MenuItem::action(v.clone(), t.clone()).checked(*v == current)
+                        }
+                        Choice::Separator => MenuItem::separator(),
+                    })
+                    .collect();
+                if let Some(choice) = show_menu(&items).filter(|c| *c != current) {
+                    chosen(&choice, cx);
+                }
+            })
+        })
+        .into_any_element()
+}
+
+/// A text field the settings window redraws on as it's typed in, holding `value`.
+pub fn text_field(
+    placeholder: &'static str,
+    value: &str,
+    cx: &mut Context<SettingsWindow>,
+) -> Entity<TextInput> {
+    let value = value.to_owned();
+    let field = cx.new(|cx| {
+        let mut f = TextInput::new(placeholder, cx);
+        f.set_text(value, cx);
+        f.move_to_end(cx);
+        f
+    });
+    cx.subscribe(&field, |_, _, _: &TextChanged, cx| cx.notify())
+        .detach();
+    field
+}
+
+/// A field's box (TextField), the field in it.
+pub fn field_box(theme: &Theme, field: &Entity<TextInput>) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .into_any_element()
+}
+
+/// A label over a sheet's control, with help under it.
+pub fn labelled(theme: &Theme, label: &str, control: AnyElement, help: Option<&str>) -> AnyElement {
+    div()
+        .mt(px(12.))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .mb(px(5.))
+                .text_size(px(11.5))
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(label.to_owned())),
+        )
+        .child(control)
+        .when_some(help, |d, help| {
+            d.child(
+                div()
+                    .mt(px(5.))
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .text_color(color(&theme.text_secondary))
+                    .child(SharedString::from(help.to_owned())),
+            )
+        })
+        .into_any_element()
+}
+
+/// A sheet over the settings (Sheet): its panel `width` wide over a dimmed window; a click outside closes it.
+pub fn sheet(
+    id: &'static str,
+    width: f32,
+    theme: &Theme,
+    body: Vec<AnyElement>,
+    close: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let panel = div()
+        .id(id)
+        .w(px(width))
+        .max_h(gpui::relative(0.9))
+        .overflow_y_scroll()
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .rounded(px(14.))
+        .bg(color(&theme.panel))
+        .border(px(0.5))
+        .border_color(color(&theme.panel_border))
+        .shadow_lg()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .children(body);
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-backdrop")))
+                .absolute()
+                .inset_0()
+                .bg(color(if theme.dark {
+                    "rgba(0,0,0,0.35)"
+                } else {
+                    "rgba(0,0,0,0.15)"
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(panel),
+        )
+        .into_any_element()
+}
+
+/// A sheet's title line.
+pub fn sheet_title(title: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_size(px(15.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(title.into())
+        .into_any_element()
+}
+
+/// A note under a group (the panes' small secondary text).
+pub fn note(theme: &Theme, text: impl Into<SharedString>, ink: Option<&str>) -> AnyElement {
+    div()
+        .mt(px(10.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(color(ink.unwrap_or(&theme.text_secondary)))
+        .child(text.into())
+        .into_any_element()
+}
