@@ -43,6 +43,17 @@ fn only_the_apps_services_and_never_a_private_profile_reach_the_engine() {
         1,
         "a refused call never reaches the engine"
     );
+    // A private window's own downloads can be paused.
+    engine.answer("nn_downloads_pause", json!({}));
+    assert_eq!(
+        ask(
+            &engine,
+            "nn_downloads_pause",
+            "incognito:w1",
+            json!({ "id": "d" })
+        ),
+        json!({})
+    );
 }
 
 #[test]

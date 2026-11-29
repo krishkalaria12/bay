@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 /// The engine services the app calls (packages/chromium/ios NNCoreEngineCalls.swift): history, icons, closed tabs,
 /// bookmarks, the preferences the engine allows, suggestions, spelling and the command-line agent.
-pub const SERVICES: [&str; 20] = [
+pub const SERVICES: [&str; 24] = [
     "nn_history_query",
     "nn_history_add",
     "nn_history_import",
@@ -29,6 +29,10 @@ pub const SERVICES: [&str; 20] = [
     "nn_bookmarks_tree",
     "nn_bookmarks_apply",
     "nn_bookmarks_watch",
+    "nn_downloads_list",
+    "nn_downloads_pause",
+    "nn_downloads_resume",
+    "nn_downloads_cancel",
     "nn_prefs_get",
     "nn_prefs_set",
     "nn_search_suggestions",
@@ -91,7 +95,8 @@ pub fn refusal(call: &Call) -> Option<Value> {
     if !SERVICES.contains(&call.name.as_str()) {
         return Some(error(&format!("not an engine call: {}", call.name)));
     }
-    if call.profile.starts_with("incognito") {
+    // A private window's downloads are its own: they may be listed, paused, resumed and cancelled.
+    if call.profile.starts_with("incognito") && !call.name.starts_with("nn_downloads_") {
         return Some(error("no engine data for a private profile"));
     }
     (!call.args.is_object()).then(|| error("arguments must be a JSON object"))
