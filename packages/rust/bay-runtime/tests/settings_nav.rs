@@ -36,3 +36,23 @@ fn a_search_finds_panes_by_title_and_words() {
     assert_eq!(search("TAB").remove(0)[0].id, "tabs");
     assert_eq!(item_of("privacy").title, "Privacy");
 }
+
+#[test]
+fn a_search_finds_single_settings_titles_first() {
+    use bay_runtime::settings_nav::{find_settings, settings};
+    assert!(settings().len() > 80);
+    assert!(
+        settings().iter().all(|e| e.pane != "engines"),
+        "no WebKit, no Engines pane"
+    );
+    assert!(find_settings("w").is_empty(), "one letter finds nothing");
+    let found: Vec<&str> = find_settings("warn quit")
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(found, ["general.warnBeforeQuitting"]);
+    let dark = find_settings("dark");
+    assert_eq!(dark[0].pane, "appearance", "found by its words");
+    assert!(find_settings("calculator")[0].title == "Calculator");
+    assert!(find_settings("xyzzy plugh").is_empty());
+}

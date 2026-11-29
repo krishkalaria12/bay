@@ -247,3 +247,85 @@ impl Nav {
         }
     }
 }
+
+/// A setting the sidebar's search can find (definitions.ts SETTINGS): its id, pane, title and the words it's found
+/// by. Generated from the React Native app's table (apps/browser/scripts/settings-index.mjs).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingEntry {
+    pub id: String,
+    pub pane: String,
+    pub title: String,
+    #[serde(default)]
+    pub words: String,
+    #[serde(default)]
+    pub top_tabs_title: Option<String>,
+}
+
+/// Every setting the search knows; Engines' only where WebKit is (it isn't, yet).
+pub fn settings() -> &'static [SettingEntry] {
+    static SETTINGS: std::sync::OnceLock<Vec<SettingEntry>> = std::sync::OnceLock::new();
+    SETTINGS.get_or_init(|| {
+        serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.pane != "engines")
+            .collect()
+    })
+}
+
+/// A handful at most: typing much of the alphabet shouldn't list half the settings.
+const MAX_RESULTS: usize = 6;
+
+fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '⌘' | '⌥' | '⇧')))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The settings whose words start with each of the query's (findSettings): titles that start with it first, then
+/// titles that have it, then the rest.
+pub fn find_settings(query: &str) -> Vec<&'static SettingEntry> {
+    if query.trim().chars().count() < 2 {
+        return Vec::new();
+    }
+    let terms = words_of(query);
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    let has = |words: &[String]| {
+        terms
+            .iter()
+            .all(|t| words.iter().any(|w| w.starts_with(t.as_str())))
+    };
+    let mut scored: Vec<(u8, &'static SettingEntry)> = settings()
+        .iter()
+        .filter_map(|entry| {
+            let title = words_of(&entry.title);
+            let mut all = title.clone();
+            all.extend(words_of(&entry.words));
+            if !has(&all) {
+                return None;
+            }
+            let score = if title
+                .first()
+                .is_some_and(|w| w.starts_with(terms[0].as_str()))
+            {
+                0
+            } else if has(&title) {
+                1
+            } else {
+                2
+            };
+            Some((score, entry))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| *score);
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, e)| e)
+        .collect()
+}
