@@ -401,6 +401,12 @@ extern "C" void bay_shell_window_place(void *pointer, bool has_frame, double x, 
 }
 
 // Held clear until its content has drawn (Windows.swift holdUntilContent), then shown.
+// The window's frame in screen points from the bottom-left: x, y, width, height.
+extern "C" void bay_shell_window_frame(void *pointer, double *out) {
+  NSRect frame = Object<NSWindow>(pointer).frame;
+  out[0] = frame.origin.x, out[1] = frame.origin.y, out[2] = frame.size.width, out[3] = frame.size.height;
+}
+
 extern "C" void bay_shell_window_set_alpha(void *pointer, double alpha) {
   Object<NSWindow>(pointer).alphaValue = alpha;
   if (alpha > 0) [CATransaction flush];
@@ -779,7 +785,7 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 
 // Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
 // `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp" | "scroll", x, y, modifiers?,
-// dy?} in
+// dy?, dx?, phase?} in
 // points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
 // click count (2 for a double click's second press).
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
@@ -802,7 +808,14 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
       if ([kind isEqualToString:@"scroll"]) {
         NSPoint screen = [window convertPointToScreen:at];
         CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-        CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int32_t)-[s[@"dy"] doubleValue]);
+        CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, (int32_t)-[s[@"dy"] doubleValue],
+                                                         (int32_t)[s[@"dx"] doubleValue]);
+        // A trackpad's: `phase` began, changed, ended or cancelled (`dx` right, as the fingers go).
+        NSDictionary<NSString *, NSNumber *> *phases = @{@"began" : @1, @"changed" : @2, @"ended" : @4, @"cancelled" : @8};
+        if (NSNumber *phase = [s[@"phase"] isKindOfClass:NSString.class] ? phases[s[@"phase"]] : nil) {
+          CGEventSetIntegerValueField(wheel, kCGScrollWheelEventIsContinuous, 1);
+          CGEventSetIntegerValueField(wheel, kCGScrollWheelEventScrollPhase, phase.longLongValue);
+        }
         CGEventSetLocation(wheel, CGPointMake(screen.x, top - screen.y));
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
@@ -1124,3 +1137,6 @@ extern "C" void bay_shell_page_release_transfer(const char *transfer_key) {
 extern "C" void bay_shell_release(void *object) {
   if (object) CFRelease(object);
 }
+
+// A trackpad tap, as the swipes and the pager give (NNSwipe performHaptic).
+extern "C" void bay_shell_haptic(const char *pattern) { [NNSwipe performHaptic:Text(pattern)]; }

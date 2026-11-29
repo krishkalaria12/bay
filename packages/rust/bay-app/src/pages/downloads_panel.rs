@@ -9,7 +9,7 @@ use bay_runtime::downloads::{
 use bay_runtime::history_page::host_label;
 use bay_state::model::Download;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{GlassPanel, Icon, MenuItem, color, show_menu};
+use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
@@ -17,6 +17,8 @@ use gpui::{
     relative,
 };
 use serde_json::{Value, json};
+
+mod menu;
 
 use super::downloads::file_icon_element;
 use super::page_theme;
@@ -44,6 +46,7 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
+    menu::bind_keys(cx);
     let context = Some("DownloadsPanel");
     cx.bind_keys([
         KeyBinding::new("escape", Dismiss, context),
@@ -86,6 +89,8 @@ pub struct DownloadsPanel {
     /// "Ask Where to Save Each File", once the engine has said.
     ask_where: Option<bool>,
     scroll: ScrollHandle,
+    /// ⌘K's or ⌘P's menu, drawn in the palette.
+    menu: Option<menu::PaletteMenu>,
 }
 
 impl DownloadsPanel {
@@ -115,6 +120,7 @@ impl DownloadsPanel {
             shown: false,
             ask_where: None,
             scroll: ScrollHandle::new(),
+            menu: None,
         }
     }
 
@@ -131,6 +137,7 @@ impl DownloadsPanel {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_open(cx);
         if open && !self.shown {
+            self.menu = None;
             self.filter = Filter::All;
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
@@ -272,65 +279,28 @@ impl DownloadsPanel {
         }
     }
 
-    /// ⌘P: the kinds of file to show.
-    fn filters(&mut self, _: &Filters, _: &mut Window, cx: &mut Context<Self>) {
-        let items: Vec<MenuItem> = FILTERS
-            .iter()
-            .enumerate()
-            .map(|(i, (f, title, icon))| {
-                MenuItem::action(i.to_string(), *title)
-                    .symbol(icon)
-                    .checked(*f == self.filter)
-            })
-            .collect();
-        if let Some(i) = show_menu(&items).and_then(|c| c.parse::<usize>().ok()) {
-            self.filter = FILTERS[i].0;
-            self.selected = 0;
-            cx.notify();
-        }
+    /// ⌘P: the kinds of file to show, in the palette's menu.
+    fn filters(&mut self, _: &Filters, window: &mut Window, cx: &mut Context<Self>) {
+        let actions = bay_runtime::palette_menu::filter_actions(self.filter);
+        self.open_menu(menu::MenuKind::Filter, "Show".into(), actions, window, cx);
     }
 
-    /// ⌘K: what can be done with the selected download, then the panel's own (downloadActions).
-    fn actions(&mut self, _: &Actions, _: &mut Window, cx: &mut Context<Self>) {
+    /// ⌘K: what can be done with the selected download, then the panel's own (downloadActions), in the palette's
+    /// menu.
+    fn actions(&mut self, _: &Actions, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return self.close_menu(window, cx);
+        }
         let d = self.current(cx);
-        let mut items = Vec::new();
-        if let Some(d) = &d {
-            let exists = is_finished(d) && file_action(FileAction::Exists, &d.path);
-            if d.state == "downloading" {
-                items.push(if d.paused == Some(true) {
-                    MenuItem::action("resume", "Resume").symbol("play")
-                } else {
-                    MenuItem::action("pause", "Pause").symbol("pause")
-                });
-                let when_done = self.shell.read(cx).engine.open_when_done.contains(&d.id);
-                items.push(
-                    MenuItem::action("whenDone", "Open When Done")
-                        .symbol("arrow.up.forward.app")
-                        .checked(when_done),
-                );
-                items.push(MenuItem::action("cancel", "Cancel Download").symbol("xmark.circle"));
-            } else if exists {
-                items.push(MenuItem::action("open", "Open").symbol("arrow.up.forward.app"));
-                items.push(MenuItem::action("reveal", "Show in Finder").symbol("folder"));
-                items.push(MenuItem::action("copyFile", "Copy File").symbol("doc.on.doc"));
-            }
-            if is_finished(d) && !d.path.is_empty() {
-                items.push(MenuItem::action("copyPath", "Copy Path").symbol("text.alignleft"));
-            }
-            items.push(MenuItem::action("copy", "Copy Download Link").symbol("link"));
-            if d.state != "downloading" {
-                items.push(MenuItem::separator());
-                if exists {
-                    items.push(MenuItem::action("trash", "Move to Trash").symbol("trash"));
-                }
-                items.push(MenuItem::action("remove", "Remove from List").symbol("minus.circle"));
-            }
-            items.push(MenuItem::separator());
-        }
-        items.push(MenuItem::action("folder", "Open Downloads Folder").symbol("folder"));
-        if let Some(ask) = self.ask_where {
-            items.push(MenuItem::action("ask", "Ask Where to Save Each File").checked(ask));
-        }
+        let exists = d
+            .as_ref()
+            .is_some_and(|d| is_finished(d) && file_action(FileAction::Exists, &d.path));
+        let when_done = d
+            .as_ref()
+            .is_some_and(|d| self.shell.read(cx).engine.open_when_done.contains(&d.id));
+        let tidy = d
+            .as_ref()
+            .and_then(|d| super::tidy_name::suggestion(&self.shell, d, cx));
         let clearable = self
             .shell
             .read(cx)
@@ -338,23 +308,43 @@ impl DownloadsPanel {
             .downloads_in(&self.window_id)
             .iter()
             .any(|x| x.state != "downloading");
-        if clearable {
-            items.push(MenuItem::action("clear", "Clear Downloads").symbol("clear"));
-        }
-        let Some(choice) = show_menu(&items) else {
-            return;
-        };
+        let actions = bay_runtime::palette_menu::download_actions(
+            d.as_ref(),
+            exists,
+            when_done,
+            tidy.as_ref().map(|t| t.filename.as_str()),
+            self.ask_where,
+            clearable,
+        );
+        let title = d
+            .as_ref()
+            .map(|d| d.filename.clone())
+            .filter(|f| !f.is_empty())
+            .unwrap_or_else(|| "Downloads".into());
+        self.open_menu(menu::MenuKind::Actions, title, actions, window, cx);
+    }
+
+    /// An action of ⌘K's menu, on the download it was opened for.
+    fn run_action(&mut self, choice: &str, cx: &mut Context<Self>) {
+        let d = self.current(cx);
         let (path, url, id) = d
             .as_ref()
             .map(|d| (d.path.clone(), d.url.clone(), d.id.clone()))
             .unwrap_or_default();
-        match choice.as_str() {
-            "pause" | "resume" | "cancel" => self.command(&choice, &id, cx),
+        match choice {
+            "pause" | "resume" | "cancel" => self.command(choice, &id, cx),
             "whenDone" => self.shell.update(cx, |shell, _| {
                 if !shell.engine.open_when_done.remove(&id) {
                     shell.engine.open_when_done.insert(id.clone());
                 }
             }),
+            "tidy" => {
+                if let Some(d) = &d
+                    && let Some(t) = super::tidy_name::suggestion(&self.shell, d, cx)
+                {
+                    super::tidy_name::rename(&self.shell, d, &t.filename, cx);
+                }
+            }
             "open" => {
                 file_action(FileAction::Open, &path);
             }
@@ -678,7 +668,8 @@ impl Render for DownloadsPanel {
                                     .child(body)
                                     .child(footer),
                             ),
-                        ),
+                        )
+                        .children(self.render_menu(&theme, width, height, cx)),
                 ),
         )
         .with_priority(1)

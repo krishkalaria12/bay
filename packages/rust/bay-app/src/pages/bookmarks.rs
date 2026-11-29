@@ -38,26 +38,14 @@ const UNDO_FOR: Duration = Duration::from_secs(8);
 #[derive(Clone)]
 pub struct BookmarkDrag {
     ids: Vec<String>,
-    title: SharedString,
 }
 
-struct Ghost(SharedString, gpui::Rgba, gpui::Rgba);
+/// What a drag shows under the pointer: nothing, the row itself slides (BookmarksPage.tsx's row dy).
+struct NoGhost;
 
-impl Render for Ghost {
+impl Render for NoGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(ROW))
-            .w(px(240.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(px(7.))
-            .bg(self.1)
-            .shadow_lg()
-            .text_size(px(13.))
-            .text_color(self.2)
-            .truncate()
-            .child(self.0.clone())
     }
 }
 
@@ -79,6 +67,8 @@ pub struct BookmarksPage {
     focus: FocusHandle,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
+    /// The row pressed, where, and once it's dragged how far it has slid.
+    slide: Option<(String, gpui::Pixels, Option<f32>)>,
 }
 
 impl BookmarksPage {
@@ -108,6 +98,7 @@ impl BookmarksPage {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
+            slide: None,
         }
     }
 
@@ -410,6 +401,7 @@ impl BookmarksPage {
     }
 
     fn dropped(&mut self, drag: &BookmarkDrag, ids: &[String], cx: &mut Context<Self>) {
+        self.slide = None;
         if let Some(drop) = self.drop.take() {
             let (moving, ids) = (drag.ids.clone(), ids.to_vec());
             update_store(&self.shell, cx, |b| apply_drop(b, &drop, &moving, &ids));
@@ -770,6 +762,10 @@ impl Render for BookmarksPage {
                 count: rows.len(),
                 searching,
                 ids: ids.clone(),
+                slide: self
+                    .slide
+                    .as_ref()
+                    .and_then(|(id, _, dy)| dy.map(|dy| (id.clone(), dy))),
             });
             let rows = Rc::new(rows);
             let list = virtual_list("bookmarks-list", &items, &self.scroll, {
@@ -839,8 +835,24 @@ impl Render for BookmarksPage {
             .bg(color(&theme.card))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.set_drop(None, cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.slide = None;
+                    this.set_drop(None, cx)
+                }),
             )
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                if this.slide.take().is_some_and(|(_, _, dy)| dy.is_some()) {
+                    cx.notify();
+                }
+            }))
+            .on_drag_move::<BookmarkDrag>(cx.listener(
+                |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
+                    if let Some((_, from, dy)) = this.slide.as_mut() {
+                        *dy = Some(f32::from(event.event.position.y - *from));
+                        cx.notify();
+                    }
+                },
+            ))
             .child(header)
             .child(body)
             .when_some(self.undo.clone(), |d, (_, count, _)| {
@@ -863,6 +875,8 @@ struct RowContext {
     count: usize,
     searching: bool,
     ids: Rc<Vec<String>>,
+    /// The row being dragged, and how far it has slid.
+    slide: Option<(String, f32)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -914,9 +928,7 @@ fn bookmark_row(
     let url_owned = url.map(str::to_owned);
     let drag = BookmarkDrag {
         ids: dragged(&ctx.ids, &ctx.selected, id),
-        title: SharedString::from(title.to_owned()),
     };
-    let dark = theme.dark;
     let menu = {
         let (ctx, id) = (ctx.clone(), id_owned.clone());
         move |cx: &mut App| {
@@ -926,7 +938,7 @@ fn bookmark_row(
                 .update(cx, |page, cx| page.row_menu(&id, &ids, searching, cx));
         }
     };
-    div()
+    let row = div()
         .id(SharedString::from(format!("bookmark-{id}")))
         .group(group.clone())
         .relative()
@@ -988,14 +1000,15 @@ fn bookmark_row(
                 menu(cx);
             }
         })
-        .on_drag(drag, move |drag, _, _, cx| {
-            let (fill, text) = if dark {
-                ("#3A3A3C", "#FFFFFF")
-            } else {
-                ("#FFFFFF", "#1D1D1F")
-            };
-            cx.new(|_| Ghost(drag.title.clone(), color(fill), color(text)))
+        .on_mouse_down(MouseButton::Left, {
+            let (this, id) = (ctx.this.clone(), id_owned.clone());
+            move |event, _, cx| {
+                this.update(cx, |page, _| {
+                    page.slide = Some((id.clone(), event.position.y, None))
+                });
+            }
         })
+        .on_drag(drag, |_, _, _, cx| cx.new(|_| NoGhost))
         .child(
             div()
                 .flex_none()
@@ -1052,8 +1065,29 @@ fn bookmark_row(
         .when(
             ctx.indicator == Some(ctx.count) && index + 1 == ctx.count,
             |d| d.child(drop_line(form.accent, false)),
-        )
-        .into_any_element()
+        );
+    // Dragged, the row slides with the pointer over the others, a little see-through.
+    match ctx.slide.as_ref().filter(|(s, _)| s == id) {
+        Some((_, dy)) => {
+            let row = if bg.is_none() {
+                row.bg(color(&theme.row_hover))
+            } else {
+                row
+            };
+            let lifted = div()
+                .relative()
+                .top(px(*dy))
+                .rounded(px(7.))
+                .bg(color(&theme.card))
+                .opacity(0.85)
+                .child(row);
+            div()
+                .h(px(ROW))
+                .child(gpui::deferred(lifted).with_priority(1))
+                .into_any_element()
+        }
+        None => row.into_any_element(),
+    }
 }
 
 fn drop_line(accent: &str, top: bool) -> impl IntoElement {

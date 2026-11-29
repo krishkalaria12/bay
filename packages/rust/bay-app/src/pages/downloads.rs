@@ -93,6 +93,13 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
             MenuItem::action("copyPath", "Copy Path").enabled(is_finished(d) && !d.path.is_empty()),
         ]
     };
+    let tidy = super::tidy_name::suggestion(shell, d, cx);
+    if let Some(t) = &tidy {
+        items.push(MenuItem::action(
+            "tidy",
+            format!("Rename to “{}”", t.filename),
+        ));
+    }
     items.extend([
         MenuItem::separator(),
         MenuItem::action("copy", "Copy Download Link"),
@@ -140,6 +147,11 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
             }
         }
         Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
+        Some("tidy") => {
+            if let Some(t) = &tidy {
+                super::tidy_name::rename(shell, d, &t.filename, cx);
+            }
+        }
         _ => {}
     }
 }
@@ -230,10 +242,10 @@ impl Render for DownloadsPage {
             &items,
             &self.scroll,
             {
-                move |range, _, _| {
+                move |range, _, cx| {
                     range
                         .map(|i| match i.checked_sub(1).and_then(|i| downloads.get(i)) {
-                            Some(d) => download_card(&ctx, d),
+                            Some(d) => download_card(&ctx, d, cx),
                             None => div().into_any_element(),
                         })
                         .collect()
@@ -243,7 +255,7 @@ impl Render for DownloadsPage {
     }
 }
 
-fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download) -> AnyElement {
+fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &App) -> AnyElement {
     let (shell, window_id, theme) = (&ctx.0, &ctx.1, &ctx.2);
     let form = form_colors(theme.dark);
     let running = d.state == "downloading";
@@ -289,8 +301,23 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download) -> AnyE
         ]
     } else if done {
         let path = d.path.clone();
-        vec![
+        let tidy = super::tidy_name::suggestion(shell, d, cx);
+        let tidy_button = tidy.map(|t| {
+            let (shell, d) = (shell.clone(), d.clone());
             button(
+                SharedString::from(format!("dl-tidy-{}", d.id)),
+                "Tidy Name",
+                false,
+                theme,
+            )
+            .on_click(move |_, _, cx| {
+                super::tidy_name::rename(&shell, &d, &t.filename, cx);
+            })
+            .into_any_element()
+        });
+        tidy_button
+            .into_iter()
+            .chain([button(
                 SharedString::from(format!("dl-reveal-{}", d.id)),
                 "Show in Finder",
                 false,
@@ -299,8 +326,8 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download) -> AnyE
             .on_click(move |_, _, _| {
                 file_action(FileAction::Reveal, &path);
             })
-            .into_any_element(),
-        ]
+            .into_any_element()])
+            .collect()
     } else {
         Vec::new()
     };

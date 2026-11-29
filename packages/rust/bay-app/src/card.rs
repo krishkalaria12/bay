@@ -349,6 +349,7 @@ fn pane(
     fullscreen: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let swipe_icons = swipe_favicons(view, tab_id, cx);
     let shell = view.shell.read(cx);
     let b = &shell.store;
     let Some(tab) = b.tabs.get(tab_id).cloned() else {
@@ -392,7 +393,7 @@ fn pane(
             body = body.child(find_bar(view, theme, tab_id, &find, cx));
         }
         if let Some(swipe) = nav_swipe {
-            body = body.child(swipe_capsule(theme, swipe));
+            body = body.child(swipe_capsule(theme, swipe, &swipe_icons));
         }
         if !facts.status.is_empty() {
             body = body.child(status_bubble(theme, &facts.status, rect.width as f32 / 2.));
@@ -1474,123 +1475,152 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The capsule a swipe across the page pulls in from its edge (SwipeOverlay.tsx SwipeCapsule): it grows and its arrow
-/// with it once letting go would go.
-fn swipe_capsule(theme: &Theme, swipe: crate::app::NavSwipe) -> AnyElement {
-    if let Some((items, picked, _)) = &swipe.list {
-        return swipe_list(theme, swipe.back, items, *picked);
-    }
-    const SIZE: f32 = 72.;
-    const SIZE_CONFIRMED: f32 = 82.;
-    const INSET: f32 = 14.;
-    const RUBBER: f32 = 0.15;
-    let size = if swipe.confirmed {
-        SIZE_CONFIRMED
-    } else {
-        SIZE
-    };
-    let progress = (swipe.distance / crate::app::SWIPE_UNIT).max(0.) as f32;
-    // capsuleOffset: rubber-banded past the inset.
-    let limit = size + INSET;
-    let value = progress * limit;
-    let banded = if value <= limit {
-        value
-    } else {
-        limit + (1. - 1. / ((value - limit) * RUBBER / limit + 1.)) * limit
-    };
-    let offset = banded - size;
-    let capsule = div()
-        .absolute()
-        .top(gpui::relative(0.5))
-        .mt(px(-size / 2.))
-        .size(px(size))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow_lg()
-        .child(
-            Icon::new(if swipe.back {
-                "chevron.left"
-            } else {
-                "chevron.right"
-            })
-            .size(if swipe.confirmed { 34. } else { 28. })
-            .color(color(if swipe.confirmed {
-                &theme.text_primary
-            } else {
-                &theme.text_secondary
-            })),
-        );
-    if swipe.back {
-        capsule.left(px(offset)).into_any_element()
-    } else {
-        capsule.right(px(offset)).into_any_element()
-    }
+/// The favicons of a held swipe's history list (SwipeOverlay.tsx DestinationList's useHistoryFavicons).
+fn swipe_favicons(
+    view: &BrowserWindow,
+    tab_id: &str,
+    cx: &mut Context<BrowserWindow>,
+) -> Vec<Option<crate::engine::Favicon>> {
+    view.shell.update(cx, |shell, _| {
+        let urls: Vec<String> = shell
+            .nav_swipes
+            .get(tab_id)
+            .and_then(|s| s.list.as_ref())
+            .map(|(items, _, _)| items.iter().map(|i| i.url.clone()).collect())
+            .unwrap_or_default();
+        let Some(space) = shell.store.tabs.get(tab_id).map(|t| t.space_id.clone()) else {
+            return Vec::new();
+        };
+        let profile = shell.store.engine_profile(&space);
+        urls.iter()
+            .map(|url| shell.engine.favicon(&profile, url, None))
+            .collect()
+    })
 }
 
-/// A held swipe's history list in place of its capsule (SwipeOverlay.tsx's list): the picked row highlighted.
-fn swipe_list(
+/// The capsule a swipe across the page pulls in from its edge (SwipeOverlay.tsx SwipeCapsule): it springs bigger with
+/// its arrow once letting go would go, springs open into the history list when held, and fades and shrinks away.
+fn swipe_capsule(
     theme: &Theme,
-    back: bool,
-    items: &[bay_runtime::history::HistoryItem],
-    picked: usize,
+    swipe: crate::app::NavSwipe,
+    icons: &[Option<crate::engine::Favicon>],
 ) -> AnyElement {
-    const ROW: f32 = 38.;
-    const PAD: f32 = 8.;
-    const WIDTH: f32 = 200.;
-    let height = items.len() as f32 * ROW + PAD * 2.;
-    let rows = items.iter().enumerate().map(|(i, item)| {
-        div()
-            .h(px(ROW))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(10.))
-            .when(i == picked, |d| d.bg(color(&theme.row_selected)))
-            .child(
-                Icon::new(if item.offset == bay_runtime::history::Offset::NewTab {
-                    "plus.square"
-                } else {
-                    "globe"
-                })
-                .size(13.)
-                .color(color(&theme.icon)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(13.))
-                    .text_color(color(&theme.text_primary))
-                    .child(gpui::SharedString::from(item.title.clone())),
-            )
-    });
-    let list = div()
+    use bay_runtime::motion::{SWIPE_LIST_PAD, SWIPE_LIST_ROW, SWIPE_LIST_WIDTH};
+    let f = swipe.capsule.frame(crate::motion::now());
+    // The dismiss's shrink, about the capsule's middle.
+    let (w, h) = ((f.width * f.scale) as f32, (f.height * f.scale) as f32);
+    let x = (f.x + f.width * (1. - f.scale) / 2.) as f32;
+    let top = (f.top + f.height * (1. - f.scale) / 2.) as f32;
+    let ink = if theme.dark { 0xFFFFFFD9 } else { 0x000000D9 };
+    let mut capsule = div()
         .absolute()
         .top(gpui::relative(0.5))
-        .mt(px(-height / 2.))
-        .w(px(WIDTH))
-        .h(px(height))
-        .p(px(PAD))
-        .rounded(px(18.))
+        .mt(px(top))
+        .w(px(w))
+        .h(px(h))
+        .opacity(f.opacity as f32)
+        .rounded(px(f.radius as f32 * f.scale as f32))
+        .overflow_hidden()
         .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
+        .border(px(1.))
+        .border_color(rgba(if theme.dark { 0xFFFFFF26 } else { 0x00000020 }))
         .shadow_lg()
-        .flex()
-        .flex_col()
-        .children(rows);
-    if back {
-        list.left(px(14.)).into_any_element()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(f.icon_opacity as f32)
+                .child(
+                    Icon::new(if swipe.back {
+                        "chevron.left"
+                    } else {
+                        "chevron.right"
+                    })
+                    .size((28. * f.icon_scale * f.scale) as f32)
+                    .color(rgba(ink)),
+                ),
+        );
+    if !theme.dark && f.confirm > 0. {
+        let wash = (0.4 * f.confirm * 255.) as u32;
+        capsule = capsule.child(div().absolute().inset_0().bg(rgba(0xFFFFFF00 | wash)));
+    }
+    if let Some((items, picked, _)) = &swipe.list {
+        let rows = items.iter().enumerate().map(|(i, item)| {
+            let favicon = icons.get(i).cloned().flatten();
+            let icon = if item.offset == bay_runtime::history::Offset::NewTab {
+                Icon::new("plus.square")
+                    .size(14.)
+                    .color(color(&theme.icon))
+                    .into_any_element()
+            } else if let Some(image) = favicon {
+                gpui::img(image)
+                    .size(px(16.))
+                    .rounded(px(4.))
+                    .into_any_element()
+            } else {
+                Icon::new("globe")
+                    .size(14.)
+                    .color(color(&theme.icon))
+                    .into_any_element()
+            };
+            div()
+                .h(px(SWIPE_LIST_ROW as f32))
+                .px(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(13.))
+                        .text_color(color(if i == *picked {
+                            &theme.text_primary
+                        } else {
+                            &theme.text_secondary
+                        }))
+                        .child(SharedString::from(item.title.clone())),
+                )
+        });
+        capsule = capsule.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(SWIPE_LIST_WIDTH as f32))
+                .py(px(SWIPE_LIST_PAD as f32))
+                .opacity(f.list as f32)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .top(px((SWIPE_LIST_PAD + f.pill) as f32))
+                        .h(px(SWIPE_LIST_ROW as f32))
+                        .rounded(px(10.))
+                        .bg(rgba(if theme.dark { 0xFFFFFF1A } else { 0x0000001A })),
+                )
+                .children(rows),
+        );
+    }
+    if swipe.back {
+        capsule.left(px(x)).into_any_element()
     } else {
-        list.right(px(14.)).into_any_element()
+        capsule.right(px(x)).into_any_element()
     }
 }

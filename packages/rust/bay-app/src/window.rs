@@ -95,6 +95,8 @@ pub struct BrowserWindow {
     pub find_note: Option<(String, bool)>,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
+    /// The pager's and the download flight's motion.
+    pub motion: crate::motion::WindowMotion,
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
@@ -163,6 +165,7 @@ impl BrowserWindow {
             find_request: None,
             find_note: None,
             divider_origin: None,
+            motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
         }
@@ -321,6 +324,9 @@ impl BrowserWindow {
     /// Two fingers sideways over the sidebar or strip page between spaces (spaces/SpaceSwipe.tsx): past 60 points one
     /// way, the next or the previous space, once a gesture, a quarter second apart (Dia's cooldown).
     pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        if self.pager_scroll(event, cx) {
+            return;
+        }
         let delta = match event.delta {
             gpui::ScrollDelta::Pixels(p) => p,
             gpui::ScrollDelta::Lines(l) => gpui::point(px(l.x * 20.), px(l.y * 20.)),
@@ -342,7 +348,7 @@ impl BrowserWindow {
         }
         let step = if self.swipe.0 < 0. { 1 } else { -1 };
         self.swipe = (0., Some(std::time::Instant::now()));
-        crate::commands::cycle_space(&self.shell, &self.id, step, cx);
+        self.pager_step(step, cx);
     }
 
     /// ⌃⇥ (spaceSwitcher.ts switcherStep): the first press picks the previous tab and shows the list a moment later;
@@ -783,6 +789,9 @@ impl Render for BrowserWindow {
             .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
         let library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
+        if self.animating(cx) {
+            window.request_animation_frame();
+        }
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let Some(w) = b.windows.get(&self.id) else {
@@ -961,9 +970,20 @@ impl Render for BrowserWindow {
                         || y > f64::from(f32::from(size.height));
                     if outside {
                         let w = this.id.clone();
+                        let mut opened = None;
                         crate::app::update_store(&this.shell, cx, |b| {
-                            bay_runtime::windows::drop_tabs_outside(b, &ids, &w, x, y);
+                            let before = b.windows.len();
+                            let to = bay_runtime::windows::drop_tabs_outside(b, &ids, &w, x, y);
+                            let frame = b.windows.get(&w).and_then(|w| w.frame);
+                            opened = to
+                                .filter(|_| b.windows.len() > before)
+                                .zip(frame.map(|[fx, fy, _, fh]| (fx.0 + x, fy.0 + fh.0 - y)));
                         });
+                        // The new window grows from where the tab was let go.
+                        if let Some((id, point)) = opened {
+                            this.shell
+                                .update(cx, |shell, _| shell.grow_from.insert(id, point));
+                        }
                     }
                 }),
             )
@@ -1114,6 +1134,7 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .when(panel_open, |root| {
                 self.command_bar

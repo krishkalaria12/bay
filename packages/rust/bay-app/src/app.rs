@@ -46,6 +46,23 @@ pub struct NavSwipe {
     entries: Vec<bay_runtime::history::Entry>,
     /// Bumped with each step: a pause that outlasts it shows the list.
     generation: u64,
+    /// Its springs and fades; once let go it stays until it has faded.
+    pub capsule: bay_runtime::motion::Capsule,
+}
+
+impl NavSwipe {
+    fn new(back: bool, dy: f64) -> Self {
+        Self {
+            back,
+            distance: 0.,
+            confirmed: false,
+            dy,
+            list: None,
+            entries: Vec::new(),
+            generation: 0,
+            capsule: Default::default(),
+        }
+    }
 }
 
 /// How far a swipe goes before letting go navigates (SWIPE_UNIT).
@@ -69,6 +86,12 @@ pub enum Inbound {
     },
     Menu(String),
     App(AppEvent),
+    /// The page's history for Back's or Forward's list.
+    HistoryMenu {
+        tab_id: String,
+        back: bool,
+        json: Option<String>,
+    },
     /// The page's history for a held swipe's list.
     SwipeList {
         tab_id: String,
@@ -245,6 +268,8 @@ pub struct Shell {
     appearance: String,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
+    /// Windows a dragged tab opens, by id: where it was let go (screen points from the bottom-left), to grow from.
+    pub grow_from: HashMap<String, (f64, f64)>,
     /// Each window's traffic lights as last sent.
     lights: HashMap<String, Lights>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
@@ -288,6 +313,7 @@ impl Shell {
             appearance: String::new(),
             lights: Default::default(),
             nav_swipes: Default::default(),
+            grow_from: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
@@ -397,6 +423,11 @@ impl Shell {
     }
 
     /// The page view of the tab, if it has one.
+    /// A browser window's engine window.
+    pub fn chrome(&self, window_id: &str) -> Option<&ChromeWindow> {
+        self.open.get(window_id).map(|o| &o.chrome)
+    }
+
     pub fn live(&self, tab_id: &str) -> Option<&Live> {
         self.live.get(tab_id)
     }
@@ -585,37 +616,89 @@ impl Shell {
     /// Back's or Forward's list (a right click on either button): the page's entries that way, as a menu; the one
     /// chosen comes back as Inbound::History.
     pub fn history_menu(&self, tab_id: &str, back: bool) {
-        use bay_runtime::history::{choose, history_items, parse_entries};
-        let (Some(live), Some(tab)) = (self.live.get(tab_id), self.store.tabs.get(tab_id)) else {
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        let (to, tab_id) = (self.queue(), tab_id.to_owned());
+        live.page.history(move |json| {
+            let _ = to.unbounded_send(Inbound::HistoryMenu { tab_id, back, json });
+        });
+    }
+
+    /// The list read: its entries' favicons are asked for, and the menu shows once they've had a moment to come
+    /// (HistoryPopover's useHistoryFavicons).
+    fn history_read(
+        &mut self,
+        tab_id: &str,
+        back: bool,
+        json: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        use bay_runtime::history::{history_items, parse_entries};
+        let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
         let kept = tab
             .new_tab_history
             .as_ref()
             .map(|k| (k.url.clone(), k.title.clone()));
+        let profile = self.store.engine_profile(&tab.space_id);
         let back_to_new_tab = self.pages.facts(tab_id).back_to_new_tab;
-        let (to, tab_id) = (self.queue(), tab_id.to_owned());
-        live.page.history(move |json| {
-            let entries = parse_entries(json.as_deref());
-            let kept_ref = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
-            let items = history_items(&entries, back, kept_ref, back_to_new_tab, 15);
-            let menu: Vec<bay_widgets::MenuItem> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| bay_widgets::MenuItem::action(i.to_string(), item.title.clone()))
-                .collect();
-            if menu.is_empty() {
-                return;
+        let entries = parse_entries(json);
+        let kept_ref = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
+        let items = history_items(&entries, back, kept_ref, back_to_new_tab, 15);
+        if items.is_empty() {
+            return;
+        }
+        let missing = items
+            .iter()
+            .filter(|i| i.offset != bay_runtime::history::Offset::NewTab)
+            .any(|i| self.engine.favicon(&profile, &i.url, None).is_none());
+        self.engine.flush();
+        let tab = tab_id.to_owned();
+        cx.spawn(async move |shell, cx| {
+            if missing {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
             }
-            let Some(item) = bay_widgets::show_menu(&menu)
-                .and_then(|choice| choice.parse::<usize>().ok())
-                .and_then(|i| items.get(i))
-            else {
-                return;
-            };
-            let step = choose(&entries, item, kept.is_some());
-            let _ = to.unbounded_send(Inbound::History { tab_id, step });
-        });
+            let _ = shell.update(cx, |shell, cx| {
+                let menu: Vec<bay_widgets::MenuItem> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut entry =
+                            bay_widgets::MenuItem::action(i.to_string(), item.title.clone());
+                        if item.offset == bay_runtime::history::Offset::NewTab {
+                            entry.symbol = Some("plus.square".into());
+                        } else {
+                            entry.image = shell
+                                .engine
+                                .favicon(&profile, &item.url, None)
+                                .map(|image| crate::engine::data_url(&image));
+                            if entry.image.is_none() {
+                                entry.symbol = Some("globe".into());
+                            }
+                        }
+                        entry
+                    })
+                    .collect();
+                let to = shell.queue();
+                let kept = kept.is_some();
+                // Shown once this update is over: the menu holds the main thread while it's open.
+                cx.defer(move |_| {
+                    let Some(item) = bay_widgets::show_menu(&menu)
+                        .and_then(|choice| choice.parse::<usize>().ok())
+                        .and_then(|i| items.get(i))
+                    else {
+                        return;
+                    };
+                    let step = bay_runtime::history::choose(&entries, item, kept);
+                    let _ = to.unbounded_send(Inbound::History { tab_id: tab, step });
+                });
+            });
+        })
+        .detach();
     }
 
     fn history_step(&mut self, tab_id: &str, step: bay_runtime::history::HistoryStep) {
@@ -949,7 +1032,7 @@ impl Shell {
             let vertical = self
                 .nav_swipes
                 .get(tab_id)
-                .is_some_and(|s| s.list.is_some());
+                .is_some_and(|s| s.list.is_some() && !s.capsule.dismissed());
             live.page.set_swipe(back, forward, vertical);
         }
     }
@@ -967,31 +1050,38 @@ impl Shell {
     ) {
         match phase {
             "began" => {
-                self.nav_swipes.insert(
-                    tab_id.to_owned(),
-                    NavSwipe {
-                        back,
-                        distance: 0.,
-                        confirmed: false,
-                        dy,
-                        list: None,
-                        entries: Vec::new(),
-                        generation: 0,
-                    },
-                );
+                self.nav_swipes
+                    .insert(tab_id.to_owned(), NavSwipe::new(back, dy));
             }
             "changed" => {
-                let Some(swipe) = self.nav_swipes.get_mut(tab_id) else {
+                let Some(swipe) = self
+                    .nav_swipes
+                    .get_mut(tab_id)
+                    .filter(|s| !s.capsule.dismissed())
+                else {
                     return;
                 };
+                let now = crate::motion::now();
                 swipe.distance = distance;
                 swipe.dy = dy;
                 swipe.generation += 1;
+                let progress = (distance / SWIPE_UNIT).max(0.);
                 if let Some((items, picked, from)) = swipe.list.as_mut() {
                     *picked = bay_runtime::history::list_selection(dy - *from, items.len());
+                    let nudge = bay_runtime::motion::list_nudge(dy - *from, items.len());
+                    if swipe.capsule.select(*picked, nudge, now) {
+                        crate::motion::haptic("alignment");
+                    }
+                    swipe.capsule.x = bay_runtime::motion::capsule_offset(
+                        progress,
+                        bay_runtime::motion::SWIPE_LIST_WIDTH,
+                    );
                     return;
                 }
-                swipe.confirmed = distance / SWIPE_UNIT >= 1.;
+                if swipe.capsule.follow(progress, now) {
+                    crate::motion::haptic("levelChange");
+                }
+                swipe.confirmed = progress >= 1.;
                 if swipe.confirmed {
                     let (generation, tab) = (swipe.generation, tab_id.to_owned());
                     cx.spawn(async move |shell, cx| {
@@ -1002,9 +1092,15 @@ impl Shell {
                 }
             }
             "ended" => {
-                let Some(swipe) = self.nav_swipes.remove(tab_id) else {
+                let Some(swipe) = self
+                    .nav_swipes
+                    .get(tab_id)
+                    .filter(|s| !s.capsule.dismissed())
+                    .cloned()
+                else {
                     return;
                 };
+                self.dismiss_swipe(tab_id, 0., cx);
                 if let Some((items, picked, _)) = &swipe.list {
                     if let Some(item) = items.get(*picked) {
                         let kept = self
@@ -1020,13 +1116,45 @@ impl Shell {
                 }
             }
             "swipe" => {
-                self.nav_swipes.remove(tab_id);
+                let mut swipe = NavSwipe::new(back, dy);
+                swipe.capsule.flick(crate::motion::now());
+                crate::motion::haptic("levelChange");
+                self.nav_swipes.insert(tab_id.to_owned(), swipe);
+                self.dismiss_swipe(tab_id, 0.12, cx);
                 self.go(tab_id, back);
             }
-            _ => {
-                self.nav_swipes.remove(tab_id);
-            }
+            _ => self.dismiss_swipe(tab_id, 0., cx),
         }
+    }
+
+    /// The capsule fades and shrinks away after `delay` seconds, and goes once faded (unless a new swipe took its
+    /// place).
+    fn dismiss_swipe(&mut self, tab_id: &str, delay: f64, cx: &mut Context<Self>) {
+        let Some(swipe) = self.nav_swipes.get_mut(tab_id) else {
+            return;
+        };
+        let now = crate::motion::now();
+        if !swipe.capsule.dismissed() {
+            swipe.capsule.dismiss(now, delay);
+        }
+        let tab = tab_id.to_owned();
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs_f64(delay + 0.25))
+                .await;
+            let _ = shell.update(cx, |shell, cx| {
+                let now = crate::motion::now();
+                if shell
+                    .nav_swipes
+                    .get(&tab)
+                    .is_some_and(|s| s.capsule.gone(now))
+                {
+                    shell.nav_swipes.remove(&tab);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The swipe held still: its page's history is read for the list (presentList).
@@ -1070,6 +1198,8 @@ impl Shell {
         if items.len() < 2 {
             return;
         }
+        swipe.capsule.show_list(items.len(), crate::motion::now());
+        crate::motion::haptic("generic");
         swipe.list = Some((items, 0, swipe.dy));
         swipe.entries = entries;
     }
@@ -1133,6 +1263,9 @@ impl Shell {
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::HistoryMenu { tab_id, back, json } => {
+                self.history_read(&tab_id, back, json.as_deref(), cx)
+            }
             Inbound::SwipeList {
                 tab_id,
                 generation,
@@ -1546,12 +1679,18 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     // A window opened beside others shows once its content has drawn (Windows.swift holdUntilContent), else it shows
     // empty, then its sidebar, then its page, for frames. The first windows at launch show at once.
     let hold = !shell.read(cx).open.is_empty();
+    let grow = std::rc::Rc::new(std::cell::Cell::new(
+        shell.update(cx, |shell, _| shell.grow_from.remove(&spec.id)),
+    ));
     if hold {
         chrome.set_alpha(0.);
         let reveal = {
             let shell = shell.clone();
             let id = spec.id.clone();
             move |cx: &mut App| {
+                if let Some(point) = grow.take() {
+                    crate::motion::grow_window(&shell, &id, point, cx);
+                }
                 if let Some(open) = shell.read(cx).open.get(&id) {
                     open.chrome.set_alpha(1.);
                 }

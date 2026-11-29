@@ -5,6 +5,7 @@
 
 mod hover;
 mod menus;
+mod pager;
 mod rows;
 
 use std::time::{Duration, Instant};
@@ -175,7 +176,10 @@ pub fn render(
             url,
         )
     };
+    view.motion.page_width = width;
+    view.sync_pager(cx);
     let list = list(view, theme, width, &layout_rows, window, cx);
+    let list = pager::paged(view, theme, width, list, window, cx);
     let header_el = header_tools(view, theme, width, right, cx);
     let field_el = field.then(|| address_field(view, theme, &active_url));
     let footer = footer(view, theme, width, has_spaces, cx);

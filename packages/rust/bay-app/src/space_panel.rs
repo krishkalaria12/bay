@@ -20,6 +20,8 @@ use gpui::{
 
 use crate::app::{Shell, update_store};
 
+mod look_controls;
+
 actions!(space_panel, [Close, Submit]);
 
 const PAD: f32 = 14.;
@@ -909,80 +911,6 @@ impl SpacePanel {
             )
             .into_any_element()
     }
-
-    /// The intensity and grain, as two bars to drag along (ThemeEditor's wave and dial).
-    fn sliders(&self, width: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let (intensity, grain) = self
-            .look
-            .theme
-            .as_ref()
-            .map_or((DEFAULT_INTENSITY, DEFAULT_GRAIN), |t| {
-                (t.intensity.0, t.grain.0)
-            });
-        let bar = |id: &'static str,
-                   label: &'static str,
-                   value: f64,
-                   intensity_bar: bool,
-                   cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .id(id)
-                        .relative()
-                        .h(px(14.))
-                        .w(px(width))
-                        .rounded_full()
-                        .bg(Self::tile(theme))
-                        .role(Role::Slider)
-                        .aria_label(label)
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(px(width * value as f32))
-                                .rounded_full()
-                                .bg(color(&theme.accent)),
-                        )
-                        .on_drag(
-                            SliderDrag {
-                                intensity: intensity_bar,
-                                width,
-                            },
-                            |_, _, _, cx| cx.new(|_| crate::card::NoPreview),
-                        )
-                        .on_drag_move::<SliderDrag>(cx.listener(
-                            |this, event: &DragMoveEvent<SliderDrag>, _, cx| {
-                                let SliderDrag { intensity, width } = *event.drag(cx);
-                                let x = f32::from(event.event.position.x - event.bounds.origin.x);
-                                let value = (x / width).clamp(0., 1.) as f64;
-                                if intensity {
-                                    this.set_dial(Some(value), None, cx);
-                                } else {
-                                    this.set_dial(None, Some(value), cx);
-                                }
-                            },
-                        )),
-                )
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(bar("theme-intensity", "Intensity", intensity, true, cx))
-            .child(bar("theme-grain", "Grain", grain, false, cx))
-            .into_any_element()
-    }
 }
 
 impl SpacePanel {
@@ -1062,12 +990,6 @@ impl SpacePanel {
 struct WheelDrag {
     width: f32,
     radius: f32,
-}
-
-#[derive(Clone, Copy)]
-struct SliderDrag {
-    intensity: bool,
-    width: f32,
 }
 
 impl Focusable for SpacePanel {
@@ -1209,7 +1131,7 @@ impl Render for SpacePanel {
                 .child(self.card(false, &theme, cx))
                 .child(self.wheel(inner, &theme, cx))
                 .child(self.swatches(inner, &theme, cx))
-                .child(self.sliders(inner, &theme, cx))
+                .child(self.look_controls(inner, &theme, cx))
                 .child(self.site_color(&theme, cx))
                 .child(if editing {
                     Self::primary("space-done", "Done", &theme)

@@ -1,5 +1,5 @@
 // Native context menus, built as the Mac app builds them (packages/desktop/ios/ShellModule.swift contextMenu): a JSON
-// list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, separator}) as an NSMenu,
+// list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, image, separator}) as an NSMenu,
 // shown at the pointer; the chosen item's id comes back.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
@@ -75,7 +75,14 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
     }
     entry.enabled = item[@"enabled"] ? [item[@"enabled"] boolValue] : YES;
     entry.state = [item[@"checked"] isEqual:@YES] ? NSControlStateValueOn : NSControlStateValueOff;
-    if ([item[@"symbol"] isKindOfClass:NSString.class]) {
+    NSURL *picture = [item[@"image"] isKindOfClass:NSString.class] ? [NSURL URLWithString:item[@"image"]] : nil;
+    NSData *pictureData = picture ? [NSData dataWithContentsOfURL:picture] : nil;
+    NSImage *pictureImage = pictureData ? [[NSImage alloc] initWithData:pictureData] : nil;
+    if (pictureImage) {
+      // A favicon, at the menu's 16 points.
+      pictureImage.size = NSMakeSize(16, 16);
+      entry.image = pictureImage;
+    } else if ([item[@"symbol"] isKindOfClass:NSString.class]) {
       entry.image = [NSImage imageWithSystemSymbolName:item[@"symbol"] accessibilityDescription:nil];
     } else if ([item[@"swatch"] isKindOfClass:NSString.class]) {
       NSColor *color = HexColor(item[@"swatch"]);
