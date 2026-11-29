@@ -67,8 +67,10 @@ pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
 /// A download's menu (downloadMenu).
 pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &mut App) {
     let exists = is_finished(d) && file_action(FileAction::Exists, &d.path);
+    let when_done = shell.read(cx).engine.open_when_done.contains(&d.id);
     let mut items = if d.state == "downloading" {
         vec![
+            MenuItem::action("whenDone", "Open When Done").checked(when_done),
             MenuItem::action(
                 if d.paused == Some(true) {
                     "resume"
@@ -113,6 +115,11 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
                 shell.engine.download_command(&shell.store, command, &id)
             });
         }
+        Some("whenDone") => shell.update(cx, |shell, _| {
+            if !shell.engine.open_when_done.remove(&id) {
+                shell.engine.open_when_done.insert(id.clone());
+            }
+        }),
         Some("open") => {
             file_action(FileAction::Open, &path);
         }

@@ -302,6 +302,12 @@ impl DownloadsPanel {
                 } else {
                     MenuItem::action("pause", "Pause").symbol("pause")
                 });
+                let when_done = self.shell.read(cx).engine.open_when_done.contains(&d.id);
+                items.push(
+                    MenuItem::action("whenDone", "Open When Done")
+                        .symbol("arrow.up.forward.app")
+                        .checked(when_done),
+                );
                 items.push(MenuItem::action("cancel", "Cancel Download").symbol("xmark.circle"));
             } else if exists {
                 items.push(MenuItem::action("open", "Open").symbol("arrow.up.forward.app"));
@@ -344,6 +350,11 @@ impl DownloadsPanel {
             .unwrap_or_default();
         match choice.as_str() {
             "pause" | "resume" | "cancel" => self.command(&choice, &id, cx),
+            "whenDone" => self.shell.update(cx, |shell, _| {
+                if !shell.engine.open_when_done.remove(&id) {
+                    shell.engine.open_when_done.insert(id.clone());
+                }
+            }),
             "open" => {
                 file_action(FileAction::Open, &path);
             }
