@@ -18,6 +18,8 @@ use gpui::{
 
 use crate::app::Shell;
 
+pub use panes::restore_app_icon;
+
 const SIDEBAR_WIDTH: f32 = 220.;
 /// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
 const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
@@ -59,6 +61,8 @@ pub struct SettingsWindow {
     asked_engine: bool,
     /// What Privacy, Passwords, Autofill and Extensions read from the engine, and their sheet.
     pub data: panes::data::PaneData,
+    /// The later panes' fields, recording and sheets.
+    pub pane_state: panes::PaneState,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -160,6 +164,7 @@ impl SettingsWindow {
             widevine: None,
             asked_engine: false,
             data: Default::default(),
+            pane_state: panes::PaneState::default(),
         }
     }
 
@@ -590,6 +595,7 @@ impl SettingsWindow {
             .then(|| self.nav.space_id.clone())
             .flatten();
         self.nav.go(pane, space.as_deref());
+        self.pane_state.recording = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -896,9 +902,10 @@ impl Render for SettingsWindow {
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
         self.ask_engine(cx);
-        let pane_sheet = panes::data::sheet(self, &theme, cx);
+        let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
+        let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
             .relative()
             .size_full()
@@ -953,6 +960,7 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(data_sheet)
             .children(pane_sheet)
             .children(self.clear.clone())
     }

@@ -587,6 +587,7 @@ dependencies = [
  "bay-dev",
  "bay-engine",
  "bay-import",
+ "bay-plugins",
  "bay-runtime",
  "bay-state",
  "bay-theme",

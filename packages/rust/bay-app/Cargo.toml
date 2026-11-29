@@ -18,6 +18,7 @@ test = false
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-engine = { path = "../bay-engine" }
 bay-import = { path = "../bay-import" }
+bay-plugins = { path = "../bay-plugins" }
 bay-runtime = { path = "../bay-runtime" }
 bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }

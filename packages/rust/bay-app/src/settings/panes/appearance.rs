@@ -281,5 +281,6 @@ pub(super) fn appearance(
         }),
     ));
     out.push(row_of(addresses.into_iter().collect()));
+    out.extend(super::app_icon::section(theme, cx));
     out
 }

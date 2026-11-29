@@ -10,17 +10,22 @@
 pub mod bookmark_dialog;
 pub mod bookmark_sync;
 pub mod bookmarks_page;
+pub mod boosts_doc;
 pub mod downloads;
 pub mod history;
 pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
+pub mod links_pane;
+pub mod live_doc;
 pub mod menu_lists;
 pub mod open;
 pub mod pages;
+pub mod plugins_pane;
 pub mod saver;
 pub mod settings_nav;
 pub mod settings_panes;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod windows;
 

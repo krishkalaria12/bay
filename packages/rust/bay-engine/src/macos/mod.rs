@@ -377,6 +377,7 @@ unsafe extern "C" fn perform_key_equivalent_hook(
 }
 
 pub mod shell;
+pub mod system;
 
 /// What the app hears of itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -33,7 +33,7 @@ pub(super) fn advanced(
             })
             .into_any_element()
     };
-    vec![
+    let mut out = vec![
         section_header(theme, "Browsing", None),
         group(
             theme,
@@ -76,6 +76,9 @@ pub(super) fn advanced(
                 ),
             ],
         ),
+    ];
+    out.extend(super::advanced_rows::websites(view, theme));
+    out.extend([
         section_header(theme, "Data", None),
         group(
             theme,
@@ -98,6 +101,9 @@ pub(super) fn advanced(
                 ),
             ],
         ),
+    ]);
+    out.extend(super::advanced_rows::terminal(view, theme, cx));
+    out.extend([
         section_header(theme, "Web engine", None),
         group(
             theme,
@@ -126,5 +132,6 @@ pub(super) fn advanced(
                 ),
             ],
         )
-    ]
+    ]);
+    out
 }
