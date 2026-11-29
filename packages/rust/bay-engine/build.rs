@@ -11,8 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 9] = [
+const SYSTEM_FRAMEWORKS: [&str; 10] = [
     "AppKit",
+    "Carbon",
     "EventKit",
     "Foundation",
     "IOKit",
@@ -57,6 +58,7 @@ fn main() {
     sources.push(manifest.join("src/macos/bridge.mm"));
     sources.push(manifest.join("src/macos/shell.mm"));
     sources.push(manifest.join("src/macos/system.mm"));
+    sources.push(manifest.join("src/macos/little_bay.mm"));
     for file in sources.iter().chain(&files(&glue, "h")) {
         println!("cargo:rerun-if-changed={}", file.display());
     }

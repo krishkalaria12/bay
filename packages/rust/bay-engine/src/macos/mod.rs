@@ -61,6 +61,8 @@ unsafe extern "C" {
     fn bay_engine_reply_terminate(quit: bool);
     fn bay_engine_system_state(memory: *mut u64, low_power: *mut bool, on_battery: *mut bool);
     fn bay_engine_terminate();
+    fn bay_engine_little_bay_menu_bar(on: bool);
+    fn bay_engine_little_bay_hot_key(key_code: c_int, modifiers: u32) -> c_int;
 }
 
 type AppHandler = unsafe extern "C" fn(kind: *const c_char);
@@ -138,6 +140,13 @@ mod stub {
     pub(super) unsafe fn bay_engine_reply_terminate(_: bool) {}
     pub(super) unsafe fn bay_engine_system_state(_: *mut u64, _: *mut bool, _: *mut bool) {}
     pub(super) unsafe fn bay_engine_terminate() {}
+    pub(super) unsafe fn bay_engine_little_bay_menu_bar(_: bool) {}
+    pub(super) unsafe fn bay_engine_little_bay_hot_key(
+        _: std::ffi::c_int,
+        _: u32,
+    ) -> std::ffi::c_int {
+        0
+    }
 }
 
 /// Runs Chromium on this thread (the process's main thread) and returns its exit code when the app quits.
@@ -380,7 +389,7 @@ pub mod shell;
 pub mod system;
 
 /// What the app hears of itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppEvent {
     /// A quit was asked for (⌘Q, the Dock, logout): save, then `reply_terminate`.
     Quit,
@@ -390,6 +399,13 @@ pub enum AppEvent {
     Active(bool),
     /// The Mac's memory pressure: 0 normal, 1 warning, 2 critical.
     Pressure(u8),
+    /// Links from another app, and that app's bundle id when the Mac says.
+    OpenUrls {
+        urls: Vec<String>,
+        source_app: Option<String>,
+    },
+    /// Little Bay's shortcut or menu bar button, from any app.
+    LittleBay,
 }
 
 type AppSink = Box<dyn Fn(AppEvent)>;
@@ -399,7 +415,23 @@ thread_local! {
 }
 
 unsafe extern "C" fn app_event(kind: *const c_char) {
-    let event = match text(kind).as_str() {
+    let kind = text(kind);
+    let event = match kind.as_str() {
+        open if open.starts_with("open:") => {
+            let batch: serde_json::Value = serde_json::from_str(&open[5..]).unwrap_or_default();
+            AppEvent::OpenUrls {
+                urls: batch["urls"]
+                    .as_array()
+                    .map(|urls| {
+                        urls.iter()
+                            .filter_map(|u| u.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                source_app: batch["sourceApp"].as_str().map(str::to_owned),
+            }
+        }
+        "littleBay" => AppEvent::LittleBay,
         "quit" => AppEvent::Quit,
         "reopen" => AppEvent::Reopen,
         "active" => AppEvent::Active(true),
@@ -423,6 +455,44 @@ pub fn on_app_event(handler: impl Fn(AppEvent) + 'static) {
     APP_SINK.with_borrow_mut(|sink| *sink = Some(Box::new(handler)));
     // SAFETY: `app_event` reads the sink this thread keeps.
     unsafe { bay_engine_set_app_handler(Some(app_event)) };
+}
+
+/// Little Bay's menu bar button, shown or taken away.
+pub fn set_little_bay_menu_bar(on: bool) {
+    // SAFETY: main thread.
+    unsafe { bay_engine_little_bay_menu_bar(on) }
+}
+
+/// Whether Little Bay's shortcut is the app's: none chosen, registered, or held by another app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotKeyStatus {
+    Off,
+    Ok,
+    Taken,
+}
+
+/// Registers Little Bay's global shortcut (a Mac key code and its modifiers: "command", "option", "control",
+/// "shift"), or takes it away (None).
+pub fn set_little_bay_hot_key(shortcut: Option<(u16, &[String])>) -> HotKeyStatus {
+    let (code, mods) = shortcut.map_or((-1, 0), |(code, modifiers)| {
+        let bit = |name: &str, bit: u32| {
+            if modifiers.iter().any(|m| m == name) {
+                bit
+            } else {
+                0
+            }
+        };
+        (
+            c_int::from(code),
+            bit("command", 1) | bit("option", 2) | bit("control", 4) | bit("shift", 8),
+        )
+    });
+    // SAFETY: main thread.
+    match unsafe { bay_engine_little_bay_hot_key(code, mods) } {
+        1 => HotKeyStatus::Ok,
+        2 => HotKeyStatus::Taken,
+        _ => HotKeyStatus::Off,
+    }
 }
 
 /// The Mac's memory (bytes), and whether it's in Low Power Mode or on battery.

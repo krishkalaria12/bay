@@ -25,6 +25,12 @@ void bay_engine_reply_terminate(bool quit);
 void bay_engine_terminate(void);
 // The app's events also report "active", "inactive" (resigned or the screen locked) and "pressure:normal|warning|critical".
 void bay_engine_system_state(uint64_t *memory, bool *low_power, bool *on_battery);
+// Links from other apps arrive as "open:" and JSON ({"urls": […], "sourceApp": bundle id}), held until a handler is
+// set; Little Bay's shortcut and menu bar button report "littleBay".
+// Little Bay from any app (little_bay.mm): the menu bar button shown or not, and the global shortcut registered (a
+// key code, or -1 for none; modifiers 1 command, 2 option, 4 control, 8 shift): 0 off, 1 registered, 2 taken.
+void bay_engine_little_bay_menu_bar(bool on);
+int bay_engine_little_bay_hot_key(int key_code, unsigned modifiers);
 
 // An NNCoreWindow: its AppKit window and the host's root view in it. Release with bay_engine_release.
 void *bay_engine_window_open(double x, double y, double width, double height);

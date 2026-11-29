@@ -31,12 +31,18 @@
 namespace {
 
 BayAppEvent gAppHandler;
+// Links that arrived before the app set its handler (a launch to open a link).
+NSMutableArray<NSString *> *gPendingOpens;
 
 void SendApp(const char *type) {
   if (gAppHandler) gAppHandler(type);
 }
 
 }  // namespace
+
+extern "C" void BayEngineSendApp(const char *type) {
+  SendApp(type);
+}
 
 @implementation BayGpuiAppDelegate {
   BOOL _didLaunch;
@@ -78,6 +84,25 @@ void SendApp(const char *type) {
   dispatch_resume(pressure);
 }
 
+// Links from other apps, with the app that sent them (its bundle id), as the Mac app's AppDelegate reads it.
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+  const int32_t pid = [[NSAppleEventManager.sharedAppleEventManager.currentAppleEvent attributeDescriptorForKeyword:keySenderPIDAttr]
+      int32Value];
+  NSString *source = pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier : nil;
+  NSMutableArray<NSString *> *addresses = [NSMutableArray array];
+  for (NSURL *url in urls) [addresses addObject:url.absoluteString];
+  NSMutableDictionary *batch = [@{@"urls" : addresses} mutableCopy];
+  if (source) batch[@"sourceApp"] = source;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:batch options:0 error:nil];
+  NSString *event = [@"open:" stringByAppendingString:[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
+  if (gAppHandler) {
+    SendApp(event.UTF8String);
+  } else {
+    if (!gPendingOpens) gPendingOpens = [NSMutableArray array];
+    [gPendingOpens addObject:event];
+  }
+}
+
 // The Dock icon clicked with no window open: the app opens one.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
   if (!visible) SendApp("reopen");
@@ -96,6 +121,11 @@ void SendApp(const char *type) {
 
 extern "C" void bay_engine_set_app_handler(BayAppEvent handler) {
   gAppHandler = handler;
+  if (handler && gPendingOpens) {
+    NSArray<NSString *> *pending = gPendingOpens;
+    gPendingOpens = nil;
+    for (NSString *event in pending) handler(event.UTF8String);
+  }
 }
 
 // The Mac's memory and power now (tabLifecycle's SystemState).
