@@ -1,0 +1,249 @@
+//! The settings window's panes and its way between them (components/settings/SettingsWindow.tsx, windows.ts
+//! useSettingsNav): the sidebar's sections, the search over them, and Back and Forward.
+
+/// A pane in the sidebar: its id, title, symbol, colour and the words a search finds it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaneItem {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub icon: &'static str,
+    pub color: &'static str,
+    pub words: &'static str,
+}
+
+const fn item(
+    id: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    color: &'static str,
+    words: &'static str,
+) -> PaneItem {
+    PaneItem {
+        id,
+        title,
+        icon,
+        color,
+        words,
+    }
+}
+
+/// The sidebar's two sections (SECTIONS), Engines among them only where WebKit is (it isn't, yet).
+pub const SECTIONS: [&[PaneItem]; 2] = [
+    &[
+        item(
+            "general",
+            "General",
+            "gearshape.fill",
+            "#8E8E93",
+            "default browser updates downloads quit login import",
+        ),
+        item(
+            "search",
+            "Search",
+            "magnifyingglass",
+            "#0A84FF",
+            "engine google suggestions",
+        ),
+        item(
+            "appearance",
+            "Appearance",
+            "circle.lefthalf.filled",
+            "#5E5CE6",
+            "theme dark light icon sidebar toolbar",
+        ),
+        item(
+            "tabs",
+            "Tabs",
+            "sidebar.left",
+            "#30B0C7",
+            "clean up archive new tab",
+        ),
+        item(
+            "sync",
+            "Sync",
+            "arrow.triangle.2.circlepath",
+            "#34C759",
+            "icloud devices recovery",
+        ),
+        item(
+            "shortcuts",
+            "Shortcuts",
+            "command",
+            "#8E8E93",
+            "keyboard keys",
+        ),
+    ],
+    &[
+        item(
+            "spaces",
+            "Spaces",
+            "square.stack.fill",
+            "#AF52DE",
+            "profiles theme color pins",
+        ),
+        item(
+            "liveFolders",
+            "Live Folders",
+            "dot.radiowaves.left.and.right",
+            "#FF9F0A",
+            "github pull requests notion documents",
+        ),
+        item(
+            "links",
+            "Links",
+            "macwindow.on.rectangle",
+            "#64D2FF",
+            "little bay small window other apps",
+        ),
+        item(
+            "passwords",
+            "Passwords",
+            "key.fill",
+            "#8E8E93",
+            "passkeys logins",
+        ),
+        item(
+            "autofill",
+            "Autofill",
+            "creditcard.fill",
+            "#30D158",
+            "addresses cards payment",
+        ),
+        item(
+            "privacy",
+            "Privacy",
+            "hand.raised.fill",
+            "#0A84FF",
+            "security cookies tracking permissions clear data ads",
+        ),
+        item(
+            "extensions",
+            "Extensions",
+            "puzzlepiece.extension.fill",
+            "#BF5AF2",
+            "chrome web store",
+        ),
+        item(
+            "plugins",
+            "Plugins",
+            "puzzlepiece.fill",
+            "#FF9F0A",
+            "plugin script manifest commands toolbar sidebar themes",
+        ),
+        item(
+            "calendar",
+            "Calendar",
+            "calendar",
+            "#FF453A",
+            "meetings events",
+        ),
+        item(
+            "advanced",
+            "Advanced",
+            "slider.horizontal.3",
+            "#636366",
+            "developer diagnostics",
+        ),
+    ],
+];
+
+/// The pane's item; General for one the sidebar doesn't have.
+pub fn item_of(pane: &str) -> PaneItem {
+    SECTIONS
+        .iter()
+        .flat_map(|s| s.iter())
+        .find(|i| i.id == pane)
+        .copied()
+        .unwrap_or(SECTIONS[0][0])
+}
+
+/// The panes a search names (by title or words), in the sidebar's order; every section without one.
+pub fn search(query: &str) -> Vec<Vec<PaneItem>> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return SECTIONS.iter().map(|s| s.to_vec()).collect();
+    }
+    vec![
+        SECTIONS
+            .iter()
+            .flat_map(|s| s.iter())
+            .filter(|i| i.title.to_lowercase().contains(&q) || i.words.contains(q.as_str()))
+            .copied()
+            .collect(),
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    pane: String,
+    space_id: Option<String>,
+}
+
+/// Where the window is, and the panes before and after it (useSettingsNav).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nav {
+    pub pane: String,
+    pub space_id: Option<String>,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+}
+
+impl Default for Nav {
+    fn default() -> Self {
+        Self {
+            pane: "general".to_owned(),
+            space_id: None,
+            back: Vec::new(),
+            forward: Vec::new(),
+        }
+    }
+}
+
+const MAX_BACK: usize = 30;
+
+impl Nav {
+    /// To a pane (a space's, for Spaces, Passwords and Autofill): the one left goes on Back, Forward empties.
+    pub fn go(&mut self, pane: &str, space_id: Option<&str>) {
+        let pane = item_of(pane).id;
+        if self.pane == pane && self.space_id.as_deref() == space_id {
+            return;
+        }
+        self.back.push(Place {
+            pane: std::mem::replace(&mut self.pane, pane.to_owned()),
+            space_id: std::mem::replace(&mut self.space_id, space_id.map(str::to_owned)),
+        });
+        if self.back.len() > MAX_BACK {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(prev) = self.back.pop() {
+            let here = Place {
+                pane: std::mem::replace(&mut self.pane, prev.pane),
+                space_id: std::mem::replace(&mut self.space_id, prev.space_id),
+            };
+            self.forward.insert(0, here);
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if !self.forward.is_empty() {
+            let next = self.forward.remove(0);
+            let here = Place {
+                pane: std::mem::replace(&mut self.pane, next.pane),
+                space_id: std::mem::replace(&mut self.space_id, next.space_id),
+            };
+            self.back.push(here);
+        }
+    }
+}

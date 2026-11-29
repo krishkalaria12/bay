@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod open;
 pub mod pages;
 pub mod saver;
+pub mod settings_nav;
 pub mod sidebar;
 pub mod windows;
 
