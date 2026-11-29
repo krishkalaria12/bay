@@ -106,3 +106,128 @@ pub fn matching<'a>(downloads: &[&'a Download], query: &str) -> Vec<&'a Download
         .copied()
         .collect()
 }
+
+/// The panel's file-type filter (DownloadsPanel FILTERS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Images,
+    Documents,
+    Archives,
+    Videos,
+    Audio,
+}
+
+/// Each filter's id, title and symbol, in the menu's order.
+pub const FILTERS: [(Filter, &str, &str); 6] = [
+    (Filter::All, "All Files", "arrow.down.circle"),
+    (Filter::Images, "Images", "photo"),
+    (Filter::Documents, "Documents", "doc.text"),
+    (Filter::Archives, "Archives", "doc.zipper"),
+    (Filter::Videos, "Videos", "film"),
+    (Filter::Audio, "Audio", "waveform"),
+];
+
+const EXTENSIONS: [(Filter, &[&str]); 5] = [
+    (
+        Filter::Images,
+        &[
+            "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "svg", "bmp", "tif",
+            "tiff", "ico", "raw",
+        ],
+    ),
+    (
+        Filter::Documents,
+        &[
+            "pdf", "doc", "docx", "pages", "txt", "rtf", "md", "csv", "xls", "xlsx", "numbers",
+            "ppt", "pptx", "key", "odt", "ods", "odp", "epub", "json", "html",
+        ],
+    ),
+    (
+        Filter::Archives,
+        &[
+            "zip", "dmg", "pkg", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "iso",
+        ],
+    ),
+    (Filter::Videos, &["mp4", "mov", "m4v", "webm", "mkv", "avi"]),
+    (
+        Filter::Audio,
+        &["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff", "opus"],
+    ),
+];
+
+/// The kind of file a download is (kindOf): by its type, else its name's extension.
+pub fn kind_of(d: &Download) -> Option<Filter> {
+    let mime = d
+        .mime_type
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    for (prefix, kind) in [
+        ("image/", Filter::Images),
+        ("video/", Filter::Videos),
+        ("audio/", Filter::Audio),
+    ] {
+        if mime.starts_with(prefix) {
+            return Some(kind);
+        }
+    }
+    let name = if d.filename.is_empty() {
+        &d.path
+    } else {
+        &d.filename
+    };
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    EXTENSIONS
+        .iter()
+        .find(|(_, list)| list.contains(&ext.as_str()))
+        .map(|(kind, _)| *kind)
+}
+
+/// The panel's rows (shownIn): the window's downloads of the kind, matching the search.
+pub fn shown_in<'a>(downloads: &[&'a Download], query: &str, filter: Filter) -> Vec<&'a Download> {
+    downloads
+        .iter()
+        .filter(|d| filter == Filter::All || kind_of(d) == Some(filter))
+        .filter(|d| matches_query(query, &[&d.filename, &d.url]))
+        .copied()
+        .collect()
+}
+
+/// What ↩ does to the selected row (primaryOf).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Primary {
+    Open,
+    Pause,
+    Resume,
+    Remove,
+    Folder,
+}
+
+pub fn primary_of(d: Option<&Download>, exists: bool) -> Primary {
+    match d {
+        None => Primary::Folder,
+        Some(d) if d.state == "downloading" => {
+            if d.paused == Some(true) {
+                Primary::Resume
+            } else {
+                Primary::Pause
+            }
+        }
+        Some(d) if is_finished(d) && exists => Primary::Open,
+        Some(_) => Primary::Remove,
+    }
+}
+
+pub fn primary_title(p: Primary) -> &'static str {
+    match p {
+        Primary::Open => "Open",
+        Primary::Pause => "Pause",
+        Primary::Resume => "Resume",
+        Primary::Remove => "Remove from List",
+        Primary::Folder => "Open Downloads Folder",
+    }
+}

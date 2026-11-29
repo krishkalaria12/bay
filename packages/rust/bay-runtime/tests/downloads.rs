@@ -54,3 +54,26 @@ fn a_reported_download_reads_its_state() {
     assert!(matching(&[&d], "pdf").is_empty());
     assert!(parse_download(&json!({"id": ""}), "").is_none());
 }
+
+#[test]
+fn the_panel_filters_by_kind_and_picks_the_return_action() {
+    use bay_runtime::downloads::{Filter, Primary, kind_of, primary_of, shown_in};
+    let make = |name: &str, mime: &str, state: &str| {
+        parse_download(&json!({"id": name, "url": format!("https://x.example/{name}"), "filename": name, "path": format!("/tmp/{name}"),
+                                "state": state, "mimeType": mime}), "").unwrap()
+    };
+    let photo = make("a.bin", "image/png", "finished");
+    let zip = make("b.ZIP", "application/octet-stream", "finished");
+    let running = make("c.mp3", "", "downloading");
+    assert_eq!(kind_of(&photo), Some(Filter::Images));
+    assert_eq!(kind_of(&zip), Some(Filter::Archives));
+    assert_eq!(kind_of(&running), Some(Filter::Audio));
+    let all = [&photo, &zip, &running];
+    assert_eq!(shown_in(&all, "", Filter::All).len(), 3);
+    assert_eq!(shown_in(&all, "", Filter::Archives)[0].id, "b.ZIP");
+    assert!(shown_in(&all, "zzz", Filter::All).is_empty());
+    assert_eq!(primary_of(None, false), Primary::Folder);
+    assert_eq!(primary_of(Some(&running), true), Primary::Pause);
+    assert_eq!(primary_of(Some(&zip), true), Primary::Open);
+    assert_eq!(primary_of(Some(&zip), false), Primary::Remove);
+}
