@@ -17,7 +17,9 @@ use gpui::{
     Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 
-use super::{button, checkbox, empty_state, open_from_page, page_header, page_theme, search_box};
+use super::{
+    button, checkbox, empty_state, open_from_page, page_header, page_theme, pop_up, search_box,
+};
 use crate::app::{Shell, update_store};
 
 const PAGE_WIDTH: f32 = 880.;
@@ -35,6 +37,17 @@ pub struct HistoryPage {
     selected: HashSet<String>,
     last_clicked: Option<String>,
     scroll: ScrollHandle,
+    /// Clear Browsing Data, while it shows.
+    clear: Option<ClearDialog>,
+}
+
+/// Clear Browsing Data's choices (ClearDataDialog).
+#[derive(Clone)]
+struct ClearDialog {
+    range: &'static str,
+    history: bool,
+    site_data: bool,
+    busy: bool,
 }
 
 impl HistoryPage {
@@ -55,6 +68,7 @@ impl HistoryPage {
         cx.subscribe_in(&search, window, |_, _, _: &TextChanged, _, cx| cx.notify())
             .detach();
         cx.observe_in(&shell, window, |this: &mut Self, _, _, cx| {
+            this.take_clear_request(cx);
             let initial = Self::address_query(&this.shell, &this.tab_id, cx);
             if initial != this.initial {
                 this.initial.clone_from(&initial);
@@ -75,7 +89,270 @@ impl HistoryPage {
             selected: HashSet::new(),
             last_clicked: None,
             scroll: ScrollHandle::new(),
+            clear: None,
         }
+    }
+
+    /// ⇧⌘⌫ (clearBrowsingData) asked this window's History, shown, for the dialog.
+    fn take_clear_request(&mut self, cx: &mut Context<Self>) {
+        let (w, tab) = (self.window_id.clone(), self.tab_id.clone());
+        let asked = self.shell.update(cx, |shell, _| {
+            let shown = shell.store.active_tab_id(&w, None).as_deref() == Some(tab.as_str());
+            shown && shell.clear_data_request.take_if(|r| *r == w).is_some()
+        });
+        if asked {
+            self.open_clear(cx);
+        }
+    }
+
+    fn open_clear(&mut self, cx: &mut Context<Self>) {
+        self.clear = Some(ClearDialog {
+            range: "hour",
+            history: true,
+            site_data: true,
+            busy: false,
+        });
+        cx.notify();
+    }
+
+    /// Clears what was picked (clearData): the app's history at once, then the engine's data.
+    fn run_clear(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self
+            .clear
+            .as_mut()
+            .filter(|d| !d.busy && (d.history || d.site_data))
+        else {
+            return;
+        };
+        let space = {
+            let b = &self.shell.read(cx).store;
+            b.tabs
+                .get(&self.tab_id)
+                .map(|t| t.space_id.clone())
+                .unwrap_or_default()
+        };
+        let now = self.shell.read(cx).store.now();
+        let (since, types) = bay_runtime::history_page::clear_plan(
+            &space,
+            dialog.range,
+            now,
+            dialog.history,
+            dialog.site_data,
+        );
+        if dialog.history {
+            update_store(&self.shell, cx, |b| b.clear_history(&space, since));
+        }
+        if types.is_empty() {
+            self.clear = None;
+            return cx.notify();
+        }
+        if let Some(d) = self.clear.as_mut() {
+            d.busy = true;
+        }
+        let profile = self.shell.read(cx).store.engine_profile(&space);
+        let this = cx.entity().downgrade();
+        let (tx, rx) = futures::channel::oneshot::channel::<()>();
+        bay_engine::macos::shell::clear_browsing_data(&profile, &types, since, move || {
+            let _ = tx.send(());
+        });
+        cx.spawn(async move |_, cx| {
+            let _ = rx.await;
+            let _ = this.update(cx, |this, cx| {
+                this.clear = None;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pick_range(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.clear.as_ref().map(|d| d.range) else {
+            return;
+        };
+        let items: Vec<MenuItem> = bay_runtime::history_page::CLEAR_RANGES
+            .iter()
+            .map(|(id, title, _)| MenuItem::action(*id, *title).checked(*id == current))
+            .collect();
+        if let Some(choice) = show_menu(&items)
+            && let Some((id, _, _)) = bay_runtime::history_page::CLEAR_RANGES
+                .iter()
+                .find(|(id, _, _)| *id == choice)
+            && let Some(d) = self.clear.as_mut()
+        {
+            d.range = id;
+            cx.notify();
+        }
+    }
+
+    /// The dialog over the page (ClearDataDialog).
+    fn clear_dialog(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.clear.clone()?;
+        let space_name = {
+            let b = &self.shell.read(cx).store;
+            b.tabs
+                .get(&self.tab_id)
+                .and_then(|t| b.spaces.get(&t.space_id))
+                .map_or_else(|| "Incognito".to_owned(), |s| s.name.clone())
+        };
+        let range_title = bay_runtime::history_page::CLEAR_RANGES
+            .iter()
+            .find(|(id, _, _)| *id == dialog.range)
+            .map_or("", |(_, title, _)| *title);
+        let option =
+            |id: &'static str, on: bool, title: &str, subtitle: &str, cx: &mut Context<Self>| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id(id)
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(d) = this.clear.as_mut() {
+                                    if id == "clear-history" {
+                                        d.history = !d.history;
+                                    } else {
+                                        d.site_data = !d.site_data;
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(color(&theme.text_primary))
+                                    .child(SharedString::from(title.to_owned())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .ml(px(21.))
+                            .mt(px(2.))
+                            .text_size(px(11.5))
+                            .text_color(color(&theme.text_secondary))
+                            .child(SharedString::from(subtitle.to_owned())),
+                    )
+            };
+        let can_clear = !dialog.busy && (dialog.history || dialog.site_data);
+        let panel =
+            div()
+                .id("clear-data")
+                .w(px(440.))
+                .p(px(20.))
+                .flex()
+                .flex_col()
+                .rounded(px(14.))
+                .bg(color(&theme.panel))
+                .border(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .shadow_lg()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(color(&theme.text_primary))
+                        .child("Clear Browsing Data"),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .text_size(px(12.))
+                        .text_color(color(&theme.text_secondary))
+                        .child(SharedString::from(format!("From your {space_name} space"))),
+                )
+                .child(
+                    div()
+                        .mt(px(16.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(color(&theme.text_primary))
+                                .child("Time range"),
+                        )
+                        .child(
+                            pop_up("clear-range", range_title, 150., theme)
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_range(cx))),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(option(
+                            "clear-history",
+                            dialog.history,
+                            "Browsing history",
+                            "Clears the pages you visited from History and the command bar.",
+                            cx,
+                        ))
+                        .child(option(
+                            "clear-site-data",
+                            dialog.site_data,
+                            "Cookies, site data and cached files",
+                            "Signs you out of most sites.",
+                            cx,
+                        )),
+                )
+                .child(
+                    div()
+                        .mt(px(22.))
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(button("clear-cancel", "Cancel", false, theme).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.clear = None;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            button("clear-run", "Clear Data", true, theme)
+                                .when(!can_clear, |b| b.opacity(0.5))
+                                .on_click(cx.listener(|this, _, _, cx| this.run_clear(cx))),
+                        ),
+                );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .id("clear-data-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(color(if theme.dark {
+                            "rgba(0,0,0,0.35)"
+                        } else {
+                            "rgba(0,0,0,0.15)"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.clear.as_ref().is_some_and(|d| d.busy) {
+                                this.clear = None;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(panel),
+                )
+                .into_any_element(),
+        )
     }
 
     fn address_query(shell: &Entity<Shell>, tab_id: &str, cx: &App) -> String {
@@ -204,7 +481,11 @@ impl Render for HistoryPage {
         self.selected.retain(|u| entries.contains_key(u));
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
-            Vec::new()
+            vec![
+                button("history-clear-data", "Clear Browsing Data…", false, &theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_clear(cx)))
+                    .into_any_element(),
+            ]
         } else {
             vec![
                 div()
@@ -232,7 +513,9 @@ impl Render for HistoryPage {
             search_box(&theme, self.search.clone().into_any_element()),
             actions,
         );
+        let dialog = self.clear_dialog(&theme, cx);
         let mut page = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -244,7 +527,9 @@ impl Render for HistoryPage {
             } else {
                 "No search results found"
             };
-            return page.child(empty_state(&theme, "clock", title, None));
+            return page
+                .child(empty_state(&theme, "clock", title, None))
+                .children(dialog);
         }
 
         let list: Vec<ListItem> = items
@@ -300,7 +585,7 @@ impl Render for HistoryPage {
                 }
             },
         )));
-        page
+        page.children(dialog)
     }
 }
 

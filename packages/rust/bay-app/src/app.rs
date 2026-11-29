@@ -235,6 +235,8 @@ pub struct Shell {
     pub edit_space: Option<(String, String, bool)>,
     /// The bookmark sheet or panel a window shows.
     pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
+    /// ⇧⌘⌫: the window whose History shows Clear Browsing Data.
+    pub clear_data_request: Option<String>,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Each window's traffic lights as last sent.
@@ -274,6 +276,7 @@ impl Shell {
             reopening: (Vec::new(), 0.),
             edit_space: None,
             bookmark_dialog: None,
+            clear_data_request: None,
             lights: Default::default(),
             nav_swipes: Default::default(),
             menu: MenuBar::new(sender),

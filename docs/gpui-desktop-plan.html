@@ -587,7 +587,8 @@
                     address and title synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local time),
                     searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in
                     <code>bay-runtime</code>'s <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu opens,
-                    copies, narrows to the site or removes. Bookmarks: Chrome's tree and the store's kept alike as <code>bookmarkService.ts</code> does
+                    copies, narrows to the site or removes; Clear Browsing Data (its button and ⇧⌘⌫) clears the app's history at once and the engine's history,
+                    site data and cache for the range picked. Bookmarks: Chrome's tree and the store's kept alike as <code>bookmarkService.ts</code> does
                     (<code>bay-runtime</code>'s <code>bookmark_sync</code>: a read at launch and on Chrome's change events, the store's edits as ops, edits made
                     before the first read merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every
                     match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and
@@ -599,10 +600,11 @@
                     Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the file or its path, Move to Trash,
                     remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J open, searched and filtered by kind, with ↩ for the
                     selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and ⌘K's actions with Ask Where to Save Each File.
-                    Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click on History; on Bookmarks a round trip through Chrome
-                    across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new folder and
-                    Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch folder
-                    (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape.
+                    Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks
+                    a round trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a
+                    rename, a new folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB
+                    file into a scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and
+                    Escape.
                   </td>
                 </tr>
                 <tr>
@@ -715,7 +717,7 @@
               Bay and Settings stay off until Phase 3a, and Make Bay the Default Browser isn't offered.
             </li>
             <li>
-              Phase 3a against the React Native app: History has no Clear Browsing Data… button or dialog yet (<code>ClearDataDialog.tsx</code>), its
+              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error), its
               confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by
               the harness, which can't answer a menu without a person; the downloads palette's ⌘K and filter menus are native menus too, where the React Native
               app draws them in the palette. On Bookmarks, Import waits for the import screens, and Add Bookmark to Folder › New Folder… (which asks for a name

@@ -216,6 +216,55 @@ pub fn button(
         .child(SharedString::from(title.to_owned()))
 }
 
+/// A pop-up button (settings/controls.tsx PopUp): the chosen option's title and the accent's chevrons. The caller
+/// shows the options' menu on a click.
+pub fn pop_up(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    min_width: f32,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .min_w(px(min_width))
+        .h(px(22.))
+        .pl(px(9.))
+        .pr(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(5.5))
+        .bg(color(form.control))
+        .hover(|d| d.bg(color(form.control_hover)))
+        .border(px(1.))
+        .border_color(color(form.control_border))
+        .role(gpui::Role::Button)
+        .child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(color(&theme.text_primary))
+                .child(SharedString::from(title.to_owned())),
+        )
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(4.))
+                .bg(color(form.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("chevron.up.chevron.down")
+                        .size(8.)
+                        .weight(700)
+                        .color(gpui::white().into()),
+                ),
+        )
+}
+
 /// A checkbox (settings/controls.tsx Checkbox).
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
     let form = form_colors(theme.dark);

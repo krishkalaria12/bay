@@ -98,6 +98,7 @@ const RUNS: &[&str] = &[
     "manageBookmarks",
     "bookmarkPage",
     "downloads",
+    "clearBrowsingData",
     "bookmarkAllTabs",
     "openLibrary",
 ];
@@ -127,6 +128,14 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     if command == "reloadTab" {
         if let Some(tab) = arg {
             shell.tab_command(tab, "reload");
+        }
+        return;
+    }
+    // Clear Browsing Data…: History, with its dialog.
+    if command == "clearBrowsingData" {
+        if let Some(w) = shell.store.resolve_window_id(None) {
+            open_internal_page(&mut shell.store, &w, "history");
+            shell.clear_data_request = Some(w);
         }
         return;
     }
