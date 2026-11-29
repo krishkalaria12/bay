@@ -1,0 +1,497 @@
+//! Onboarding's pieces (onboarding/ui.tsx, steps.tsx StepLayout): its colours, the step's progress and title, its
+//! buttons, tiles, check rows and the layout of a step beside its preview.
+
+use bay_runtime::onboarding::{STEPS, Step};
+use bay_widgets::{Icon, color};
+use gpui::{
+    AnyElement, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+};
+
+/// onboardingColors, in dark and light.
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub dark: bool,
+    /// The window behind the card. The React Native app blurs it (fullScreenUI) under `overlay`; this build can't
+    /// blur the window's own views, so it's dimmed more.
+    pub backdrop: Rgba,
+    pub card: Rgba,
+    pub card_border: Rgba,
+    pub title: Rgba,
+    pub subtitle: Rgba,
+    pub footnote: Rgba,
+    pub steps: Rgba,
+    pub row: Rgba,
+    pub row_border: Rgba,
+    pub row_subtitle: Rgba,
+    pub primary: Rgba,
+    pub primary_hover: Rgba,
+    pub primary_text: Rgba,
+    pub button: Rgba,
+    pub button_hover: Rgba,
+    pub button_text: Rgba,
+    pub outlined_hover: Rgba,
+    pub no_thanks_border: Rgba,
+    pub no_thanks_text: Rgba,
+    pub icon_container: Rgba,
+    pub separator: Rgba,
+    pub preview: Rgba,
+    pub preview_border: Rgba,
+    pub progress_track: Rgba,
+    pub progress_fill: Rgba,
+    pub checkbox: Rgba,
+    pub checkbox_border: Rgba,
+    pub checkbox_on: Rgba,
+    pub checkmark: Rgba,
+}
+
+impl Colors {
+    pub fn of(dark: bool) -> Self {
+        let c = color;
+        if dark {
+            Self {
+                dark,
+                backdrop: c("rgba(0,0,0,0.82)"),
+                card: c("#161616"),
+                card_border: c("rgba(254,255,255,0.3)"),
+                title: c("#FEFFFF"),
+                subtitle: c("rgba(254,255,255,0.6)"),
+                footnote: c("rgba(255,255,255,0.5)"),
+                steps: c("rgba(255,255,255,0.3)"),
+                row: c("rgba(255,255,255,0.08)"),
+                row_border: c("rgba(255,255,255,0.16)"),
+                row_subtitle: c("rgba(255,255,255,0.6)"),
+                primary: c("rgba(255,255,255,0.85)"),
+                primary_hover: c("rgba(255,255,255,0.9)"),
+                primary_text: c("#000000"),
+                button: c("rgba(255,255,255,0.08)"),
+                button_hover: c("rgba(255,255,255,0.1)"),
+                button_text: c("#FFFFFF"),
+                outlined_hover: c("rgba(255,255,255,0.03)"),
+                no_thanks_border: c("rgba(254,255,255,0.2)"),
+                no_thanks_text: c("rgba(254,255,255,0.5)"),
+                icon_container: c("rgba(255,255,255,0.15)"),
+                separator: c("rgba(254,255,255,0.1)"),
+                preview: c("rgba(255,255,255,0.04)"),
+                preview_border: c("rgba(255,255,255,0.1)"),
+                progress_track: c("rgba(255,255,255,0.12)"),
+                progress_fill: c("#FDD023"),
+                checkbox: c("rgba(255,255,255,0.1)"),
+                checkbox_border: c("rgba(255,255,255,0.25)"),
+                checkbox_on: c("#FEFFFF"),
+                checkmark: c("#000000"),
+            }
+        } else {
+            Self {
+                dark,
+                backdrop: c("rgba(254,255,255,0.82)"),
+                card: c("#FFFFFF"),
+                card_border: c("rgba(0,0,0,0.08)"),
+                title: c("#000000"),
+                subtitle: c("rgba(0,0,0,0.53)"),
+                footnote: c("rgba(0,0,0,0.5)"),
+                steps: c("rgba(0,0,0,0.3)"),
+                row: c("rgba(0,0,0,0.015)"),
+                row_border: c("rgba(0,0,0,0.08)"),
+                row_subtitle: c("rgba(0,0,0,0.6)"),
+                primary: c("rgba(0,0,0,0.85)"),
+                primary_hover: c("rgba(0,0,0,0.9)"),
+                primary_text: c("#FEFFFF"),
+                button: c("rgba(0,0,0,0.08)"),
+                button_hover: c("rgba(0,0,0,0.1)"),
+                button_text: c("#000000"),
+                outlined_hover: c("rgba(0,0,0,0.03)"),
+                no_thanks_border: c("rgba(0,0,0,0.1)"),
+                no_thanks_text: c("rgba(0,0,0,0.5)"),
+                icon_container: c("rgba(0,0,0,0.03)"),
+                separator: c("rgba(0,0,0,0.1)"),
+                preview: c("rgba(0,0,0,0.025)"),
+                preview_border: c("rgba(0,0,0,0.07)"),
+                progress_track: c("rgba(0,0,0,0.08)"),
+                progress_fill: c("#FDD023"),
+                checkbox: c("#FFFFFF"),
+                checkbox_border: c("rgba(0,0,0,0.2)"),
+                checkbox_on: c("#000000"),
+                checkmark: c("#FFFFFF"),
+            }
+        }
+    }
+}
+
+fn text(s: impl Into<String>) -> SharedString {
+    SharedString::from(s.into())
+}
+
+/// The bars of the steps, filled up to this one, and "STEP n OF 7". `on_color`: over a coloured half, as the import
+/// step's are.
+pub fn progress(colors: &Colors, step: Step, on_color: bool) -> AnyElement {
+    let track = if on_color {
+        color("rgba(255,255,255,0.22)")
+    } else {
+        colors.progress_track
+    };
+    let at = step.index();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().flex().gap(px(4.)).children((0..STEPS.len()).map(|i| {
+            div().w(px(22.)).h(px(3.)).rounded(px(1.5)).bg(if i <= at {
+                colors.progress_fill
+            } else {
+                track
+            })
+        })))
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if on_color {
+                    color("rgba(255,255,255,0.6)")
+                } else {
+                    colors.steps
+                })
+                .child(text(step.progress_label())),
+        )
+        .into_any_element()
+}
+
+pub fn step_title(colors: &Colors, title: &str, subtitle: Option<&str>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .text_size(px(26.))
+                .line_height(px(31.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .text_color(colors.title)
+                .children(title.split('\n').map(|line| div().child(text(line)))),
+        )
+        .when_some(subtitle, |d, s| {
+            d.child(
+                div()
+                    .text_size(px(13.5))
+                    .line_height(px(19.))
+                    .text_color(colors.subtitle)
+                    .child(text(s)),
+            )
+        })
+        .into_any_element()
+}
+
+pub fn section_label(colors: &Colors, title: &str) -> AnyElement {
+    div()
+        .text_size(px(12.5))
+        .text_color(colors.subtitle)
+        .child(text(title))
+        .into_any_element()
+}
+
+pub fn primary_button(
+    colors: &Colors,
+    id: impl Into<ElementId>,
+    title: &str,
+    disabled: bool,
+    icon: Option<&str>,
+) -> Stateful<Div> {
+    let hover = colors.primary_hover;
+    div()
+        .id(id)
+        .h(px(36.))
+        .rounded(px(18.))
+        .px(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .bg(colors.primary)
+        .when(!disabled, |d| d.hover(move |d| d.bg(hover)))
+        .when(disabled, |d| d.opacity(0.4))
+        .role(gpui::Role::Button)
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(colors.primary_text)
+                .child(text(title)),
+        )
+        .when_some(icon, |d, icon| {
+            d.child(
+                Icon::new(icon)
+                    .size(11.)
+                    .weight(600)
+                    .color(colors.primary_text),
+            )
+        })
+}
+
+pub fn secondary_button(
+    colors: &Colors,
+    id: impl Into<ElementId>,
+    title: &str,
+    filled: bool,
+) -> Stateful<Div> {
+    let hover = if filled {
+        colors.button_hover
+    } else {
+        colors.outlined_hover
+    };
+    div()
+        .id(id)
+        .h(px(36.))
+        .rounded(px(18.))
+        .px(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(filled, |d| d.bg(colors.button))
+        .when(!filled, |d| {
+            d.border(px(1.)).border_color(colors.no_thanks_border)
+        })
+        .hover(move |d| d.bg(hover))
+        .role(gpui::Role::Button)
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if filled {
+                    colors.button_text
+                } else {
+                    colors.no_thanks_text
+                })
+                .child(text(title)),
+        )
+}
+
+pub fn back_button(colors: &Colors) -> Stateful<Div> {
+    let hover = colors.outlined_hover;
+    div()
+        .id("onboarding-back")
+        .size(px(36.))
+        .rounded(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border(px(1.))
+        .border_color(colors.no_thanks_border)
+        .hover(move |d| d.bg(hover))
+        .role(gpui::Role::Button)
+        .aria_label("Back")
+        .tooltip(bay_widgets::tooltip("Back"))
+        .child(
+            Icon::new("chevron.left")
+                .size(12.)
+                .weight(600)
+                .color(colors.no_thanks_text),
+        )
+}
+
+/// A round check, filled when on (CheckMark).
+pub fn check_mark(colors: &Colors, on: bool, size: f32) -> AnyElement {
+    div()
+        .size(px(size))
+        .rounded(px(size / 2.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |d| {
+            d.bg(colors.checkbox_on).child(
+                Icon::new("checkmark")
+                    .size(size * 0.5)
+                    .weight(700)
+                    .color(colors.checkmark),
+            )
+        })
+        .when(!on, |d| {
+            d.bg(colors.checkbox)
+                .border(px(1.5))
+                .border_color(colors.checkbox_border)
+        })
+        .into_any_element()
+}
+
+/// A choice with a title and what it does, its check on the right (CheckRow).
+pub fn check_row(
+    colors: &Colors,
+    id: impl Into<ElementId>,
+    icon: Option<&str>,
+    title: &str,
+    subtitle: &str,
+    on: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let hover = colors.button;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .py(px(9.))
+        .px(px(12.))
+        .rounded(px(12.))
+        .bg(colors.row)
+        .when(!disabled, |d| d.hover(move |d| d.bg(hover)))
+        .when(disabled, |d| d.opacity(0.5))
+        .border(px(1.))
+        .border_color(colors.row_border)
+        .role(gpui::Role::CheckBox)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .when_some(icon, |d, icon| {
+            d.child(
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .rounded(px(7.))
+                    .bg(colors.icon_container)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(13.).color(colors.title)),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(colors.title)
+                        .child(text(title)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(colors.row_subtitle)
+                        .child(text(subtitle)),
+                ),
+        )
+        .child(check_mark(colors, on, 18.))
+}
+
+/// A tile to pick: a site to pin, a search engine (SelectTile).
+pub fn select_tile(
+    colors: &Colors,
+    id: impl Into<ElementId>,
+    title: &str,
+    selected: bool,
+    (width, height): (f32, f32),
+    full_color: bool,
+    picture: AnyElement,
+) -> Stateful<Div> {
+    let hover = colors.button;
+    div()
+        .id(id)
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .rounded(px(12.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(7.))
+        .px(px(4.))
+        .bg(if selected { colors.button } else { colors.row })
+        .hover(move |d| d.bg(hover))
+        .border(px(if selected { 1.5 } else { 1. }))
+        .border_color(if selected {
+            colors.title
+        } else {
+            colors.row_border
+        })
+        .child(
+            div()
+                .when(!selected && !full_color, |d| d.opacity(0.7))
+                .child(picture),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .truncate()
+                .text_color(if selected {
+                    colors.title
+                } else {
+                    colors.subtitle
+                })
+                .child(text(title)),
+        )
+        .when(selected, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(5.))
+                    .child(check_mark(colors, true, 14.)),
+            )
+        })
+}
+
+/// The window buttons in a miniature window (PreviewTrafficLights).
+pub fn traffic_lights(size: f32, gap: f32) -> Div {
+    div().flex().gap(px(gap)).children(
+        ["#FF5F57", "#FEBC2E", "#28C840"]
+            .map(|c| div().size(px(size)).rounded(px(size / 2.)).bg(color(c))),
+    )
+}
+
+/// A step: its column (progress, content, buttons) beside its preview (StepLayout).
+pub fn step_layout(
+    colors: &Colors,
+    step: Step,
+    content: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
+    preview: AnyElement,
+) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .child(
+            div()
+                .w(px(460.))
+                .flex_none()
+                .px(px(40.))
+                .pt(px(34.))
+                .pb(px(32.))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(20.))
+                        .child(progress(colors, step, false))
+                        .children(content),
+                )
+                .child(div().flex().items_center().gap(px(10.)).children(actions)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .m(px(12.))
+                .ml_0()
+                .rounded(px(14.))
+                .bg(colors.preview)
+                .border(px(1.))
+                .border_color(colors.preview_border)
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(preview),
+        )
+        .into_any_element()
+}

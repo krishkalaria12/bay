@@ -105,6 +105,8 @@ const RUNS: &[&str] = &[
     "addBookmarkToFolder",
     "bookmarkAllTabs",
     "openLibrary",
+    "importBrowserData",
+    "showOnboarding",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -143,6 +145,12 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         };
         shell.settings_request = Some(pane.map(str::to_owned));
         return;
+    }
+    if command == "importBrowserData" {
+        return crate::import::open(arg.map(str::to_owned), cx);
+    }
+    if command == "showOnboarding" {
+        return crate::onboarding::start(shell, None, cx);
     }
     // Clear Browsing Data…: History, with its dialog.
     if command == "clearBrowsingData" {

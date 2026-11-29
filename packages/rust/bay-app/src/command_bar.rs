@@ -527,7 +527,7 @@ impl CommandBar {
         }
         items.extend([
             MenuItem::separator(),
-            command("toolTour", "Set up Bay", "checklist"),
+            command("showOnboarding", "Set up Bay", "checklist"),
             MenuItem::separator(),
             MenuItem::action("about", "About Bay").symbol("info.circle"),
             command("openSettings", "Settings", "gearshape"),
