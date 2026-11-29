@@ -374,6 +374,10 @@ fn pane(
         } else {
             blank_surface(view, theme)
         });
+        // The New Tab page's extras (NewTabExtras.tsx): Personalize.
+        if !in_split {
+            body = body.children(crate::new_tab::extras(view, theme, cx));
+        }
     } else if let Some(page_name) = internal {
         body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {

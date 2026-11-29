@@ -2,7 +2,7 @@
 //! sidebar of the panes under a search field, and the chosen pane beside it under Back and Forward. One at a time; ⌘,
 //! brings it back.
 
-mod controls;
+pub(crate) mod controls;
 mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of, search};

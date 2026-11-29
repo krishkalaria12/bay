@@ -53,6 +53,11 @@ impl Pages {
             "downloads" => cx
                 .new(|cx| downloads::DownloadsPage::new(shell.clone(), window_id, window, cx))
                 .into(),
+            "library" => cx
+                .new(|cx| {
+                    crate::library::LibraryPage::new(shell.clone(), window_id, tab_id, window, cx)
+                })
+                .into(),
             _ => return None,
         };
         self.0.insert(tab_id.to_owned(), (page, view.clone()));
