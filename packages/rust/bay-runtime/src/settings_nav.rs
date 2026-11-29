@@ -329,3 +329,15 @@ pub fn find_settings(query: &str) -> Vec<&'static SettingEntry> {
         .map(|(_, e)| e)
         .collect()
 }
+
+/// The order with `id` moved to `at`, a place between rows counted before the move (Settings › Spaces' drag).
+pub fn reordered(ids: &[String], id: &str, at: usize) -> Vec<String> {
+    let Some(from) = ids.iter().position(|x| x == id) else {
+        return ids.to_vec();
+    };
+    let mut order = ids.to_vec();
+    let moved = order.remove(from);
+    let at = if at > from { at - 1 } else { at }.min(order.len());
+    order.insert(at, moved);
+    order
+}

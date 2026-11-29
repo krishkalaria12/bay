@@ -56,3 +56,14 @@ fn a_search_finds_single_settings_titles_first() {
     assert!(find_settings("calculator")[0].title == "Calculator");
     assert!(find_settings("xyzzy plugh").is_empty());
 }
+
+#[test]
+fn a_dragged_space_lands_between_the_rows() {
+    use bay_runtime::settings_nav::reordered;
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(reordered(&ids, "a", 3), ["b", "c", "a"]);
+    assert_eq!(reordered(&ids, "c", 0), ["c", "a", "b"]);
+    assert_eq!(reordered(&ids, "b", 1), ["a", "b", "c"]);
+    assert_eq!(reordered(&ids, "b", 2), ["a", "b", "c"]);
+    assert_eq!(reordered(&ids, "x", 0), ["a", "b", "c"]);
+}
