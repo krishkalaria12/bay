@@ -10,6 +10,7 @@
 pub mod bookmark_dialog;
 pub mod bookmark_sync;
 pub mod bookmarks_page;
+pub mod downloads;
 pub mod history;
 pub mod history_page;
 pub mod layout;
