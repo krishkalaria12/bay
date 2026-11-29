@@ -632,7 +632,8 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 }
 
 // Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
-// `steps` is a JSON array of {type: "down" | "drag" | "up", x, y} in points from the content's top-left.
+// `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp", x, y, modifiers?} in
+// points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control".
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
   NSWindow *window = Object<NSWindow>(pointer);
   NSData *data = [Text(steps) dataUsingEncoding:NSUTF8StringEncoding];
@@ -646,18 +647,41 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
       NSPoint local = content.isFlipped ? NSMakePoint(x, y) : NSMakePoint(x, NSHeight(content.bounds) - y);
       NSPoint at = [content convertPoint:local toView:nil];
       NSString *kind = s[@"type"];
-      NSEventType type = [kind isEqualToString:@"down"] ? NSEventTypeLeftMouseDown
-                         : [kind isEqualToString:@"up"] ? NSEventTypeLeftMouseUp
-                                                        : NSEventTypeLeftMouseDragged;
+      NSDictionary<NSString *, NSNumber *> *types = @{
+        @"move" : @(NSEventTypeMouseMoved),
+        @"down" : @(NSEventTypeLeftMouseDown),
+        @"up" : @(NSEventTypeLeftMouseUp),
+        @"middleDown" : @(NSEventTypeOtherMouseDown),
+        @"middleUp" : @(NSEventTypeOtherMouseUp),
+      };
+      NSEventType type = types[kind] ? (NSEventType)types[kind].unsignedIntegerValue : NSEventTypeLeftMouseDragged;
+      NSEventModifierFlags flags = 0;
+      NSDictionary<NSString *, NSNumber *> *keys = @{
+        @"shift" : @(NSEventModifierFlagShift),
+        @"command" : @(NSEventModifierFlagCommand),
+        @"option" : @(NSEventModifierFlagOption),
+        @"control" : @(NSEventModifierFlagControl),
+      };
+      for (NSString *name in [s[@"modifiers"] isKindOfClass:NSArray.class] ? s[@"modifiers"] : @[]) {
+        flags |= keys[name].unsignedIntegerValue;
+      }
+      BOOL lifted = type == NSEventTypeLeftMouseUp || type == NSEventTypeOtherMouseUp || type == NSEventTypeMouseMoved;
       NSEvent *event = [NSEvent mouseEventWithType:type
                                           location:at
-                                     modifierFlags:0
+                                     modifierFlags:flags
                                          timestamp:NSProcessInfo.processInfo.systemUptime
                                       windowNumber:window.windowNumber
                                            context:nil
                                        eventNumber:0
                                         clickCount:1
-                                          pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+                                          pressure:lifted ? 0 : 1];
+      if (type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp) {
+        // The middle button: AppKit's constructor leaves other buttons' number unset.
+        CGEventRef copy = CGEventCreateCopy(event.CGEvent);
+        CGEventSetIntegerValueField(copy, kCGMouseEventButtonNumber, 2);
+        event = [NSEvent eventWithCGEvent:copy];
+        CFRelease(copy);
+      }
       [window sendEvent:event];
     });
   }
