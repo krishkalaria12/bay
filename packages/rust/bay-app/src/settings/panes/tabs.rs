@@ -123,6 +123,14 @@ pub(super) fn tabs(
                 setting_toggle(
                     &shell,
                     theme,
+                    "autoGroupMeetingTabs",
+                    "Automatically group tabs for meetings",
+                    None,
+                    cx,
+                ),
+                setting_toggle(
+                    &shell,
+                    theme,
                     "tidyTabs",
                     "Tidy Tabs",
                     Some("Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back."),
@@ -229,6 +237,7 @@ pub(super) fn tabs(
             theme,
             vec![
                 setting_toggle(&shell, theme, "previewFolders", "Folders and groups", Some("Their tabs."), cx),
+                super::calendar::preview_toggle(theme),
                 setting_toggle(&shell, theme, "previewGmail", "Gmail", Some("Unread mail, and Compose."), cx),
                 setting_toggle(
                     &shell,

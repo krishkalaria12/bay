@@ -16,6 +16,7 @@ pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
 pub mod links_pane;
+pub mod live_doc;
 pub mod menu_lists;
 pub mod open;
 pub mod pages;
