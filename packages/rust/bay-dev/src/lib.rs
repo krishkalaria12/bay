@@ -108,6 +108,27 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
                     })
                     .collect(),
             )),
+            // The space's bookmark tree (its window's when no space is named), as {title: [...]} and "title=url".
+            "bookmarks" => {
+                let space = optional(command, "space")
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let w = b.resolve_window_id(None)?;
+                        b.windows.get(&w).map(|w| w.space_id.clone())
+                    })
+                    .ok_or("no space")?;
+                let roots = b.bookmarks.roots.get(&space).ok_or("no bookmarks for the space")?;
+                fn walk(b: &Browser, id: &str) -> Value {
+                    match b.bookmarks.nodes.get(id) {
+                        Some(n @ bay_state::store::BookmarkNode::Folder { title, .. }) => {
+                            json!({ title.clone(): n.children().iter().map(|c| walk(b, c)).collect::<Vec<_>>() })
+                        }
+                        Some(bay_state::store::BookmarkNode::Url { title, url, .. }) => json!(format!("{title}={url}")),
+                        None => Value::Null,
+                    }
+                }
+                Ok(json!({ "bar": walk(b, &roots.bar), "other": walk(b, &roots.other), "ready": b.bookmarks_ready.contains(&space) }))
+            }
             other => Err(format!("nothing to get called {other}")),
         };
     }
@@ -126,6 +147,29 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             incognito: flag(&args, "incognito"),
             ..Default::default()
         }))),
+        "addBookmark" | "addBookmarkFolder" => {
+            let space = match optional(&args, "space") {
+                Some(space) => space.to_owned(),
+                None => window
+                    .as_ref()
+                    .and_then(|w| b.windows.get(w))
+                    .map(|w| w.space_id.clone())
+                    .ok_or("no space")?,
+            };
+            let parent = optional(&args, "parent");
+            Ok(json!(if run == "addBookmark" {
+                b.add_bookmark(
+                    &space,
+                    text(&args, "url")?,
+                    text(&args, "title")?,
+                    None,
+                    parent,
+                    None,
+                )
+            } else {
+                b.add_bookmark_folder(&space, text(&args, "title")?, parent, None)
+            }))
+        }
         "closeWindow" => {
             b.close_window(text(&args, "id")?);
             Ok(Value::Null)
