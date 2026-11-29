@@ -16,8 +16,9 @@ use bay_state::store::Effect;
 use serde_json::{Value, json};
 
 /// The engine services the app calls (packages/chromium/ios NNCoreEngineCalls.swift): history, icons, closed tabs,
-/// bookmarks, the preferences the engine allows, suggestions, spelling and the command-line agent.
-pub const SERVICES: [&str; 24] = [
+/// bookmarks, the preferences the engine allows, suggestions, spelling, the command-line agent, and the settings' saved
+/// passwords, autofill, extensions, site settings, zoom levels and external apps.
+pub const SERVICES: [&str; 53] = [
     "nn_history_query",
     "nn_history_add",
     "nn_history_import",
@@ -42,6 +43,36 @@ pub const SERVICES: [&str; 24] = [
     "nn_cli_control",
     "nn_cli_agents",
     "nn_cli_agent_answer",
+    // Settings › Privacy, Passwords, Autofill and Extensions.
+    "nn_passwords_list",
+    "nn_passwords_unlock",
+    "nn_passwords_reveal",
+    "nn_passwords_add",
+    "nn_passwords_update",
+    "nn_passwords_remove",
+    "nn_passwords_exceptions",
+    "nn_passwords_allow",
+    "nn_autofill_addresses",
+    "nn_autofill_cards",
+    "nn_autofill_save_address",
+    "nn_autofill_save_card",
+    "nn_autofill_remove",
+    "nn_autofill_card_number",
+    "nn_extensions_list",
+    "nn_extensions_set_enabled",
+    "nn_extensions_configure",
+    "nn_extensions_reload",
+    "nn_extensions_uninstall",
+    "nn_extensions_install",
+    "nn_site_settings_get",
+    "nn_site_settings_set",
+    "nn_site_settings_origins",
+    "nn_site_settings_reset",
+    "nn_site_data_clear",
+    "nn_zoom_list",
+    "nn_zoom_set",
+    "nn_external_apps_allowances",
+    "nn_external_apps_remove",
 ];
 
 /// The engine C interface's version this app speaks.

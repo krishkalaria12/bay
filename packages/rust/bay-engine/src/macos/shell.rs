@@ -138,6 +138,13 @@ unsafe extern "C" {
         context: *mut c_void,
         done: Done,
     );
+    fn bay_shell_content_blocker(
+        command: *const c_char,
+        args: *const c_char,
+        context: *mut c_void,
+        done: Done,
+    );
+    fn bay_shell_export_passwords(profile: *const c_char, context: *mut c_void, done: Done);
     fn bay_shell_page_prepare_transfer(key: *const c_char);
     fn bay_shell_page_release_transfer(key: *const c_char);
     fn bay_shell_release(object: *mut c_void);
@@ -358,6 +365,23 @@ mod stub {
         // SAFETY: as evaluate.
         unsafe { done(context, std::ptr::null()) }
     }
+    pub(super) unsafe fn bay_shell_content_blocker(
+        _: *const c_char,
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_export_passwords(
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
     pub(super) unsafe fn bay_shell_page_prepare_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_page_release_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_release(_: *mut c_void) {}
@@ -514,6 +538,40 @@ pub fn components(done: impl FnOnce(Option<serde_json::Value>) + 'static) {
     let context = Box::into_raw(Box::new(done)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_components(context, reply) }
+}
+
+/// A content blocker command from Settings (NNCoreContentBlocker: "state", "setEnabled", "setList", "setAllowed",
+/// "setPageAllowed", "addList", "removeList", "userFilters", "setUserFilters"); `done` gets its JSON answer, with
+/// "error" when it failed.
+pub fn content_blocker(
+    command: &str,
+    args: serde_json::Value,
+    done: impl FnOnce(serde_json::Value) + 'static,
+) {
+    let (command, args) = (c(command), c(&args.to_string()));
+    let done: Reply = Box::new(move |json| {
+        done(
+            json.and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_else(|| serde_json::json!({ "error": "no engine" })),
+        )
+    });
+    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    // SAFETY: main thread; the strings live through the call; `reply` takes the context back once.
+    unsafe { bay_shell_content_blocker(command.as_ptr(), args.as_ptr(), context, reply) }
+}
+
+/// Export Passwords for a profile: a save panel, Touch ID, then Chrome's CSV; `done` gets `{status, path?}`.
+pub fn export_passwords(profile: &str, done: impl FnOnce(serde_json::Value) + 'static) {
+    let profile = c(profile);
+    let done: Reply = Box::new(move |json| {
+        done(
+            json.and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_else(|| serde_json::json!({ "status": "writeFailed" })),
+        )
+    });
+    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    // SAFETY: main thread; the string lives through the call; `reply` takes the context back once.
+    unsafe { bay_shell_export_passwords(profile.as_ptr(), context, reply) }
 }
 
 /// Whether this app opens web links.

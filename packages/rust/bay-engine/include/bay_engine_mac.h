@@ -123,6 +123,10 @@ void bay_shell_page_evaluate(void *page, const char *code, void *context, void (
 void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *));
 void bay_shell_fetch(const char *url, void *context, void (*done)(void *, const char *));
 void bay_shell_allow_blocked_page(const char *host, bool allowed, bool remember, void *context, void (*done)(void *, const char *));
+// Settings' content blocker: a command with JSON arguments, answered as JSON ({"error"} when the change failed).
+void bay_shell_content_blocker(const char *command, const char *args, void *context, void (*done)(void *, const char *));
+// Export Passwords: a save panel, Touch ID, then the CSV; answered {status, path?}.
+void bay_shell_export_passwords(const char *profile, void *context, void (*done)(void *, const char *));
 // The tab of `transfer_key` keeps its page when its view goes, parked for its next view; released, the page closes.
 void bay_shell_page_prepare_transfer(const char *transfer_key);
 void bay_shell_page_release_transfer(const char *transfer_key);
