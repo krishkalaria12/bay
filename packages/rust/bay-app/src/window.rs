@@ -48,6 +48,7 @@ pub fn bind_keys(cx: &mut App) {
     sidebar::bind_keys(cx);
     crate::space_panel::bind_keys(cx);
     crate::pages::bookmark_dialog::bind_keys(cx);
+    crate::pages::downloads_panel::bind_keys(cx);
     cx.bind_keys([
         gpui::KeyBinding::new("enter", CommitRename, Some("RenameField")),
         gpui::KeyBinding::new("escape", CancelRename, Some("RenameField")),
@@ -58,6 +59,8 @@ pub struct BrowserWindow {
     pub shell: Entity<Shell>,
     pub id: String,
     pub command_bar: Entity<CommandBar>,
+    /// The downloads palette, shown while the window's downloads are open.
+    downloads_panel: Entity<crate::pages::downloads_panel::DownloadsPanel>,
     focus: FocusHandle,
     /// The tab whose page last had the keyboard.
     focused_tab: Option<String>,
@@ -126,10 +129,19 @@ impl BrowserWindow {
             .into_iter()
             .collect();
         let command_bar = cx.new(|cx| CommandBar::new(shell.clone(), id.clone(), window, cx));
+        let downloads_panel = cx.new(|cx| {
+            crate::pages::downloads_panel::DownloadsPanel::new(
+                shell.clone(),
+                id.clone(),
+                window,
+                cx,
+            )
+        });
         Self {
             shell,
             id,
             command_bar,
+            downloads_panel,
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
@@ -1096,6 +1108,7 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .child(self.downloads_panel.clone())
             .when(panel_open, |root| {
                 self.command_bar
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

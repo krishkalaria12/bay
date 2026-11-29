@@ -97,6 +97,7 @@ const RUNS: &[&str] = &[
     "showHistory",
     "manageBookmarks",
     "bookmarkPage",
+    "downloads",
     "bookmarkAllTabs",
     "openLibrary",
 ];
@@ -546,6 +547,13 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "showHistory" => open_internal_page(b, &window_id, "history"),
         "manageBookmarks" => open_internal_page(b, &window_id, "bookmarks"),
+        "downloads" => {
+            let open = b
+                .window_ui
+                .get(&window_id)
+                .is_some_and(|ui| ui.downloads_open);
+            b.set_downloads_open(&window_id, !open);
+        }
         "openLibrary" => open_internal_page(b, &window_id, "library"),
         "undoPinnedFolderMove" => {
             let _ = b.undo_sidebar_edit(&window_id);

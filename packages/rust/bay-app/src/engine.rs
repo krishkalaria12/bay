@@ -85,6 +85,17 @@ impl EngineLink {
         }
     }
 
+    /// An engine call the app's views make (a setting read or written); `reply` gets the answer.
+    pub fn call(
+        &self,
+        name: &str,
+        profile: &str,
+        args: Value,
+        reply: impl FnOnce(Value) + 'static,
+    ) {
+        self.send(name, profile, args, reply);
+    }
+
     fn send(&self, name: &str, profile: &str, args: Value, reply: impl FnOnce(Value) + 'static) {
         call(
             &self.engine,

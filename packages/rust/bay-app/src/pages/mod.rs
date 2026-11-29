@@ -5,6 +5,7 @@
 pub mod bookmark_dialog;
 mod bookmarks;
 pub mod downloads;
+pub mod downloads_panel;
 mod history;
 
 use std::collections::HashMap;
