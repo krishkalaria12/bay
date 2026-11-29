@@ -57,6 +57,8 @@ pub struct SettingsWindow {
     pub chromium_version: Option<String>,
     pub widevine: Option<Option<String>>,
     asked_engine: bool,
+    /// What Privacy, Passwords, Autofill and Extensions read from the engine, and their sheet.
+    pub data: panes::data::PaneData,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -157,6 +159,7 @@ impl SettingsWindow {
             chromium_version: None,
             widevine: None,
             asked_engine: false,
+            data: Default::default(),
         }
     }
 
@@ -893,6 +896,7 @@ impl Render for SettingsWindow {
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
         self.ask_engine(cx);
+        let pane_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         div()
@@ -949,6 +953,7 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(pane_sheet)
             .children(self.clear.clone())
     }
 }

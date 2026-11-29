@@ -1,0 +1,376 @@
+//! Pieces the engine-backed panes share (settings/controls.tsx): a section header with an action, the space pop-up,
+//! buttons that can be off, clickable rows, small icon buttons, and the sheet's frame and fields.
+
+use std::sync::Arc;
+
+use base64::Engine as _;
+use bay_theme::Theme;
+use bay_theme::form::form_colors;
+use bay_widgets::text_input::TextInput;
+use bay_widgets::{Icon, MenuItem, color, show_menu};
+use gpui::{
+    AnyElement, App, AppContext, Context, Div, Entity, Image, ImageFormat, InteractiveElement,
+    IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
+};
+
+use crate::settings::SettingsWindow;
+
+/// A section's title, what it's for, and an action at its end (SectionHeader's `action`).
+pub fn header(
+    theme: &Theme,
+    title: &str,
+    description: Option<&str>,
+    action: Option<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_end()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::settings::controls::section_header(
+                    theme,
+                    title,
+                    description,
+                )),
+        )
+        .when_some(action, |d, a| d.child(div().mb(px(8.)).child(a)))
+        .into_any_element()
+}
+
+/// A push button, primary, destructive or plain; one that's off is dimmed (and its caller leaves it without a click).
+pub fn button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    kind: Kind,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    crate::pages::button(id, title, kind == Kind::Primary, theme)
+        .flex_none()
+        .when(kind == Kind::Destructive, |b| {
+            b.text_color(color(form.destructive))
+        })
+        .when(!enabled, |b| b.opacity(0.45))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Plain,
+    Primary,
+    Destructive,
+}
+
+/// A row that opens something: its hover fill and the chevron at its end (Row's `onPress`).
+pub fn pressable_row(
+    id: impl Into<gpui::ElementId>,
+    theme: &Theme,
+    row: AnyElement,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .pr(px(12.))
+        .hover(|d| d.bg(color(form.selected)))
+        .role(gpui::Role::Button)
+        .child(div().flex_1().min_w_0().child(row))
+        .child(
+            Icon::new("chevron.right")
+                .size(11.)
+                .weight(600)
+                .color(color(&theme.text_tertiary)),
+        )
+}
+
+/// A small icon button with its tooltip (IconButton).
+pub fn icon_button(
+    id: impl Into<gpui::ElementId>,
+    icon: &str,
+    tip: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .flex_none()
+        .size(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .hover(|d| d.bg(color(form.control_hover)))
+        .role(gpui::Role::Button)
+        .aria_label(tip)
+        .tooltip(bay_widgets::tooltip(tip))
+        .child(
+            Icon::new(icon)
+                .size(11.)
+                .color(color(&theme.text_secondary)),
+        )
+}
+
+/// A pop-up of owned `options` (value, title), `current` chosen; `chosen` hears a different one.
+pub fn pop_up(
+    id: impl Into<gpui::ElementId>,
+    options: Vec<(String, String)>,
+    current: &str,
+    min_width: f32,
+    theme: &Theme,
+    chosen: impl Fn(&str, &mut App) + 'static,
+) -> AnyElement {
+    let shown = options
+        .iter()
+        .find(|(v, _)| v == current)
+        .map_or(String::new(), |(_, t)| t.clone());
+    let current = current.to_owned();
+    crate::pages::pop_up(id, &shown, min_width, theme)
+        .on_click(move |_, _, cx| {
+            let items: Vec<MenuItem> = options
+                .iter()
+                .map(|(v, t)| MenuItem::action(v.clone(), t.clone()).checked(*v == current))
+                .collect();
+            if let Some(choice) = show_menu(&items).filter(|c| *c != current) {
+                chosen(&choice, cx);
+            }
+        })
+        .into_any_element()
+}
+
+/// The spaces in their order, by id and name.
+pub fn spaces(view: &SettingsWindow, cx: &App) -> Vec<(String, String)> {
+    let b = &view.shell.read(cx).store;
+    b.space_order
+        .iter()
+        .filter_map(|id| b.spaces.get(id))
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect()
+}
+
+/// The space a pane shows: the one picked in it, the one Settings was opened for, else the default space.
+pub fn shown_space(view: &SettingsWindow, pane: &'static str, cx: &App) -> String {
+    if let Some(space) = view.data.space.get(pane) {
+        return space.clone();
+    }
+    view.nav
+        .space_id
+        .clone()
+        .filter(|_| matches!(pane, "passwords" | "autofill"))
+        .unwrap_or_else(|| {
+            view.shell
+                .read(cx)
+                .store
+                .settings
+                .str("defaultSpaceId")
+                .unwrap_or_default()
+                .to_owned()
+        })
+}
+
+/// The pop-up choosing which space a pane shows, when there's more than one.
+pub fn space_picker(
+    view: &SettingsWindow,
+    pane: &'static str,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    let list = spaces(view, cx);
+    if list.len() < 2 {
+        return None;
+    }
+    let current = shown_space(view, pane, cx);
+    let this = cx.entity().downgrade();
+    Some(pop_up(
+        SharedString::from(format!("{pane}-space")),
+        list,
+        &current,
+        120.,
+        theme,
+        move |space, cx| {
+            let space = space.to_owned();
+            let _ = this.update(cx, |this, cx| {
+                this.data.space.insert(pane, space);
+                cx.notify();
+            });
+        },
+    ))
+}
+
+/// An image from a data: address (an extension's or app's icon), decoded once.
+pub fn data_image(
+    cache: &mut std::collections::HashMap<String, Option<Arc<Image>>>,
+    url: &str,
+) -> Option<Arc<Image>> {
+    cache
+        .entry(url.to_owned())
+        .or_insert_with(|| {
+            let (mime, data) = bay_runtime::settings_panes::extensions::data_url_bytes(url)?;
+            let format = match mime.as_str() {
+                "image/png" => ImageFormat::Png,
+                "image/jpeg" => ImageFormat::Jpeg,
+                "image/webp" => ImageFormat::Webp,
+                "image/gif" => ImageFormat::Gif,
+                _ => return None,
+            };
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .ok()?;
+            Some(Arc::new(Image::from_bytes(format, bytes)))
+        })
+        .clone()
+}
+
+/// A sheet over Settings: the dimmed window behind, a click on which closes it, and the panel (Sheet).
+pub fn sheet_frame(
+    id: &'static str,
+    width: f32,
+    theme: &Theme,
+    body: Vec<AnyElement>,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let panel = div()
+        .id(SharedString::from(format!("{id}-panel")))
+        .w(px(width))
+        .max_h(px(600.))
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .rounded(px(14.))
+        .bg(color(&theme.panel))
+        .border(px(0.5))
+        .border_color(color(&theme.panel_border))
+        .shadow_lg()
+        .text_color(color(&theme.text_primary))
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .children(body);
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-backdrop")))
+                .absolute()
+                .inset_0()
+                .bg(color(if theme.dark {
+                    "rgba(0,0,0,0.35)"
+                } else {
+                    "rgba(0,0,0,0.15)"
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.data.sheet = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(panel),
+        )
+        .into_any_element()
+}
+
+/// A sheet's title.
+pub fn sheet_title(text: &str) -> AnyElement {
+    div()
+        .text_size(px(15.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(SharedString::from(text.to_owned()))
+        .into_any_element()
+}
+
+/// Small text in a colour (a sheet's line, a status).
+pub fn note(text: &str, size: f32, ink: &str) -> Div {
+    div()
+        .text_size(px(size))
+        .line_height(px(size + 4.5))
+        .text_color(color(ink))
+        .child(SharedString::from(text.to_owned()))
+}
+
+/// A text field's box (TextField), `width` wide or the row's.
+pub fn field(input: &Entity<TextInput>, width: Option<f32>, theme: &Theme) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .when_some(width, |d, w| d.w(px(w)).flex_none())
+        .when(width.is_none(), |d| d.w_full())
+        .h(px(26.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().child(input.clone()))
+        .into_any_element()
+}
+
+/// A labelled field in a sheet: the label over the box.
+pub fn labelled(label: &str, input: &Entity<TextInput>, theme: &Theme) -> AnyElement {
+    div()
+        .mt(px(12.))
+        .flex()
+        .flex_col()
+        .child(note(label, 11.5, &theme.text_secondary).mb(px(5.)))
+        .child(field(input, None, theme))
+        .into_any_element()
+}
+
+/// A text field that redraws Settings as it's typed in, with `text` in it.
+pub fn new_field(
+    placeholder: &'static str,
+    text: &str,
+    cx: &mut Context<SettingsWindow>,
+) -> Entity<TextInput> {
+    let text = text.to_owned();
+    let input = cx.new(|cx| {
+        let mut f = TextInput::new(placeholder, cx);
+        f.set_text(text, cx);
+        f.move_to_end(cx);
+        f
+    });
+    cx.subscribe(
+        &input,
+        |_, _, _: &bay_widgets::text_input::TextChanged, cx| cx.notify(),
+    )
+    .detach();
+    input
+}
+
+/// A row of a sheet's buttons: `left` first, then the rest at the end.
+pub fn buttons(left: Vec<AnyElement>, right: Vec<AnyElement>) -> AnyElement {
+    div()
+        .mt(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .children(left)
+        .child(div().flex_1())
+        .children(right)
+        .into_any_element()
+}
+
+/// The sheet's Done (or any closing button).
+pub fn close_button(
+    id: &'static str,
+    title: &str,
+    kind: Kind,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    button(id, title, kind, true, theme)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.data.sheet = None;
+            cx.notify();
+        }))
+        .into_any_element()
+}

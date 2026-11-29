@@ -17,6 +17,7 @@ test = false
 [target.'cfg(target_os = "macos")'.dependencies]
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-engine = { path = "../bay-engine" }
+bay-import = { path = "../bay-import" }
 bay-runtime = { path = "../bay-runtime" }
 bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }
