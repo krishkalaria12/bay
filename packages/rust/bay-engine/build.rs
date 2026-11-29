@@ -11,12 +11,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 7] = [
+const SYSTEM_FRAMEWORKS: [&str; 8] = [
     "AppKit",
     "Foundation",
     "IOKit",
     "QuartzCore",
     "Security",
+    "ServiceManagement",
     "UniformTypeIdentifiers",
     "WebKit",
 ];

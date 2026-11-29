@@ -15,6 +15,21 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
+    fn bay_shell_is_default_browser() -> bool;
+    fn bay_shell_set_default_browser(context: *mut c_void, done: Done);
+    fn bay_shell_login_item_status() -> i32;
+    fn bay_shell_set_login_item(enabled: bool) -> bool;
+    fn bay_shell_confirm_destructive(
+        title: *const c_char,
+        message: *const c_char,
+        confirm: *const c_char,
+    ) -> bool;
+    fn bay_shell_prompt(
+        title: *const c_char,
+        message: *const c_char,
+        placeholder: *const c_char,
+        confirm: *const c_char,
+    ) -> *mut c_char;
     fn bay_shell_file_action(action: *const c_char, path: *const c_char) -> bool;
     fn bay_shell_clear_browsing_data(
         profile: *const c_char,
@@ -143,6 +158,34 @@ mod stub {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_is_default_browser() -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_set_default_browser(context: *mut c_void, done: super::Done) {
+        // SAFETY: the context is the reply the caller boxed; answering takes it back.
+        unsafe { done(context, ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_login_item_status() -> i32 {
+        3
+    }
+    pub(super) unsafe fn bay_shell_set_login_item(_: bool) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_confirm_destructive(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+    ) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_prompt(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+    ) -> *mut c_char {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_file_action(_: *const c_char, _: *const c_char) -> bool {
@@ -439,6 +482,73 @@ pub fn info_string(key: &str) -> Option<String> {
     }
     let value = text(raw);
     // SAFETY: the string bay_shell_info_string allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    Some(value)
+}
+
+/// Whether this app opens web links.
+pub fn is_default_browser() -> bool {
+    // SAFETY: main thread.
+    unsafe { bay_shell_is_default_browser() }
+}
+
+/// Asks macOS to make this app the browser (macOS asks the person); `done` hears whether it is now.
+pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
+    let done: Reply = Box::new(move |answer| done(answer.as_deref() == Some("1")));
+    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe { bay_shell_set_default_browser(context, reply) }
+}
+
+/// The app's login item: opened at login, waiting for the person's approval in System Settings, or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItem {
+    Off,
+    On,
+    NeedsApproval,
+    NotFound,
+}
+
+pub fn login_item() -> LoginItem {
+    // SAFETY: main thread.
+    match unsafe { bay_shell_login_item_status() } {
+        1 => LoginItem::On,
+        2 => LoginItem::NeedsApproval,
+        3 => LoginItem::NotFound,
+        _ => LoginItem::Off,
+    }
+}
+
+/// Opens the app at login, or stops; whether it worked.
+pub fn set_login_item(enabled: bool) -> bool {
+    // SAFETY: main thread.
+    unsafe { bay_shell_set_login_item(enabled) }
+}
+
+/// Asks before something that can't be undone; the confirming button is marked destructive. Whether it was chosen.
+pub fn confirm_destructive(title: &str, message: &str, confirm: &str) -> bool {
+    let (title, message, confirm) = (c(title), c(message), c(confirm));
+    // SAFETY: main thread; the strings outlive the call.
+    unsafe { bay_shell_confirm_destructive(title.as_ptr(), message.as_ptr(), confirm.as_ptr()) }
+}
+
+/// Asks for a line of text (a name for a new folder): what was typed, or None when cancelled or left empty.
+pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> Option<String> {
+    let (title, message, placeholder, confirm) = (c(title), c(message), c(placeholder), c(confirm));
+    // SAFETY: main thread; a malloc'd string or null comes back, freed here.
+    let raw = unsafe {
+        bay_shell_prompt(
+            title.as_ptr(),
+            message.as_ptr(),
+            placeholder.as_ptr(),
+            confirm.as_ptr(),
+        )
+    };
+    if raw.is_null() {
+        return None;
+    }
+    let value = text(raw);
+    // SAFETY: the string bay_shell_prompt allocated with strdup.
     unsafe { libc_free(raw.cast()) };
     Some(value)
 }

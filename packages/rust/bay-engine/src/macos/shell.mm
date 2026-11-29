@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ServiceManagement/ServiceManagement.h>
 #import <objc/runtime.h>
 
 #import "NNChromeWindow.h"
@@ -221,6 +222,81 @@ extern "C" uint8_t *bay_shell_file_icon(const char *path, double size, size_t *l
   uint8_t *bytes = (uint8_t *)malloc(png.length);
   memcpy(bytes, png.bytes, png.length);
   return bytes;
+}
+
+// Whether this app opens web links (System.swift isDefaultBrowser).
+extern "C" bool bay_shell_is_default_browser(void) {
+  NSURL *handler = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];
+  return handler && [handler.URLByStandardizingPath isEqual:NSBundle.mainBundle.bundleURL.URLByStandardizingPath];
+}
+
+// Asks macOS to make this app the browser (it asks the person); `done` gets "1" when it is now, "" when not.
+extern "C" void bay_shell_set_default_browser(void *context, void (*done)(void *, const char *)) {
+  NSURL *app = NSBundle.mainBundle.bundleURL;
+  [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app
+                                     toOpenURLsWithScheme:@"http"
+                                        completionHandler:^(NSError *error) {
+                                          if (error) {
+                                            dispatch_async(dispatch_get_main_queue(), ^{
+                                              done(context, "");
+                                            });
+                                            return;
+                                          }
+                                          [NSWorkspace.sharedWorkspace
+                                              setDefaultApplicationAtURL:app
+                                                    toOpenURLsWithScheme:@"https"
+                                                       completionHandler:^(NSError *) {
+                                                         dispatch_async(dispatch_get_main_queue(), ^{
+                                                           done(context, bay_shell_is_default_browser() ? "1" : "");
+                                                         });
+                                                       }];
+                                        }];
+}
+
+// The app's login item (SMAppService.mainAppService): 0 not registered, 1 enabled, 2 waiting for approval, 3 not found.
+extern "C" int bay_shell_login_item_status(void) {
+  switch (SMAppService.mainAppService.status) {
+    case SMAppServiceStatusEnabled: return 1;
+    case SMAppServiceStatusRequiresApproval: return 2;
+    case SMAppServiceStatusNotFound: return 3;
+    default: return 0;
+  }
+}
+
+// Opens the app at login, or stops; whether it worked.
+extern "C" bool bay_shell_set_login_item(bool enabled) {
+  NSError *error = nil;
+  BOOL ok = enabled ? [SMAppService.mainAppService registerAndReturnError:&error] : [SMAppService.mainAppService unregisterAndReturnError:&error];
+  return ok;
+}
+
+// A question whose answer destroys something (an NSAlert with its first button marked destructive).
+extern "C" bool bay_shell_confirm_destructive(const char *title, const char *message, const char *confirm) {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = Text(title);
+  alert.informativeText = Text(message);
+  NSButton *button = [alert addButtonWithTitle:Text(confirm)];
+  if (@available(macOS 11.0, *)) button.hasDestructiveAction = YES;
+  [alert addButtonWithTitle:@"Cancel"];
+  return [alert runModal] == NSAlertFirstButtonReturn;
+}
+
+// Asks for a line of text (an NSAlert with a field): what was typed, trimmed, or NULL when cancelled or empty.
+// malloc'd. Main thread; it returns once answered.
+extern "C" char *bay_shell_prompt(const char *title, const char *message, const char *placeholder, const char *confirm) {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = Text(title);
+  alert.informativeText = Text(message);
+  [alert addButtonWithTitle:Text(confirm)];
+  [alert addButtonWithTitle:@"Cancel"];
+  NSTextField *field = [NSTextField textFieldWithString:@""];
+  field.placeholderString = Text(placeholder);
+  field.frame = NSMakeRect(0, 0, 260, 24);
+  alert.accessoryView = field;
+  alert.window.initialFirstResponder = field;
+  if ([alert runModal] != NSAlertFirstButtonReturn) return nullptr;
+  NSString *text = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  return text.length ? strdup(text.UTF8String) : nullptr;
 }
 
 // A question with two answers (an NSAlert): whether the first was chosen, and whether "Don't ask me again" was ticked
