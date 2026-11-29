@@ -666,6 +666,17 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
+        // A tab gone to one of the app's pages takes its address and title (InternalPage's syncInternalPage).
+        let internal: Vec<String> = self
+            .store
+            .tabs
+            .values()
+            .filter(|t| bay_state::model::internal_page_of(t.destination()).is_some())
+            .map(|t| t.id.clone())
+            .collect();
+        for id in internal {
+            bay_runtime::pages::sync_internal_page(&mut self.store, &id);
+        }
         // What the store asks of the app itself waits for the parts that do it (settings, downloads, private data).
         let effects = self.store.take_effects();
         for effect in self.engine.dispatch(effects) {

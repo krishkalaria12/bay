@@ -14,6 +14,8 @@ mod engine;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 #[cfg(target_os = "macos")]
+mod pages;
+#[cfg(target_os = "macos")]
 mod routes;
 #[cfg(target_os = "macos")]
 mod sidebar;

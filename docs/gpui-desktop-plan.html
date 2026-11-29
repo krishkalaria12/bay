@@ -582,7 +582,13 @@
                 </tr>
                 <tr>
                   <td>3 · Features</td>
-                  <td>Not started.</td>
+                  <td>
+                    3a under way. The app's own pages show in their tab in place of a web page, each tab keeping its page's search and selection, with the
+                    address and title synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local time),
+                    searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in
+                    <code>bay-runtime</code>'s <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu opens,
+                    copies, narrows to the site or removes. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click.
+                  </td>
                 </tr>
                 <tr>
                   <td>4 · Hardening</td>
@@ -692,6 +698,11 @@
               page and its held history list follow the fingers without springs or haptics. A tab torn off into a new window doesn't grow its picture into the
               window. The look's intensity and grain are plain bars, not the wave slider and the dial. In the ⌘/ menu, Send Feedback, Keyboard Shortcuts, Set up
               Bay and Settings stay off until Phase 3a, and Make Bay the Default Browser isn't offered.
+            </li>
+            <li>
+              Phase 3a against the React Native app: History has no Clear Browsing Data… button or dialog yet (<code>ClearDataDialog.tsx</code>), its
+              confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Its row menu is native and unchecked by
+              the harness, which can't answer a menu without a person.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a cancelled download (a private window closed while it ran) and a private session's end
@@ -1513,7 +1524,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Library, downloads, history, bookmarks</td>
                   <td><code>components/library</code>, <code>downloads</code>, <code>bookmarks</code>, <code>pages</code></td>
                   <td>3a</td>
-                  <td>Not started</td>
+                  <td>In progress: history</td>
                 </tr>
                 <tr>
                   <td>Settings and onboarding</td>

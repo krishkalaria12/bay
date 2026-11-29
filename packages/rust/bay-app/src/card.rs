@@ -359,7 +359,7 @@ fn pane(
     let facts = shell.page_facts(tab_id);
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
-    let internal = bay_state::model::internal_page_of(&tab.url);
+    let internal = bay_state::model::internal_page_of(tab.destination());
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
     let blank = tab.url.is_empty();
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
@@ -375,11 +375,12 @@ fn pane(
             blank_surface(view, theme)
         });
     } else if let Some(page_name) = internal {
-        body = body.child(internal_page(theme, page_name));
+        body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {
         body = body.child(page);
     }
-    if !elsewhere && !blank {
+    // The app's own pages have no web page to load, find in, swipe or point at.
+    if !elsewhere && !blank && internal.is_none() {
         if (!toolbar || fullscreen) && !card.small && loading {
             body = body.child(load_glow(theme));
         }
@@ -1009,8 +1010,11 @@ fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement 
         .into_any_element()
 }
 
-/// One of the app's own pages (Library, History…): Phase 3a draws them.
-fn internal_page(theme: &Theme, page: &str) -> AnyElement {
+/// One of the app's own pages (Library, History…); those not drawn yet say so.
+fn internal_page(view: &BrowserWindow, theme: &Theme, tab_id: &str, page: &str) -> AnyElement {
+    if let Some(page) = view.pages.get(tab_id, page) {
+        return div().size_full().child(page).into_any_element();
+    }
     let title = bay_state::model::INTERNAL_PAGES
         .iter()
         .find(|(id, _)| *id == page)

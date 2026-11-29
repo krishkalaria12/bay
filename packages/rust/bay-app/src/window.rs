@@ -64,6 +64,8 @@ pub struct BrowserWindow {
     see_through: bool,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
+    /// The app's own pages its tabs show (bay://history…).
+    pub pages: crate::pages::Pages,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
@@ -129,6 +131,7 @@ impl BrowserWindow {
             focused_tab: None,
             see_through: false,
             space_panel: None,
+            pages: crate::pages::Pages::default(),
             swipe: (0., None),
             switcher: None,
             drag_out: None,
@@ -529,6 +532,29 @@ impl BrowserWindow {
         cx.notify();
     }
 
+    /// A view for each of the window's tabs showing one of the app's pages; those that went are let go.
+    fn make_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown: Vec<(String, &'static str)> = {
+            let b = &self.shell.read(cx).store;
+            b.tabs
+                .values()
+                .filter(|t| t.window_id == self.id)
+                .filter_map(|t| {
+                    Some((
+                        t.id.clone(),
+                        bay_state::model::internal_page_of(t.destination())?,
+                    ))
+                })
+                .collect()
+        };
+        self.pages
+            .keep(|tab, page| shown.iter().any(|(t, p)| t == tab && *p == page));
+        let shell = self.shell.clone();
+        for (tab, page) in &shown {
+            self.pages.view(&shell, &self.id, tab, page, window, cx);
+        }
+    }
+
     pub fn theme(&self, window: &Window, cx: &App) -> Theme {
         let dark = matches!(
             window.appearance(),
@@ -816,6 +842,7 @@ impl Render for BrowserWindow {
             .then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
         let strip = (tab_layout_top && !fullscreen_page)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
+        self.make_pages(window, cx);
         let card = card::render(self, &theme, &card_layout, cx);
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
