@@ -109,3 +109,49 @@ pub fn find_emoji(raw: &str, limit: usize) -> Vec<EmojiMatch> {
         })
         .collect()
 }
+
+/// A category of the icon picker's emoji (EMOJI_GROUPS): its id, title, symbol, and its emoji with their names, in
+/// Unicode's order (`data/emoji_groups.json` counts each category's share of the list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmojiGroup {
+    pub id: String,
+    pub title: String,
+    pub symbol: String,
+    pub emoji: Vec<EmojiMatch>,
+}
+
+#[derive(serde::Deserialize)]
+struct GroupSize {
+    id: String,
+    title: String,
+    symbol: String,
+    count: usize,
+}
+
+static GROUPS: LazyLock<Vec<EmojiGroup>> = LazyLock::new(|| {
+    let sizes: Vec<GroupSize> =
+        serde_json::from_str(include_str!("../../../../data/emoji_groups.json"))
+            .expect("data/emoji_groups.json is a list");
+    let mut entries = ENTRIES.iter();
+    sizes
+        .into_iter()
+        .map(|g| EmojiGroup {
+            emoji: entries
+                .by_ref()
+                .take(g.count)
+                .map(|e| EmojiMatch {
+                    value: e.value.clone(),
+                    name: e.name.clone(),
+                })
+                .collect(),
+            id: g.id,
+            title: g.title,
+            symbol: g.symbol,
+        })
+        .collect()
+});
+
+/// The emoji by category, for the icon picker.
+pub fn emoji_groups() -> &'static [EmojiGroup] {
+    &GROUPS
+}
