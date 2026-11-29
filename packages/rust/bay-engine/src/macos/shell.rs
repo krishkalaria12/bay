@@ -890,6 +890,17 @@ pub fn clear_browsing_data(
     }
 }
 
+/// Development: mouse events replayed in the window holding this NSView (a plain GPUI window's), as
+/// `ChromeWindow::simulate_mouse` does in a browser window.
+///
+/// # Safety
+/// `view` is a live NSView; main thread.
+pub unsafe fn simulate_mouse_in_view(view: *mut c_void, steps: &str) {
+    let steps = c(steps);
+    // SAFETY: the caller's view is live; read during the call.
+    unsafe { bay_shell_window_simulate_mouse(view, steps.as_ptr()) }
+}
+
 /// The app's appearance: "light", "dark", or "auto" (the Mac's).
 pub fn set_appearance(mode: &str) {
     let mode = c(mode);

@@ -690,7 +690,10 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 // points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
 // click count (2 for a double click's second press).
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
-  NSWindow *window = Object<NSWindow>(pointer);
+  // A window, or a view in one (a plain GPUI window's, as Settings is).
+  id object = (__bridge id)pointer;
+  NSWindow *window = [object isKindOfClass:NSView.class] ? ((NSView *)object).window : Object<NSWindow>(pointer);
+  if (!window) return;
   NSData *data = [Text(steps) dataUsingEncoding:NSUTF8StringEncoding];
   NSArray<NSDictionary *> *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
   if (![list isKindOfClass:NSArray.class]) return;
