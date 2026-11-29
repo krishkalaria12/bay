@@ -28,6 +28,7 @@ pub fn pane(
         "tabs" => tabs(view, theme, cx),
         "search" => search(view, theme, cx),
         "appearance" => appearance(view, theme, cx),
+        "advanced" => advanced(view, theme, cx),
         other => {
             let item = bay_runtime::settings_nav::item_of(other);
             vec![not_yet(theme, item.icon, item.title)]
@@ -248,7 +249,7 @@ fn tabs(
                     &shell,
                     theme,
                     "autoPictureInPicture",
-                    "Picture in Picture on leaving",
+                    "Automatic Picture in Picture",
                     Some("A video or call you're watching pops out when you switch tabs or leave the window, and returns when you come back."),
                     cx,
                 ),
@@ -256,7 +257,7 @@ fn tabs(
                     &shell,
                     theme,
                     "unreadBadges",
-                    "Unread counts on tiles",
+                    "Show unread counts on favorites",
                     Some("Gmail, Slack, X, Discord and other sites that put a count in their title show it on their tile, also while asleep."),
                     cx,
                 ),
@@ -278,7 +279,7 @@ fn tabs(
                     &shell,
                     theme,
                     "tidyTabTitles",
-                    "Tidy pinned tab names",
+                    "Tidy tab titles when pinning",
                     Some("When you pin a tab, suggest a shorter name (\u{201c}Inbox – Gmail\u{201d} becomes \u{201c}Gmail\u{201d}). The original title stays one click away as Reset Name."),
                     cx,
                 ),
@@ -286,7 +287,7 @@ fn tabs(
         ),
         section_header(
             theme,
-            "Keep awake",
+            "Always keep these sites awake",
             Some("Idle tabs can sleep after two hours. These sites and their subdomains stay awake unless memory is critical, when they sleep last."),
         ),
     ];
@@ -388,7 +389,7 @@ fn tabs(
         ),
         section_header(
             theme,
-            "Clean up inactive tabs",
+            "Clean up",
             Some("Closes tabs you haven't used (and duplicates) automatically, like the tab menu's Clean Up Daily. Pinned, playing and selected tabs stay; cleaned tabs are listed under Recently Cleaned. A space can have its own time, in its settings."),
         ),
         group(theme, vec![{
@@ -1163,4 +1164,92 @@ fn appearance(
     ));
     out.push(row_of(addresses.into_iter().collect()));
     out
+}
+
+/// Settings › Advanced (AdvancedPane): browsing preferences, and the way to History and Downloads.
+fn advanced(
+    view: &SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let shell = view.shell.clone();
+    let show_import = !super::controls::setting_on(&shell, "hideBookmarksBarImport", cx);
+    let open_page = |id: &'static str, title: &'static str, page: &'static str| {
+        let shell = shell.clone();
+        button(id, title, false, theme)
+            .on_click(move |_, _, cx| {
+                update_store(&shell, cx, |b| {
+                    if let Some(w) = b.resolve_window_id(None) {
+                        crate::commands::open_internal_page(b, &w, page);
+                    }
+                })
+            })
+            .into_any_element()
+    };
+    vec![
+        section_header(theme, "Browsing", None),
+        group(
+            theme,
+            vec![
+                setting_toggle(
+                    &shell,
+                    theme,
+                    "showFullUrl",
+                    "Show full URL in the address bar",
+                    Some("Instead of the site alone."),
+                    cx,
+                ),
+                setting_toggle(
+                    &shell,
+                    theme,
+                    "warnBeforeMovingTabsToSpace",
+                    "Warn before moving tabs between spaces",
+                    Some("Some site data doesn't come along."),
+                    cx,
+                ),
+                row(
+                    theme,
+                    "Show the Import bookmarks button",
+                    Some("On an empty bookmarks bar."),
+                    Some(
+                        toggle("setting-showBookmarksImport", show_import, false, theme)
+                            .on_click({
+                                let shell = shell.clone();
+                                move |_, _, cx| {
+                                    set_setting(
+                                        &shell,
+                                        "hideBookmarksBarImport",
+                                        json!(show_import),
+                                        cx,
+                                    )
+                                }
+                            })
+                            .into_any_element(),
+                    ),
+                ),
+            ],
+        ),
+        section_header(theme, "Data", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "History",
+                    Some("Every page you visited, by day."),
+                    Some(open_page("advanced-history", "Show History", "history")),
+                ),
+                row(
+                    theme,
+                    "Downloads",
+                    Some("Files you downloaded, with where they're saved."),
+                    Some(open_page(
+                        "advanced-downloads",
+                        "Show Downloads",
+                        "downloads",
+                    )),
+                ),
+            ],
+        ),
+    ]
 }
