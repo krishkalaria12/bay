@@ -593,26 +593,25 @@
                     before the first read merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every
                     match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and
                     deletes with Undo. The bookmark dialogs: the sheet that adds, edits and renames (with its folder picker), ⌘D's panel under the address that
-                    names and files the page's bookmark, with New Folder, and Bookmark All Tabs…. Downloads: the engine's reports followed (<code
-                      >nn_downloads_list</code
-                    >
-                    and <code>downloads.changed</code>), pause, resume and cancel (and a private window's cancel when it closes), and the page's cards with the
-                    Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the file or its path, Move to Trash,
-                    remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J open, searched and filtered by kind, with ↩ for the
-                    selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and ⌘K's actions with Ask Where to Save Each File.
-                    Settings: its own window (⌘,), the sidebar of panes with their search, Back and Forward, and the General, Tabs, Search, Appearance, Advanced
-                    and Spaces panes on the store's settings (Spaces: the default space, the list with its menu, Create Space and a space's look opening their
-                    panel in the frontmost browser window, and a space's details: renamed as typed, its colour, its clean-up time, made the default or deleted
-                    after a question) (Appearance: light, dark or automatic, followed by the whole app as it changes, density, the window's material, the
-                    sidebar's side and the address bar's place) (Search: the shortcut style, the default engine, custom engines added, edited and removed in
-                    their sheet with <code>validateEngine</code>'s checks, the common shortcuts, suggestions and the calculator) (the layout chosen for every
-                    window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29 Nov through the harness: search, ⇧
-                    ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round trip through Chrome across launches,
-                    picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new folder and Escape, the sheet
-                    adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch folder
-                    (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape; Settings opened
-                    from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the default engine,
-                    Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour.
+                    names and files the page's bookmark, with New Folder, and Bookmark All Tabs…; the menu bar's Bookmarks (recent bookmarks and both roots'
+                    trees), Add Bookmark to Folder (a new folder named in a prompt) and History's Recently Closed and Recently Closed Groups. Downloads: the
+                    engine's reports followed (<code>nn_downloads_list</code> and <code>downloads.changed</code>), pause, resume and cancel (and a private
+                    window's cancel when it closes), and the page's cards with the Finder's file icons, progress, size or what happened, Show in Finder and the
+                    row menu (open, copy the file or its path, Move to Trash, remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J
+                    open, searched and filtered by kind, with ↩ for the selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and
+                    ⌘K's actions with Ask Where to Save Each File. Settings: its own window (⌘,), the sidebar of panes with their search, Back and Forward, and
+                    the General, Tabs, Search, Appearance, Advanced and Spaces panes on the store's settings (Spaces: the default space, the list with its menu,
+                    Create Space and a space's look opening their panel in the frontmost browser window, and a space's details: renamed as typed, its colour,
+                    its clean-up time, made the default or deleted after a question) (Appearance: light, dark or automatic, followed by the whole app as it
+                    changes, density, the window's material, the sidebar's side and the address bar's place) (Search: the shortcut style, the default engine,
+                    custom engines added, edited and removed in their sheet with <code>validateEngine</code>'s checks, the common shortcuts, suggestions and the
+                    calculator) (the layout chosen for every window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29
+                    Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round
+                    trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a
+                    new folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a
+                    scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape;
+                    Settings opened from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the
+                    default engine, Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour.
                   </td>
                 </tr>
                 <tr>
@@ -721,24 +720,22 @@
               Phase 2 against the React Native app: the hover card has no page picture, players, calendar or site previews, and the sidebar no unread counts
               (all Phase 3b, with previews). The back and forward lists are native menus without favicons, not <code>HistoryPopover</code>. A swipe across the
               page and its held history list follow the fingers without springs or haptics. A tab torn off into a new window doesn't grow its picture into the
-              window. The look's intensity and grain are plain bars, not the wave slider and the dial. In the ⌘/ menu, Send Feedback, Keyboard Shortcuts, Set up
-              Bay and Settings stay off until Phase 3a, and Make Bay the Default Browser isn't offered.
+              window. The look's intensity and grain are plain bars, not the wave slider and the dial. In the ⌘/ menu, Send Feedback and Set up Bay stay off
+              until their screens come.
             </li>
             <li>
-              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error), its
-              confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by
-              the harness, which can't answer a menu without a person; the downloads palette's ⌘K and filter menus are native menus too, where the React Native
-              app draws them in the palette. On Bookmarks, Import waits for the import screens, and Add Bookmark to Folder › New Folder… (which asks for a name
-              in a prompt the GPUI app doesn't have yet) stays disabled; a dragged row leaves its place and a card follows the pointer, where the React Native
-              rows slide. The old
+              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error), and its
+              row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by the harness, which can't answer a menu without a
+              person; the downloads palette's ⌘K and filter menus are native menus too, where the React Native app draws them in the palette. On Bookmarks,
+              Import waits for the import screens, a dragged row leaves its place and a card follows the pointer, where the React Native rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
               change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
               first row that isn't moving. Settings has General, Tabs, Search, Appearance, Advanced and Spaces only: the other eleven panes say they come later;
               spaces can't be dragged to reorder there, a space's details have no icon picker, Clear… or page and bookmark counts, and deleting the original
               space doesn't name the extensions it keeps; Advanced has no Boosts, Terminal or web engine rows; engines show no favicons, and Appearance has no
-              App Icon picker; the sidebar's search finds panes but not single settings (and doesn't mark one); General has no default-browser banner, Open at
-              Login, updates, spelling or Import, and Tabs no calendar rows. Downloads has no Open When Done, Tidy Name, file dragging out of a card or flight
-              to the button, and a tab opened only to download stays open.
+              App Icon picker; the sidebar's search finds panes but not single settings (and doesn't mark one); General has no updates, spelling or Import, and
+              Tabs no calendar rows. Downloads has no Open When Done, Tidy Name, file dragging out of a card or flight to the button, and a tab opened only to
+              download stays open.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)

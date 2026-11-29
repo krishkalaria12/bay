@@ -1302,6 +1302,8 @@ impl Shell {
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // The menu bar as AppKit holds it: titles, commands, states and submenus.
+                    "menuBar" => Some(Ok(bay_widgets::describe_menu_bar())),
                     // The bookmark sheet, as Bookmarks' menus open it: `{"app": "editBookmark", "id": …}` edits, without
                     // an id adds (`"folder": true` a folder).
                     "editBookmark" => {

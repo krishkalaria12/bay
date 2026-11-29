@@ -513,8 +513,19 @@ impl CommandBar {
         if changelog.is_some() {
             items.push(MenuItem::action("changelog", "Changelog").symbol("doc.text"));
         }
+        let is_default = shell::is_default_browser();
+        items.push(command(
+            "keyboardShortcuts",
+            "Keyboard Shortcuts",
+            "command",
+        ));
+        if !is_default {
+            items.extend([
+                MenuItem::separator(),
+                MenuItem::action("defaultBrowser", "Make Bay the Default Browser").symbol("globe"),
+            ]);
+        }
         items.extend([
-            command("keyboardShortcuts", "Keyboard Shortcuts", "command"),
             MenuItem::separator(),
             command("toolTour", "Set up Bay", "checklist"),
             MenuItem::separator(),
@@ -533,6 +544,7 @@ impl CommandBar {
                 }
             }
             "about" => shell::about_panel(),
+            "defaultBrowser" => shell::set_default_browser(|_| {}),
             other => {
                 let _ = self
                     .shell

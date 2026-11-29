@@ -405,11 +405,10 @@ impl HistoryPage {
     }
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let (ok, _) = bay_engine::macos::shell::confirm(
+        let ok = bay_engine::macos::shell::confirm_destructive(
             "Remove selected items?",
             "Are you sure you want to delete these pages from your history?",
             "Remove",
-            None,
         );
         if ok {
             let urls = self.selected.drain().collect();

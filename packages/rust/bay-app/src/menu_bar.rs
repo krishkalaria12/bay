@@ -55,6 +55,11 @@ struct Dynamic {
     spaces: Vec<(String, String, bool)>,
     /// (id, title).
     windows: Vec<(String, String)>,
+    /// History's recently closed tabs and windows, and groups: (entry id, title).
+    closed: Vec<(String, String)>,
+    closed_groups: Vec<(String, String)>,
+    /// Bookmarks' lists, for the focused window's space.
+    bookmarks: bay_runtime::menu_lists::BookmarkMenus,
 }
 
 impl Dynamic {
@@ -82,13 +87,26 @@ impl Dynamic {
             .filter(|id| b.windows.get(*id).is_some_and(|w| !w.is_small()))
             .map(|id| (id.clone(), b.window_title(id)))
             .collect();
-        Self { spaces, windows }
+        let bookmarks = b
+            .resolve_window_id(None)
+            .map(|w| bay_runtime::menu_lists::bookmark_menus(b, &w))
+            .unwrap_or_default();
+        Self {
+            spaces,
+            windows,
+            closed: bay_runtime::menu_lists::recently_closed(b),
+            closed_groups: bay_runtime::menu_lists::recently_closed_groups(b),
+            bookmarks,
+        }
     }
 }
 
 impl PartialEq for Dynamic {
     fn eq(&self, other: &Self) -> bool {
         self.spaces == other.spaces
+            && self.closed == other.closed
+            && self.closed_groups == other.closed_groups
+            && self.bookmarks == other.bookmarks
             && self.windows.len() == other.windows.len()
             && self
                 .windows
@@ -241,10 +259,7 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
         ),
         MenuItem::separator(),
         key(cmd("Add to Bookmarks…", "bookmarkPage"), "d", CMD),
-        MenuItem::submenu(
-            "Add Bookmark to Folder",
-            vec![cmd_arg("New Folder…", "addBookmarkToFolder", "new")],
-        ),
+        MenuItem::submenu("Add Bookmark to Folder", bookmark_to_folder(d)),
         MenuItem::separator(),
         key(cmd("Rename…", "renameTab"), "r", CMD_CTRL),
         cmd("Change Icon…", "changeTabIcon"),
@@ -543,25 +558,8 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
             ],
         ),
         MenuItem::submenu("Tabs", tabs),
-        MenuItem::submenu(
-            "Bookmarks",
-            vec![
-                key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
-                cmd("Bookmark All Tabs…", "bookmarkAllTabs"),
-                key(cmd("Manage Bookmarks", "manageBookmarks"), "b", CMD_OPT),
-            ],
-        ),
-        MenuItem::submenu(
-            "History",
-            vec![
-                key(cmd("Show History…", "showHistory"), "y", CMD),
-                key(
-                    cmd("Clear Browsing Data…", "clearBrowsingData"),
-                    BACKSPACE,
-                    CMD_SHIFT,
-                ),
-            ],
-        ),
+        MenuItem::submenu("Bookmarks", bookmarks_menu(d)),
+        MenuItem::submenu("History", history_menu(d)),
         MenuItem::submenu(
             "Extensions",
             vec![
@@ -631,5 +629,97 @@ fn move_to_window(d: &Dynamic) -> Vec<MenuItem> {
         items.push(MenuItem::separator());
     }
     items.push(cmd_arg("New Window", "moveTabToWindow", "new"));
+    items
+}
+
+/// A line that names what follows and does nothing ("Recently Closed").
+fn header(title: &str) -> MenuItem {
+    MenuItem::action(format!("header|{title}"), title).enabled(false)
+}
+
+fn empty() -> MenuItem {
+    MenuItem::action("header|Empty", "Empty").enabled(false)
+}
+
+fn bookmark_items(nodes: &[bay_runtime::menu_lists::MenuBookmark]) -> Vec<MenuItem> {
+    nodes
+        .iter()
+        .map(|n| match &n.children {
+            Some(children) => folder_item(&n.title, children),
+            None => cmd_arg(&n.title, "openBookmark", &n.id),
+        })
+        .collect()
+}
+
+fn folder_item(title: &str, children: &[bay_runtime::menu_lists::MenuBookmark]) -> MenuItem {
+    let mut items = bookmark_items(children);
+    if items.is_empty() {
+        items.push(empty());
+    }
+    MenuItem::submenu(title, items).symbol("folder")
+}
+
+/// Bookmarks (Menus.swift buildBookmarks): its commands, the newest bookmarks, and both roots' trees.
+fn bookmarks_menu(d: &Dynamic) -> Vec<MenuItem> {
+    let mut items = vec![
+        key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
+        cmd("Bookmark All Tabs…", "bookmarkAllTabs"),
+        key(cmd("Manage Bookmarks", "manageBookmarks"), "b", CMD_OPT),
+        MenuItem::separator(),
+    ];
+    if !d.bookmarks.recent.is_empty() {
+        items.push(header("Recent Bookmarks"));
+        items.extend(bookmark_items(&d.bookmarks.recent));
+        items.push(MenuItem::separator());
+    }
+    items.push(folder_item("Bookmarks Bar", &d.bookmarks.bar));
+    items.push(folder_item("Other Bookmarks", &d.bookmarks.other));
+    items
+}
+
+/// Tabs › Add Bookmark to Folder: the space's top folders, then a new one.
+fn bookmark_to_folder(d: &Dynamic) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = d
+        .bookmarks
+        .folders
+        .iter()
+        .map(|(id, title)| cmd_arg(title, "addBookmarkToFolder", id))
+        .collect();
+    if !items.is_empty() {
+        items.push(MenuItem::separator());
+    }
+    items.push(cmd_arg("New Folder…", "addBookmarkToFolder", "new"));
+    items
+}
+
+/// History (Menus.swift buildHistory): its commands, then what was closed, and the closed groups.
+fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
+    let mut items = vec![
+        key(cmd("Show History…", "showHistory"), "y", CMD),
+        key(
+            cmd("Clear Browsing Data…", "clearBrowsingData"),
+            BACKSPACE,
+            CMD_SHIFT,
+        ),
+        MenuItem::separator(),
+        header("Recently Closed"),
+    ];
+    items.extend(
+        d.closed
+            .iter()
+            .map(|(id, title)| cmd_arg(title, "restoreClosed", id)),
+    );
+    if d.closed.is_empty() {
+        items.push(empty());
+    }
+    if !d.closed_groups.is_empty() {
+        items.push(MenuItem::separator());
+        items.push(header("Recently Closed Groups"));
+        items.extend(
+            d.closed_groups
+                .iter()
+                .map(|(id, title)| cmd_arg(title, "restoreClosed", id)),
+        );
+    }
     items
 }

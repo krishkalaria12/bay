@@ -100,6 +100,9 @@ const RUNS: &[&str] = &[
     "downloads",
     "clearBrowsingData",
     "openSettings",
+    "keyboardShortcuts",
+    "openBookmark",
+    "addBookmarkToFolder",
     "bookmarkAllTabs",
     "openLibrary",
 ];
@@ -132,8 +135,13 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         return;
     }
-    if command == "openSettings" {
-        shell.settings_request = Some(arg.map(str::to_owned));
+    if command == "openSettings" || command == "keyboardShortcuts" {
+        let pane = if command == "keyboardShortcuts" {
+            Some("shortcuts")
+        } else {
+            arg
+        };
+        shell.settings_request = Some(pane.map(str::to_owned));
         return;
     }
     // Clear Browsing Data…: History, with its dialog.
@@ -256,6 +264,36 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         "restoreClosed" => {
             if let Some(entry) = arg {
                 b.restore_closed(entry, Some(&window_id));
+            }
+        }
+        // A bookmark from the Bookmarks menu, in the tab shown.
+        "openBookmark" => {
+            if let (Some(tab), Some(bay_state::store::BookmarkNode::Url { url, .. })) =
+                (&tab, arg.and_then(|id| b.bookmarks.nodes.get(id)).cloned())
+            {
+                b.navigate(&tab.id, &url, true);
+            }
+        }
+        // The page into a folder, or into a new one named in a prompt.
+        "addBookmarkToFolder" => {
+            if arg == Some("new") {
+                if let Some(name) =
+                    bay_engine::macos::shell::prompt("New Folder", "", "Folder name", "Create")
+                {
+                    bay_runtime::bookmark_dialog::add_to_folder(
+                        b,
+                        Some(&window_id),
+                        None,
+                        Some(&name),
+                    );
+                }
+            } else if let Some(folder) = arg {
+                bay_runtime::bookmark_dialog::add_to_folder(
+                    b,
+                    Some(&window_id),
+                    Some(folder),
+                    None,
+                );
             }
         }
         "focusCommandBar" => {
@@ -652,7 +690,8 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     | "selectLastTab" | "mergeAllWindows" | "toggleTabLayout"
                     | "focusCommandBar" | "devTools" | "toggleDevTools" => window.is_some(),
                     "reopenClosedWindow" => !b.closed_windows.is_empty(),
-                    "bookmarkPage" => page,
+                    "bookmarkPage" | "addBookmarkToFolder" => page,
+                    "openBookmark" => tab.is_some(),
                     "bookmarkAllTabs" => window.is_some(),
                     _ => true,
                 };

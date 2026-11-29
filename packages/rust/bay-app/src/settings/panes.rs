@@ -40,17 +40,96 @@ pub fn pane(
     }
 }
 
+/// The banner over General (DefaultBrowserBanner): whether Bay opens web links, and the way to make it.
+fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    let form = form_colors(theme.dark);
+    let is_default = bay_engine::macos::shell::is_default_browser();
+    div()
+        .mt(px(20.))
+        .p(px(14.))
+        .rounded(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .bg(color(form.group))
+        .border(px(1.))
+        .border_color(color(form.group_border))
+        .child(
+            Icon::new(if is_default {
+                "checkmark.seal.fill"
+            } else {
+                "safari"
+            })
+            .size(20.)
+            .color(if is_default {
+                color("#34C759")
+            } else {
+                color(&theme.icon)
+            }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.))
+                .text_color(color(&theme.text_primary))
+                .child(if is_default {
+                    "Bay is your default browser"
+                } else {
+                    "Bay works best as your default browser"
+                }),
+        )
+        .when(!is_default, |d| {
+            d.child(
+                button("default-browser", "Set Bay as Default", true, theme).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        let this = cx.entity().downgrade();
+                        let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+                        bay_engine::macos::shell::set_default_browser(move |done| {
+                            let _ = tx.send(done);
+                        });
+                        // Asked of the person by macOS: the banner says what came of it.
+                        cx.spawn(async move |_, cx| {
+                            let _ = rx.await;
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                    },
+                )),
+            )
+        })
+        .into_any_element()
+}
+
 fn general(
     view: &SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
+    use bay_engine::macos::shell::{LoginItem, login_item, set_login_item};
     let shell = &view.shell;
+    let login = login_item();
+    let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
+    let login_row = row(
+        theme,
+        "Open Bay at login",
+        (login == LoginItem::NeedsApproval)
+            .then_some("Allow it in System Settings › General › Login Items."),
+        Some(
+            toggle("setting-launchAtLogin", on, false, theme)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    set_login_item(!on);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ),
+    );
     vec![
+        default_browser_banner(theme, cx),
         section_header(theme, "General", None),
         group(
             theme,
             vec![
+                login_row,
                 setting_toggle(
                     shell,
                     theme,
@@ -1290,11 +1369,10 @@ fn delete_space(shell: &gpui::Entity<crate::app::Shell>, space: &str, cx: &mut g
     if only {
         return false;
     }
-    let (ok, _) = bay_engine::macos::shell::confirm(
+    let ok = bay_engine::macos::shell::confirm_destructive(
         &format!("Delete \u{201c}{name}\u{201d}?"),
         "Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.",
         "Delete Space",
-        None,
     );
     if ok {
         let space = space.to_owned();
