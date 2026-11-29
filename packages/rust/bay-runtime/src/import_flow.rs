@@ -1,0 +1,853 @@
+//! Import from Another Browser's decisions (components/import: useImportFlow.ts, constants.ts, steps.tsx, ui.tsx, and
+//! onboarding/importStep.tsx's handoff): the browsers the importer found, what each offers, the steps the window goes
+//! through, and what it says when it's done. The app's views hold the flow; this has no GPUI and no files.
+
+use std::collections::BTreeSet;
+
+use serde::Deserialize;
+
+/// A space in an Arc profile (SpaceSummary).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceSummary {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub color: Option<String>,
+    pub emoji: Option<String>,
+    #[serde(default)]
+    pub pinned_count: u64,
+    #[serde(default)]
+    pub tab_count: u64,
+}
+
+/// A browser's profile (BrowserProfile).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    pub email: Option<String>,
+    pub avatar_path: Option<String>,
+    pub color: Option<String>,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub available: Vec<String>,
+    pub spaces: Option<Vec<SpaceSummary>>,
+}
+
+/// A browser the importer found (BrowserSource).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserSource {
+    pub id: String,
+    pub name: String,
+    pub family: String,
+    pub app_path: Option<String>,
+    #[serde(default)]
+    pub requires_export: bool,
+    #[serde(default)]
+    pub needs_keychain: bool,
+    #[serde(default)]
+    pub needs_full_disk_access: bool,
+    #[serde(default)]
+    pub profiles: Vec<BrowserProfile>,
+}
+
+impl BrowserSource {
+    pub fn is_arc(&self) -> bool {
+        self.family == "arc"
+    }
+
+    pub fn is_dia_tabs(&self) -> bool {
+        self.family == "automation"
+    }
+
+    pub fn is_safari(&self) -> bool {
+        self.family == "safari"
+    }
+
+    /// The spaces of all its profiles (an Arc browser's), with the profile each is in.
+    pub fn all_spaces(&self) -> Vec<(SpaceSummary, String)> {
+        self.profiles
+            .iter()
+            .flat_map(|p| p.spaces.iter().flatten().map(|s| (s.clone(), p.id.clone())))
+            .collect()
+    }
+
+    /// Offered first when the window opens: one that needs no access or export, else the first.
+    pub fn first_choice<'a>(
+        list: &'a [BrowserSource],
+        requested: Option<&str>,
+    ) -> Option<&'a BrowserSource> {
+        list.iter()
+            .find(|b| Some(b.id.as_str()) == requested)
+            .or_else(|| {
+                list.iter()
+                    .find(|b| !b.needs_full_disk_access && !b.requires_export && !b.is_dia_tabs())
+            })
+            .or_else(|| list.first())
+    }
+}
+
+/// The kinds of data, in the order they're shown and imported (KINDS): kind, title, symbol.
+pub const KINDS: [(&str, &str, &str); 10] = [
+    ("bookmarks", "Bookmarks", "bookmark"),
+    ("history", "History", "clock"),
+    ("passwords", "Passwords", "key"),
+    ("cookies", "Cookies (stay signed in)", "person.badge.key"),
+    ("autofill", "Addresses and cards", "creditcard"),
+    ("extensions", "Extensions", "puzzlepiece.extension"),
+    ("tabs", "Tabs", "square.on.square"),
+    ("spaces", "Spaces", "square.stack"),
+    ("pinnedTabs", "Pinned tabs", "pin"),
+    ("favorites", "Favorites", "star"),
+];
+
+/// The kinds a Chromium-family browser seals with its keychain key ("<Browser> Safe Storage").
+pub const ENCRYPTED: [&str; 3] = ["passwords", "cookies", "autofill"];
+
+/// The kinds this build can bring into Bay: the rest need the engine's password, cookie, card and extension stores.
+pub const WRITABLE: [&str; 6] = [
+    "bookmarks",
+    "history",
+    "tabs",
+    "spaces",
+    "pinnedTabs",
+    "favorites",
+];
+
+pub const DIA_NOT_SHARED: &str = "Custom tab names, colours, spaces and folders stay in Dia: its AppleScript doesn't share them.";
+
+/// How long the finished progress list stays before the summary.
+pub const DONE_DELAY_MS: u64 = 700;
+
+pub fn kind_title(kind: &str) -> &str {
+    KINDS
+        .iter()
+        .find(|(k, ..)| *k == kind)
+        .map_or(kind, |(_, title, _)| title)
+}
+
+pub fn kind_symbol(kind: &str) -> &'static str {
+    KINDS
+        .iter()
+        .find(|(k, ..)| *k == kind)
+        .map_or("questionmark", |(.., symbol)| symbol)
+}
+
+pub fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The window's steps (useImportFlow Step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Loading,
+    Choose,
+    Profiles,
+    Unlock,
+    Safari,
+    Access,
+    Dia,
+    Progress,
+    PrimaryPassword,
+    Done,
+}
+
+/// A kind's place in the progress list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Pending,
+    Active,
+    Done,
+    Failed,
+}
+
+/// What an import brought (ImportCounts).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub bookmarks: usize,
+    pub history: usize,
+    pub tabs: usize,
+    pub passwords: usize,
+    pub cookies: usize,
+    pub addresses: usize,
+    pub cards: usize,
+    pub extensions: usize,
+    pub extension_settings: usize,
+}
+
+impl Counts {
+    pub fn add(&mut self, other: &Counts) {
+        self.bookmarks += other.bookmarks;
+        self.history += other.history;
+        self.tabs += other.tabs;
+        self.passwords += other.passwords;
+        self.cookies += other.cookies;
+        self.addresses += other.addresses;
+        self.cards += other.cards;
+        self.extensions += other.extensions;
+        self.extension_settings += other.extension_settings;
+    }
+
+    /// A phrase for each kind with any: "3 bookmarks", "1 address" (importedSummary).
+    pub fn summary(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut add = |n: usize, phrase: String| {
+            if n > 0 {
+                out.push(phrase);
+            }
+        };
+        add(self.bookmarks, plural(self.bookmarks, "bookmark"));
+        add(self.history, plural(self.history, "history item"));
+        add(self.passwords, plural(self.passwords, "password"));
+        add(self.cookies, plural(self.cookies, "cookie"));
+        add(
+            self.addresses,
+            format!(
+                "{} {}",
+                self.addresses,
+                if self.addresses == 1 {
+                    "address"
+                } else {
+                    "addresses"
+                }
+            ),
+        );
+        add(self.cards, plural(self.cards, "card"));
+        add(self.tabs, plural(self.tabs, "tab"));
+        add(self.extensions, plural(self.extensions, "extension"));
+        add(
+            self.extension_settings,
+            plural(self.extension_settings, "extension setting"),
+        );
+        out
+    }
+}
+
+/// A kind that failed, and for which profiles (none named when one was imported).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: String,
+    pub profiles: Vec<String>,
+}
+
+/// "a", "a and b", "a, b and c".
+pub fn listed(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// "Google Chrome" as "Chrome", "Microsoft Edge" as "Edge".
+pub fn short_name(name: &str) -> &str {
+    name.strip_prefix("Google ")
+        .or_else(|| name.strip_prefix("Microsoft "))
+        .unwrap_or(name)
+}
+
+/// What a browser picked offers to import at first (choose): everything its profiles have, three things for an export,
+/// Dia's tabs for Dia.
+pub fn available_kinds(source: &BrowserSource) -> BTreeSet<String> {
+    if source.requires_export {
+        return ["bookmarks", "history", "passwords"]
+            .map(str::to_owned)
+            .into();
+    }
+    if source.is_dia_tabs() {
+        return ["tabs", "pinnedTabs"].map(str::to_owned).into();
+    }
+    source
+        .profiles
+        .iter()
+        .flat_map(|p| p.available.iter().cloned())
+        .collect()
+}
+
+/// The profiles chosen at first: the default ones, else the first.
+pub fn default_profiles(source: &BrowserSource) -> Vec<String> {
+    let defaults: Vec<String> = source
+        .profiles
+        .iter()
+        .filter(|p| p.is_default)
+        .map(|p| p.id.clone())
+        .collect();
+    if defaults.is_empty() {
+        source
+            .profiles
+            .first()
+            .map(|p| p.id.clone())
+            .into_iter()
+            .collect()
+    } else {
+        defaults
+    }
+}
+
+/// The checkboxes the choose step shows: (kind, label), in KINDS order.
+pub fn offered_kinds(source: &BrowserSource) -> Vec<(&'static str, String)> {
+    KINDS
+        .iter()
+        .filter(|(kind, ..)| {
+            if source.is_dia_tabs() {
+                return matches!(*kind, "tabs" | "pinnedTabs");
+            }
+            !matches!(*kind, "spaces" | "pinnedTabs")
+                && source
+                    .profiles
+                    .iter()
+                    .any(|p| p.available.iter().any(|a| a == kind))
+        })
+        .map(|(kind, title, _)| {
+            let label = match *kind {
+                "tabs" if source.is_arc() => "Spaces and tabs",
+                "tabs" if source.is_dia_tabs() => "Open tabs",
+                _ => title,
+            };
+            (*kind, label.to_owned())
+        })
+        .collect()
+}
+
+/// The note under the checkboxes when extensions are picked, or Dia's.
+pub fn choose_note(source: &BrowserSource, kinds: &BTreeSet<String>) -> Option<String> {
+    if source.is_dia_tabs() {
+        return Some(format!(
+            "Bay asks Dia for each profile's open and pinned tabs while Dia is running. {DIA_NOT_SHARED}"
+        ));
+    }
+    if !kinds.contains("extensions") {
+        return None;
+    }
+    match source.family.as_str() {
+        "firefox" => Some(format!(
+            "Compatible add-ons and verified Chromium versions will be imported. Unsupported add-ons are listed in the results. Add-on settings stay in {}.",
+            source.name
+        )),
+        "chromium" | "arc" => Some(format!(
+            "Quit {} before continuing to bring over your extension settings.",
+            source.name
+        )),
+        _ => None,
+    }
+}
+
+/// What the browser's row says on its right (BrowserRow detail).
+pub fn row_detail(source: &BrowserSource) -> String {
+    let spaces: usize = source
+        .profiles
+        .iter()
+        .map(|p| p.spaces.as_ref().map_or(0, Vec::len))
+        .sum();
+    if source.needs_full_disk_access {
+        "Needs Full Disk Access".into()
+    } else if source.is_dia_tabs() {
+        "Asks Dia while it's open".into()
+    } else if source.requires_export {
+        "Direct or from an exported .zip".into()
+    } else if source.is_arc() && spaces > 0 {
+        plural(spaces, "space")
+    } else if source.profiles.len() > 1 {
+        plural(source.profiles.len(), "profile")
+    } else {
+        String::new()
+    }
+}
+
+/// Where Continue on the choose step goes (next): a step that asks more, or None to import now.
+pub fn after_choose(source: &BrowserSource) -> Option<Step> {
+    if source.is_dia_tabs() {
+        return Some(Step::Dia);
+    }
+    if source.needs_full_disk_access {
+        return Some(Step::Access);
+    }
+    if source.requires_export {
+        return Some(Step::Safari);
+    }
+    if source.profiles.len() > 1 || (source.is_arc() && source.all_spaces().len() > 1) {
+        return Some(Step::Profiles);
+    }
+    None
+}
+
+/// Whether the import needs the browser's keychain key first.
+pub fn needs_unlock(source: &BrowserSource, kinds: &BTreeSet<String>) -> bool {
+    source.needs_keychain && ENCRYPTED.iter().any(|k| kinds.contains(*k))
+}
+
+/// The kinds without the sealed ones (Skip Encrypted Data); addresses need no key.
+pub fn kinds_without_unlock(kinds: &BTreeSet<String>) -> BTreeSet<String> {
+    kinds
+        .iter()
+        .filter(|k| *k != "passwords" && *k != "cookies")
+        .cloned()
+        .collect()
+}
+
+/// The kinds the importer reads for a request, in order: Arc's tabs bring its spaces and pins.
+pub fn requested_kinds(source: &BrowserSource, kinds: &BTreeSet<String>) -> Vec<&'static str> {
+    let mut wanted: BTreeSet<&str> = kinds.iter().map(String::as_str).collect();
+    if source.is_arc() && wanted.contains("tabs") {
+        wanted.extend(["spaces", "pinnedTabs"]);
+    }
+    if source.is_arc() && wanted.contains("extensions") {
+        wanted.insert("spaces");
+    }
+    KINDS
+        .iter()
+        .map(|(k, ..)| *k)
+        .filter(|k| wanted.contains(k))
+        .collect()
+}
+
+/// The profiles an import covers: those chosen, and an Arc profile with a chosen space.
+pub fn selected_profiles<'a>(
+    source: &'a BrowserSource,
+    profiles: &[String],
+    spaces: &[String],
+) -> Vec<&'a BrowserProfile> {
+    source
+        .profiles
+        .iter()
+        .filter(|p| {
+            profiles.contains(&p.id)
+                || (source.is_arc() && p.spaces.iter().flatten().any(|s| spaces.contains(&s.id)))
+        })
+        .collect()
+}
+
+/// What the chosen kinds leave behind in this build: a note for the summary, or None.
+pub fn unwritable_note(kinds: &BTreeSet<String>) -> Option<String> {
+    let left: Vec<String> = KINDS
+        .iter()
+        .filter(|(k, ..)| kinds.contains(*k) && !WRITABLE.contains(k))
+        .map(|(_, title, _)| title.to_lowercase())
+        .collect();
+    (!left.is_empty()).then(|| {
+        let mut text = listed(&left);
+        text[..1].make_ascii_uppercase();
+        format!("{text} can't come into this build of Bay yet.")
+    })
+}
+
+/// The done step's lines for what failed (DoneStep).
+pub fn failure_lines(failures: &[Failure]) -> Vec<String> {
+    failures
+        .iter()
+        .map(|f| {
+            if f.profiles.is_empty() {
+                format!("{} import failed", kind_title(&f.kind))
+            } else {
+                format!(
+                    "{} import failed for profiles {}",
+                    kind_title(&f.kind),
+                    f.profiles.join(", ")
+                )
+            }
+        })
+        .collect()
+}
+
+/// The space colour nearest a browser profile's colour (profileColorFor).
+pub fn profile_color_for(hex: Option<&str>) -> Option<&'static str> {
+    let hex = hex?.trim_start_matches('#');
+    let v = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
+    let [r, g, b] = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map(|c| c as f64 / 255.);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    if max - min < 0.08 {
+        return Some("neutral");
+    }
+    let mut h = if max == r {
+        ((g - b) / (max - min) + 6.) % 6.
+    } else if max == g {
+        (b - r) / (max - min) + 2.
+    } else {
+        (r - g) / (max - min) + 4.
+    };
+    h *= 60.;
+    const HUES: [(&str, f64); 8] = [
+        ("red", 0.),
+        ("orange", 25.),
+        ("yellow", 45.),
+        ("green", 140.),
+        ("blue", 210.),
+        ("purple", 265.),
+        ("pink", 330.),
+        ("red", 360.),
+    ];
+    HUES.iter()
+        .fold(HUES[0], |best, c| {
+            if (c.1 - h).abs() < (best.1 - h).abs() {
+                *c
+            } else {
+                best
+            }
+        })
+        .0
+        .into()
+}
+
+// MARK: Onboarding's handoff (importStep.tsx)
+
+/// A browser to leave, found installed straight away (Leaving).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaving {
+    pub id: String,
+    pub name: String,
+}
+
+/// Until the scan is done, what's installed; then the scan has the final word: an app with nothing to bring drops out,
+/// and one installed somewhere else comes in. Dia's tabs aren't offered here.
+pub fn leaving_list(found: &[Leaving], browsers: &[BrowserSource], scanned: bool) -> Vec<Leaving> {
+    if !scanned {
+        return found.to_vec();
+    }
+    let sources: Vec<&BrowserSource> = browsers.iter().filter(|b| !b.is_dia_tabs()).collect();
+    found
+        .iter()
+        .filter(|b| sources.iter().any(|s| s.id == b.id))
+        .cloned()
+        .chain(
+            sources
+                .iter()
+                .filter(|s| !found.iter().any(|b| b.id == s.id))
+                .map(|s| Leaving {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                }),
+        )
+        .collect()
+}
+
+/// The handoff's phase (Phase).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Loading,
+    Empty,
+    Handoff,
+    Moving,
+    Welcome,
+    Window,
+}
+
+pub fn phase_of(
+    step: Step,
+    handed_off: bool,
+    queued: bool,
+    unlocking: bool,
+    leaving: bool,
+) -> Phase {
+    if handed_off {
+        Phase::Window
+    } else if step == Step::Done {
+        Phase::Welcome
+    } else if queued || unlocking || step == Step::Progress {
+        Phase::Moving
+    } else if leaving {
+        Phase::Handoff
+    } else if step == Step::Loading {
+        Phase::Loading
+    } else {
+        Phase::Empty
+    }
+}
+
+/// Full Disk Access (and Safari without it) has its own steps: those stay in the import window.
+pub fn needs_window(source: &BrowserSource) -> bool {
+    source.needs_full_disk_access || source.is_safari()
+}
+
+pub const USUAL_CARGO: &str = "your tabs, passwords and history";
+
+/// What the drop brings, for Bay's half: "3 spaces", "2 profiles", or the usual things.
+pub fn cargo_of(source: &BrowserSource, profiles: &[String], spaces: &[String]) -> String {
+    if source.is_arc() && source.all_spaces().len() > 1 {
+        return plural(spaces.len(), "space");
+    }
+    if profiles.len() > 1 {
+        return plural(profiles.len(), "profile");
+    }
+    USUAL_CARGO.into()
+}
+
+/// Whether the icon may be dropped: something chosen to bring.
+pub fn can_drop(
+    source: &BrowserSource,
+    kinds: &BTreeSet<String>,
+    profiles: &[String],
+    spaces: &[String],
+) -> bool {
+    if needs_window(source) {
+        return true;
+    }
+    if kinds.is_empty() {
+        return false;
+    }
+    if source.is_arc() && !source.all_spaces().is_empty() {
+        !spaces.is_empty()
+    } else {
+        !profiles.is_empty()
+    }
+}
+
+/// The farewell's hint over its chips: what clicking one does, or a thank-you when there's nothing to choose.
+pub fn chips_hint(source: Option<&BrowserSource>) -> &'static str {
+    match source {
+        Some(s) if s.is_arc() && s.all_spaces().len() > 1 => "Click a space to leave it behind.",
+        Some(s) if !s.is_safari() && s.profiles.len() > 1 => {
+            "Click a profile to bring it along too."
+        }
+        _ => "Thanks for all the tabs.",
+    }
+}
+
+/// The colours the browser you're leaving gets, [top right, bottom left] (HANDOFF_COLORS).
+pub fn handoff_colors(id: &str) -> [&'static str; 2] {
+    match id {
+        "arc" => ["#F2507B", "#2A1FD0"],
+        "dia" => ["#F55FD0", "#2F5BF2"],
+        "chrome" | "chromeBeta" | "chromeDev" => ["#4C8DF6", "#1648B8"],
+        "chromeCanary" => ["#F2A93B", "#C2541B"],
+        "chromium" => ["#6AA0F8", "#2E57B5"],
+        "safari" => ["#27A7F8", "#1446C2"],
+        "firefox" => ["#FF9640", "#8A3FE8"],
+        "zen" => ["#F98B6E", "#6A2C5A"],
+        "edge" => ["#3CCB7F", "#0D5FB8"],
+        "brave" => ["#FF6A3D", "#B5195A"],
+        "helium" => ["#8C9AB3", "#2C3446"],
+        "opera" => ["#FF4B55", "#9E0A1E"],
+        "operaGX" => ["#FA1E4E", "#2A0F38"],
+        "vivaldi" => ["#F25757", "#8E1F2A"],
+        "island" => ["#4F86FF", "#14306E"],
+        _ => ["#7A78F0", "#2B2A63"],
+    }
+}
+
+/// Where the passwords of profiles with a primary password come in, when the flow didn't ask for it (lockedNote).
+pub fn locked_note(browser: &str, names: &[String]) -> String {
+    format!(
+        "{} {} passwords behind {browser}'s primary password. Import them from Bay › Import from Another Browser.",
+        names.join(", "),
+        if names.len() == 1 {
+            "keeps its"
+        } else {
+            "keep their"
+        }
+    )
+}
+
+/// The welcome's subtitle after the handoff's import (Welcome).
+pub fn welcome_subtitle(counts: &Counts, failures: &[Failure]) -> String {
+    let summary = counts.summary();
+    let failed: Vec<String> = failures
+        .iter()
+        .map(|f| kind_title(&f.kind).to_lowercase())
+        .collect();
+    let mut parts = vec![if summary.is_empty() {
+        "There was nothing new to bring over.".to_owned()
+    } else {
+        format!("{} came along.", listed(&summary))
+    }];
+    if !failed.is_empty() {
+        let mut text = listed(&failed);
+        text[..1].make_ascii_uppercase();
+        parts.push(format!("{text} didn't make it."));
+    }
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(id: &str, default: bool, available: &[&str]) -> BrowserProfile {
+        BrowserProfile {
+            id: id.into(),
+            name: id.into(),
+            is_default: default,
+            available: available.iter().map(|s| (*s).to_owned()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn chrome() -> BrowserSource {
+        BrowserSource {
+            id: "chrome".into(),
+            name: "Google Chrome".into(),
+            family: "chromium".into(),
+            needs_keychain: true,
+            profiles: vec![
+                profile("Default", true, &["bookmarks", "history", "passwords"]),
+                profile("Profile 1", false, &["bookmarks", "tabs"]),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn set(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_browser_offers_what_its_profiles_have() {
+        let c = chrome();
+        assert_eq!(
+            available_kinds(&c),
+            set(&["bookmarks", "history", "passwords", "tabs"])
+        );
+        assert_eq!(default_profiles(&c), ["Default"]);
+        let offered: Vec<&str> = offered_kinds(&c).iter().map(|(k, _)| *k).collect();
+        assert_eq!(offered, ["bookmarks", "history", "passwords", "tabs"]);
+        assert_eq!(row_detail(&c), "2 profiles");
+        assert_eq!(after_choose(&c), Some(Step::Profiles));
+        assert!(needs_unlock(&c, &set(&["passwords"])));
+        assert!(!needs_unlock(&c, &set(&["bookmarks"])));
+    }
+
+    #[test]
+    fn arc_offers_spaces_and_tabs_and_reads_its_pins() {
+        let mut arc = chrome();
+        arc.id = "arc".into();
+        arc.family = "arc".into();
+        arc.profiles[0].available.push("tabs".into());
+        arc.profiles[0].spaces = Some(vec![
+            SpaceSummary {
+                id: "a".into(),
+                ..Default::default()
+            },
+            SpaceSummary {
+                id: "b".into(),
+                ..Default::default()
+            },
+        ]);
+        let labels: Vec<String> = offered_kinds(&arc).into_iter().map(|(_, l)| l).collect();
+        assert!(labels.contains(&"Spaces and tabs".to_owned()));
+        assert_eq!(
+            requested_kinds(&arc, &set(&["tabs", "bookmarks"])),
+            ["bookmarks", "tabs", "spaces", "pinnedTabs"]
+        );
+        assert_eq!(row_detail(&arc), "2 spaces");
+        assert_eq!(cargo_of(&arc, &[], &["a".into()]), "1 space");
+        assert_eq!(chips_hint(Some(&arc)), "Click a space to leave it behind.");
+        assert!(!can_drop(&arc, &set(&["tabs"]), &["Default".into()], &[]));
+        assert_eq!(
+            selected_profiles(&arc, &[], &["b".into()])
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            ["Default"]
+        );
+    }
+
+    #[test]
+    fn the_first_choice_needs_nothing_more() {
+        let safari = BrowserSource {
+            id: "safari".into(),
+            family: "safari".into(),
+            requires_export: true,
+            ..Default::default()
+        };
+        let list = vec![safari.clone(), chrome()];
+        assert_eq!(
+            BrowserSource::first_choice(&list, None).unwrap().id,
+            "chrome"
+        );
+        assert_eq!(
+            BrowserSource::first_choice(&list, Some("safari"))
+                .unwrap()
+                .id,
+            "safari"
+        );
+        assert_eq!(row_detail(&safari), "Direct or from an exported .zip");
+        assert_eq!(after_choose(&safari), Some(Step::Safari));
+        assert!(needs_window(&safari));
+    }
+
+    #[test]
+    fn summaries_read_as_the_window_says_them() {
+        let counts = Counts {
+            bookmarks: 3,
+            addresses: 1,
+            tabs: 1,
+            ..Default::default()
+        };
+        assert_eq!(counts.summary(), ["3 bookmarks", "1 address", "1 tab"]);
+        assert_eq!(
+            listed(&counts.summary()),
+            "3 bookmarks, 1 address and 1 tab"
+        );
+        let failures = vec![Failure {
+            kind: "history".into(),
+            profiles: vec!["Work".into()],
+        }];
+        assert_eq!(
+            failure_lines(&failures),
+            ["History import failed for profiles Work"]
+        );
+        assert_eq!(
+            welcome_subtitle(&counts, &failures),
+            "3 bookmarks, 1 address and 1 tab came along. History didn't make it."
+        );
+        assert_eq!(
+            welcome_subtitle(&Counts::default(), &[]),
+            "There was nothing new to bring over."
+        );
+        assert_eq!(
+            unwritable_note(&set(&["bookmarks", "passwords", "cookies"])).unwrap(),
+            "Passwords and cookies (stay signed in) can't come into this build of Bay yet."
+        );
+    }
+
+    #[test]
+    fn profile_colors_land_on_the_nearest_space_color() {
+        assert_eq!(profile_color_for(Some("#3366CC")), Some("blue"));
+        assert_eq!(profile_color_for(Some("#808080")), Some("neutral"));
+        assert_eq!(profile_color_for(Some("#E84393")), Some("pink"));
+        assert_eq!(profile_color_for(None), None);
+    }
+
+    #[test]
+    fn the_handoff_follows_the_scan() {
+        let found = vec![
+            Leaving {
+                id: "arc".into(),
+                name: "Arc".into(),
+            },
+            Leaving {
+                id: "edge".into(),
+                name: "Microsoft Edge".into(),
+            },
+        ];
+        assert_eq!(leaving_list(&found, &[], false), found);
+        let scanned = leaving_list(&found, &[chrome()], true);
+        assert_eq!(
+            scanned.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            ["chrome"]
+        );
+        assert_eq!(
+            phase_of(Step::Loading, false, false, false, true),
+            Phase::Handoff
+        );
+        assert_eq!(
+            phase_of(Step::Progress, false, false, false, true),
+            Phase::Moving
+        );
+        assert_eq!(
+            phase_of(Step::Choose, false, false, false, false),
+            Phase::Empty
+        );
+        assert_eq!(short_name("Google Chrome"), "Chrome");
+        assert_eq!(handoff_colors("nope"), ["#7A78F0", "#2B2A63"]);
+        assert_eq!(
+            locked_note("Firefox", &["Work".into()]),
+            "Work keeps its passwords behind Firefox's primary password. Import them from Bay › Import from Another Browser."
+        );
+    }
+}

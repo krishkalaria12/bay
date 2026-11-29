@@ -1120,6 +1120,7 @@ impl Render for BrowserWindow {
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
                 root.child(self.command_bar.clone())
             })
+            .children(crate::onboarding::overlay(&self.id, cx))
             .into_any_element()
     }
 }

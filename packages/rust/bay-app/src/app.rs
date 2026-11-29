@@ -306,6 +306,7 @@ impl Shell {
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
         };
         self.menu.install(&self.store, &app);
+        crate::onboarding::at_launch(self, cx);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
         let (memory, low_power, on_battery) = engine::system_state();
@@ -1258,6 +1259,7 @@ impl Shell {
         let mut mouse_in_settings = false;
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
+        let mut screens: Option<(bool, serde_json::Value)> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1361,6 +1363,17 @@ impl Shell {
                             });
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
+                    // import::dev), answering where they are.
+                    kind @ ("onboarding" | "import") => {
+                        let onboarding = kind == "onboarding";
+                        screens = Some((onboarding, command.clone()));
+                        Some(Ok(if onboarding {
+                            crate::onboarding::describe(cx)
+                        } else {
+                            crate::import::describe(cx)
+                        }))
+                    }
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
@@ -1406,6 +1419,15 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
+        }
+        if let Some((onboarding, command)) = screens {
+            cx.defer(move |cx| {
+                if onboarding {
+                    crate::onboarding::dev(command, cx)
+                } else {
+                    crate::import::dev(command, cx)
+                }
+            });
         }
         if let Some((id, folder)) = edit_bookmark {
             let window = self.store.resolve_window_id(None);
