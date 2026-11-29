@@ -22,6 +22,7 @@ pub mod pages;
 pub mod saver;
 pub mod settings_nav;
 pub mod sidebar;
+pub mod tidy;
 pub mod windows;
 
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};

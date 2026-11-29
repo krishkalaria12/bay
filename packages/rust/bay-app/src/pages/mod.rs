@@ -8,6 +8,7 @@ pub mod clear_data;
 pub mod downloads;
 pub mod downloads_panel;
 mod history;
+pub mod tidy_name;
 
 use std::collections::HashMap;
 
