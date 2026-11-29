@@ -265,6 +265,19 @@ pub fn internal_page_of(url: &str) -> Option<&'static str> {
         .map(|(id, _)| *id)
 }
 
+/// The search an app page's address carries (`bay://history?q=cats` is "cats"; internalPages.ts internalQuery).
+pub fn internal_query(url: &str) -> String {
+    let Some(at) = url
+        .match_indices("q=")
+        .find(|(i, _)| *i > 0 && matches!(url.as_bytes()[i - 1], b'?' | b'&'))
+        .map(|(i, _)| i + 2)
+    else {
+        return String::new();
+    };
+    let value = url[at..].split(['&', '#']).next().unwrap_or_default();
+    percent_decode(value)
+}
+
 /// `%XX` escapes decoded (as decodeURIComponent, keeping what isn't valid UTF-8 as it was).
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();

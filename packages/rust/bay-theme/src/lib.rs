@@ -5,6 +5,7 @@
 //! "plum:dark@#202124", "…!contrast".
 
 mod color;
+pub mod form;
 pub mod look;
 mod tint;
 
