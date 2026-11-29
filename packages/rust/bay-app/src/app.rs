@@ -241,6 +241,8 @@ pub struct Shell {
     pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
+    /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
+    appearance: String,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Each window's traffic lights as last sent.
@@ -283,6 +285,7 @@ impl Shell {
             clear_data_request: None,
             settings_window: None,
             settings_request: None,
+            appearance: String::new(),
             lights: Default::default(),
             nav_swipes: Default::default(),
             menu: MenuBar::new(sender),
@@ -678,6 +681,17 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
+        // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
+        let appearance = self
+            .store
+            .settings
+            .str("appearance")
+            .unwrap_or("auto")
+            .to_owned();
+        if appearance != self.appearance {
+            set_appearance(&appearance);
+            self.appearance = appearance;
+        }
         // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
         if let Some(pane) = self.settings_request.take() {
             let shell = cx.entity();
