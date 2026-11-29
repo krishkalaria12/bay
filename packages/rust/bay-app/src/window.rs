@@ -813,7 +813,9 @@ impl Render for BrowserWindow {
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
         let sidebar_width = library.as_ref().map_or(sidebar_width, |(width, _)| *width);
-        let slot = if sidebar_open {
+        let slot = if small && !fullscreen_page {
+            crate::little_bay::INSET
+        } else if sidebar_open {
             sidebar_width
         } else if fullscreen_page {
             0.
@@ -823,6 +825,10 @@ impl Render for BrowserWindow {
         let viewport = window.viewport_size();
         let (top, bottom, end) = if fullscreen_page {
             (0., 0., 0.)
+        } else if small {
+            // Little Bay: its bar over the one page card.
+            use crate::little_bay::{BAR_HEIGHT, INSET};
+            (BAR_HEIGHT, INSET, INSET)
         } else if tab_layout_top {
             (
                 layout::TOP_STRIP_HEIGHT,
@@ -848,7 +854,7 @@ impl Render for BrowserWindow {
             // while the pointer is over the window's top, as Zen has it.
             let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
             let fullscreen = window.is_fullscreen();
-            let mode = if !in_sidebar || fullscreen || w_sidebar_open {
+            let mode = if small || !in_sidebar || fullscreen || w_sidebar_open {
                 LightsMode::Shown
             } else if tab_layout_top {
                 LightsMode::Hover
@@ -860,7 +866,9 @@ impl Render for BrowserWindow {
             let width = f64::from(f32::from(viewport.width));
             let sidebar = f64::from(sidebar_width);
             // useSidebarLights: on the right, with the address bar in the sidebar, they sit in its header and go with it.
-            let center = if mode == LightsMode::Hover {
+            let center = if small && !fullscreen_page {
+                Some(crate::little_bay::LIGHTS_CENTER)
+            } else if mode == LightsMode::Hover {
                 Some((20., 14.))
             } else if tab_layout_top && !fullscreen_page && !small {
                 Some(crate::tab_strip::LIGHTS_CENTER)
@@ -900,8 +908,10 @@ impl Render for BrowserWindow {
         }
         let peek = (can_peek && self.peek_out)
             .then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
-        let strip = (tab_layout_top && !fullscreen_page)
+        let strip = (tab_layout_top && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
+        let little_bay_bar =
+            (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
         self.make_pages(window, cx);
         let card = card::render(self, &theme, &card_layout, cx);
         let switcher = self.render_switcher(&theme, cx);
@@ -998,6 +1008,7 @@ impl Render for BrowserWindow {
             .child(div().h_full().w(px(slot)).flex_none().children(sidebar))
             .child(content)
             .children(strip)
+            .children(little_bay_bar)
             // No sidebar to move the window by: the gap over the page does.
             .when(
                 !sidebar_open && !fullscreen_page && !tab_layout_top,

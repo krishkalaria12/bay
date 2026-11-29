@@ -85,6 +85,8 @@ pub enum Inbound {
         json: String,
     },
     Menu(String),
+    /// A check's menu command, run with this window in front (test instances never make a window key).
+    MenuIn(String, String),
     App(AppEvent),
     /// The page's history for Back's or Forward's list.
     HistoryMenu {
@@ -244,6 +246,8 @@ pub struct Shell {
     pub anchors: HashMap<String, String>,
     /// When tabs sleep (bay_runtime::lifecycle), and when the next sweep and clean-up are due.
     pub lifecycle: bay_runtime::lifecycle::Lifecycle,
+    /// Little Bay's shortcut, button and put-away times.
+    little_bay: crate::little_bay::LittleBay,
     next_sweep: f64,
     next_clean_up: f64,
     /// The recent tabs still to reopen at launch, and when the next one does.
@@ -302,6 +306,7 @@ impl Shell {
             focus_sidebar_request: None,
             switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
+            little_bay: Default::default(),
             next_sweep: 0.,
             next_clean_up: 0.,
             reopening: (Vec::new(), 0.),
@@ -766,6 +771,7 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
+        self.little_bay.follow(&self.store);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1262,6 +1268,12 @@ impl Shell {
                     .apply(&mut self.store, &tab_id, event, self.quitting);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
+            Inbound::MenuIn(window, id) => {
+                if self.store.windows.contains_key(&window) {
+                    self.store.set_focused_window(&window);
+                }
+                crate::commands::run(self, &id, cx)
+            }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
             Inbound::HistoryMenu { tab_id, back, json } => {
                 self.history_read(&tab_id, back, json.as_deref(), cx)
@@ -1278,6 +1290,7 @@ impl Shell {
             Inbound::App(AppEvent::Active(active)) => {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
+                self.little_bay.set_active(active, now);
             }
             Inbound::App(AppEvent::Pressure(level)) => {
                 use bay_runtime::lifecycle::Pressure;
@@ -1294,6 +1307,16 @@ impl Shell {
                     self.sweep();
                 }
             }
+            Inbound::App(AppEvent::OpenUrls { urls, source_app }) => {
+                bay_runtime::little_bay::open_external(
+                    &mut self.store,
+                    &urls,
+                    source_app.as_deref(),
+                );
+            }
+            Inbound::App(AppEvent::LittleBay) => {
+                bay_runtime::little_bay::open_new(&mut self.store);
+            }
             Inbound::App(AppEvent::Reopen) => {
                 if self.store.windows.is_empty() {
                     self.store.create_window(CreateWindow::default());
@@ -1303,7 +1326,8 @@ impl Shell {
         self.changed(cx);
     }
 
-    /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it.
+    /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
+    /// Bay.
     fn escape_in_page(&mut self, tab_id: &str) {
         let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
@@ -1319,6 +1343,19 @@ impl Shell {
             if let Some(live) = self.live.get(tab_id) {
                 live.page.stop_finding(false);
             }
+        } else if self
+            .store
+            .windows
+            .get(&window_id)
+            .is_some_and(|w| w.is_small())
+            && !self
+                .store
+                .window_ui
+                .get(&window_id)
+                .is_some_and(|ui| ui.panel.open)
+        {
+            // An Esc the page didn't want closes Little Bay (closeLittleBayOnEscape).
+            self.store.close_window(&window_id);
         }
     }
 
@@ -1373,6 +1410,10 @@ impl Shell {
             self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
             changed |= self.store.clean_up_inactive_tabs() > 0;
         }
+        // Little Bays left alone are put away (putAway.ts).
+        if !self.quitting {
+            changed |= self.little_bay.put_away(&mut self.store);
+        }
         // The recent tabs reopening at launch, one at a time, while the Mac stays free.
         if !self.reopening.0.is_empty() && now >= self.reopening.1 {
             let tab = self.reopening.0.remove(0);
@@ -1413,16 +1454,46 @@ impl Shell {
                             .unwrap_or_default();
                         Some(Ok(serde_json::json!(keys.len())))
                     }
-                    // A menu item chosen, as a click on it is.
+                    // Links from another app, as the Mac hands them over: `{"app": "openUrls", "urls": […],
+                    // "sourceApp": bundle id}`.
+                    "openUrls" => {
+                        let urls = command
+                            .get("urls")
+                            .and_then(|v| v.as_array())
+                            .map(|u| {
+                                u.iter()
+                                    .filter_map(|v| v.as_str().map(str::to_owned))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let source_app = command
+                            .get("sourceApp")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        Some(
+                            queue
+                                .unbounded_send(Inbound::App(AppEvent::OpenUrls {
+                                    urls,
+                                    source_app,
+                                }))
+                                .map(|_| serde_json::Value::Null)
+                                .map_err(|e| e.to_string()),
+                        )
+                    }
+                    // A menu item chosen, as a click on it is; `"window": id` runs it with that window in front.
                     "menu" => {
                         let id = command
                             .get("id")
                             .and_then(|v| v.as_str())
                             .unwrap_or_default()
                             .to_owned();
+                        let inbound = match command.get("window").and_then(|v| v.as_str()) {
+                            Some(window) => Inbound::MenuIn(window.to_owned(), id),
+                            None => Inbound::Menu(id),
+                        };
                         Some(
                             queue
-                                .unbounded_send(Inbound::Menu(id))
+                                .unbounded_send(inbound)
                                 .map(|_| serde_json::Value::Null)
                                 .map_err(|e| e.to_string()),
                         )

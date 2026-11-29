@@ -84,6 +84,7 @@ const RUNS: &[&str] = &[
     "toggleKeepOnTop",
     "setAppearance",
     "toggleOpenLinksInLittleBay",
+    "newLittleBay",
     "undoPinnedFolderMove",
     "focusSidebar",
     "renameTab",
@@ -121,8 +122,13 @@ pub fn runs(command: &str) -> bool {
 }
 
 /// The focused window, else the frontmost one (store/model.ts resolveWindowId).
+/// The window a command acts in: the Little Bay in front, else the frontmost main window (resolveWindowId skips
+/// Little Bays; the Mac app's menus name the key window).
 fn window_of(b: &Browser) -> Option<String> {
-    b.resolve_window_id(None)
+    b.ui.focused_window_id
+        .clone()
+        .filter(|w| b.windows.get(w).is_some_and(|w| w.is_small()))
+        .or_else(|| b.resolve_window_id(None))
 }
 
 pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
@@ -191,6 +197,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             return;
         }
         "reopenClosedWindow" => return b.reopen_closed_window(),
+        "newLittleBay" => {
+            bay_runtime::little_bay::open_new(b);
+            return;
+        }
         "toggleSidebarPosition" => {
             let right = b.settings.str("sidebarPosition") == Some("right");
             return b.update_settings([(
@@ -242,7 +252,19 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         _ => {}
     }
-    let Some(window_id) = window_of(b) else {
+    // A Little Bay in front answers ⌘W, ⌘L and ⌘O itself and runs its page's commands; the rest go to the main window.
+    let window = match window_of(b) {
+        Some(w) if b.windows.get(&w).is_some_and(|w| w.is_small()) => {
+            use bay_runtime::little_bay::{Routed, route_command};
+            match route_command(b, command, &w) {
+                Routed::Done => return,
+                Routed::Here => Some(w),
+                Routed::Main(main) => main,
+            }
+        }
+        other => other,
+    };
+    let Some(window_id) = window else {
         match command {
             "newTab" => {
                 let w = b.create_window(CreateWindow::default());
@@ -679,11 +701,16 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
         .as_ref()
         .and_then(|w| b.windows.get(w))
         .is_some_and(|w| !w.incognito && !w.is_small());
+    let small = window
+        .as_ref()
+        .and_then(|w| b.windows.get(w))
+        .is_some_and(|w| w.is_small());
     crate::menu_bar::command_ids(b)
         .into_iter()
         .map(|id| {
             let (command, _) = split(&id);
             let enabled = runs(command)
+                && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
                 && match command {
                     "back" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).0),
                     "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),

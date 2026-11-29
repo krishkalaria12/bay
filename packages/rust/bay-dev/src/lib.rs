@@ -146,6 +146,7 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             url: optional(&args, "url").map(str::to_owned),
             space_id: optional(&args, "space").map(str::to_owned),
             incognito: flag(&args, "incognito"),
+            small: flag(&args, "small"),
             ..Default::default()
         }))),
         "addBookmark" | "addBookmarkFolder" => {

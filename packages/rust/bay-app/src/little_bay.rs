@@ -1,0 +1,368 @@
+//! Little Bay in the app (components/littleBay/service.ts, LittleBayWindow.tsx): the shortcut and menu bar button
+//! follow Settings › Links, the Little Bays left alone are put away, and its window's bar.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use bay_engine::macos::{self as engine, HotKeyStatus};
+use bay_state::store::Browser;
+use bay_theme::Theme;
+use bay_widgets::{Icon, color};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, MouseButton, Role, SharedString, Window, div, img,
+    prelude::*, px,
+};
+use serde_json::Value;
+
+use crate::app::update_store;
+use crate::window::BrowserWindow;
+
+thread_local! {
+    /// Whether another app holds the chosen shortcut (Settings › Links says so).
+    static TAKEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the Little Bay shortcut chosen is held by another app or by macOS.
+pub fn shortcut_taken() -> bool {
+    TAKEN.get()
+}
+
+/// How often the Little Bays left alone are looked for (PUT_AWAY_SWEEP_MS): their time is hours.
+const SWEEP_EVERY_MS: f64 = 60_000.;
+
+/// What the app keeps for Little Bay: the shortcut and button as registered, and when each Little Bay was last used.
+#[derive(Default)]
+pub struct LittleBay {
+    /// The shortcut registered, as saved (none: never applied yet, or none chosen).
+    shortcut: Option<Option<Value>>,
+    menu_bar: Option<bool>,
+    used_at: HashMap<String, f64>,
+    front: Option<String>,
+    inactive: bool,
+    next_sweep: f64,
+}
+
+impl LittleBay {
+    /// Registers the shortcut and shows the button when Settings › Links changes them (service.ts apply), and notes
+    /// the window that came forward.
+    pub fn follow(&mut self, b: &Browser) {
+        let shortcut = b
+            .settings
+            .value("littleBayShortcut")
+            .filter(|v| v.is_object())
+            .cloned();
+        if self.shortcut.as_ref() != Some(&shortcut) {
+            let modifiers: Vec<String> = shortcut
+                .as_ref()
+                .and_then(|s| s.get("modifiers"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str().map(str::to_owned))
+                .collect();
+            let code = shortcut
+                .as_ref()
+                .and_then(|s| s.get("keyCode"))
+                .and_then(Value::as_u64)
+                .and_then(|c| u16::try_from(c).ok());
+            let status = engine::set_little_bay_hot_key(code.map(|c| (c, modifiers.as_slice())));
+            TAKEN.set(status == HotKeyStatus::Taken);
+            self.shortcut = Some(shortcut);
+        }
+        let menu_bar = b
+            .settings
+            .value("littleBayMenuBarItem")
+            .and_then(Value::as_bool)
+            == Some(true);
+        if self.menu_bar != Some(menu_bar) {
+            engine::set_little_bay_menu_bar(menu_bar);
+            self.menu_bar = Some(menu_bar);
+        }
+        let front = b.ui.focused_window_id.clone();
+        if front != self.front {
+            let now = b.now();
+            // A window stops being in use when another comes forward.
+            if let Some(old) = self.front.take() {
+                self.used_at.insert(old, now);
+            }
+            if let Some(new) = &front {
+                self.used_at.insert(new.clone(), now);
+                self.inactive = false;
+            }
+            self.front = front;
+        }
+        self.used_at.retain(|id, _| b.windows.contains_key(id));
+    }
+
+    /// Bay came to the front or went to the background: the window in front stops being in use.
+    pub fn set_active(&mut self, active: bool, now: f64) {
+        if !active && let Some(front) = &self.front {
+            self.used_at.insert(front.clone(), now);
+        }
+        self.inactive = !active;
+    }
+
+    /// Closes the Little Bays left alone for their time (their pages go to the archive). Whether any closed.
+    pub fn put_away(&mut self, b: &mut Browser) -> bool {
+        let now = b.now();
+        if now < self.next_sweep || !bay_runtime::little_bay::put_away_needed(b) {
+            return false;
+        }
+        self.next_sweep = now + SWEEP_EVERY_MS;
+        let in_use = (!self.inactive)
+            .then(|| b.ui.focused_window_id.clone())
+            .flatten();
+        let ids = bay_runtime::little_bay::to_put_away(
+            b,
+            now,
+            |id| self.used_at.get(id).copied(),
+            in_use.as_deref(),
+        );
+        for id in &ids {
+            self.used_at.remove(id);
+            b.close_window(id);
+        }
+        !ids.is_empty()
+    }
+}
+
+// MARK: The window's bar
+
+/// The bar's height over the one page card, and the inset around it (constants.ts).
+pub const BAR_HEIGHT: f32 = 38.;
+pub const INSET: f32 = 6.;
+/// Where the window's buttons sit, centred in the bar.
+pub const LIGHTS_CENTER: (f64, f64) = (20., 19.);
+const FIELD_LEFT: f32 = 84.;
+const FIELD_HEIGHT: f32 = 28.;
+const BUTTON: f32 = 28.;
+
+thread_local! {
+    /// The windows whose Copy Link was just pressed: it shows a checkmark for a moment.
+    static COPIED: std::cell::RefCell<HashMap<String, std::time::Instant>> = Default::default();
+}
+
+/// Little Bay's bar (LittleBayBar): the window's buttons, the page's favicon, host and title (a click opens the field
+/// on its address), Copy Link and Open in Bay, in the space's colour, dragging the window.
+pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>) -> AnyElement {
+    let shell = view.shell.clone();
+    let id = view.id.clone();
+    let (tab, live, profile, panel_open) = {
+        let b = &shell.read(cx).store;
+        let tab = b
+            .active_tab_id(&id, None)
+            .and_then(|t| b.tabs.get(&t))
+            .cloned();
+        let live = tab.as_ref().and_then(|t| b.live.get(&t.id)).cloned();
+        let profile = tab.as_ref().map(|t| b.engine_profile(&t.space_id));
+        let panel_open = b.window_ui.get(&id).is_some_and(|ui| ui.panel.open);
+        (tab, live, profile, panel_open)
+    };
+    let url = tab.as_ref().map(|t| t.url.clone()).unwrap_or_default();
+    let copied = COPIED.with_borrow(|c| {
+        c.get(&id)
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1400))
+    });
+    let icon: AnyElement = if url.is_empty() {
+        Icon::new("magnifyingglass")
+            .size(12.)
+            .color(color(&theme.placeholder))
+            .into_any_element()
+    } else {
+        let favicon = profile.and_then(|profile| {
+            shell.update(cx, |shell, _| {
+                shell.engine.favicon(
+                    &profile,
+                    &url,
+                    tab.as_ref().and_then(|t| t.favicon.as_deref()),
+                )
+            })
+        });
+        match favicon {
+            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
+            None => Icon::new("globe")
+                .size(13.)
+                .color(color(&theme.icon))
+                .into_any_element(),
+        }
+    };
+    let host = if url.starts_with("file:") {
+        "File".to_owned()
+    } else {
+        bay_core::input::url::parse_url(&url).map_or_else(String::new, |p| {
+            p.host.strip_prefix("www.").unwrap_or(&p.host).to_owned()
+        })
+    };
+    let title = tab
+        .as_ref()
+        .map(|t| t.custom_title.clone().unwrap_or_else(|| t.title.clone()))
+        .unwrap_or_default();
+    let label: AnyElement = if url.is_empty() {
+        div()
+            .flex_1()
+            .truncate()
+            .text_size(px(13.))
+            .text_color(color(&theme.placeholder))
+            .child("Search or enter address")
+            .into_any_element()
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(gpui::relative(0.6))
+                    .truncate()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(color(&theme.text_primary))
+                    .child(SharedString::from(host.clone())),
+            )
+            .when(!title.is_empty() && title != host, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(color(&theme.text_secondary))
+                        .child(SharedString::from(format!("  {title}"))),
+                )
+            })
+            .into_any_element()
+    };
+    let loading = live
+        .as_ref()
+        .filter(|l| l.is_loading)
+        .map(|l| l.progress.max(0.08));
+    let field = div()
+        .id("little-bay-field")
+        .relative()
+        .size_full()
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .role(Role::Button)
+        .aria_label("Search or enter address")
+        .when(panel_open, |d| d.opacity(0.))
+        .hover(|d| d.bg(color(&theme.toolbar_hover)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click({
+            let (shell, id, url) = (shell.clone(), id.clone(), url.clone());
+            move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&id, &url))
+        })
+        .child(icon)
+        .child(label)
+        .when_some(loading, |d, progress| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(8.))
+                    .bottom_0()
+                    .h(px(1.5))
+                    .rounded(px(1.))
+                    .w(gpui::relative((progress * 0.96) as f32))
+                    .bg(color(&theme.accent))
+                    .opacity(0.85),
+            )
+        });
+    let button =
+        |key: &'static str, symbol: &'static str, size: f32, enabled: bool, tip: &'static str| {
+            div()
+                .id(key)
+                .size(px(BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .role(Role::Button)
+                .aria_label(tip)
+                .tooltip(bay_widgets::tooltip(tip))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+                .child(Icon::new(symbol).size(size).color(color(if enabled {
+                    &theme.icon
+                } else {
+                    &theme.icon_disabled
+                })))
+        };
+    let copy = button(
+        "little-bay-copy",
+        if copied { "checkmark" } else { "link" },
+        14.,
+        !url.is_empty(),
+        "Copy Link (⇧⌘C)",
+    )
+    .on_click({
+        let (id, url) = (id.clone(), url.clone());
+        cx.listener(move |_, _, _, cx| {
+            if url.is_empty() {
+                return;
+            }
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            COPIED.with_borrow_mut(|c| c.insert(id.clone(), std::time::Instant::now()));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1450))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        })
+    });
+    let open = button(
+        "little-bay-open",
+        "arrow.up.left.and.arrow.down.right",
+        13.,
+        true,
+        "Open in Bay (⌘O)",
+    )
+    .on_click({
+        let (shell, id) = (shell.clone(), id.clone());
+        move |_, _, cx: &mut App| {
+            update_store(&shell, cx, |b| {
+                bay_runtime::little_bay::open_in_main_window(b, &id);
+            })
+        }
+    });
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(BAR_HEIGHT))
+        .on_mouse_down(MouseButton::Left, |event, window: &mut Window, _| {
+            if event.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .child(
+            div()
+                .absolute()
+                .left(px(FIELD_LEFT))
+                .right(px(INSET + 2. * BUTTON + 8.))
+                .top(px((BAR_HEIGHT - FIELD_HEIGHT) / 2.))
+                .h(px(FIELD_HEIGHT))
+                .when(tab.is_some(), |d| d.child(field)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(INSET))
+                .top(px((BAR_HEIGHT - BUTTON) / 2.))
+                .flex()
+                .gap(px(2.))
+                .child(copy)
+                .child(open),
+        )
+        .into_any_element()
+}

@@ -206,10 +206,11 @@ pub fn little_bay_combo(setting: Option<&Value>) -> Option<Combo> {
     })
 }
 
-/// What the Little Bay shortcut row says (shortcutDescription): when one of Bay's own menu items has the same keys
-/// (not New Little Bay Window), the shortcut wins there.
+/// What the Little Bay shortcut row says (shortcutDescription): when another app holds the keys (`taken`), or when
+/// one of Bay's own menu items has them (not New Little Bay Window), where the shortcut wins.
 pub fn little_bay_description(
     shortcut: Option<&Combo>,
+    taken: bool,
     items: &[MenuShortcut],
     overrides: &Overrides,
 ) -> String {
@@ -217,6 +218,9 @@ pub fn little_bay_description(
         return "A shortcut that opens Little Bay ready to type, even when Bay is in the background.".to_owned();
     };
     let keys = format_shortcut(shortcut);
+    if taken {
+        return format!("{keys} is taken by another app or by macOS. Choose another.");
+    }
     let clash = items.iter().find(|item| {
         item.title != "New Little Bay Window"
             && combo_id(&effective(item, overrides)) == combo_id(shortcut)
@@ -373,7 +377,7 @@ mod tests {
         );
         let combo = little_bay_combo(Some(&default_little_bay_shortcut())).unwrap();
         assert_eq!(
-            little_bay_description(Some(&combo), &[], &Overrides::new()),
+            little_bay_description(Some(&combo), false, &[], &Overrides::new()),
             "⌥⌘N opens Little Bay ready to type, from any app."
         );
         let item = MenuShortcut {
@@ -385,8 +389,12 @@ mod tests {
             remappable: true,
         };
         assert_eq!(
-            little_bay_description(Some(&combo), &[item], &Overrides::new()),
+            little_bay_description(Some(&combo), false, &[item], &Overrides::new()),
             "Also Bay's New Window: in Bay, ⌥⌘N opens Little Bay instead."
+        );
+        assert_eq!(
+            little_bay_description(Some(&combo), true, &[], &Overrides::new()),
+            "⌥⌘N is taken by another app or by macOS. Choose another."
         );
     }
 }

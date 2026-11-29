@@ -18,6 +18,8 @@ mod import;
 #[cfg(target_os = "macos")]
 mod library;
 #[cfg(target_os = "macos")]
+mod little_bay;
+#[cfg(target_os = "macos")]
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod motion;

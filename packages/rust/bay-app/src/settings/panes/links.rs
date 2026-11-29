@@ -476,7 +476,8 @@ fn little_bay(
     };
     let items = crate::menu_bar::shortcut_list(&shell.read(cx).store);
     let overrides = super::shortcuts::overrides(&shell, cx);
-    let text = links::little_bay_description(shortcut.as_ref(), &items, &overrides);
+    let taken = crate::little_bay::shortcut_taken();
+    let text = links::little_bay_description(shortcut.as_ref(), taken, &items, &overrides);
     let mut controls = Vec::new();
     if let Some(combo) = &shortcut {
         let recording = view.pane_state.recording(&RecordTarget::LittleBay);
