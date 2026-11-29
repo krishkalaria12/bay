@@ -14,7 +14,15 @@ mod engine;
 #[cfg(target_os = "macos")]
 mod icon_grid;
 #[cfg(target_os = "macos")]
+mod import;
+#[cfg(target_os = "macos")]
+mod library;
+#[cfg(target_os = "macos")]
 mod menu_bar;
+#[cfg(target_os = "macos")]
+mod new_tab;
+#[cfg(target_os = "macos")]
+mod onboarding;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
