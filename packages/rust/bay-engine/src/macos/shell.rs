@@ -16,6 +16,13 @@ unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
     fn bay_shell_file_action(action: *const c_char, path: *const c_char) -> bool;
+    fn bay_shell_clear_browsing_data(
+        profile: *const c_char,
+        types: *const c_char,
+        since_ms: f64,
+        context: *mut c_void,
+        done: Done,
+    );
     fn bay_shell_file_icon(path: *const c_char, size: f64, length: *mut usize) -> *mut u8;
     fn bay_shell_about_panel();
     fn bay_shell_info_string(key: *const c_char) -> *mut c_char;
@@ -140,6 +147,16 @@ mod stub {
     }
     pub(super) unsafe fn bay_shell_file_action(_: *const c_char, _: *const c_char) -> bool {
         false
+    }
+    pub(super) unsafe fn bay_shell_clear_browsing_data(
+        _: *const c_char,
+        _: *const c_char,
+        _: f64,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: the context is the reply the caller boxed; answering takes it back.
+        unsafe { done(context, ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_file_icon(_: *const c_char, _: f64, _: *mut usize) -> *mut u8 {
         ptr::null_mut()
@@ -845,6 +862,32 @@ pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
     let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_fetch(url.as_ptr(), context, reply) }
+}
+
+/// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time);
+/// `done` runs once the engine is done. Main thread in and out.
+pub fn clear_browsing_data(
+    profile: &str,
+    types: &[&str],
+    since: Option<f64>,
+    done: impl FnOnce() + 'static,
+) {
+    let (profile, types) = (
+        c(profile),
+        c(&serde_json::to_string(types).unwrap_or_default()),
+    );
+    let done: Reply = Box::new(move |_| done());
+    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe {
+        bay_shell_clear_browsing_data(
+            profile.as_ptr(),
+            types.as_ptr(),
+            since.unwrap_or(0.),
+            context,
+            reply,
+        )
+    }
 }
 
 /// The app's appearance: "light", "dark", or "auto" (the Mac's).

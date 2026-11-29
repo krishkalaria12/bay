@@ -864,6 +864,23 @@ extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(v
 
 // A GET with no cookies or cache kept (an engine's suggestions): the body as text to `done` on the main thread, or NULL
 // when the request failed or didn't answer 2xx.
+// Clears the profile's data of `types` ("history", "siteData", "cache"; a JSON array) since `since_ms` (0: all time).
+// `done` runs on the main thread once the engine says it's done.
+extern "C" void bay_shell_clear_browsing_data(const char *profile, const char *types, double since_ms, void *context,
+                                              void (*done)(void *, const char *)) {
+  NSData *data = [Text(types) dataUsingEncoding:NSUTF8StringEncoding];
+  NSArray *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![list isKindOfClass:NSArray.class]) list = @[];
+  [NNCoreServices clearBrowsingData:Text(profile)
+                              types:list
+                              since:since_ms
+                         completion:^{
+                           dispatch_async(dispatch_get_main_queue(), ^{
+                             done(context, "");
+                           });
+                         }];
+}
+
 extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(void *, const char *)) {
   static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
   NSURL *target = [NSURL URLWithString:Text(url)];
