@@ -437,6 +437,20 @@ impl Shell {
         self.live.get(tab_id)
     }
 
+    /// Runs `code` in the tab's page (it answers with `post("result", json)`); `done` gets the answer, or None when
+    /// the tab has no page or it didn't answer.
+    pub fn evaluate_in(
+        &self,
+        tab_id: &str,
+        code: &str,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        match self.live.get(tab_id) {
+            Some(live) => live.page.evaluate(code, done),
+            None => done(None),
+        }
+    }
+
     /// The tab's page is in its own full screen (a video's).
     pub fn pages_fullscreen(&self, tab_id: &str) -> bool {
         self.pages.facts(tab_id).fullscreen
@@ -1543,6 +1557,25 @@ impl Shell {
                             .get("row")
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
+                        Some(Ok(serde_json::Value::Null))
+                    }
+                    // A site preview's answer for a tab, as if its site had answered (primePreview): `{"app":
+                    // "previewPrime", "tab": id, "site": "gmail" | "github", "answer": [the fetch script's list]}`.
+                    "previewPrime" => {
+                        use bay_runtime::site_previews::PreviewSite;
+                        let tab = command
+                            .get("tab")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let site = match command.get("site").and_then(|v| v.as_str()) {
+                            Some("github") => PreviewSite::Github,
+                            _ => PreviewSite::Gmail,
+                        };
+                        let answer = command
+                            .get("answer")
+                            .map(|v| v.to_string())
+                            .unwrap_or_default();
+                        crate::sidebar::site_preview::prime(tab, site, &answer);
                         Some(Ok(serde_json::Value::Null))
                     }
                     // An engine call for a test's data: `{"app": "engine", "name": "nn_…", "profile": "", "args": {…}}`;

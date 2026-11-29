@@ -7,6 +7,7 @@ mod hover;
 mod menus;
 mod pager;
 mod rows;
+pub mod site_preview;
 
 use std::time::{Duration, Instant};
 

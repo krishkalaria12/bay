@@ -35,6 +35,7 @@ pub mod settings_nav;
 pub mod settings_panes;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod site_previews;
 pub mod theme_controls;
 pub mod tidy;
 pub mod unread;

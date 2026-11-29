@@ -591,47 +591,54 @@
                     >
                     with the sending app's bundle id, held until the app listens) sent by the first matching link rule, else the default, to Little Bay, a new
                     window, a space or the space last shown, as <code>openExternalUrls</code> does; and Little Bay's global shortcut (a Carbon hot key, the
-                    Links pane saying when another app holds it) and menu bar button. Checked through the harness: a blank Little Bay and one on a page, ⌘L, ⌘W
-                    and ⌘O, and links handed in (<code>{"app": "openUrls"}</code>) by default, from Slack under a rule, and to the Work space under another. The
-                    app's own pages show in their tab in place of a web page, each tab keeping its page's search and selection, with the address and title
-                    synced as <code>InternalPage</code> does. History: the space's pages under a header for each day (the Mac's local time), searched as typed,
-                    with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code>openModeFor</code> in <code>bay-runtime</code>'s
-                    <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu opens, copies, narrows to the
-                    site or removes; Clear Browsing Data (its button and ⇧⌘⌫) clears the app's history at once and the engine's history, site data and cache for
-                    the range picked. Bookmarks: Chrome's tree and the store's kept alike as <code>bookmarkService.ts</code> does (<code>bay-runtime</code>'s
-                    <code>bookmark_sync</code>: a read at launch and on Chrome's change events, the store's edits as ops, edits made before the first read
-                    merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every match with its path,
-                    picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and deletes with Undo.
-                    The bookmark dialogs: the sheet that adds, edits and renames (with its folder picker), ⌘D's panel under the address that names and files the
-                    page's bookmark, with New Folder, and Bookmark All Tabs…; the menu bar's Bookmarks (recent bookmarks and both roots' trees), Add Bookmark to
-                    Folder (a new folder named in a prompt) and History's Recently Closed and Recently Closed Groups. Downloads: the engine's reports followed
-                    (<code>nn_downloads_list</code> and <code>downloads.changed</code>), pause, resume and cancel (and a private window's cancel when it
-                    closes), and the page's cards with the Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the
-                    file or its path, Move to Trash, remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J open, searched and
-                    filtered by kind, with ↩ for the selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and ⌘K's actions with
-                    Ask Where to Save Each File. Settings: its own window (⌘,), the sidebar of panes with their search and single settings (the React Native
-                    app's table, written for the crate by <code>apps/browser/scripts/settings-index.mjs</code>; a setting chosen is scrolled to and marked),
-                    Back and Forward, and the General, Tabs, Search, Appearance, Advanced and Spaces panes on the store's settings (Spaces: the default space,
-                    the list with its menu and dragged to reorder, Create Space and a space's look opening their panel in the frontmost browser window, and a
-                    space's details: renamed as typed, its icon (the icon picker, symbols and Unicode's emoji by category with a search), its colour, its
-                    clean-up time, made the default or deleted after a question) (Appearance: light, dark or automatic, followed by the whole app as it changes,
-                    density, the window's material, the sidebar's side and the address bar's place) (Search: the shortcut style, the default engine, custom
-                    engines added, edited and removed in their sheet with <code>validateEngine</code>'s checks, the common shortcuts, suggestions and the
-                    calculator) (the layout chosen for every window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29
-                    Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round
-                    trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a
-                    new folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a
-                    scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape;
-                    Settings opened from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the
-                    default engine, Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour.
-                    The rest of 3a, 29 Nov: Settings' other panes, Privacy (the blocker's categories and lists, Secure DNS, site permissions, apps that open
-                    links, zoom levels), Passwords (unlocked with Touch ID, the saved logins and their sheet, CSV import and export), Autofill (addresses and
-                    cards), Extensions (on and off, details) and Sync (off), through 29 more engine services; Shortcuts (the menu bar's items, recorded, with
-                    clashes), Links (rules, the default destination, Little Bay), Calendar (access and calendars from EventKit, <code>live.json</code>'s
-                    settings), Live Folders and Plugins (<code>bay-plugins</code>); and the rows that were missing: Boosts and Terminal in Advanced, calendar
-                    rows in Tabs, updates, spelling and Import in General, Appearance's App Icon picker. The Library as <code>bay://library</code> and in the
-                    sidebar (media, downloads, Easels, spaces, Boosts, archived tabs) on <code>library.json</code> and <code>boosts.json</code>, and the New Tab
-                    page's Personalize. Set up Bay's seven steps over the window with the import handoff, and Import from Another Browser in its own window
+                    Links pane saying when another app holds it) and menu bar button. Arc's previews on a pinned or favorite Gmail or GitHub tab's hover card:
+                    the unread mail (Gmail's Atom feed) or the pull requests you opened and those waiting on your review (GitHub's search JSON), fetched from
+                    inside the signed-in tab by the same script (<code>bay-runtime</code>'s <code>site_previews</code>, with <code>knownSites</code>' tests),
+                    the last answer shown at once and asked again after a minute, signed out, not loaded and no answer said as React does, Compose, and a row
+                    opening in its tab. Checked with answers primed through the harness (<code>previewPrime</code>), as <code>primePreview</code> does. Checked
+                    through the harness: a blank Little Bay and one on a page, ⌘L, ⌘W and ⌘O, and links handed in (<code>{"app": "openUrls"}</code>) by default,
+                    from Slack under a rule, and to the Work space under another. The app's own pages show in their tab in place of a web page, each tab keeping
+                    its page's search and selection, with the address and title synced as <code>InternalPage</code> does. History: the space's pages under a
+                    header for each day (the Mac's local time), searched as typed, with <code>bay://history?q=</code>; a click opens as its modifiers ask (<code
+                      >openModeFor</code
+                    >
+                    in <code>bay-runtime</code>'s <code>open</code>), the middle button behind; checkboxes and ⇧ pick pages to remove together; the row menu
+                    opens, copies, narrows to the site or removes; Clear Browsing Data (its button and ⇧⌘⌫) clears the app's history at once and the engine's
+                    history, site data and cache for the range picked. Bookmarks: Chrome's tree and the store's kept alike as
+                    <code>bookmarkService.ts</code> does (<code>bay-runtime</code>'s <code>bookmark_sync</code>: a read at launch and on Chrome's change events,
+                    the store's edits as ops, edits made before the first read merged in, the last confirmed trees cached for the next launch); the page's
+                    folder tree, the folder's rows or every match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder,
+                    double-click to open, Open All, the row menus, and deletes with Undo. The bookmark dialogs: the sheet that adds, edits and renames (with its
+                    folder picker), ⌘D's panel under the address that names and files the page's bookmark, with New Folder, and Bookmark All Tabs…; the menu
+                    bar's Bookmarks (recent bookmarks and both roots' trees), Add Bookmark to Folder (a new folder named in a prompt) and History's Recently
+                    Closed and Recently Closed Groups. Downloads: the engine's reports followed (<code>nn_downloads_list</code> and
+                    <code>downloads.changed</code>), pause, resume and cancel (and a private window's cancel when it closes), and the page's cards with the
+                    Finder's file icons, progress, size or what happened, Show in Finder and the row menu (open, copy the file or its path, Move to Trash,
+                    remove); and the downloads palette the sidebar's and the strip's buttons and ⇧⌘J open, searched and filtered by kind, with ↩ for the
+                    selected file (open, pause, resume, remove, or the Downloads folder), ⌘↩, ⇧⌘C, ⇧⌫, and ⌘K's actions with Ask Where to Save Each File.
+                    Settings: its own window (⌘,), the sidebar of panes with their search and single settings (the React Native app's table, written for the
+                    crate by <code>apps/browser/scripts/settings-index.mjs</code>; a setting chosen is scrolled to and marked), Back and Forward, and the
+                    General, Tabs, Search, Appearance, Advanced and Spaces panes on the store's settings (Spaces: the default space, the list with its menu and
+                    dragged to reorder, Create Space and a space's look opening their panel in the frontmost browser window, and a space's details: renamed as
+                    typed, its icon (the icon picker, symbols and Unicode's emoji by category with a search), its colour, its clean-up time, made the default or
+                    deleted after a question) (Appearance: light, dark or automatic, followed by the whole app as it changes, density, the window's material,
+                    the sidebar's side and the address bar's place) (Search: the shortcut style, the default engine, custom engines added, edited and removed in
+                    their sheet with <code>validateEngine</code>'s checks, the common shortcuts, suggestions and the calculator) (the layout chosen for every
+                    window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29 Nov through the harness: search, ⇧
+                    ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round trip through Chrome across launches,
+                    picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new folder and Escape, the sheet
+                    adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch folder
+                    (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape; Settings opened
+                    from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the default engine,
+                    Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour. The rest of 3a, 29
+                    Nov: Settings' other panes, Privacy (the blocker's categories and lists, Secure DNS, site permissions, apps that open links, zoom levels),
+                    Passwords (unlocked with Touch ID, the saved logins and their sheet, CSV import and export), Autofill (addresses and cards), Extensions (on
+                    and off, details) and Sync (off), through 29 more engine services; Shortcuts (the menu bar's items, recorded, with clashes), Links (rules,
+                    the default destination, Little Bay), Calendar (access and calendars from EventKit, <code>live.json</code>'s settings), Live Folders and
+                    Plugins (<code>bay-plugins</code>); and the rows that were missing: Boosts and Terminal in Advanced, calendar rows in Tabs, updates,
+                    spelling and Import in General, Appearance's App Icon picker. The Library as <code>bay://library</code> and in the sidebar (media,
+                    downloads, Easels, spaces, Boosts, archived tabs) on <code>library.json</code> and <code>boosts.json</code>, and the New Tab page's
+                    Personalize. Set up Bay's seven steps over the window with the import handoff, and Import from Another Browser in its own window
                     (<code>bay-import</code>'s readers for the Chromium family, Firefox, Arc and Zen, written into the store; Bookmarks' Import… takes an HTML
                     file). And Phase 2's polish: springs and haptics for the swipe capsule and space paging, a torn-off tab's window growing, a dragged bookmark
                     row sliding, a download's flight to its button, favicons in the Back and Forward menus, Tidy Name (<code>bay-core</code>'s port of
@@ -746,13 +753,12 @@
               moving them into <code>bay_engine_api</code> needs an engine rebuild, and nothing in Phase 2 needs it yet.
             </li>
             <li>
-              Phase 2 against the React Native app: the hover card has no page picture, players, calendar or site previews (Phase 3b, with previews). A tab torn
-              off into a new window resizes that window live from the card's size, where the React Native app grows a picture of the window and fades it. A
-              swipe between spaces pages the sidebar's rows only: the window's tint doesn't cross-fade, the top strip's pages don't slide, a neighbouring page
-              shows at most 40 rows without its active tab, and the last space no longer wraps to the first (as the React Native pager). The Back and Forward
-              menus show a globe for a favicon not loaded within 150 ms. Animation frames come about 30 ms apart while a test instance draws hidden; a visible
-              window's rate isn't measured. The wave slider and the dial have no VoiceOver increment and decrement. In the ⌘/ menu, Send Feedback stays off
-              until its screen comes.
+              Phase 2 against the React Native app: the hover card has no page picture, player or calendar preview (Phase 3b). A tab torn off into a new window
+              resizes that window live from the card's size, where the React Native app grows a picture of the window and fades it. A swipe between spaces pages
+              the sidebar's rows only: the window's tint doesn't cross-fade, the top strip's pages don't slide, a neighbouring page shows at most 40 rows
+              without its active tab, and the last space no longer wraps to the first (as the React Native pager). The Back and Forward menus show a globe for a
+              favicon not loaded within 150 ms. Animation frames come about 30 ms apart while a test instance draws hidden; a visible window's rate isn't
+              measured. The wave slider and the dial have no VoiceOver increment and decrement. In the ⌘/ menu, Send Feedback stays off until its screen comes.
             </li>
             <li>
               Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error). Row menus

@@ -1,5 +1,5 @@
-//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state, or a closed folder's
-//! or group's tabs. It shows once the pointer has rested on a row, at once while one already shows, and stays while the
+//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state, a pinned Gmail or
+//! GitHub tab's preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at once while one already shows, and stays while the
 //! pointer moves onto it. Clicks, drags and scrolling end it. A background tab's last picture comes with previews.
 
 use std::time::Duration;
@@ -141,13 +141,16 @@ impl BrowserWindow {
     ) -> Option<AnyElement> {
         let card = self.sidebar.hover.clone()?;
         let inset = crate::window::layout::SIDEBAR_INSET;
-        let left = if right {
-            (sidebar_left + inset - 8. - CARD_WIDTH).max(8.)
-        } else {
-            sidebar_left + sidebar_width - inset + 8.
-        };
+        let mut width = CARD_WIDTH;
         let body = match &card.target {
-            HoverTarget::Tab(id) => self.tab_card(theme, id, cx)?,
+            HoverTarget::Tab(id) => match super::site_preview::site_of(self, id, cx) {
+                Some(site) => {
+                    let (body, w) = super::site_preview::card(self, theme, id, site, cx);
+                    width = w;
+                    body
+                }
+                None => self.tab_card(theme, id, cx)?,
+            },
             HoverTarget::Folder(id) | HoverTarget::Group(id) => {
                 let shell = self.shell.read(cx);
                 let b = &shell.store;
@@ -175,12 +178,17 @@ impl BrowserWindow {
                 self.peek_card(theme, &label, &ids, cx)
             }
         };
+        let left = if right {
+            (sidebar_left + inset - 8. - width).max(8.)
+        } else {
+            sidebar_left + sidebar_width - inset + 8.
+        };
         let panel = div()
             .id("hover-card")
             .absolute()
             .left(px(left))
             .top(px((card.top - 6.).max(8.)))
-            .w(px(CARD_WIDTH))
+            .w(px(width))
             .p(px(CARD_PAD))
             .rounded(px(12.))
             .bg(color(&theme.panel))
