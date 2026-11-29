@@ -20,6 +20,8 @@ mod library;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 #[cfg(target_os = "macos")]
+mod motion;
+#[cfg(target_os = "macos")]
 mod new_tab;
 #[cfg(target_os = "macos")]
 mod onboarding;

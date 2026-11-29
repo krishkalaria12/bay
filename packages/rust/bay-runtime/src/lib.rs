@@ -16,6 +16,7 @@ pub mod history_page;
 pub mod layout;
 pub mod lifecycle;
 pub mod menu_lists;
+pub mod motion;
 pub mod open;
 pub mod pages;
 pub mod saver;

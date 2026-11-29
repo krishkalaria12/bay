@@ -81,6 +81,7 @@ unsafe extern "C" {
     fn bay_shell_window_simulate_swipe(window: *mut c_void, x: f64, y: f64, steps: *const c_char);
     fn bay_shell_window_simulate_mouse(window: *mut c_void, steps: *const c_char);
     fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
+    fn bay_shell_window_frame(window: *mut c_void, out: *mut f64);
     fn bay_shell_window_set_lights_mode(
         window: *mut c_void,
         mode: i32,
@@ -95,6 +96,7 @@ unsafe extern "C" {
     fn bay_shell_window_toggle_on_top(window: *mut c_void) -> bool;
     fn bay_shell_window_on_top(window: *mut c_void) -> bool;
     fn bay_shell_set_appearance(mode: *const c_char);
+    fn bay_shell_haptic(pattern: *const c_char);
 
     fn bay_shell_set_page_handler(handler: Option<PageHandler>);
     fn bay_shell_page_new(
@@ -271,6 +273,7 @@ mod stub {
     }
     pub(super) unsafe fn bay_shell_window_simulate_mouse(_: *mut c_void, _: *const c_char) {}
     pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
+    pub(super) unsafe fn bay_shell_window_frame(_: *mut c_void, _: *mut f64) {}
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
         _: *mut c_void,
         _: i32,
@@ -292,6 +295,7 @@ mod stub {
         false
     }
     pub(super) unsafe fn bay_shell_set_appearance(_: *const c_char) {}
+    pub(super) unsafe fn bay_shell_haptic(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_set_page_handler(_: Option<PageHandler>) {}
     pub(super) unsafe fn bay_shell_page_new(
         _: u64,
@@ -715,6 +719,14 @@ impl ChromeWindow {
     }
 
     /// The window's opacity: a new one is held clear until its content has drawn.
+    /// The window's frame on screen (points from the bottom-left): x, y, width, height.
+    pub fn frame(&self) -> [f64; 4] {
+        let mut out = [0.; 4];
+        // SAFETY: a live window, main thread; the bridge writes four values.
+        unsafe { bay_shell_window_frame(self.0.as_ptr(), out.as_mut_ptr()) };
+        out
+    }
+
     pub fn set_alpha(&self, alpha: f64) {
         // SAFETY: a live window, main thread.
         unsafe { bay_shell_window_set_alpha(self.0.as_ptr(), alpha) }
@@ -1042,6 +1054,13 @@ pub unsafe fn simulate_mouse_in_view(view: *mut c_void, steps: &str) {
 }
 
 /// The app's appearance: "light", "dark", or "auto" (the Mac's).
+/// A trackpad tap (NNSwipe performHaptic): "alignment", "levelChange", else generic.
+pub fn haptic(pattern: &str) {
+    let pattern = c(pattern);
+    // SAFETY: a C string the bridge reads at once; main thread.
+    unsafe { bay_shell_haptic(pattern.as_ptr()) }
+}
+
 pub fn set_appearance(mode: &str) {
     let mode = c(mode);
     // SAFETY: main thread; read during the call.
