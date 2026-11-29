@@ -566,3 +566,14 @@ mod tests {
         assert!(find_scope("unknown.example", &engines, none).is_none());
     }
 }
+
+/// The popular sites with a shortcut, once each (Settings › Search's common shortcuts): host, name, shortcut and
+/// search address.
+pub fn popular_shortcuts() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    let mut seen = std::collections::HashSet::new();
+    POPULAR_SITE_SEARCHES
+        .iter()
+        .filter_map(|s| Some((s.host, s.name, s.keyword?, s.url)))
+        .filter(|(_, _, keyword, _)| seen.insert(*keyword))
+        .collect()
+}
