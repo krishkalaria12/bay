@@ -1343,6 +1343,34 @@ fn advanced(
                 ),
             ],
         ),
+        section_header(theme, "Web engine", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "Chromium",
+                    view.chromium_version.is_some().then_some("NNCore"),
+                    Some(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(color(&theme.text_secondary))
+                            .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
+                            .into_any_element(),
+                    ),
+                ),
+                row(
+                    theme,
+                    "Widevine (protected video)",
+                    Some(&match &view.widevine {
+                        None => "Checking…".to_owned(),
+                        Some(Some(version)) => format!("Version {version}"),
+                        Some(None) => "Not available in this build: video that needs it, like Netflix or Disney+, won't play.".to_owned(),
+                    }),
+                    None,
+                ),
+            ],
+        )
     ]
 }
 

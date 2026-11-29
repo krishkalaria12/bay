@@ -19,6 +19,8 @@ use gpui::{
 use crate::app::Shell;
 
 const SIDEBAR_WIDTH: f32 = 220.;
+/// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
+const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
 
 gpui::actions!(settings_window, [SubmitSearch]);
 
@@ -51,6 +53,10 @@ pub struct SettingsWindow {
     pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
     /// Where a space dragged in the Spaces pane would land.
     pub space_drop: Option<usize>,
+    /// Advanced's web engine rows: Chromium's version, and Widevine's (None until asked; Some(None) when absent).
+    pub chromium_version: Option<String>,
+    pub widevine: Option<Option<String>>,
+    asked_engine: bool,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -148,6 +154,9 @@ impl SettingsWindow {
             marks: 0,
             icon_grid: None,
             space_drop: None,
+            chromium_version: None,
+            widevine: None,
+            asked_engine: false,
         }
     }
 
@@ -379,6 +388,41 @@ impl SettingsWindow {
         .detach();
         self.icon_grid = Some((space.to_owned(), grid));
         cx.notify();
+    }
+
+    /// Advanced shown: the engine's version, and whether Widevine is in (it can't play protected video without).
+    fn ask_engine(&mut self, cx: &mut Context<Self>) {
+        if self.nav.pane != "advanced" || self.asked_engine {
+            return;
+        }
+        self.asked_engine = true;
+        self.chromium_version = bay_engine::macos::shell::engine_info()
+            .and_then(|i| {
+                i.get("chromiumVersion")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            })
+            .filter(|v| !v.is_empty());
+        let this = cx.entity().downgrade();
+        let (tx, rx) = futures::channel::oneshot::channel::<Option<serde_json::Value>>();
+        bay_engine::macos::shell::components(move |list| {
+            let _ = tx.send(list);
+        });
+        cx.spawn(async move |_, cx| {
+            let list = rx.await.ok().flatten();
+            let version = list.as_ref().and_then(|l| l.as_array()).and_then(|l| {
+                l.iter()
+                    .find(|c| c.get("id").and_then(|v| v.as_str()) == Some(WIDEVINE))
+                    .and_then(|c| c.get("version").and_then(|v| v.as_str()))
+                    .filter(|v| *v != "0.0.0.0")
+                    .map(str::to_owned)
+            });
+            let _ = this.update(cx, |this, cx| {
+                this.widevine = Some(version);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A space's Clear… (ClearDataDialog over Settings).
@@ -848,6 +892,7 @@ impl Render for SettingsWindow {
         };
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
+        self.ask_engine(cx);
         let body = panes::pane(self, &theme, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         div()
