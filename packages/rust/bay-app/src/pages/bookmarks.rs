@@ -213,17 +213,18 @@ impl BookmarksPage {
         });
     }
 
-    /// The ⋯ in the header (addMenu). Import waits for the import screens.
+    /// The ⋯ in the header (addMenu).
     fn organize_menu(&mut self, cx: &mut Context<Self>) {
         let items = [
             MenuItem::action("bookmark", "Add New Bookmark…"),
             MenuItem::action("folder", "Add New Folder…"),
             MenuItem::separator(),
-            MenuItem::action("import", "Import Bookmarks…").enabled(false),
+            MenuItem::action("import", "Import Bookmarks…"),
         ];
         match show_menu(&items).as_deref() {
             Some("bookmark") => self.edit(None, false, cx),
             Some("folder") => self.edit(None, true, cx),
+            Some("import") => crate::import::open(None, cx),
             _ => {}
         }
     }
