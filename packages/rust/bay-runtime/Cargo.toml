@@ -14,6 +14,7 @@ regex.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde.workspace = true
 serde_json.workspace = true
+url = "2"
 
 [dev-dependencies]
 tempfile.workspace = true
