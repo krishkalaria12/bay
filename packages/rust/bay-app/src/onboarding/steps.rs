@@ -393,7 +393,15 @@ fn color_button(
                 .overflow_hidden()
                 .flex()
                 .when(!selected, |d| d.opacity(0.85))
-                .children(swatch.iter().map(|c| div().flex_1().h_full().bg(color(c)))),
+                .children(swatch.iter().enumerate().map(|(i, c)| {
+                    let last = swatch.len() - 1;
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .bg(color(c))
+                        .when(i == 0, |d| d.rounded_l(px(dot / 2.)))
+                        .when(i == last, |d| d.rounded_r(px(dot / 2.)))
+                })),
         )
 }
 
@@ -686,6 +694,7 @@ fn search(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
         .children(TYPED.map(|(value, title, subtitle, _)| {
             div()
                 .flex_1()
+                .min_w_0()
                 .child(
                     check_row(
                         colors,
