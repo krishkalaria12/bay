@@ -1686,6 +1686,42 @@ fn space_details(
                             .into_any_element()
                     }),
                 ),
+                {
+                    let picking = view.icon_grid.as_ref().is_some_and(|(id, _)| id == space);
+                    let grid = view
+                        .icon_grid
+                        .as_ref()
+                        .filter(|(id, _)| id == space)
+                        .map(|(_, g)| g.clone());
+                    let icon_row = row(
+                        theme,
+                        "Icon",
+                        Some(&crate::space_icons::space_icon_title(
+                            profile.icon.as_deref(),
+                        )),
+                        Some(
+                            button(
+                                "space-icon",
+                                if picking { "Done" } else { "Change…" },
+                                false,
+                                theme,
+                            )
+                            .on_click(cx.listener({
+                                let space = space_owned.clone();
+                                move |this, _, window, cx| this.toggle_icon_grid(&space, window, cx)
+                            }))
+                            .into_any_element(),
+                        ),
+                    );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(icon_row)
+                        .when_some(grid, |d, grid| {
+                            d.child(div().pb(px(12.)).flex().justify_center().child(grid))
+                        })
+                        .into_any_element()
+                },
                 row(
                     theme,
                     "Theme colour",

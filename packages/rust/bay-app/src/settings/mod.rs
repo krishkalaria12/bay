@@ -47,6 +47,8 @@ pub struct SettingsWindow {
     /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
     scroll_to_mark: bool,
     marks: u64,
+    /// A space's icon picker, open under its Icon row.
+    pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -142,6 +144,7 @@ impl SettingsWindow {
             clear: None,
             scroll_to_mark: false,
             marks: 0,
+            icon_grid: None,
         }
     }
 
@@ -327,6 +330,52 @@ impl SettingsWindow {
             let entry = (*entry).clone();
             self.go_setting(&entry, cx);
         }
+    }
+
+    /// Change… under a space's Icon row: the picker opens there, or closes (Done); a choice is the space's icon.
+    pub fn toggle_icon_grid(&mut self, space: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.icon_grid.take().is_some() {
+            return cx.notify();
+        }
+        let current = self
+            .shell
+            .read(cx)
+            .store
+            .spaces
+            .get(space)
+            .and_then(|s| s.icon.clone());
+        let shell = self.shell.clone();
+        let grid = cx.new(|cx| {
+            crate::icon_grid::IconGrid::new(
+                shell,
+                None,
+                &crate::space_icons::SPACE_SYMBOLS,
+                current,
+                (12, 30., 4),
+                true,
+                window,
+                cx,
+            )
+        });
+        let space_id = space.to_owned();
+        cx.subscribe(
+            &grid,
+            move |this, _, chosen: &crate::icon_grid::IconChosen, cx| {
+                let (space, icon) = (space_id.clone(), chosen.0.clone());
+                crate::app::update_store(&this.shell, cx, |b| {
+                    b.update_space(
+                        &space,
+                        bay_state::store::SpacePatch {
+                            icon: Some(icon),
+                            ..Default::default()
+                        },
+                    )
+                });
+            },
+        )
+        .detach();
+        self.icon_grid = Some((space.to_owned(), grid));
+        cx.notify();
     }
 
     /// A space's Clear… (ClearDataDialog over Settings).

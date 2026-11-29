@@ -12,6 +12,8 @@ mod commands;
 #[cfg(target_os = "macos")]
 mod engine;
 #[cfg(target_os = "macos")]
+mod icon_grid;
+#[cfg(target_os = "macos")]
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod pages;
@@ -21,6 +23,8 @@ mod routes;
 mod settings;
 #[cfg(target_os = "macos")]
 mod sidebar;
+#[cfg(target_os = "macos")]
+mod space_icons;
 #[cfg(target_os = "macos")]
 mod space_panel;
 #[cfg(target_os = "macos")]

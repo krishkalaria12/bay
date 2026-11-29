@@ -603,17 +603,17 @@
                     (the React Native app's table, written for the crate by <code>apps/browser/scripts/settings-index.mjs</code>; a setting chosen is scrolled
                     to and marked), Back and Forward, and the General, Tabs, Search, Appearance, Advanced and Spaces panes on the store's settings (Spaces: the
                     default space, the list with its menu, Create Space and a space's look opening their panel in the frontmost browser window, and a space's
-                    details: renamed as typed, its colour, its clean-up time, made the default or deleted after a question) (Appearance: light, dark or
-                    automatic, followed by the whole app as it changes, density, the window's material, the sidebar's side and the address bar's place) (Search:
-                    the shortcut style, the default engine, custom engines added, edited and removed in their sheet with <code>validateEngine</code>'s checks,
-                    the common shortcuts, suggestions and the calculator) (the layout chosen for every window, the new-tab position, the warnings, Keep Awake's
-                    sites, previews and clean-up). Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data
-                    from ⇧⌘⌫ on History; on Bookmarks a round trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a
-                    double-click and a search; ⌘D with a rename, a new folder and Escape, the sheet adding a folder and moving a bookmark, and Bookmark All
-                    Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch folder (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All;
-                    the palette with ↩ to pause, a search and Escape; Settings opened from its command, the Tabs pane picked, top tabs chosen (the browser
-                    window followed), a switch flipped, Bing made the default engine, Compact and Light chosen (the app turned light at once), Advanced's Show
-                    History, and a space renamed and given a colour.
+                    details: renamed as typed, its icon (the icon picker, symbols and Unicode's emoji by category with a search), its colour, its clean-up time,
+                    made the default or deleted after a question) (Appearance: light, dark or automatic, followed by the whole app as it changes, density, the
+                    window's material, the sidebar's side and the address bar's place) (Search: the shortcut style, the default engine, custom engines added,
+                    edited and removed in their sheet with <code>validateEngine</code>'s checks, the common shortcuts, suggestions and the calculator) (the
+                    layout chosen for every window, the new-tab position, the warnings, Keep Awake's sites, previews and clean-up). Checked 29 Nov through the
+                    harness: search, ⇧ ranges, Cancel, ⌘- and middle-click and Clear Browsing Data from ⇧⌘⌫ on History; on Bookmarks a round trip through Chrome
+                    across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search; ⌘D with a rename, a new folder and
+                    Escape, the sheet adding a folder and moving a bookmark, and Bookmark All Tabs…; on Downloads a 1 MB and a 100 MB file into a scratch folder
+                    (<code>BAY_DOWNLOADS_DIR</code>), pause, resume, cancel and Clear All; the palette with ↩ to pause, a search and Escape; Settings opened
+                    from its command, the Tabs pane picked, top tabs chosen (the browser window followed), a switch flipped, Bing made the default engine,
+                    Compact and Light chosen (the app turned light at once), Advanced's Show History, and a space renamed and given a colour.
                   </td>
                 </tr>
                 <tr>
@@ -732,11 +732,11 @@
               card follows the pointer, where the React Native rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), Dragging several rows down past
               others placed them out of order in the React Native app; here each lands before the first row that isn't moving. Settings has General, Tabs,
-              Search, Appearance, Advanced and Spaces only: the other eleven panes say they come later; spaces can't be dragged to reorder there, a space's
-              details have no icon picker, and deleting the original space doesn't name the extensions it keeps; Advanced has no Boosts, Terminal or web engine
-              rows; engines show a favicon only once the site has been visited (the React Native app fetches one), and Appearance has no App Icon picker;
-              General has no updates, spelling or Import, and Tabs no calendar rows. Downloads has no Tidy Name, file dragging out of a card or flight to the
-              button; Open When Done isn't run by the checks, which don't open files.
+              Search, Appearance, Advanced and Spaces only: the other eleven panes say they come later; spaces can't be dragged to reorder there, and deleting
+              the original space doesn't name the extensions it keeps; Advanced has no Boosts, Terminal or web engine rows; engines show a favicon only once the
+              site has been visited (the React Native app fetches one), and Appearance has no App Icon picker; General has no updates, spelling or Import, and
+              Tabs no calendar rows. Downloads has no Tidy Name, file dragging out of a card or flight to the button; Open When Done isn't run by the checks,
+              which don't open files.
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
@@ -749,9 +749,11 @@
             </li>
             <li>
               Checks drive the app through its dev harness only, never the system's input: store commands, menu commands, keys typed into the focused window, a
-              row hovered, a swipe replayed through NNSwipe and mouse events sent to the app's own windows (a pointer move or a scroll to the view under it, as
-              its tracking area would get it). A window on another Space or covered draws nothing, so checks run with <code>BAY_DEV_RENDER_HIDDEN=1</code> (a
-              vendored GPUI change that keeps hidden windows on the display link) and <code>--disable-features=MacWebContentsOcclusion</code>.
+              row hovered, a swipe replayed through NNSwipe and mouse events replayed straight to the view under the pointer in the app's own windows (never
+              through -[NSWindow sendEvent:], which AppKit can take as the person's click and make the app active). Test instances run with BAY_BACKGROUND=1,
+              the host's test mode, so the app can't come to the front. A window on another Space or covered draws nothing, so checks run with
+              <code>BAY_DEV_RENDER_HIDDEN=1</code> (a vendored GPUI change that keeps hidden windows on the display link) and
+              <code>--disable-features=MacWebContentsOcclusion</code>.
             </li>
             <li>
               One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed
