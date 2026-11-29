@@ -11,6 +11,8 @@ unsafe extern "C" {
     fn bay_system_calendar_status() -> i32;
     fn bay_system_calendars() -> *mut c_char;
     fn bay_system_calendar_request(context: *mut c_void, done: Granted);
+    fn bay_system_calendar_events(start: f64, end: f64, ids: *const c_char) -> *mut c_char;
+    fn bay_system_calendar_changed() -> bool;
     fn bay_system_set_app_icon(bytes: *const u8, length: usize);
     fn bay_system_default_string(key: *const c_char) -> *mut c_char;
     fn bay_system_set_default_string(key: *const c_char, value: *const c_char);
@@ -37,6 +39,16 @@ mod stub {
     pub(super) unsafe fn bay_system_calendar_request(context: *mut c_void, done: super::Granted) {
         // SAFETY: the context is the reply the caller boxed; answering takes it back.
         unsafe { done(context, false) }
+    }
+    pub(super) unsafe fn bay_system_calendar_events(
+        _: f64,
+        _: f64,
+        _: *const c_char,
+    ) -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_system_calendar_changed() -> bool {
+        false
     }
     pub(super) unsafe fn bay_system_set_app_icon(_: *const u8, _: usize) {}
     pub(super) unsafe fn bay_system_default_string(_: *const c_char) -> *mut c_char {
@@ -92,6 +104,21 @@ pub fn calendars() -> Vec<serde_json::Value> {
     owned_text(unsafe { bay_system_calendars() })
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
+}
+
+/// The events from `start` to `end` (ms since 1970) in the calendars named (all when none are), as JSON
+/// (Calendar.swift's events); none without full access. It never asks for access.
+pub fn calendar_events(start: f64, end: f64, ids: &[String]) -> String {
+    let ids = c(&serde_json::json!(ids).to_string());
+    // SAFETY: main thread; the string lives through the call.
+    owned_text(unsafe { bay_system_calendar_events(start, end, ids.as_ptr()) })
+        .unwrap_or_else(|| "[]".to_owned())
+}
+
+/// Whether the calendar changed since the last ask (EKEventStoreChanged, watched once events were read).
+pub fn calendar_changed() -> bool {
+    // SAFETY: reads and clears a flag.
+    unsafe { bay_system_calendar_changed() }
 }
 
 unsafe extern "C" fn granted(context: *mut c_void, answer: bool) {

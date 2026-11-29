@@ -1007,6 +1007,15 @@ extern "C" void bay_shell_page_evaluate(void *page, const char *code, void *cont
                              }];
 }
 
+// The page as painted (capturePicture at `scale`, a JPEG): JSON {data, frame} to `done` on the main thread, once; NULL
+// when the page is hidden, unpainted or hung.
+extern "C" void bay_shell_page_capture_picture(void *page, double scale, void *context, void (*done)(void *, const char *)) {
+  [Object<NNCoreWebView>(page) capturePicture:scale
+                                   completion:^(NSDictionary<NSString *, id> *picture) {
+                                     done(context, picture ? Json(picture).UTF8String : nullptr);
+                                   }];
+}
+
 // The page's back and forward list: JSON [{url, title, offset}], to `done` on the main thread, once.
 extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *)) {
   [Object<NNCoreWebView>(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {

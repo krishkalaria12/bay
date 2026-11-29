@@ -3,6 +3,8 @@
 #import <AppKit/AppKit.h>
 #import <EventKit/EventKit.h>
 
+#include <atomic>
+
 namespace {
 
 EKEventStore *Store() {
@@ -18,7 +20,89 @@ NSString *Hex(NSColor *color) {
                                     (int)lround(c.blueComponent * 255)];
 }
 
+NSDictionary *Participant(EKParticipant *p) {
+  NSString *address = p.URL.absoluteString ?: @"";
+  NSString *email = [address hasPrefix:@"mailto:"] ? [address substringFromIndex:7] : @"";
+  NSString *status = @"pending";
+  switch (p.participantStatus) {
+    case EKParticipantStatusAccepted: status = @"accepted"; break;
+    case EKParticipantStatusDeclined: status = @"declined"; break;
+    case EKParticipantStatusTentative: status = @"tentative"; break;
+    default: break;
+  }
+  return @{@"name" : p.name ?: @"", @"email" : email, @"status" : status, @"me" : @(p.isCurrentUser)};
+}
+
+// Whether the calendar changed since it was last asked (EKEventStoreChanged), watched from the first read of events.
+std::atomic<bool> changed{false};
+
+void Watch() {
+  static id observer;
+  if (observer) return;
+  observer = [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification
+                                                             object:Store()
+                                                              queue:NSOperationQueue.mainQueue
+                                                         usingBlock:^(NSNotification *) {
+                                                           changed = true;
+                                                         }];
+}
+
 }  // namespace
+
+// The events from `start` to `end` (ms since 1970) in the calendars named (a JSON array of ids, all when empty), as
+// Calendar.swift serializes them (strdup'd JSON); none without full access. It never asks for access.
+extern "C" char *bay_system_calendar_events(double start, double end, const char *ids) {
+  NSMutableArray *list = [NSMutableArray array];
+  if ([EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusFullAccess) {
+    Watch();
+    NSData *wanted = [@(ids ?: "[]") dataUsingEncoding:NSUTF8StringEncoding];
+    NSArray *named = [NSJSONSerialization JSONObjectWithData:wanted options:0 error:nil];
+    if (![named isKindOfClass:NSArray.class]) named = @[];
+    NSArray<EKCalendar *> *all = [Store() calendarsForEntityType:EKEntityTypeEvent];
+    NSArray<EKCalendar *> *calendars =
+        named.count ? [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(EKCalendar *c, NSDictionary *) {
+          return [named containsObject:c.calendarIdentifier];
+        }]]
+                    : all;
+    if (calendars.count) {
+      NSPredicate *range = [Store() predicateForEventsWithStartDate:[NSDate dateWithTimeIntervalSince1970:start / 1000]
+                                                            endDate:[NSDate dateWithTimeIntervalSince1970:end / 1000]
+                                                          calendars:calendars];
+      for (EKEvent *event in [Store() eventsMatchingPredicate:range]) {
+        EKParticipant *me = nil;
+        NSMutableArray *attendees = [NSMutableArray array];
+        for (EKParticipant *p in event.attendees ?: @[]) {
+          if (p.isCurrentUser) me = p;
+          if (p.participantType != EKParticipantTypeRoom && p.participantType != EKParticipantTypeResource)
+            [attendees addObject:Participant(p)];
+        }
+        NSString *id = event.calendarItemIdentifier ?: @"";
+        [list addObject:@{
+          @"id" : id,
+          @"occurrence" : [NSString stringWithFormat:@"%@@%lld", id, (long long)event.startDate.timeIntervalSince1970],
+          @"calendarId" : event.calendar.calendarIdentifier ?: @"",
+          @"color" : Hex(event.calendar.color),
+          @"title" : event.title ?: @"",
+          @"start" : @(event.startDate.timeIntervalSince1970 * 1000),
+          @"end" : @(event.endDate.timeIntervalSince1970 * 1000),
+          @"allDay" : @(event.allDay),
+          @"location" : event.location ?: @"",
+          @"notes" : event.notes ?: @"",
+          @"url" : event.URL.absoluteString ?: @"",
+          @"cancelled" : @(event.status == EKEventStatusCanceled),
+          @"declined" : @(me.participantStatus == EKParticipantStatusDeclined),
+          @"organizer" : event.organizer ? Participant(event.organizer) : NSNull.null,
+          @"attendees" : attendees,
+        }];
+      }
+    }
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+  return strdup(data ? (const char *)[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String : "[]");
+}
+
+// Whether the calendar changed since the last ask, and the change forgotten.
+extern "C" bool bay_system_calendar_changed(void) { return changed.exchange(false); }
 
 // Calendar access without asking: 0 not asked, 1 full access, 2 write only, 3 denied, 4 restricted.
 extern "C" int bay_system_calendar_status(void) {

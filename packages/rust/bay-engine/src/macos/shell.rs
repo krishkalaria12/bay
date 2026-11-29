@@ -132,6 +132,12 @@ unsafe extern "C" {
         done: Done,
     );
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_page_capture_picture(
+        page: *mut c_void,
+        scale: f64,
+        context: *mut c_void,
+        done: Done,
+    );
     fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done);
     fn bay_shell_allow_blocked_page(
         host: *const c_char,
@@ -341,6 +347,15 @@ mod stub {
         done: super::Done,
     ) {
         // SAFETY: the context `done` takes back, answered as a failure.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_page_capture_picture(
+        _: *mut c_void,
+        _: f64,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
         unsafe { done(context, std::ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_page_history(
@@ -1039,6 +1054,14 @@ impl PageView {
         let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
         // SAFETY: a live view; `reply` takes the context back exactly once.
         unsafe { bay_shell_page_evaluate(self.0.as_ptr(), code.as_ptr(), context, reply) }
+    }
+
+    /// The page as painted, a JPEG at `scale`: JSON `{data, frame}` (base64, and its rectangle in the window from the
+    /// top-left), or None when it's hidden, unpainted or hung.
+    pub fn capture_picture(&self, scale: f64, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_capture_picture(self.0.as_ptr(), scale, context, reply) }
     }
 
     /// The page's back and forward list, as JSON.
