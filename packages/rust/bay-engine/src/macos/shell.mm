@@ -816,6 +816,15 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
         event = [NSEvent eventWithCGEvent:copy];
         CFRelease(copy);
       }
+      // A move goes to the view under the pointer, as its tracking area's would; sent to the window it would reach the
+      // first responder (the web page, once it has the keyboard) instead.
+      if (type == NSEventTypeMouseMoved) {
+        NSView *under = [content hitTest:[content.superview convertPoint:at fromView:nil]];
+        if (under) {
+          [under mouseMoved:event];
+          return;
+        }
+      }
       [window sendEvent:event];
     });
   }
