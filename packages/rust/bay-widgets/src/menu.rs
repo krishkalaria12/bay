@@ -26,6 +26,9 @@ pub struct MenuItem {
     /// A colour dot beside the title ("#RRGGBB").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swatch: Option<String>,
+    /// A picture beside the title (a favicon), as a data URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separator: bool,
     /// An AppKit action sent to the first responder ("copy:", "performMiniaturize:"), in place of an id.

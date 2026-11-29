@@ -47,6 +47,20 @@ pub enum Answer {
 /// A page's icon as the app shows it: Chrome's, decoded once.
 pub type Favicon = Arc<Image>;
 
+/// A favicon as a data URL, for a native menu's item.
+pub fn data_url(image: &Image) -> String {
+    let kind = match image.format() {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpeg",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Webp => "webp",
+        ImageFormat::Svg => "svg+xml",
+        _ => "png",
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(image.bytes());
+    format!("data:image/{kind};base64,{data}")
+}
+
 pub struct EngineLink {
     engine: NativeEngine,
     sender: UnboundedSender<Inbound>,

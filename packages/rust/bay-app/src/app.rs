@@ -86,6 +86,12 @@ pub enum Inbound {
     },
     Menu(String),
     App(AppEvent),
+    /// The page's history for Back's or Forward's list.
+    HistoryMenu {
+        tab_id: String,
+        back: bool,
+        json: Option<String>,
+    },
     /// The page's history for a held swipe's list.
     SwipeList {
         tab_id: String,
@@ -608,37 +614,89 @@ impl Shell {
     /// Back's or Forward's list (a right click on either button): the page's entries that way, as a menu; the one
     /// chosen comes back as Inbound::History.
     pub fn history_menu(&self, tab_id: &str, back: bool) {
-        use bay_runtime::history::{choose, history_items, parse_entries};
-        let (Some(live), Some(tab)) = (self.live.get(tab_id), self.store.tabs.get(tab_id)) else {
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        let (to, tab_id) = (self.queue(), tab_id.to_owned());
+        live.page.history(move |json| {
+            let _ = to.unbounded_send(Inbound::HistoryMenu { tab_id, back, json });
+        });
+    }
+
+    /// The list read: its entries' favicons are asked for, and the menu shows once they've had a moment to come
+    /// (HistoryPopover's useHistoryFavicons).
+    fn history_read(
+        &mut self,
+        tab_id: &str,
+        back: bool,
+        json: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        use bay_runtime::history::{history_items, parse_entries};
+        let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
         let kept = tab
             .new_tab_history
             .as_ref()
             .map(|k| (k.url.clone(), k.title.clone()));
+        let profile = self.store.engine_profile(&tab.space_id);
         let back_to_new_tab = self.pages.facts(tab_id).back_to_new_tab;
-        let (to, tab_id) = (self.queue(), tab_id.to_owned());
-        live.page.history(move |json| {
-            let entries = parse_entries(json.as_deref());
-            let kept_ref = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
-            let items = history_items(&entries, back, kept_ref, back_to_new_tab, 15);
-            let menu: Vec<bay_widgets::MenuItem> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| bay_widgets::MenuItem::action(i.to_string(), item.title.clone()))
-                .collect();
-            if menu.is_empty() {
-                return;
+        let entries = parse_entries(json);
+        let kept_ref = kept.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
+        let items = history_items(&entries, back, kept_ref, back_to_new_tab, 15);
+        if items.is_empty() {
+            return;
+        }
+        let missing = items
+            .iter()
+            .filter(|i| i.offset != bay_runtime::history::Offset::NewTab)
+            .any(|i| self.engine.favicon(&profile, &i.url, None).is_none());
+        self.engine.flush();
+        let tab = tab_id.to_owned();
+        cx.spawn(async move |shell, cx| {
+            if missing {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
             }
-            let Some(item) = bay_widgets::show_menu(&menu)
-                .and_then(|choice| choice.parse::<usize>().ok())
-                .and_then(|i| items.get(i))
-            else {
-                return;
-            };
-            let step = choose(&entries, item, kept.is_some());
-            let _ = to.unbounded_send(Inbound::History { tab_id, step });
-        });
+            let _ = shell.update(cx, |shell, cx| {
+                let menu: Vec<bay_widgets::MenuItem> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut entry =
+                            bay_widgets::MenuItem::action(i.to_string(), item.title.clone());
+                        if item.offset == bay_runtime::history::Offset::NewTab {
+                            entry.symbol = Some("plus.square".into());
+                        } else {
+                            entry.image = shell
+                                .engine
+                                .favicon(&profile, &item.url, None)
+                                .map(|image| crate::engine::data_url(&image));
+                            if entry.image.is_none() {
+                                entry.symbol = Some("globe".into());
+                            }
+                        }
+                        entry
+                    })
+                    .collect();
+                let to = shell.queue();
+                let kept = kept.is_some();
+                // Shown once this update is over: the menu holds the main thread while it's open.
+                cx.defer(move |_| {
+                    let Some(item) = bay_widgets::show_menu(&menu)
+                        .and_then(|choice| choice.parse::<usize>().ok())
+                        .and_then(|i| items.get(i))
+                    else {
+                        return;
+                    };
+                    let step = bay_runtime::history::choose(&entries, item, kept);
+                    let _ = to.unbounded_send(Inbound::History { tab_id: tab, step });
+                });
+            });
+        })
+        .detach();
     }
 
     fn history_step(&mut self, tab_id: &str, step: bay_runtime::history::HistoryStep) {
@@ -1203,6 +1261,9 @@ impl Shell {
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::HistoryMenu { tab_id, back, json } => {
+                self.history_read(&tab_id, back, json.as_deref(), cx)
+            }
             Inbound::SwipeList {
                 tab_id,
                 generation,
