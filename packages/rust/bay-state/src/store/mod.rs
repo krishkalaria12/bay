@@ -527,7 +527,7 @@ impl Browser {
         }
     }
 
-    pub(crate) fn resolve_input(&self, raw: &str) -> String {
+    pub fn resolve_input(&self, raw: &str) -> String {
         (self.env.resolve)(raw, &self.settings)
     }
 
