@@ -860,3 +860,44 @@ fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
         }
     }
 }
+
+/// A tab going to one of the app's pages takes its address and title, with nothing loading and no Back or Forward
+/// (tabCommands.ts syncInternalPage). False when it already had them, or isn't going to one. An Easel keeps the page's
+/// own title until the Library comes.
+pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
+    let Some(tab) = b.tabs.get(tab_id) else {
+        return false;
+    };
+    let url = tab.destination().to_owned();
+    let Some(page) = bay_state::model::internal_page_of(&url) else {
+        return false;
+    };
+    let title = bay_state::model::INTERNAL_PAGES
+        .iter()
+        .find(|(id, _)| *id == page)
+        .map_or(page, |(_, title)| title)
+        .to_owned();
+    let live = b.live.get(tab_id);
+    let settled = live
+        .is_none_or(|l| !l.is_loading && !l.can_go_back && !l.can_go_forward && l.progress == 0.);
+    if tab.url == url && tab.title == title && tab.favicon.is_none() && settled {
+        return false;
+    }
+    b.update_tab(
+        tab_id,
+        TabPatch {
+            url: Some(url),
+            title: Some(title),
+            favicon: Some(None),
+            ..Default::default()
+        },
+        Some(LivePatch {
+            is_loading: Some(false),
+            progress: Some(0.),
+            can_go_back: Some(false),
+            can_go_forward: Some(false),
+            ..Default::default()
+        }),
+    );
+    true
+}

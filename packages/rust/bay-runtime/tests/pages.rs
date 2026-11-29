@@ -384,3 +384,28 @@ fn a_tab_opened_with_an_address_has_no_new_tab_to_go_back_to() {
     pages.apply(&mut b, &tab, event("navigation", page), false);
     assert!(!pages.facts(&tab).back_to_new_tab);
 }
+
+#[test]
+fn a_tab_going_to_an_app_page_takes_its_address_and_title() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://example.com/");
+    b.navigate(&tab, "bay://history?q=cats", true);
+    assert_eq!(b.tabs[&tab].url, "https://example.com/");
+    assert!(bay_runtime::pages::sync_internal_page(&mut b, &tab));
+    let t = &b.tabs[&tab];
+    assert_eq!(
+        (t.url.as_str(), t.title.as_str()),
+        ("bay://history?q=cats", "History")
+    );
+    assert!(!b.live[&tab].is_loading);
+    // Once settled, nothing changes.
+    assert!(!bay_runtime::pages::sync_internal_page(&mut b, &tab));
+}
+
+#[test]
+fn a_web_page_is_left_alone() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://example.com/");
+    assert!(!bay_runtime::pages::sync_internal_page(&mut b, &tab));
+    assert_eq!(b.tabs[&tab].url, "https://example.com/");
+}
