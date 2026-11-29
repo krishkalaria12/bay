@@ -220,5 +220,19 @@ pub(super) fn general(
     ];
     out.extend(super::general_rows::updates(theme));
     out.extend(super::general_rows::spelling(view, theme, cx));
+    out.push(section_header(theme, "Import", None));
+    out.push(group(
+        theme,
+        vec![row(
+            theme,
+            "Import from another browser",
+            Some("Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more."),
+            Some(
+                button("general-import", "Import…", false, theme)
+                    .on_click(|_, _, cx| crate::import::open(None, cx))
+                    .into_any_element(),
+            ),
+        )],
+    ));
     out
 }
