@@ -15,6 +15,8 @@ pub struct CalendarSettings {
     pub show_preview: bool,
     pub show_time_to_next: bool,
     pub hidden_calendar_ids: Vec<String>,
+    /// Meeting alerts were offered once a calendar was pinned.
+    pub prompted: bool,
 }
 
 /// How long before a meeting its alert shows (ALERT_LEADS); "start" begins the timed ones.
@@ -64,6 +66,10 @@ pub fn calendar(doc: Option<&str>) -> CalendarSettings {
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect(),
+        prompted: cal
+            .and_then(|c| c.get("prompted"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }
 
@@ -89,6 +95,60 @@ pub fn with_calendar_hidden(doc: Option<&str>, id: &str, hidden: bool) -> String
         ids.push(id.to_owned());
     }
     with_calendar(doc, json!({ "hiddenCalendarIds": ids }))
+}
+
+/// A call's tab group (MeetingGroup): the call's tab, the event it's for, and when the meeting ended.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MeetingGroup {
+    pub group_id: String,
+    pub call_tab_id: String,
+    pub occurrence: Option<String>,
+    pub title: String,
+    pub start: Option<f64>,
+    pub end: Option<f64>,
+    pub ended_at: Option<f64>,
+}
+
+/// The call groups, by group id.
+pub type MeetingGroups = indexmap::IndexMap<String, MeetingGroup>;
+
+/// The call groups in the document (meetingGroups).
+pub fn meeting_groups(doc: Option<&str>) -> MeetingGroups {
+    parse(doc)
+        .remove("meetingGroups")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// The document with these call groups.
+pub fn with_meeting_groups(doc: Option<&str>, groups: &MeetingGroups) -> String {
+    let mut map = parse(doc);
+    map.insert("meetingGroups".into(), json!(groups));
+    Value::Object(map).to_string()
+}
+
+/// The meeting alerts dismissed, by occurrence (dismissedAlerts).
+pub fn dismissed_alerts(doc: Option<&str>) -> Vec<String> {
+    parse(doc)
+        .get("dismissedAlerts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The document with an alert dismissed (dismissAlert): the last 200 are kept.
+pub fn with_dismissed_alert(doc: Option<&str>, occurrence: &str) -> String {
+    let mut list = dismissed_alerts(doc);
+    if !list.iter().any(|o| o == occurrence) {
+        list.push(occurrence.to_owned());
+    }
+    let keep = list.len().saturating_sub(200);
+    let mut map = parse(doc);
+    map.insert("dismissedAlerts".into(), json!(list[keep..]));
+    Value::Object(map).to_string()
 }
 
 /// A live folder as Settings lists it.
@@ -256,6 +316,34 @@ mod tests {
         assert!(calendar(Some(&shown)).hidden_calendar_ids.is_empty());
         let hidden = with_calendar_hidden(None, "c2", true);
         assert_eq!(calendar(Some(&hidden)).hidden_calendar_ids, ["c2"]);
+    }
+
+    #[test]
+    fn keeps_call_groups_and_dismissed_alerts() {
+        assert!(!calendar(Some(DOC)).prompted);
+        let mut groups = MeetingGroups::new();
+        groups.insert(
+            "g1".into(),
+            MeetingGroup {
+                group_id: "g1".into(),
+                call_tab_id: "t1".into(),
+                title: "Standup".into(),
+                end: Some(5.),
+                ..Default::default()
+            },
+        );
+        let next = with_meeting_groups(Some(DOC), &groups);
+        assert_eq!(meeting_groups(Some(&next)), groups);
+        assert!(next.contains("githubClientId"));
+        let mut doc = with_dismissed_alert(Some(&next), "e@1");
+        doc = with_dismissed_alert(Some(&doc), "e@1");
+        assert_eq!(dismissed_alerts(Some(&doc)), ["e@1"]);
+        for i in 0..205 {
+            doc = with_dismissed_alert(Some(&doc), &format!("x@{i}"));
+        }
+        let kept = dismissed_alerts(Some(&doc));
+        assert_eq!(kept.len(), 200);
+        assert_eq!(kept.last().map(String::as_str), Some("x@204"));
     }
 
     #[test]
