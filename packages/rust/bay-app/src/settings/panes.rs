@@ -1441,10 +1441,17 @@ fn spaces(
         .map(|(id, name, icon)| {
             let is_default = *id == default;
             let (open_id, menu_id, shell_menu) = (id.clone(), id.clone(), shell.clone());
+            let drag = SpaceDrag {
+                id: id.clone(),
+                name: SharedString::from(name.clone()),
+            };
             div()
                 .id(SharedString::from(format!("space-row-{id}")))
+                .on_drag(drag, |drag, _, _, cx| {
+                    gpui::AppContext::new(cx, |_| SpaceGhost(drag.name.clone()))
+                })
                 .h(px(44.))
-                .pl(px(12.))
+                .pl(px(8.))
                 .pr(px(12.))
                 .flex()
                 .items_center()
@@ -1477,6 +1484,17 @@ fn spaces(
                         }
                         cx.notify();
                     }),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .id(SharedString::from(format!("space-handle-{id}")))
+                        .tooltip(bay_widgets::tooltip("Drag to reorder"))
+                        .child(
+                            Icon::new("line.3.horizontal")
+                                .size(11.)
+                                .color(color(&theme.text_tertiary)),
+                        ),
                 )
                 .child(
                     div()
@@ -1539,7 +1557,50 @@ fn spaces(
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
             })))
             .into_any_element(),
-        group(theme, rows),
+        {
+            let ids: Vec<String> = list.iter().map(|(id, _, _)| id.clone()).collect();
+            let drop_at = view.space_drop;
+            let line = color(form.accent);
+            div()
+                .id("space-list")
+                .relative()
+                .on_drag_move::<SpaceDrag>(cx.listener(|this, event: &gpui::DragMoveEvent<SpaceDrag>, _, cx| {
+                    let pos = event.event.position;
+                    let next = event.bounds.contains(&pos).then(|| {
+                        let y = f32::from(pos.y - event.bounds.top());
+                        (y / SPACE_ROW).round().max(0.) as usize
+                    });
+                    if this.space_drop != next {
+                        this.space_drop = next;
+                        cx.notify();
+                    }
+                }))
+                .on_drop::<SpaceDrag>(cx.listener({
+                    let ids = ids.clone();
+                    move |this, drag: &SpaceDrag, _, cx| {
+                        let Some(at) = this.space_drop.take() else {
+                            return;
+                        };
+                        let order = bay_runtime::settings_nav::reordered(&ids, &drag.id, at);
+                        update_store(&this.shell, cx, |b| b.reorder_spaces(&order));
+                        cx.notify();
+                    }
+                }))
+                .child(group(theme, rows))
+                .when_some(drop_at, |d, at| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(8.))
+                            .right(px(8.))
+                            .top(px(at as f32 * SPACE_ROW - 1.))
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(line),
+                    )
+                })
+                .into_any_element()
+        },
     ]
 }
 
@@ -1909,5 +1970,38 @@ fn site_icon(
             .size(14.)
             .color(color(&theme.text_secondary))
             .into_any_element(),
+    }
+}
+
+/// A space row's height with the hairline above it.
+const SPACE_ROW: f32 = 45.;
+
+/// A space being dragged in Settings › Spaces.
+#[derive(Clone)]
+pub struct SpaceDrag {
+    id: String,
+    name: SharedString,
+}
+
+struct SpaceGhost(SharedString);
+
+impl gpui::Render for SpaceGhost {
+    fn render(&mut self, window: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        let dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        div()
+            .h(px(40.))
+            .w(px(260.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded(px(8.))
+            .bg(color(if dark { "#3A3A3C" } else { "#FFFFFF" }))
+            .shadow_lg()
+            .text_size(px(13.))
+            .text_color(color(if dark { "#FFFFFF" } else { "#1D1D1F" }))
+            .child(self.0.clone())
     }
 }

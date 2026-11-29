@@ -49,6 +49,8 @@ pub struct SettingsWindow {
     marks: u64,
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
+    /// Where a space dragged in the Spaces pane would land.
+    pub space_drop: Option<usize>,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -145,6 +147,7 @@ impl SettingsWindow {
             scroll_to_mark: false,
             marks: 0,
             icon_grid: None,
+            space_drop: None,
         }
     }
 
