@@ -714,7 +714,17 @@ impl Shell {
             self.app_effect(effect);
         }
         self.engine.follow_profiles(&self.store);
-        self.engine.follow_bookmarks(&mut self.store);
+        if self.engine.follow_bookmarks(&mut self.store) {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = shell.update(cx, |shell, _| {
+                    shell.engine.write_bookmark_cache(&shell.store)
+                });
+            })
+            .detach();
+        }
         let mut closes = Vec::new();
         let mut opens: Vec<Pending> = Vec::new();
         for op in self.windows.plan(&self.store) {
@@ -1207,6 +1217,7 @@ impl Shell {
     /// Saves the session, then lets the quit go on: windows and pages that close from now on stay in it.
     fn quit(&mut self) {
         self.quitting = true;
+        self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {

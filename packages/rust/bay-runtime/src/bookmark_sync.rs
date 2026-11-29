@@ -719,6 +719,16 @@ impl BookmarkSync {
         serde_json::to_string(&CacheDoc { version: 1, trees }).ok()
     }
 
+    /// Whether the cache was read and Chrome asked for the trees.
+    pub fn is_started(&self) -> bool {
+        self.started
+    }
+
+    /// Whether the trees changed since the cache was last written.
+    pub fn cache_due(&self) -> bool {
+        self.cache_due
+    }
+
     /// The profiles read from Chrome at least once.
     pub fn read_profiles(&self) -> HashSet<String> {
         self.engines

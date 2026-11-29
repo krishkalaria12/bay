@@ -60,6 +60,10 @@ pub struct EngineLink {
     /// Chrome's bookmarks and the store's tree, kept alike; the cache is in the data folder.
     bookmarks: BookmarkSync,
     data: Option<DataDir>,
+    /// A cache write is waiting for its moment.
+    cache_scheduled: bool,
+    /// Downloads to open as they finish (Open When Done).
+    pub open_when_done: HashSet<String>,
 }
 
 fn page_key(url: &str) -> String {
@@ -81,6 +85,8 @@ impl EngineLink {
             asking: HashSet::new(),
             wanted: Vec::new(),
             bookmarks: BookmarkSync::default(),
+            cache_scheduled: false,
+            open_when_done: HashSet::new(),
             data: std::env::var_os("BAY_DATA_DIR").map(DataDir::new),
         }
     }
@@ -142,15 +148,28 @@ impl EngineLink {
 
     /// Starts the bookmarks at launch (the cache shows until Chrome's trees arrive), then asks Chrome for what the
     /// store's changes need: a tree read, or its edits as ops. The cache is written when the trees changed.
-    pub fn follow_bookmarks(&mut self, b: &mut Browser) {
-        let cache = self
-            .data
-            .as_ref()
-            .and_then(|d| d.read(CACHE_FILE).ok().flatten());
-        self.bookmarks.start(b, cache.as_deref());
+    /// Starts the bookmarks at launch (the cache shows until Chrome's trees arrive), then asks Chrome for what the
+    /// store's changes need: a tree read, or its edits as ops. True when the cache should be written in a moment
+    /// (BOOKMARKS_CACHE_SAVE_MS: changes close together are written once).
+    pub fn follow_bookmarks(&mut self, b: &mut Browser) -> bool {
+        if !self.bookmarks.is_started() {
+            let cache = self
+                .data
+                .as_ref()
+                .and_then(|d| d.read(CACHE_FILE).ok().flatten());
+            self.bookmarks.start(b, cache.as_deref());
+        }
         for job in self.bookmarks.jobs(b) {
             self.run_bookmark_job(job);
         }
+        let due = self.bookmarks.cache_due() && !self.cache_scheduled;
+        self.cache_scheduled |= due;
+        due
+    }
+
+    /// Writes the trees Chrome confirmed, as the store shows them, when they changed.
+    pub fn write_bookmark_cache(&mut self, b: &Browser) {
+        self.cache_scheduled = false;
         if let (Some(data), Some(json)) = (&self.data, self.bookmarks.take_cache(b))
             && let Err(error) = data.write(CACHE_FILE, &json)
         {
@@ -325,6 +344,16 @@ impl EngineLink {
                 .get("download")
                 .and_then(|d| bay_runtime::downloads::parse_download(d, profile))
             {
+                // Open When Done: a download that finished opens; one that stopped otherwise is let go.
+                if d.state != "downloading"
+                    && self.open_when_done.remove(&d.id)
+                    && bay_runtime::downloads::is_finished(&d)
+                {
+                    bay_engine::macos::shell::file_action(
+                        bay_engine::macos::shell::FileAction::Open,
+                        &d.path,
+                    );
+                }
                 b.upsert_download(d);
             }
             return;
