@@ -633,7 +633,8 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 
 // Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
 // `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp", x, y, modifiers?} in
-// points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control".
+// points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
+// click count (2 for a double click's second press).
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
   NSWindow *window = Object<NSWindow>(pointer);
   NSData *data = [Text(steps) dataUsingEncoding:NSUTF8StringEncoding];
@@ -673,7 +674,7 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
                                       windowNumber:window.windowNumber
                                            context:nil
                                        eventNumber:0
-                                        clickCount:1
+                                        clickCount:s[@"clicks"] ? [s[@"clicks"] integerValue] : 1
                                           pressure:lifted ? 0 : 1];
       if (type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp) {
         // The middle button: AppKit's constructor leaves other buttons' number unset.
