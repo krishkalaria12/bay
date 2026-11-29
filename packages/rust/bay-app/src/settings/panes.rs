@@ -741,8 +741,14 @@ fn search(
                 }),
             )
         };
-        row(
+        super::controls::icon_row(
             theme,
+            site_icon(
+                &shell,
+                &format!("https://{}", bay_core::input::engines::engine_host(&e.url)),
+                theme,
+                cx,
+            ),
             &e.name,
             Some(&description),
             Some(controls.into_any_element()),
@@ -777,8 +783,10 @@ fn search(
             } else {
                 format!("{keyword} → Tab → query")
             };
-            row(
+            let icon = site_icon(&shell, &format!("https://{host}"), theme, cx);
+            super::controls::icon_row(
                 theme,
+                icon,
                 name,
                 Some(&description),
                 Some(
@@ -1635,13 +1643,24 @@ fn space_details(
         div()
             .mt(px(18.))
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
             .child(crate::sidebar::space_glyph(
                 profile.icon.as_deref(),
                 &profile.name,
                 48.,
                 theme,
             ))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(&theme.text_secondary))
+                    .child(SharedString::from(space_stats(
+                        &shell.read(cx).store,
+                        space,
+                    ))),
+            )
             .into_any_element(),
         section_header(theme, "Space", None),
         group(
@@ -1784,6 +1803,19 @@ fn space_details(
                 ),
                 row(
                     theme,
+                    "Clear Browsing Data",
+                    Some("History, cookies, site data and cached files for this space."),
+                    Some(
+                        button("space-clear", "Clear…", false, theme)
+                            .on_click(cx.listener({
+                                let space = space_owned.clone();
+                                move |this, _, _, cx| this.open_clear(&space, cx)
+                            }))
+                            .into_any_element(),
+                    ),
+                ),
+                row(
+                    theme,
                     "Delete Selected Space",
                     Some(if only {
                         "You can't delete your only space."
@@ -1809,4 +1841,37 @@ fn space_details(
             ],
         ),
     ]
+}
+
+/// "120 pages in history · 8 bookmarks" (the space's details).
+fn space_stats(b: &bay_state::Browser, space: &str) -> String {
+    let pages = b.history.get(space).map_or(0, Vec::len);
+    let bookmarks = b.bookmarks.roots.get(space).map_or(0, |r| {
+        b.bookmarks.folder_links(&r.bar).len() + b.bookmarks.folder_links(&r.other).len()
+    });
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    format!(
+        "{} in history · {}",
+        plural(pages, "page"),
+        plural(bookmarks, "bookmark")
+    )
+}
+
+/// A site's favicon (Favicon), from the default profile's icons; a globe until it's known.
+fn site_icon(
+    shell: &gpui::Entity<crate::app::Shell>,
+    url: &str,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    match shell.update(cx, |shell, _| shell.engine.favicon("", url, None)) {
+        Some(image) => gpui::img(image)
+            .size(px(16.))
+            .rounded(px(3.))
+            .into_any_element(),
+        None => Icon::new("globe")
+            .size(14.)
+            .color(color(&theme.text_secondary))
+            .into_any_element(),
+    }
 }

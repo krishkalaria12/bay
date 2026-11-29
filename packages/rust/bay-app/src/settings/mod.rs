@@ -32,6 +32,8 @@ pub struct SettingsWindow {
     engine_sheet: Option<EngineSheet>,
     /// The space whose details show, and its name field (renamed as typed).
     space_name: Option<(String, Entity<TextInput>)>,
+    /// Clear Browsing Data for a space, while it shows.
+    clear: Option<Entity<crate::pages::clear_data::ClearData>>,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -124,6 +126,7 @@ impl SettingsWindow {
             awake_error: None,
             engine_sheet: None,
             space_name: None,
+            clear: None,
         }
     }
 
@@ -246,6 +249,23 @@ impl SettingsWindow {
             .detach();
             (id, field)
         });
+    }
+
+    /// A space's Clear… (ClearDataDialog over Settings).
+    pub fn open_clear(&mut self, space: &str, cx: &mut Context<Self>) {
+        let shell = self.shell.clone();
+        let space = space.to_owned();
+        let dialog = cx.new(|_| crate::pages::clear_data::ClearData::new(shell, space, None));
+        cx.subscribe(
+            &dialog,
+            |this, _, _: &crate::pages::clear_data::ClearDataDone, cx| {
+                this.clear = None;
+                cx.notify();
+            },
+        )
+        .detach();
+        self.clear = Some(dialog);
+        cx.notify();
     }
 
     fn close_engine_sheet(&mut self, cx: &mut Context<Self>) {
@@ -675,5 +695,6 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(self.clear.clone())
     }
 }

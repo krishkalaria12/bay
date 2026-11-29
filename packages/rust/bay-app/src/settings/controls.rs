@@ -104,6 +104,36 @@ pub fn row(
         .into_any_element()
 }
 
+/// A row with an icon before its title (Row's `icon`).
+pub fn icon_row(
+    theme: &Theme,
+    icon: AnyElement,
+    title: &str,
+    description: Option<&str>,
+    control: Option<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .pl(px(12.))
+        .child(
+            div()
+                .flex_none()
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(row(theme, title, description, control)),
+        )
+        .into_any_element()
+}
+
 /// The switch (Toggle).
 pub fn toggle(
     id: impl Into<gpui::ElementId>,
