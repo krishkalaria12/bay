@@ -47,6 +47,7 @@ pub fn bind_keys(cx: &mut App) {
     card::bind_keys(cx);
     sidebar::bind_keys(cx);
     crate::space_panel::bind_keys(cx);
+    crate::pages::bookmark_dialog::bind_keys(cx);
     cx.bind_keys([
         gpui::KeyBinding::new("enter", CommitRename, Some("RenameField")),
         gpui::KeyBinding::new("escape", CancelRename, Some("RenameField")),
@@ -64,6 +65,8 @@ pub struct BrowserWindow {
     see_through: bool,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
+    /// A bookmark sheet or ⌘D's panel, when the shell asks this window for one.
+    bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
     /// The app's own pages its tabs show (bay://history…).
     pub pages: crate::pages::Pages,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
@@ -131,6 +134,7 @@ impl BrowserWindow {
             focused_tab: None,
             see_through: false,
             space_panel: None,
+            bookmark_dialog: None,
             pages: crate::pages::Pages::default(),
             swipe: (0., None),
             switcher: None,
@@ -199,6 +203,35 @@ impl BrowserWindow {
                 window.focus(&self.focus_handle_for_page(cx), cx);
             }
             _ => {}
+        }
+        // The bookmark dialog this window shows, if any: a new request replaces the one shown.
+        let wanted = self
+            .shell
+            .read(cx)
+            .bookmark_dialog
+            .clone()
+            .filter(|r| r.window_id == self.id);
+        let shown = self
+            .bookmark_dialog
+            .as_ref()
+            .map(|d| d.read(cx).request().clone());
+        if wanted != shown {
+            let had = self.bookmark_dialog.take().is_some();
+            match wanted {
+                Some(request) => {
+                    let shell = self.shell.clone();
+                    self.bookmark_dialog = Some(cx.new(|cx| {
+                        crate::pages::bookmark_dialog::BookmarkDialogView::new(
+                            shell, request, window, cx,
+                        )
+                    }));
+                }
+                None if had => window.focus(&self.focus_handle_for_page(cx), cx),
+                None => {}
+            }
+        }
+        if self.bookmark_dialog.is_some() {
+            return;
         }
         if let Some(key) = rename {
             return self.begin_rename(&key, window, cx);
@@ -946,6 +979,15 @@ impl Render for BrowserWindow {
                 },
             )
             .children(self.space_panel.clone())
+            .children(self.bookmark_dialog.clone().inspect(|dialog| {
+                dialog.update(cx, |d, _| {
+                    d.anchor = crate::pages::bookmark_dialog::Anchor {
+                        under_field: w_sidebar_open && !tab_layout_top,
+                        right,
+                        sidebar_width,
+                    };
+                });
+            }))
             .children(switcher)
             .children(hover_card)
             .when(can_peek, |root| {

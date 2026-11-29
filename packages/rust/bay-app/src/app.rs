@@ -233,6 +233,8 @@ pub struct Shell {
     pub rename_request: Option<(String, String)>,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
     pub edit_space: Option<(String, String, bool)>,
+    /// The bookmark sheet or panel a window shows.
+    pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Each window's traffic lights as last sent.
@@ -271,6 +273,7 @@ impl Shell {
             next_clean_up: 0.,
             reopening: (Vec::new(), 0.),
             edit_space: None,
+            bookmark_dialog: None,
             lights: Default::default(),
             nav_swipes: Default::default(),
             menu: MenuBar::new(sender),
@@ -1209,6 +1212,7 @@ impl Shell {
         let mut hover: Option<String> = None;
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
+        let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1261,6 +1265,21 @@ impl Shell {
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // The bookmark sheet, as Bookmarks' menus open it: `{"app": "editBookmark", "id": …}` edits, without
+                    // an id adds (`"folder": true` a folder).
+                    "editBookmark" => {
+                        edit_bookmark = Some((
+                            command
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned),
+                            command
+                                .get("folder")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                        ));
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // The pointer resting on a sidebar row ("t:<tab>", "f:<folder>", "g:<group>"): its card.
                     "hover" => {
                         hover = command
@@ -1292,6 +1311,20 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
+        }
+        if let Some((id, folder)) = edit_bookmark {
+            let window = self.store.resolve_window_id(None);
+            let space = window
+                .as_ref()
+                .map(|w| bay_runtime::bookmarks_page::bookmark_space_id(&self.store, w));
+            self.bookmark_dialog = bay_runtime::bookmark_dialog::edit_bookmark(
+                &self.store,
+                id.as_deref(),
+                window.as_deref(),
+                space.as_deref(),
+                None,
+                folder,
+            );
         }
         if let Some(row) = hover {
             let target = self

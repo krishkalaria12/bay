@@ -591,8 +591,11 @@
                     (<code>bay-runtime</code>'s <code>bookmark_sync</code>: a read at launch and on Chrome's change events, the store's edits as ops, edits made
                     before the first read merged in, the last confirmed trees cached for the next launch); the page's folder tree, the folder's rows or every
                     match with its path, picks as in Finder (⌘, ⇧, ⌘A, ⌫), drags to reorder or into a folder, double-click to open, Open All, the row menus, and
-                    deletes with Undo. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel, ⌘- and middle-click on History; on Bookmarks a round trip
-                    through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree folder, a double-click and a search.
+                    deletes with Undo. The bookmark dialogs: the sheet that adds, edits and renames (with its folder picker), ⌘D's panel under the address that
+                    names and files the page's bookmark, with New Folder, and Bookmark All Tabs…. Checked 29 Nov through the harness: search, ⇧ ranges, Cancel,
+                    ⌘- and middle-click on History; on Bookmarks a round trip through Chrome across launches, picks, ⌫ and Undo, a reorder, a drop on a tree
+                    folder, a double-click and a search; ⌘D with a rename, a new folder and Escape, the sheet adding a folder and moving a bookmark, and
+                    Bookmark All Tabs….
                   </td>
                 </tr>
                 <tr>
@@ -707,8 +710,9 @@
             <li>
               Phase 3a against the React Native app: History has no Clear Browsing Data… button or dialog yet (<code>ClearDataDialog.tsx</code>), its
               confirmation isn't styled destructive, and its row's ⋯ has no tooltip (the GPUI app has no tooltips yet). Row menus are native and unchecked by
-              the harness, which can't answer a menu without a person. On Bookmarks, adding, editing and renaming wait for the bookmark dialog, and Import for
-              the import screens; a dragged row leaves its place and a card follows the pointer, where the React Native rows slide. The old
+              the harness, which can't answer a menu without a person. On Bookmarks, Import waits for the import screens, and Add Bookmark to Folder › New
+              Folder… (which asks for a name in a prompt the GPUI app doesn't have yet) stays disabled; a dragged row leaves its place and a card follows the
+              pointer, where the React Native rows slide. The old
               <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it), and the cache is written on each
               change rather than 2 s after. Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
               first row that isn't moving.

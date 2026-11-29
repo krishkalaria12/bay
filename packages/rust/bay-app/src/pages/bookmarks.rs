@@ -192,15 +192,40 @@ impl BookmarksPage {
         update_store(&self.shell, cx, |b| open_folder(b, &folder, Some(&w), mode));
     }
 
-    /// The ⋯ in the header (addMenu): adding waits for the bookmark dialog.
-    fn organize_menu(&mut self) {
+    /// Opens the bookmark sheet: on a bookmark or folder, or to add one into the folder shown (editBookmark).
+    fn edit(&mut self, id: Option<&str>, folder: bool, cx: &mut Context<Self>) {
+        let space = self.space(cx);
+        let parent = self.folder.clone();
+        let w = self.window_id.clone();
+        self.shell.update(cx, |shell, cx| {
+            let request = bay_runtime::bookmark_dialog::edit_bookmark(
+                &shell.store,
+                id,
+                Some(&w),
+                Some(&space),
+                parent.as_deref(),
+                folder,
+            );
+            if request.is_some() {
+                shell.bookmark_dialog = request;
+                cx.notify();
+            }
+        });
+    }
+
+    /// The ⋯ in the header (addMenu). Import waits for the import screens.
+    fn organize_menu(&mut self, cx: &mut Context<Self>) {
         let items = [
-            MenuItem::action("bookmark", "Add New Bookmark…").enabled(false),
-            MenuItem::action("folder", "Add New Folder…").enabled(false),
+            MenuItem::action("bookmark", "Add New Bookmark…"),
+            MenuItem::action("folder", "Add New Folder…"),
             MenuItem::separator(),
             MenuItem::action("import", "Import Bookmarks…").enabled(false),
         ];
-        let _ = show_menu(&items);
+        match show_menu(&items).as_deref() {
+            Some("bookmark") => self.edit(None, false, cx),
+            Some("folder") => self.edit(None, true, cx),
+            _ => {}
+        }
     }
 
     /// A row's menu (BookmarkRow menu).
@@ -219,7 +244,7 @@ impl BookmarksPage {
                 MenuItem::action("incognito", "Open in Incognito Window"),
                 MenuItem::action("split", "Open in Split View"),
                 MenuItem::separator(),
-                MenuItem::action("edit", "Edit…").enabled(false),
+                MenuItem::action("edit", "Edit…"),
                 MenuItem::action("copy", "Copy Link"),
             ],
             BookmarkNode::Folder { .. } => {
@@ -228,7 +253,7 @@ impl BookmarksPage {
                     MenuItem::action("openAll", format!("Open All ({count})")),
                     MenuItem::action("openAllWindow", "Open All in New Window"),
                     MenuItem::separator(),
-                    MenuItem::action("edit", "Rename…").enabled(false),
+                    MenuItem::action("edit", "Rename…"),
                 ]
             }
         };
@@ -253,6 +278,10 @@ impl BookmarksPage {
                         bay_core::input::clean::clean_url(url),
                     ));
                 }
+                None
+            }
+            Some("edit") => {
+                self.edit(Some(id), false, cx);
                 None
             }
             Some("openAll") => {
@@ -514,7 +543,7 @@ impl Render for BookmarksPage {
                     .justify_center()
                     .rounded(px(7.))
                     .hover(|d| d.bg(color(form.control_hover)))
-                    .on_click(cx.listener(|this, _, _, _| this.organize_menu()))
+                    .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
                     .child(
                         Icon::new("ellipsis.circle")
                             .size(15.)

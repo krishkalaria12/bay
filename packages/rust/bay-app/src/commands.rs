@@ -96,6 +96,8 @@ const RUNS: &[&str] = &[
     "openFile",
     "showHistory",
     "manageBookmarks",
+    "bookmarkPage",
+    "bookmarkAllTabs",
     "openLibrary",
 ];
 
@@ -124,6 +126,19 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     if command == "reloadTab" {
         if let Some(tab) = arg {
             shell.tab_command(tab, "reload");
+        }
+        return;
+    }
+    // The bookmark dialogs: ⌘D's panel (the page bookmarked first), Bookmark All Tabs…'s.
+    if command == "bookmarkPage" || command == "bookmarkAllTabs" {
+        let b = &mut shell.store;
+        let request = if command == "bookmarkPage" {
+            bay_runtime::bookmark_dialog::bookmark_tab(b, None)
+        } else {
+            bay_runtime::bookmark_dialog::bookmark_all_tabs(b, None)
+        };
+        if request.is_some() {
+            shell.bookmark_dialog = request;
         }
         return;
     }
@@ -615,6 +630,8 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     | "selectLastTab" | "mergeAllWindows" | "toggleTabLayout"
                     | "focusCommandBar" | "devTools" | "toggleDevTools" => window.is_some(),
                     "reopenClosedWindow" => !b.closed_windows.is_empty(),
+                    "bookmarkPage" => page,
+                    "bookmarkAllTabs" => window.is_some(),
                     _ => true,
                 };
             let checked = if command == "toggleKeepOnTop" {

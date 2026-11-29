@@ -2,6 +2,7 @@
 //! Downloads and the Library follow. Each tab showing one keeps its page view, with its search and selection, while
 //! the window lives.
 
+pub mod bookmark_dialog;
 mod bookmarks;
 mod history;
 
