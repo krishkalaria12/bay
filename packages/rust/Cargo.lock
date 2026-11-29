@@ -703,6 +703,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-live"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bay-plugins"
 version = "0.1.0"
 dependencies = [
