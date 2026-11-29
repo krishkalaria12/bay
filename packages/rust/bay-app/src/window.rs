@@ -781,6 +781,8 @@ impl Render for BrowserWindow {
         }
         self.rename_field
             .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
+        // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
+        let library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let Some(w) = b.windows.get(&self.id) else {
@@ -801,6 +803,7 @@ impl Render for BrowserWindow {
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
+        let sidebar_width = library.as_ref().map_or(sidebar_width, |(width, _)| *width);
         let slot = if sidebar_open {
             sidebar_width
         } else if fullscreen_page {
@@ -877,8 +880,10 @@ impl Render for BrowserWindow {
                 },
             }
         };
-        let sidebar =
-            sidebar_open.then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
+        let sidebar = sidebar_open.then(|| match &library {
+            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            None => sidebar::render(self, &theme, sidebar_width, window, cx),
+        });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !tab_layout_top && !fullscreen_page && !small;
         if !can_peek {

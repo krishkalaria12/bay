@@ -610,34 +610,11 @@ fn footer(
             }
         })
         .collect();
-    let downloads = {
-        let (shell, w) = (view.shell.clone(), view.id.clone());
-        div()
-            .id("sidebar-downloads")
-            .absolute()
-            .left(px(layout::SIDEBAR_INSET))
-            .bottom(px(3. + (FOOTER - 3. - 28.) / 2.))
-            .size(px(28.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .role(Role::Button)
-            .aria_label("Downloads")
-            .hover(|b| b.bg(color(&theme.toolbar_hover)))
-            .child(
-                Icon::new("arrow.down.circle")
-                    .size(15.)
-                    .color(color(&theme.icon)),
-            )
-            .on_click(move |_, _, cx| {
-                let w = w.clone();
-                update_store(&shell, cx, |b| {
-                    let open = b.window_ui.get(&w).is_some_and(|ui| ui.downloads_open);
-                    b.set_downloads_open(&w, !open);
-                });
-            })
-    };
+    // The Library button (LibraryButton.tsx) where the Downloads button was.
+    let downloads = crate::library::library_button(&view.shell, &view.id, theme, cx)
+        .absolute()
+        .left(px(layout::SIDEBAR_INSET))
+        .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
     let plus = {
         let (shell, w) = (view.shell.clone(), view.id.clone());
         div()
