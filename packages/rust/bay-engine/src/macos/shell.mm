@@ -762,7 +762,8 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 }
 
 // Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
-// `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp", x, y, modifiers?} in
+// `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp" | "scroll", x, y, modifiers?,
+// dy?} in
 // points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
 // click count (2 for a double click's second press).
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
@@ -781,6 +782,20 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
       NSPoint local = content.isFlipped ? NSMakePoint(x, y) : NSMakePoint(x, NSHeight(content.bounds) - y);
       NSPoint at = [content convertPoint:local toView:nil];
       NSString *kind = s[@"type"];
+      // A scroll by `dy` points down the content (a wheel or trackpad), to the view under the pointer.
+      if ([kind isEqualToString:@"scroll"]) {
+        NSPoint screen = [window convertPointToScreen:at];
+        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+        CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int32_t)-[s[@"dy"] doubleValue]);
+        CGEventSetLocation(wheel, CGPointMake(screen.x, top - screen.y));
+        CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
+        CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
+        NSEvent *event = [NSEvent eventWithCGEvent:wheel];
+        CFRelease(wheel);
+        NSView *under = [content hitTest:[content.superview convertPoint:at fromView:nil]];
+        if (under) [under scrollWheel:event];
+        return;
+      }
       NSDictionary<NSString *, NSNumber *> *types = @{
         @"move" : @(NSEventTypeMouseMoved),
         @"down" : @(NSEventTypeLeftMouseDown),
