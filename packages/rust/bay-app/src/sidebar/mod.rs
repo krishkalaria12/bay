@@ -8,6 +8,7 @@ mod menus;
 mod pager;
 mod rows;
 pub mod site_preview;
+pub mod tab_pictures;
 
 use std::time::{Duration, Instant};
 

@@ -1,5 +1,5 @@
-//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state, a calendar
-//! favorite's agenda (calendar/preview.rs), a pinned Gmail or GitHub tab's
+//! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state under its page's
+//! last picture (tab_pictures.rs), a calendar favorite's agenda (calendar/preview.rs), a pinned Gmail or GitHub tab's
 //! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at
 //! once while one already shows, and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
 
@@ -20,6 +20,8 @@ const HIDE_DELAY: Duration = Duration::from_millis(160);
 const CARD_WIDTH: f32 = 264.;
 const CARD_PAD: f32 = 10.;
 const PEEK_ROWS: usize = 8;
+/// The page picture's tallest (HOVER_CARD_PREVIEW_HEIGHT).
+const PREVIEW_HEIGHT: f32 = 140.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HoverTarget {
@@ -280,10 +282,34 @@ impl BrowserWindow {
                         .child(SharedString::from(text)),
                 )
         };
+        // What's on a background tab's page: its last picture, never a private window's (PagePreview).
+        let picture = (!on_screen
+            && !tab.url.is_empty()
+            && !bay_state::store::is_incognito_space(&tab.space_id))
+        .then(|| super::tab_pictures::last_picture(tab_id))
+        .flatten()
+        .map(|p| {
+            // The page's top, at the card's width: the picture keeps its shape and the frame crops the rest.
+            let shown = if p.width > 0. {
+                CARD_WIDTH * p.height / p.width
+            } else {
+                PREVIEW_HEIGHT
+            };
+            div()
+                .h(px(shown.min(PREVIEW_HEIGHT)))
+                .m(px(-CARD_PAD))
+                .mb(px(CARD_PAD))
+                .overflow_hidden()
+                .rounded_t(px(12.))
+                .border_b(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .child(gpui::img(p.image).w(px(CARD_WIDTH)).h(px(shown)))
+        });
         Some(
             div()
                 .flex()
                 .flex_col()
+                .children(picture)
                 .child(
                     div()
                         .text_size(px(13.))

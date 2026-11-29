@@ -785,8 +785,9 @@ impl Shell {
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;
-        // The call groups follow the tabs.
+        // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
         crate::calendar::follow(&mut self.store, cx);
+        crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
