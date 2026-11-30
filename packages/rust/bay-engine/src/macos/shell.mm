@@ -1052,6 +1052,48 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
               }] resume];
 }
 
+// A live folder's request to a service (bay_live::net::Request as JSON: url, method, headers, body), with no cookies
+// or cache kept: `done` gets {status, headers (names in lower case), body} on the main thread, or {error} when it got
+// no answer.
+extern "C" void bay_shell_request(const char *json, void *context, void (*done)(void *, const char *)) {
+  static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+  NSData *data = [Text(json) dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  NSDictionary *spec = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+  NSURL *target = [spec[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:spec[@"url"]] : nil;
+  void (^answer)(NSDictionary *) = ^(NSDictionary *value) {
+    NSString *text = Json(value);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(context, text.UTF8String);
+    });
+  };
+  if (!target) return answer(@{@"error" : @"bad address"});
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:target];
+  request.timeoutInterval = 30;
+  request.HTTPShouldHandleCookies = NO;
+  if ([spec[@"method"] isKindOfClass:NSString.class]) request.HTTPMethod = spec[@"method"];
+  if ([spec[@"body"] isKindOfClass:NSString.class]) request.HTTPBody = [spec[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
+  if ([spec[@"headers"] isKindOfClass:NSArray.class]) {
+    for (id pair in spec[@"headers"]) {
+      if ([pair isKindOfClass:NSArray.class] && [pair count] == 2 && [pair[0] isKindOfClass:NSString.class] &&
+          [pair[1] isKindOfClass:NSString.class])
+        [request setValue:pair[1] forHTTPHeaderField:pair[0]];
+    }
+  }
+  [[session dataTaskWithRequest:request
+              completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
+                if (error || ![response isKindOfClass:NSHTTPURLResponse.class]) return answer(@{@"error" : @"no answer"});
+                NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+                NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+                [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *) {
+                  if ([key isKindOfClass:NSString.class] && [value isKindOfClass:NSString.class])
+                    headers[[key lowercaseString]] = value;
+                }];
+                NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
+                answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"body" : text ?: @""});
+              }] resume];
+}
+
 // Visit Anyway on a page the content blocker stopped: for this run, or kept (remember). `done` gets an error or NULL.
 extern "C" void bay_shell_allow_blocked_page(const char *host, bool allowed, bool remember, void *context,
                                              void (*done)(void *, const char *)) {

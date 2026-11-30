@@ -133,6 +133,7 @@ unsafe extern "C" {
     );
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done);
+    fn bay_shell_request(json: *const c_char, context: *mut c_void, done: Done);
     fn bay_shell_allow_blocked_page(
         host: *const c_char,
         allowed: bool,
@@ -352,6 +353,14 @@ mod stub {
         unsafe { done(context, std::ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_fetch(
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_request(
         _: *const c_char,
         context: *mut c_void,
         done: super::Done,
@@ -1072,6 +1081,15 @@ pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
     let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_fetch(url.as_ptr(), context, reply) }
+}
+
+/// Sends a request described as JSON ({url, method, headers: [[name, value]…], body}) with no cookies or cache kept;
+/// `done` gets {status, headers, body} as JSON, or {error} (None from the stand-in). Main thread in and out.
+pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
+    let json = c(json);
+    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once.
+    unsafe { bay_shell_request(json.as_ptr(), context, reply) }
 }
 
 /// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time);
