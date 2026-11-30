@@ -190,6 +190,11 @@ pub fn capture_name(title: &str, url: &str, at: NaiveDateTime, kind: CaptureKind
     )
 }
 
+/// The time on this Mac's clock now, as a capture's name says it.
+pub fn local_now() -> NaiveDateTime {
+    chrono::Local::now().naive_local()
+}
+
 /// The page an address shows, without its fragment: a capture is of one document.
 pub fn page_key(url: &str) -> &str {
     url.split_once('#').map_or(url, |(page, _)| page)

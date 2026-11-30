@@ -108,6 +108,9 @@ const RUNS: &[&str] = &[
     "openLibrary",
     "importBrowserData",
     "showOnboarding",
+    "capture",
+    "captureFullPage",
+    "capturePortrait",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -657,6 +660,11 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 b.move_tab_to_space(&t.id, space, Some(&window_id));
             }
         }
+        "capture" | "captureFullPage" | "capturePortrait" => {
+            if let Some(t) = &page {
+                crate::capture::command(shell, command, &t.id, cx);
+            }
+        }
         "moveTabToWindow" => {
             if let (Some(t), Some(to)) = (&tab, arg) {
                 let target = (to != "new").then_some(to);
@@ -716,7 +724,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
                     "stop" => live.is_some_and(|l| l.is_loading),
                     "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
-                    | "viewSource" => page,
+                    | "viewSource" | "capture" | "captureFullPage" | "capturePortrait" => page,
                     "closeTab" | "togglePin" | "togglePinRow" | "duplicateTab" | "moveTabDown"
                     | "moveTabUp" | "moveTabToWindow" => tab.is_some(),
                     "moveTabToSpace" => tab.is_some() && main,
