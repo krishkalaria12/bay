@@ -29,6 +29,14 @@ pub struct Extension {
     pub errors: Vec<String>,
     pub path: Option<String>,
     pub from_web_store: bool,
+    /// Its manifest's toolbar action (the list NNCoreServices reads adds these): whether it has one, its popup page,
+    /// title and icon (a data: address), its side panel's page, and whether its pages run split in private windows.
+    pub has_action: Option<bool>,
+    pub popup: Option<String>,
+    pub action_title: Option<String>,
+    pub action_icon: Option<String>,
+    pub side_panel: Option<String>,
+    pub incognito_split: bool,
 }
 
 /// Where its site access can be set (SITE_ACCESS): the pane's value and title, and Chrome's name for it.
@@ -62,6 +70,12 @@ impl Extension {
                     errors: texts(e, "errors"),
                     path: optional_text(e, "path"),
                     from_web_store: text(e, "location") == "FROM_STORE",
+                    has_action: e.get("hasAction").and_then(Value::as_bool),
+                    popup: optional_text(e, "popup"),
+                    action_title: optional_text(e, "actionTitle"),
+                    action_icon: optional_text(e, "actionIcon"),
+                    side_panel: optional_text(e, "sidePanel"),
+                    incognito_split: flag(e, "incognitoSplit"),
                 })
                 .collect(),
         )

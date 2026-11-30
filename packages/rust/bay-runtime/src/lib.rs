@@ -14,6 +14,7 @@ pub mod boosts_doc;
 pub mod capture;
 pub mod downloads;
 pub mod easel;
+pub mod extensions;
 pub mod history;
 pub mod history_page;
 pub mod import_apply;
