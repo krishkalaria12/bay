@@ -15,6 +15,7 @@ type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 unsafe extern "C" {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
     fn bay_shell_choose_files() -> *mut c_char;
+    fn bay_shell_choose_folder() -> *mut c_char;
     fn bay_shell_engine_info() -> *mut c_char;
     fn bay_shell_components(context: *mut c_void, done: Done);
     fn bay_shell_is_default_browser() -> bool;
@@ -176,6 +177,9 @@ mod stub {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_choose_folder() -> *mut c_char {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_engine_info() -> *mut c_char {
@@ -667,6 +671,19 @@ pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> O
     // SAFETY: the string bay_shell_prompt allocated with strdup.
     unsafe { libc_free(raw.cast()) };
     Some(value)
+}
+
+/// Keep in a Shared Folder…'s folder picker: the chosen folder's path, or None when cancelled.
+pub fn choose_folder() -> Option<String> {
+    // SAFETY: main thread; a strdup'd string or null comes back, freed here.
+    let raw = unsafe { bay_shell_choose_folder() };
+    if raw.is_null() {
+        return None;
+    }
+    let path = text(raw);
+    // SAFETY: the string bay_shell_choose_folder allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    Some(path)
 }
 
 pub fn choose_files() -> Vec<String> {

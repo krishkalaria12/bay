@@ -172,6 +172,29 @@ extern "C" char *bay_shell_choose_files(void) {
   return strdup(Json(urls).UTF8String);
 }
 
+// Keep in a Shared Folder… (SharedFoldersModule pick): a folder to keep a pinned folder's links in, iCloud Drive's
+// Bay Shared first when iCloud Drive is on. Its path, or null when cancelled.
+extern "C" char *bay_shell_choose_folder(void) {
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = NO;
+  panel.canChooseDirectories = YES;
+  panel.canCreateDirectories = YES;
+  panel.allowsMultipleSelection = NO;
+  panel.message = @"Choose a folder to keep this folder's links in. Anyone you share it with sees the same links.";
+  panel.prompt = @"Choose";
+  NSURL *home = NSFileManager.defaultManager.homeDirectoryForCurrentUser;
+  NSURL *iCloud = [home URLByAppendingPathComponent:@"Library/Mobile Documents/com~apple~CloudDocs"];
+  if ([NSFileManager.defaultManager fileExistsAtPath:iCloud.path]) {
+    NSURL *bay = [iCloud URLByAppendingPathComponent:@"Bay Shared"];
+    [NSFileManager.defaultManager createDirectoryAtURL:bay withIntermediateDirectories:YES attributes:nil error:nil];
+    panel.directoryURL = bay;
+  } else {
+    panel.directoryURL = home;
+  }
+  if ([panel runModal] != NSModalResponseOK || !panel.URL) return NULL;
+  return strdup(panel.URL.standardizedURL.path.UTF8String);
+}
+
 // A downloaded file (lib/files.ts): "exists", "open" in its app, "reveal" in Finder, "trash", or "copy" to the pasteboard
 // as a file. Whether it was done.
 extern "C" bool bay_shell_file_action(const char *action, const char *path) {

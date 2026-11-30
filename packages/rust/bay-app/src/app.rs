@@ -150,6 +150,7 @@ fn launch() {
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::live::start(&shell, cx);
+        crate::sharing::folders::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -288,6 +289,7 @@ impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
         let data = std::env::var_os("BAY_DATA_DIR").map(PathBuf::from);
         let mut store = Browser::new(bay_state::store::resolve_typed);
+        store.set_app_urls(crate::sharing::is_app_url);
         if let Some(dir) = &data
             && let Err(error) = store.launch(&DataDir::new(dir), false)
         {
@@ -823,6 +825,11 @@ impl Shell {
         // What the store asks of the app itself waits for the parts that do it (settings, downloads, private data).
         let effects = self.store.take_effects();
         for effect in self.engine.dispatch(effects) {
+            if let bay_state::store::Effect::OpenAppUrl { url, window_id } = &effect
+                && crate::sharing::catch_link(url, Some(window_id), cx)
+            {
+                continue;
+            }
             self.app_effect(effect);
         }
         self.engine.follow_profiles(&self.store);
@@ -1334,6 +1341,9 @@ impl Shell {
                 }
             }
             Inbound::App(AppEvent::OpenUrls { urls, source_app }) => {
+                for url in &urls {
+                    crate::sharing::catch_link(url, None, cx);
+                }
                 bay_runtime::little_bay::open_external(
                     &mut self.store,
                     &urls,
@@ -1641,6 +1651,10 @@ impl Shell {
                         live = command.get("run").map(|_| command.clone());
                         Some(Ok(crate::live::dev_read(command)))
                     }
+                    // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
+                    "easel" => Some(Ok(crate::easel::dev(command, cx))),
+                    // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
+                    "sharing" => Some(crate::sharing::dev(command, cx)),
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });

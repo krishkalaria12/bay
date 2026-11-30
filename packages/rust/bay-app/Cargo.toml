@@ -29,6 +29,7 @@ bay-widgets = { path = "../bay-widgets" }
 base64 = "0.22"
 futures = "0.3"
 raw-window-handle = "0.6"
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 serde_json.workspace = true
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }

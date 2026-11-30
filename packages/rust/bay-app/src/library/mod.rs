@@ -268,7 +268,7 @@ pub fn easel_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App
 }
 
 /// Deletes the Easel after asking, and closes its tabs (removeEasel).
-fn remove_easel(shell: &Entity<Shell>, id: &str, cx: &mut App) {
+pub(crate) fn remove_easel(shell: &Entity<Shell>, id: &str, cx: &mut App) {
     let Some(title) = state(cx)
         .and_then(|s| s.data.easels.get(id))
         .map(|e| e.title.clone())
@@ -290,7 +290,7 @@ fn remove_easel(shell: &Entity<Shell>, id: &str, cx: &mut App) {
 }
 
 /// Where a copy saved to Downloads goes: `BAY_DOWNLOADS_DIR`, else ~/Downloads.
-fn downloads_dir() -> Option<PathBuf> {
+pub(crate) fn downloads_dir() -> Option<PathBuf> {
     std::env::var_os("BAY_DOWNLOADS_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("Downloads")))

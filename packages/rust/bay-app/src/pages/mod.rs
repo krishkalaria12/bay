@@ -59,6 +59,11 @@ impl Pages {
                     crate::library::LibraryPage::new(shell.clone(), window_id, tab_id, window, cx)
                 })
                 .into(),
+            "easel" => cx
+                .new(|cx| {
+                    crate::easel::EaselPage::new(shell.clone(), window_id, tab_id, window, cx)
+                })
+                .into(),
             _ => return None,
         };
         self.0.insert(tab_id.to_owned(), (page, view.clone()));
