@@ -106,6 +106,7 @@ const RUNS: &[&str] = &[
     "addBookmarkToFolder",
     "bookmarkAllTabs",
     "openLibrary",
+    "newEasel",
     "importBrowserData",
     "showOnboarding",
 ];
@@ -154,6 +155,12 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     if command == "importBrowserData" {
         return crate::import::open(arg.map(str::to_owned), cx);
+    }
+    if command == "newEasel" {
+        if let Some(w) = shell.store.resolve_window_id(None) {
+            crate::easel::new_easel_in(&mut shell.store, &w, cx);
+        }
+        return;
     }
     if command == "showOnboarding" {
         return crate::onboarding::start(shell, None, cx);

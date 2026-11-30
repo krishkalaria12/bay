@@ -149,6 +149,14 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 .enabled(has_page)
                 .shortcut("c", &["option", "shift", "command"]),
         );
+        let private_window = b.windows.get(window_id).is_some_and(|w| w.incognito);
+        if split.is_some() && !private && !private_window {
+            more.push(item(
+                "shareSplit",
+                "Share Split View…",
+                "square.and.arrow.up",
+            ));
+        }
         more.push(MenuItem::separator());
         more.push(
             item(
@@ -305,6 +313,18 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 text.trim_start_matches("- ").to_owned(),
             ));
         }
+        "shareSplit" => {
+            let split = shell.read(cx).store.split_of(&tab).map(|s| s.id.clone());
+            if let Some(split) = split {
+                crate::sharing::share_collection(
+                    shell,
+                    window_id,
+                    bay_runtime::sharing::collections::CollectionSource::Split(split),
+                    cx,
+                );
+            }
+            return;
+        }
         "sleep" => {
             return shell.update(cx, |shell, cx| {
                 shell.put_to_sleep(&tab);
@@ -456,7 +476,13 @@ fn into_folder(b: &mut Browser, window_id: &str, ids: &[String], folder: &str) {
 /// A selection's menu (openMultiMenu).
 fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: &mut App) {
     let count = ids.len();
-    let items = vec![
+    let private = shell
+        .read(cx)
+        .store
+        .windows
+        .get(window_id)
+        .is_some_and(|w| w.incognito);
+    let mut items = vec![
         item(
             "group",
             &format!("New Group with {count} Tabs"),
@@ -470,12 +496,23 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         MenuItem::separator(),
         item("close", &format!("Close {count} Tabs"), "xmark"),
     ];
+    if !private {
+        items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
+    }
     let Some(choice) = show_menu(&items) else {
         return;
     };
     if choice == "copy" {
         let text = links(&shell.read(cx).store, &ids, false);
         return cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    if choice == "share" {
+        return crate::sharing::share_collection(
+            shell,
+            window_id,
+            bay_runtime::sharing::collections::CollectionSource::Selection(ids),
+            cx,
+        );
     }
     edit(shell, window_id, cx, |b, w| {
         match choice.as_str() {
@@ -663,6 +700,12 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
             )
             .enabled(members),
         );
+        let private = bay_state::store::is_incognito_space(&f.space_id)
+            || b.windows.get(window_id).is_some_and(|w| w.incognito);
+        if !private {
+            items.push(item("share", "Share Folder…", "square.and.arrow.up").enabled(members));
+            items.extend(crate::sharing::folders::menu_items(folder_id, cx));
+        }
         items.push(MenuItem::separator());
         items.push(item("delete", "Remove Folder", "trash"));
         items
@@ -673,6 +716,17 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
     let folder = folder_id.to_owned();
     match choice.as_str() {
         "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
+        "share" => {
+            return crate::sharing::share_collection(
+                shell,
+                window_id,
+                bay_runtime::sharing::collections::CollectionSource::Folder(folder),
+                cx,
+            );
+        }
+        shared if shared.starts_with("shared:") => {
+            return crate::sharing::folders::run_menu(shell, &folder, shared, cx);
+        }
         "copy" | "copyMd" => {
             let b = &shell.read(cx).store;
             let text = links(b, &b.folder_tab_ids(&folder, true), choice == "copyMd");

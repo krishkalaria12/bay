@@ -51,6 +51,10 @@ fn opens_in_little_bay(url: &str) -> bool {
 pub fn open_external(b: &mut Browser, urls: &[String], source_app: Option<&str>) -> Option<String> {
     let mut front = None;
     for url in urls {
+        // A shared collection's link is the app's own question, not a page (handleSharedCollectionUrl).
+        if crate::sharing::collections::is_shared_collection_url(url) {
+            continue;
+        }
         let target = destination_for(b, url, source_app);
         let space_id = match &target {
             LinkDestination::Space { space_id, .. } => space_id.clone(),
@@ -369,6 +373,17 @@ mod tests {
                 .values()
                 .any(|t| t.url == "https://example.com/" || t.navigation.is_some())
         );
+    }
+
+    #[test]
+    fn a_shared_collections_link_is_left_to_the_app() {
+        let mut b = browser();
+        let (windows, tabs) = (b.windows.len(), b.tabs.len());
+        assert_eq!(
+            open_external(&mut b, &["bay://share/#abc".into()], None),
+            None
+        );
+        assert_eq!((b.windows.len(), b.tabs.len()), (windows, tabs));
     }
 
     #[test]

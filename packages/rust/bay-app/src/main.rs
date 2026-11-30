@@ -10,6 +10,8 @@ mod command_bar;
 #[cfg(target_os = "macos")]
 mod commands;
 #[cfg(target_os = "macos")]
+mod easel;
+#[cfg(target_os = "macos")]
 mod engine;
 #[cfg(target_os = "macos")]
 mod icon_grid;
@@ -33,6 +35,8 @@ mod pages;
 mod routes;
 #[cfg(target_os = "macos")]
 mod settings;
+#[cfg(target_os = "macos")]
+mod sharing;
 #[cfg(target_os = "macos")]
 mod sidebar;
 #[cfg(target_os = "macos")]
