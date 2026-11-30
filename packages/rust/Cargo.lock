@@ -587,8 +587,10 @@ dependencies = [
  "bay-dev",
  "bay-engine",
  "bay-import",
+ "bay-live",
  "bay-plugins",
  "bay-runtime",
+ "bay-secrets",
  "bay-state",
  "bay-theme",
  "bay-widgets",
@@ -700,6 +702,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "bay-live"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

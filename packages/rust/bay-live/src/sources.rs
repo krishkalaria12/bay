@@ -1,0 +1,773 @@
+//! The live sources (activity/sources.ts): each built-in service's fetch, and what became of the items that left.
+
+use std::collections::BTreeMap;
+
+use futures::future::join_all;
+use serde_json::{Value, json};
+
+use crate::documents::{
+    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_notion,
+    notion_search_body,
+};
+use crate::github::{
+    GITHUB_QUERY, GITHUB_STATE_QUERY, body, detail_ids, detail_nodes, details_query, github_answer,
+    map_github, variables, with_details,
+};
+use crate::gitlab::{
+    gitlab_base, gitlab_gone, gitlab_ids, gitlab_stats, gitlab_stats_query, map_gitlab,
+    merge_gitlab_lists,
+};
+use crate::net::{Endpoints, Http, Request, basic, encode_component, notion_headers, request};
+use crate::types::{
+    CompletionState, FolderKind, LiveAccount, LiveConfig, LiveError, LiveErrorKind, LiveFolder,
+    LiveItem, Section,
+};
+
+/// How many PRs one details query asks for (DETAILS_PAGE).
+pub const DETAILS_PAGE: usize = 10;
+
+/// A source's name, the kind of folder it fills, and the site its icon comes from (LiveSource).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub kind: FolderKind,
+    pub site: &'static str,
+}
+
+pub const SOURCES: [SourceInfo; 6] = [
+    SourceInfo {
+        id: "github",
+        name: "GitHub",
+        kind: FolderKind::PullRequests,
+        site: "https://github.com",
+    },
+    SourceInfo {
+        id: "gitlab",
+        name: "GitLab",
+        kind: FolderKind::PullRequests,
+        site: "https://gitlab.com",
+    },
+    SourceInfo {
+        id: "bitbucket",
+        name: "Bitbucket",
+        kind: FolderKind::PullRequests,
+        site: "https://bitbucket.org",
+    },
+    SourceInfo {
+        id: "notion",
+        name: "Notion",
+        kind: FolderKind::Documents,
+        site: "https://www.notion.so",
+    },
+    SourceInfo {
+        id: "confluence",
+        name: "Confluence",
+        kind: FolderKind::Documents,
+        site: "https://www.atlassian.com",
+    },
+    SourceInfo {
+        id: "gdrive",
+        name: "Google Drive",
+        kind: FolderKind::Documents,
+        site: "https://drive.google.com",
+    },
+];
+
+/// The sources a kind of folder can have (SOURCE_GROUPS).
+pub fn sources_for(kind: FolderKind) -> [&'static str; 3] {
+    match kind {
+        FolderKind::PullRequests => ["github", "gitlab", "bitbucket"],
+        FolderKind::Documents => ["notion", "confluence", "gdrive"],
+    }
+}
+
+/// A source by id; a plugin's (`plugin:…`) shows as "A plugin" until plugins' live sources come.
+pub fn source_info(id: &str) -> SourceInfo {
+    SOURCES
+        .iter()
+        .find(|s| s.id == id)
+        .copied()
+        .unwrap_or(SourceInfo {
+            id: "plugin",
+            name: "A plugin",
+            kind: FolderKind::Documents,
+            site: "",
+        })
+}
+
+/// What a fetch reaches: the network, the account and its secret.
+pub struct SourceEnv<'a> {
+    pub http: &'a dyn Http,
+    pub endpoints: &'a Endpoints,
+    /// The account's secret (Google Drive's: its access token, refreshed), None when it has none.
+    pub secret: Option<String>,
+    pub accounts: &'a BTreeMap<String, LiveAccount>,
+    pub config: &'a LiveConfig,
+}
+
+impl SourceEnv<'_> {
+    fn secret(&self, source: &str) -> Result<String, LiveError> {
+        self.secret.clone().ok_or_else(|| {
+            let kind = if self.accounts.contains_key(source) {
+                LiveErrorKind::SignedOut
+            } else {
+                LiveErrorKind::NotConfigured
+            };
+            LiveError::new(kind, "Not signed in")
+        })
+    }
+
+    fn me(&self, source: &str) -> Result<&LiveAccount, LiveError> {
+        self.accounts
+            .get(source)
+            .ok_or_else(|| LiveError::new(LiveErrorKind::SignedOut, "Not signed in"))
+    }
+}
+
+/// A source's items for the folder.
+pub async fn fetch(
+    source: &str,
+    folder: &LiveFolder,
+    env: &SourceEnv<'_>,
+) -> Result<Vec<LiveItem>, LiveError> {
+    match source {
+        "github" => github(folder, env).await,
+        "gitlab" => gitlab(folder, env).await,
+        "bitbucket" => bitbucket(folder, env).await,
+        "notion" => notion(env).await,
+        "confluence" => confluence(env).await,
+        "gdrive" => gdrive(env).await,
+        _ => Err(LiveError::new(
+            LiveErrorKind::NotConfigured,
+            "The plugin is off",
+        )),
+    }
+}
+
+/// What became of a source's items that left the folder: merged, closed or reviewed. A source that can't say has none.
+pub async fn resolve_gone(
+    source: &str,
+    items: &[LiveItem],
+    env: &SourceEnv<'_>,
+) -> Result<BTreeMap<String, CompletionState>, LiveError> {
+    match source {
+        "github" => github_gone(items, env).await,
+        "gitlab" => gitlab_gone_all(items, env).await,
+        _ => Ok(BTreeMap::new()),
+    }
+}
+
+// MARK: GitHub
+
+async fn github_graphql(
+    env: &SourceEnv<'_>,
+    token: &str,
+    query: &str,
+    vars: Value,
+) -> Result<Value, LiveError> {
+    let req = Request::post(env.endpoints.github_graphql(), body(query, vars))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json");
+    github_answer(request(env.http, req).await?)
+}
+
+async fn github(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    let token = env.secret("github")?;
+    let json = github_graphql(env, &token, GITHUB_QUERY, variables()).await?;
+    let ids = detail_ids(&json, folder.filters);
+    let query = details_query();
+    let page = |ids: Vec<String>| {
+        let (token, query) = (token.clone(), query.clone());
+        async move {
+            let res = github_graphql(env, &token, &query, json!({ "ids": ids })).await;
+            res.and_then(|r| detail_nodes(&ids, &r))
+        }
+    };
+    // Every page or none (a partial result would read as PRs gone); a page is small, so a failure is retried once.
+    let pages = ids.chunks(DETAILS_PAGE).map(|ids| {
+        let ids = ids.to_vec();
+        async move {
+            match page(ids.clone()).await {
+                Err(e) if matches!(e.kind, LiveErrorKind::Other | LiveErrorKind::Network) => {
+                    page(ids).await
+                }
+                other => other,
+            }
+        }
+    });
+    let mut details = Vec::new();
+    for answer in join_all(pages).await {
+        details.extend(answer?);
+    }
+    Ok(map_github(&with_details(&json, &details), folder.filters))
+}
+
+async fn github_gone(
+    items: &[LiveItem],
+    env: &SourceEnv<'_>,
+) -> Result<BTreeMap<String, CompletionState>, LiveError> {
+    let prs: Vec<&LiveItem> = items.iter().filter(|it| it.source == "github").collect();
+    let mut out = BTreeMap::new();
+    if prs.is_empty() {
+        return Ok(out);
+    }
+    let token = env.secret("github")?;
+    let ids: Vec<&str> = prs
+        .iter()
+        .map(|it| it.id.trim_start_matches("github:"))
+        .collect();
+    let json = github_graphql(env, &token, GITHUB_STATE_QUERY, json!({ "ids": ids })).await?;
+    let nodes = json
+        .get("data")
+        .and_then(|d| d.get("nodes"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for n in nodes.iter().filter(|n| n.is_object()) {
+        let id = format!(
+            "github:{}",
+            n.get("id").and_then(Value::as_str).unwrap_or_default()
+        );
+        let Some(item) = prs.iter().find(|it| it.id == id) else {
+            continue;
+        };
+        let state = match n.get("state").and_then(Value::as_str) {
+            Some("MERGED") => CompletionState::Merged,
+            Some("CLOSED") => CompletionState::Closed,
+            // Still open but no longer awaiting you: you finished your review.
+            _ if matches!(item.section, Some(Section::Review | Section::Team)) => {
+                CompletionState::Reviewed
+            }
+            _ => continue,
+        };
+        out.insert(id, state);
+    }
+    Ok(out)
+}
+
+// MARK: Bitbucket Cloud
+
+async fn bitbucket(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    if !folder.filters.authored {
+        return Ok(Vec::new());
+    }
+    let auth = basic(&env.config.bitbucket_user, &env.secret("bitbucket")?);
+    let me = env.me("bitbucket")?;
+    let base = env.endpoints.bitbucket();
+    let list = request(
+        env.http,
+        Request::get(format!(
+            "{base}/pullrequests/{}?state=OPEN&pagelen=50",
+            encode_component(&me.login)
+        ))
+        .header("Authorization", auth.clone()),
+    )
+    .await?;
+    let prs = list
+        .get("values")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let items = prs.iter().map(|pr| {
+        let (auth, base) = (auth.clone(), base.clone());
+        async move {
+            let repo = pr
+                .get("destination")
+                .and_then(|d| d.get("repository"))
+                .and_then(|r| r.get("full_name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let id = pr.get("id").map(Value::to_string).unwrap_or_default();
+            let statuses = request(
+                env.http,
+                Request::get(format!(
+                    "{base}/repositories/{repo}/pullrequests/{id}/statuses?pagelen=50"
+                ))
+                .header("Authorization", auth),
+            )
+            .await
+            .ok();
+            map_bitbucket(pr, statuses.as_ref())
+        }
+    });
+    Ok(join_all(items).await)
+}
+
+// MARK: GitLab
+
+struct GitlabAccess {
+    api: String,
+    graphql: String,
+    token: String,
+}
+
+fn gitlab_access(env: &SourceEnv<'_>) -> Result<GitlabAccess, LiveError> {
+    let base = gitlab_base(&env.config.gitlab_site)
+        .ok_or_else(|| LiveError::new(LiveErrorKind::NotConfigured, "No GitLab site"))?;
+    Ok(GitlabAccess {
+        api: env.endpoints.gitlab(&base),
+        graphql: env.endpoints.gitlab_graphql(&base),
+        token: env.secret("gitlab")?,
+    })
+}
+
+async fn gitlab(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    let access = gitlab_access(env)?;
+    let me = env.me("gitlab")?;
+    let list = |query: String| {
+        let req = Request::get(format!(
+            "{}/merge_requests?state=opened&per_page=50&{query}",
+            access.api
+        ))
+        .header("PRIVATE-TOKEN", access.token.clone());
+        async move {
+            let answer = request(env.http, req).await?;
+            Ok::<_, LiveError>(answer.as_array().cloned().unwrap_or_default())
+        }
+    };
+    let authored = async {
+        if folder.filters.authored {
+            list("scope=created_by_me".into()).await
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let review = async {
+        if folder.filters.review_requests {
+            list(format!(
+                "scope=all&reviewer_username={}",
+                encode_component(&me.login)
+            ))
+            .await
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let (authored, review) = futures::join!(authored, review);
+    // The list leaves out the head pipeline and the size: each merge request's own answer has them. Line counts and
+    // approvals come from one GraphQL query for them all; without it the items still show.
+    let lists = merge_gitlab_lists(&authored?, &review?);
+    let full = join_all(lists.iter().map(|(mr, _)| {
+        let req = Request::get(format!(
+            "{}/projects/{}/merge_requests/{}",
+            access.api,
+            mr.get("project_id")
+                .map(Value::to_string)
+                .unwrap_or_default(),
+            mr.get("iid").map(Value::to_string).unwrap_or_default()
+        ))
+        .header("PRIVATE-TOKEN", access.token.clone());
+        async move { request(env.http, req).await.ok() }
+    }));
+    let stats = async {
+        if lists.is_empty() {
+            return Vec::new();
+        }
+        let mrs: Vec<Value> = lists.iter().map(|(mr, _)| mr.clone()).collect();
+        let req = Request::post(
+            access.graphql.clone(),
+            json!({ "query": gitlab_stats_query(&mrs) }).to_string(),
+        )
+        .header("Authorization", format!("Bearer {}", access.token))
+        .header("Content-Type", "application/json");
+        match request(env.http, req).await {
+            Ok(answer) => gitlab_stats(&answer, lists.len()),
+            Err(_) => Vec::new(),
+        }
+    };
+    let (full, stats) = futures::join!(full, stats);
+    Ok(lists
+        .iter()
+        .enumerate()
+        .map(|(i, (mr, section))| {
+            let mr = full.get(i).cloned().flatten().unwrap_or_else(|| mr.clone());
+            map_gitlab(&mr, *section, stats.get(i).and_then(Option::as_ref))
+        })
+        .collect())
+}
+
+async fn gitlab_gone_all(
+    items: &[LiveItem],
+    env: &SourceEnv<'_>,
+) -> Result<BTreeMap<String, CompletionState>, LiveError> {
+    let gone: Vec<(&LiveItem, (u64, u64))> = items
+        .iter()
+        .filter(|it| it.source == "gitlab")
+        .filter_map(|it| gitlab_ids(&it.id).map(|ids| (it, ids)))
+        .collect();
+    if gone.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let access = gitlab_access(env)?;
+    let answers = join_all(gone.iter().map(|(item, (project, iid))| {
+        let req = Request::get(format!(
+            "{}/projects/{project}/merge_requests/{iid}",
+            access.api
+        ))
+        .header("PRIVATE-TOKEN", access.token.clone());
+        async move {
+            let mr = request(env.http, req).await.ok()?;
+            let state = mr.get("state").and_then(Value::as_str)?;
+            gitlab_gone(state, item.section).map(|s| (item.id.clone(), s))
+        }
+    }))
+    .await;
+    Ok(answers.into_iter().flatten().collect())
+}
+
+// MARK: Notion, Confluence, Google Drive
+
+async fn notion(env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    let token = env.secret("notion")?;
+    let base = env.endpoints.notion();
+    let pages = request(
+        env.http,
+        notion_headers(
+            Request::post(format!("{base}/search"), notion_search_body().to_string()),
+            &token,
+        ),
+    );
+    let users = request(
+        env.http,
+        notion_headers(Request::get(format!("{base}/users?page_size=100")), &token),
+    );
+    let (pages, users) = futures::join!(pages, users);
+    let workspace = env.accounts.get("notion").and_then(|a| a.name.clone());
+    Ok(map_notion(
+        &pages?,
+        users.ok().as_ref(),
+        workspace.as_deref(),
+    ))
+}
+
+async fn confluence(env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    let site = &env.config.confluence_site;
+    if site.is_empty() {
+        return Err(LiveError::new(
+            LiveErrorKind::NotConfigured,
+            "No Confluence site",
+        ));
+    }
+    let auth = basic(&env.config.confluence_email, &env.secret("confluence")?);
+    let url = format!(
+        "{}/wiki/rest/api/content/search?limit=30&expand=space,history.lastUpdated&cql={}",
+        env.endpoints.confluence(site),
+        encode_component(CONFLUENCE_CQL)
+    );
+    let json = request(env.http, Request::get(url).header("Authorization", auth)).await?;
+    Ok(map_confluence(&json, site))
+}
+
+async fn gdrive(env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
+    let token = env.secret("gdrive")?;
+    let query = DRIVE_QUERY
+        .iter()
+        .map(|(k, v)| format!("{k}={}", encode_component(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let json = request(
+        env.http,
+        Request::get(format!("{}/files?{query}", env.endpoints.drive()))
+            .header("Authorization", format!("Bearer {token}")),
+    )
+    .await?;
+    Ok(map_drive(&json))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+
+    use futures::FutureExt;
+    use futures::executor::block_on;
+    use futures::future::LocalBoxFuture;
+
+    use super::*;
+    use crate::net::Response;
+    use crate::types::Filters;
+
+    /// The mock server's answers (activity/fixtures/mock-server.mjs), with the requests kept.
+    pub struct Mock {
+        pub asked: RefCell<Vec<Request>>,
+        /// A details page that fails once, for the retry.
+        pub fail_details_once: RefCell<bool>,
+        /// The PRs GitHub says merged.
+        pub merged: Vec<String>,
+    }
+
+    impl Mock {
+        pub fn new() -> Self {
+            Self {
+                asked: RefCell::new(Vec::new()),
+                fail_details_once: RefCell::new(false),
+                merged: Vec::new(),
+            }
+        }
+
+        fn answer(&self, req: &Request) -> Response {
+            let gh = crate::github::tests::fixture();
+            let path = req.url.split_once("://").map_or("", |(_, r)| r);
+            let path = &path[path.find('/').unwrap_or(0)..];
+            let path = path.split('?').next().unwrap_or_default();
+            let auth = req.header_value("Authorization").unwrap_or_default();
+            let ok = |v: Value| Response::json(200, &v);
+            match path {
+                "/github/graphql" => {
+                    if auth != "Bearer mock-token" {
+                        return Response::json(401, &json!({ "message": "Bad credentials" }));
+                    }
+                    let body: Value =
+                        serde_json::from_str(req.body.as_deref().unwrap_or("{}")).unwrap();
+                    let query = body["query"].as_str().unwrap_or_default();
+                    let ids: Vec<String> = body["variables"]["ids"]
+                        .as_array()
+                        .map(|a| a.iter().map(|v| v.as_str().unwrap().to_owned()).collect())
+                        .unwrap_or_default();
+                    let all: Vec<Value> = ["authored", "review"]
+                        .iter()
+                        .flat_map(|k| gh["data"][*k]["nodes"].as_array().unwrap().clone())
+                        .collect();
+                    if query.contains("LiveFolderDetails") {
+                        if self.fail_details_once.replace(false) {
+                            return Response::json(502, &json!({ "message": "Server Error" }));
+                        }
+                        let nodes: Vec<Value> = ids
+                            .iter()
+                            .map(|id| {
+                                all.iter().find(|n| n["id"] == id.as_str()).map_or(
+                                    Value::Null,
+                                    |n| {
+                                        let mut n = n.clone();
+                                        n["state"] = json!(if self.merged.contains(id) {
+                                            "MERGED"
+                                        } else {
+                                            "OPEN"
+                                        });
+                                        n
+                                    },
+                                )
+                            })
+                            .collect();
+                        return ok(json!({ "data": { "nodes": nodes } }));
+                    }
+                    if query.contains("LiveFolderGone") {
+                        let nodes: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "state": if self.merged.contains(id) { "MERGED" } else { "OPEN" } })).collect();
+                        return ok(json!({ "data": { "nodes": nodes } }));
+                    }
+                    if !query.contains("search(") {
+                        return ok(json!({ "data": { "viewer": gh["data"]["viewer"] } }));
+                    }
+                    let mut search = gh.clone();
+                    for key in ["authored", "review", "direct"] {
+                        let kept: Vec<Value> = search["data"][key]["nodes"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|n| !self.merged.iter().any(|m| n["id"] == m.as_str()))
+                            .cloned()
+                            .collect();
+                        search["data"][key]["nodes"] = json!(kept);
+                    }
+                    ok(search)
+                }
+                p if p.starts_with("/notion/") => {
+                    if auth != "Bearer mock-notion" {
+                        return Response::json(401, &json!({}));
+                    }
+                    let name = match p {
+                        "/notion/v1/users/me" => "notion-me",
+                        "/notion/v1/users" => "notion-users",
+                        _ => "notion-search",
+                    };
+                    ok(crate::documents::tests::fixture(name))
+                }
+                "/confluence/wiki/rest/api/user/current" => {
+                    ok(json!({ "accountId": "acc-1", "displayName": "Octo Dev" }))
+                }
+                "/confluence/wiki/rest/api/content/search" => {
+                    ok(crate::documents::tests::fixture("confluence-search"))
+                }
+                "/google/drive/v3/files" => ok(crate::documents::tests::fixture("drive")),
+                "/gitlab/api/v4/user" => {
+                    ok(json!({ "id": 9, "username": "octo", "name": "Octo Dev" }))
+                }
+                p if p.starts_with("/gitlab/") => {
+                    if req.header_value("PRIVATE-TOKEN") != Some("glpat-mock") {
+                        return Response::json(401, &json!({}));
+                    }
+                    let mr = json!({ "id": 501, "iid": 12, "project_id": 42, "title": "GitLab: cache the runner images", "state": "opened", "draft": false, "updated_at": "2026-09-25T07:00:00Z", "web_url": "https://gitlab.com/acme/runners/-/merge_requests/12", "source_branch": "cache", "target_branch": "main", "user_notes_count": 3, "has_conflicts": false, "detailed_merge_status": "not_approved", "author": { "name": "Octo Dev" }, "references": { "full": "acme/runners!12" } });
+                    match p {
+                        "/gitlab/api/v4/merge_requests" => {
+                            ok(if req.url.contains("scope=created_by_me") {
+                                json!([mr])
+                            } else {
+                                json!([])
+                            })
+                        }
+                        "/gitlab/api/v4/projects/42/merge_requests/12" => {
+                            let mut full = mr.clone();
+                            full["head_pipeline"] = json!({ "status": "running", "web_url": "https://gitlab.com/acme/runners/-/pipelines/77" });
+                            full["changes_count"] = json!("4");
+                            ok(full)
+                        }
+                        _ => Response::json(404, &json!({})),
+                    }
+                }
+                _ => Response::json(404, &json!({ "message": format!("No fixture for {path}") })),
+            }
+        }
+    }
+
+    impl Http for Mock {
+        fn send(&self, request: Request) -> LocalBoxFuture<'_, Result<Response, ()>> {
+            let answer = self.answer(&request);
+            self.asked.borrow_mut().push(request);
+            async move { Ok(answer) }.boxed_local()
+        }
+    }
+
+    pub fn folder(kind: FolderKind, sources: &[&str]) -> LiveFolder {
+        LiveFolder {
+            id: "lf-1".into(),
+            space_id: "s1".into(),
+            kind,
+            name: "Folder".into(),
+            icon: None,
+            collapsed: false,
+            sources: sources.iter().map(|s| (*s).to_owned()).collect(),
+            filters: Filters::ALL,
+            created_at: 0,
+            extra: Default::default(),
+        }
+    }
+
+    fn account(login: &str) -> LiveAccount {
+        LiveAccount {
+            login: login.into(),
+            name: Some("Acme".into()),
+            avatar: None,
+            connected_at: 0,
+        }
+    }
+
+    fn run(source: &str, secret: &str, mock: &Mock) -> Result<Vec<LiveItem>, LiveError> {
+        let endpoints = Endpoints::with_mock(Some("http://127.0.0.1:9411"));
+        let accounts: BTreeMap<String, LiveAccount> = [(source.to_owned(), account("octo"))].into();
+        let config = LiveConfig {
+            gitlab_site: "https://gitlab.com".into(),
+            confluence_site: "https://acme.atlassian.net".into(),
+            confluence_email: "me@acme.com".into(),
+            ..Default::default()
+        };
+        let env = SourceEnv {
+            http: mock,
+            endpoints: &endpoints,
+            secret: Some(secret.into()),
+            accounts: &accounts,
+            config: &config,
+        };
+        let kind = source_info(source).kind;
+        block_on(fetch(source, &folder(kind, &[source]), &env))
+    }
+
+    #[test]
+    fn github_asks_the_search_then_the_details_in_pages() {
+        let mock = Mock::new();
+        let items = run("github", "mock-token", &mock).unwrap();
+        let expected = map_github(&crate::github::tests::fixture(), Filters::ALL);
+        assert_eq!(
+            items.iter().map(|i| &i.id).collect::<Vec<_>>(),
+            expected.iter().map(|i| &i.id).collect::<Vec<_>>()
+        );
+        let ids = detail_ids(&crate::github::tests::fixture(), Filters::ALL).len();
+        assert_eq!(mock.asked.borrow().len(), 1 + ids.div_ceil(DETAILS_PAGE));
+    }
+
+    #[test]
+    fn a_failed_details_page_is_asked_once_more() {
+        let mock = Mock::new();
+        *mock.fail_details_once.borrow_mut() = true;
+        assert!(run("github", "mock-token", &mock).is_ok());
+    }
+
+    #[test]
+    fn a_refused_token_reads_as_signed_out() {
+        let err = run("github", "wrong", &Mock::new()).unwrap_err();
+        assert_eq!(err.kind, LiveErrorKind::SignedOut);
+    }
+
+    #[test]
+    fn documents_and_merge_requests_from_their_services() {
+        let mock = Mock::new();
+        assert_eq!(run("notion", "mock-notion", &mock).unwrap().len(), 3);
+        assert_eq!(
+            run("confluence", "token", &mock).unwrap()[0].title,
+            "Onboarding checklist"
+        );
+        assert_eq!(
+            run("gdrive", "mock-google-access", &mock).unwrap()[1].title,
+            "Metrics"
+        );
+        let mrs = run("gitlab", "glpat-mock", &mock).unwrap();
+        assert_eq!(mrs.len(), 1);
+        let pr = mrs[0].pr.as_ref().unwrap();
+        assert_eq!(
+            (pr.changed_files, pr.checks[0].state),
+            (4, crate::types::CheckState::Pending)
+        );
+    }
+
+    #[test]
+    fn a_source_without_a_secret_says_how_to_connect() {
+        let endpoints = Endpoints::default();
+        let accounts = BTreeMap::new();
+        let config = LiveConfig::default();
+        let mock = Mock::new();
+        let env = SourceEnv {
+            http: &mock,
+            endpoints: &endpoints,
+            secret: None,
+            accounts: &accounts,
+            config: &config,
+        };
+        let err = block_on(fetch(
+            "notion",
+            &folder(FolderKind::Documents, &["notion"]),
+            &env,
+        ))
+        .unwrap_err();
+        assert_eq!(err.kind, LiveErrorKind::NotConfigured);
+        assert!(mock.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_pr_that_left_reads_as_merged_or_reviewed() {
+        let mut mock = Mock::new();
+        mock.merged = vec!["PR_101".into()];
+        let endpoints = Endpoints::with_mock(Some("http://127.0.0.1:9411"));
+        let accounts = BTreeMap::new();
+        let config = LiveConfig::default();
+        let env = SourceEnv {
+            http: &mock,
+            endpoints: &endpoints,
+            secret: Some("mock-token".into()),
+            accounts: &accounts,
+            config: &config,
+        };
+        let all = map_github(&crate::github::tests::fixture(), Filters::ALL);
+        let review = all
+            .iter()
+            .find(|i| i.section == Some(Section::Review))
+            .unwrap()
+            .clone();
+        let merged = all
+            .iter()
+            .find(|i| i.id == "github:PR_101")
+            .unwrap()
+            .clone();
+        let gone = block_on(resolve_gone("github", &[merged, review.clone()], &env)).unwrap();
+        assert_eq!(gone.get("github:PR_101"), Some(&CompletionState::Merged));
+        assert_eq!(gone.get(&review.id), Some(&CompletionState::Reviewed));
+    }
+}

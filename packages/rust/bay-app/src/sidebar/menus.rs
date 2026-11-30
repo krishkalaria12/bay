@@ -784,10 +784,14 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         item("closeAll", "Close All Tabs", "xmark").shortcut("k", &["shift", "command"]),
         MenuItem::separator(),
         item("newFolder", "New Folder", "folder.badge.plus"),
+        crate::live::menus::new_folder_item(),
     ];
     let Some(choice) = show_menu(&items) else {
         return;
     };
+    if crate::live::menus::run_new_folder(shell, window_id, &choice, cx) {
+        return;
+    }
     if choice == "newTab" {
         let w = window_id.to_owned();
         return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));

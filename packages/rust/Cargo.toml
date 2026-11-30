@@ -11,6 +11,7 @@ members = [
   "bay-engine-api",
   "bay-import",
   "bay-lists",
+  "bay-live",
   "bay-plugins",
   "bay-runtime",
   "bay-secrets",

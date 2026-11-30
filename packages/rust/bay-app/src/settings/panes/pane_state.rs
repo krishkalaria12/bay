@@ -38,6 +38,8 @@ pub struct PaneState {
     /// The shortcut field the pointer is over (its Remove button shows).
     pub hovered_field: Option<String>,
     pub rule_sheet: Option<RuleSheet>,
+    /// A service's Connect sheet in Live Folders.
+    pub live_sheet: Option<super::live_folders::LiveSheet>,
     /// The plugin whose details show (PluginSheet), by id.
     pub plugin_sheet: Option<String>,
     /// Spelling's switch, as the engine's first profile has it (None until it answers).

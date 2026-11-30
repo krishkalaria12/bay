@@ -149,6 +149,7 @@ fn launch() {
         let shell = cx.new(|_| Shell::new(sender.clone()));
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
+        crate::live::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -1414,6 +1415,7 @@ impl Shell {
     /// Saves the session, then lets the quit go on: windows and pages that close from now on stay in it.
     fn quit(&mut self) {
         self.quitting = true;
+        crate::live::flush();
         self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
@@ -1464,6 +1466,7 @@ impl Shell {
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
         let mut capture_dev: Option<serde_json::Value> = None;
+        let mut live: Option<serde_json::Value> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1633,6 +1636,11 @@ impl Shell {
                             crate::import::describe(cx)
                         }))
                     }
+                    // Live folders (crate::live::dev): `{"app": "live", "get": "state"}` reads, `"run": …` acts.
+                    "live" => {
+                        live = command.get("run").map(|_| command.clone());
+                        Some(Ok(crate::live::dev_read(command)))
+                    }
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
@@ -1681,6 +1689,10 @@ impl Shell {
         }
         if let Some(dev) = capture_dev {
             crate::capture::dev(self, &dev, cx);
+        }
+        if let Some(command) = live {
+            let shell = cx.entity();
+            cx.defer(move |cx| crate::live::dev(command, &shell, cx));
         }
         if let Some((onboarding, command)) = screens {
             cx.defer(move |cx| {

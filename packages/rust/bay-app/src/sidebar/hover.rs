@@ -28,6 +28,8 @@ pub enum HoverTarget {
     Tab(String),
     Folder(String),
     Group(String),
+    /// A live folder's item, "<folder>|<item>" (LiveItemCard).
+    Live(String),
 }
 
 /// The card shown: what for, and its row's top in the window.
@@ -120,6 +122,16 @@ impl BrowserWindow {
             f64::from(super::inner_width(width as f32)),
             super::field_shown(b, &self.id),
         );
+        // A live folder's item: its block's place, and its row's in the block.
+        if let Some((folder, item)) = key.strip_prefix("l:").and_then(|k| k.split_once('|')) {
+            let block = layout.row(&format!("l:{folder}")).map_or(0., |r| r.y);
+            let at = crate::live::block_of(b, &self.id, None, folder)
+                .rows
+                .iter()
+                .find(|p| matches!(&p.row, bay_live::rows::BlockRow::Item { item: it, .. } if it.id == item))
+                .map_or(0., |p| p.y);
+            return Some((block + at) as f32);
+        }
         // A favorite's tile: its grid's row.
         layout
             .row(key)
@@ -133,6 +145,7 @@ impl BrowserWindow {
             Some(("t", id)) => HoverTarget::Tab(id.to_owned()),
             Some(("f", id)) => HoverTarget::Folder(id.to_owned()),
             Some(("g", id)) => HoverTarget::Group(id.to_owned()),
+            Some(("l", key)) => HoverTarget::Live(key.to_owned()),
             _ => return,
         };
         let y = self.list_row_y(key, cx).unwrap_or(0.);
@@ -176,6 +189,11 @@ impl BrowserWindow {
                 }
                 None => self.tab_card(theme, id, cx)?,
             },
+            HoverTarget::Live(key) => {
+                let (body, w) = crate::live::card::card(self, theme, key, cx)?;
+                width = w;
+                body
+            }
             HoverTarget::Folder(id) | HoverTarget::Group(id) => {
                 let shell = self.shell.read(cx);
                 let b = &shell.store;

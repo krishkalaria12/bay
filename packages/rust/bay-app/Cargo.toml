@@ -18,8 +18,10 @@ test = false
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-engine = { path = "../bay-engine" }
 bay-import.workspace = true
+bay-live = { path = "../bay-live" }
 bay-plugins = { path = "../bay-plugins" }
 bay-runtime = { path = "../bay-runtime" }
+bay-secrets = { path = "../bay-secrets" }
 bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }
 bay-theme = { path = "../bay-theme" }

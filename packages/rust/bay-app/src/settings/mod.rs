@@ -121,6 +121,17 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     shell.update(cx, |shell, _| shell.settings_window = handle);
 }
 
+/// Settings › Live Folders with a service's Connect sheet open (the dev harness's way in).
+pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
+    open(shell, Some("liveFolders"), None, cx);
+    if let Some(handle) = shell.read(cx).settings_window {
+        let source = source.to_owned();
+        let _ = handle.update(cx, |view, window, cx| {
+            panes::open_live_sheet(view, &source, window, cx)
+        });
+    }
+}
+
 impl SettingsWindow {
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search", cx));
