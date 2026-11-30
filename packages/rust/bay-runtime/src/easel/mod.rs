@@ -6,6 +6,7 @@ pub mod editor;
 pub mod export;
 pub mod geometry;
 pub mod library;
+pub mod sharing;
 
 #[cfg(test)]
 mod editor_tests;
