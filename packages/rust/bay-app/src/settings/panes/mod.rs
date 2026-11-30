@@ -36,6 +36,7 @@ use super::SettingsWindow;
 use super::controls::not_yet;
 
 pub use app_icon::restore as restore_app_icon;
+pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
 
 pub fn pane(
@@ -187,5 +188,7 @@ pub fn pane_sheet(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    links::rule_sheet(view, theme, cx).or_else(|| plugins::plugin_sheet(view, theme, cx))
+    links::rule_sheet(view, theme, cx)
+        .or_else(|| plugins::plugin_sheet(view, theme, cx))
+        .or_else(|| live_folders::connect_sheet(view, theme, cx))
 }

@@ -96,6 +96,7 @@ impl RowContext {
             RowKind::Folder { id, collapsed } => self.folder(r, id, *collapsed, cx),
             RowKind::Divider => self.divider(cx),
             RowKind::NewTab => self.new_tab(),
+            RowKind::Live(id) => self.live_folder(r, id, cx),
         };
         let accent = color(&self.theme.accent);
         let hover = match &r.kind {
@@ -150,6 +151,45 @@ impl RowContext {
                 )
             })
             .into_any_element()
+    }
+
+    /// A live folder's block (crate::live::block), its stray tabs drawn as tab rows.
+    fn live_folder(&self, r: &Row, folder_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
+        let layout =
+            crate::live::block_of(&self.shell.read(cx).store, &self.window_id, None, folder_id);
+        let strays = layout
+            .rows
+            .iter()
+            .filter_map(|p| match &p.row {
+                bay_live::rows::BlockRow::Stray(tab) => Some(tab.clone()),
+                _ => None,
+            })
+            .map(|tab| {
+                let row = Row {
+                    key: format!("t:{tab}"),
+                    kind: RowKind::Tab(tab.clone()),
+                    section: None,
+                    parent: None,
+                    indent: 0.,
+                    y: r.y,
+                    height: layout::ROW_HEIGHT as f64,
+                    tab_ids: vec![tab.clone()],
+                };
+                let el = self.tab(&row, &tab, cx);
+                (tab, el)
+            })
+            .collect();
+        let context = crate::live::block::BlockContext {
+            view: self.view.clone(),
+            shell: self.shell.clone(),
+            window_id: self.window_id.clone(),
+            theme: self.theme.clone(),
+            row_y: r.y as f32,
+            rename_field: (self.renaming.as_deref() == Some(r.key.as_str()))
+                .then(|| self.rename_field.clone()),
+            strays,
+        };
+        crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
 
     fn favicon(&self, tab_id: &str, size: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {

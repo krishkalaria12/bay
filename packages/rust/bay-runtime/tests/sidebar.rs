@@ -4,7 +4,8 @@
 use std::cell::Cell;
 
 use bay_runtime::sidebar::{
-    DragSource, Drop, RowKind, apply_drop, drop_at, sidebar_layout, tile_columns,
+    DragSource, Drop, RowKind, apply_drop, drop_at, sidebar_layout, sidebar_layout_with,
+    tile_columns,
 };
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
@@ -227,4 +228,25 @@ fn a_collapsed_group_hides_its_members_but_the_shown_tab() {
             ..
         }
     ));
+}
+
+#[test]
+fn live_folders_sit_between_the_pinned_groups_and_the_list() {
+    let (s, f) = fixture();
+    let plain = sidebar_layout(&s, &f.w, None, INNER, false);
+    let live = sidebar_layout_with(&s, &f.w, None, INNER, false, &[("lf-1".to_owned(), 80.)]);
+    let row = live.row("l:lf-1").expect("the live folder's block");
+    assert_eq!(row.kind, RowKind::Live("lf-1".into()));
+    assert_eq!(row.height, 80.);
+    let divider = live.row("divider").unwrap();
+    assert!(row.y > divider.y);
+    let first_listed = |l: &bay_runtime::sidebar::SidebarLayout| {
+        l.rows
+            .iter()
+            .find(|r| r.key == format!("g:{}", f.group))
+            .map(|r| r.y)
+            .unwrap()
+    };
+    assert_eq!(first_listed(&live) - first_listed(&plain), 80. + 7.);
+    assert!(plain.row("l:lf-1").is_none());
 }

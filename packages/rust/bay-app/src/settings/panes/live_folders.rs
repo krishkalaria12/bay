@@ -1,53 +1,465 @@
-//! Settings › Live Folders (components/settings/panes/LiveFolders.tsx): the live folders with Delete, and the services
-//! they read from with who each is connected as. The folders are in live.json (activity/activityStore.ts).
+//! Settings › Live Folders (components/settings/panes/LiveFolders.tsx): the live folders with their status, Refresh
+//! and Delete, and the services they read from with who each is connected as, Connect… (its sheet: a token, a site,
+//! GitHub's device flow, Google's sign-in) and Disconnect. The state is crate::live's.
 
-use bay_runtime::live_doc;
+use bay_live::LiveAccount;
+use bay_live::gitlab::GITLAB_SITE;
 use bay_theme::Theme;
-use gpui::{AnyElement, Context, SharedString};
+use bay_widgets::text_input::TextInput;
+use gpui::{
+    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
-use super::calendar::{live_text, write_live};
 use super::parts::{self, push_button, rich_row};
-use crate::app::update_store;
+use crate::live;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, section_header};
 
+/// What each service's row says when it isn't connected (DESCRIPTIONS).
+fn description(id: &str) -> &'static str {
+    match id {
+        "github" => {
+            "Your open pull requests and the ones waiting for your review, with checks and conflicts."
+        }
+        "gitlab" => {
+            "Your open merge requests and the ones waiting for your review, on GitLab.com or your own site, with pipelines."
+        }
+        "bitbucket" => "Your open pull requests on Bitbucket Cloud, with build status.",
+        "notion" => "Pages recently edited in your workspace.",
+        "confluence" => "Pages you created, edited or watch.",
+        _ => "Documents recently changed in your Drive.",
+    }
+}
+
+/// Who an account is (connectedAs).
+fn connected_as(id: &str, account: &LiveAccount) -> String {
+    match account.name.as_deref() {
+        Some(name) if !name.is_empty() && name != account.login => {
+            if id == "github" || id == "gdrive" {
+                format!("{name} ({})", account.login)
+            } else {
+                name.to_owned()
+            }
+        }
+        _ => account.login.clone(),
+    }
+}
+
+/// A service's Connect sheet (ConnectSheet): its fields, and whether a check is running.
+pub struct LiveSheet {
+    pub source: String,
+    pub fields: Vec<Entity<TextInput>>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+/// Each field: its label, placeholder, and the value it starts with.
+fn field_specs(source: &str) -> Vec<(&'static str, &'static str, String)> {
+    let config = live::read(|s| s.config.clone());
+    match source {
+        "github" => vec![
+            ("Personal access token", "ghp_…", String::new()),
+            ("OAuth app client ID", "Iv1.…", config.github_client_id),
+        ],
+        "gitlab" => vec![
+            (
+                "Site",
+                GITLAB_SITE,
+                if config.gitlab_site.is_empty() {
+                    GITLAB_SITE.to_owned()
+                } else {
+                    config.gitlab_site
+                },
+            ),
+            ("Personal access token", "glpat-…", String::new()),
+        ],
+        "bitbucket" => vec![
+            (
+                "Email or username",
+                "you@example.com",
+                config.bitbucket_user,
+            ),
+            ("API token", "", String::new()),
+        ],
+        "notion" => vec![("Internal integration secret", "ntn_…", String::new())],
+        "confluence" => vec![
+            (
+                "Site",
+                "https://your-team.atlassian.net",
+                config.confluence_site,
+            ),
+            ("Email", "you@example.com", config.confluence_email),
+            ("API token", "", String::new()),
+        ],
+        _ => vec![
+            (
+                "Client ID",
+                "…apps.googleusercontent.com",
+                config.google_client_id,
+            ),
+            ("Client secret", "", String::new()),
+        ],
+    }
+}
+
+fn help(source: &str) -> &'static str {
+    match source {
+        "github" => {
+            "Paste a personal access token (classic: \"repo\" and \"read:org\" scopes; fine-grained: read access to pull requests, checks and metadata)."
+        }
+        "gitlab" => {
+            "Create a personal access token with the read_api scope (your avatar › Edit profile › Access tokens). For a self-managed GitLab, enter its address instead of GitLab.com."
+        }
+        "bitbucket" => {
+            "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests."
+        }
+        "notion" => {
+            "Create an internal integration at notion.so/my-integrations (read content; read user information for editor names), copy its secret, and share the pages or teamspaces you want with it (••• › Connections)."
+        }
+        "confluence" => {
+            "Create an API token at id.atlassian.com › Security › API tokens, then enter your Confluence Cloud site and account email."
+        }
+        _ => {
+            "In Google Cloud Console, enable the Drive API and create an OAuth client of type \"Desktop app\" (add yourself as a test user). Bay opens Google's consent page in a tab and reads the result from its redirect; it asks only to see your files' names and dates."
+        }
+    }
+}
+
+/// Opens a service's Connect sheet, its first field taking the keyboard.
+pub fn open_sheet(
+    view: &mut SettingsWindow,
+    source: &str,
+    window: &mut Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let fields: Vec<Entity<TextInput>> = field_specs(source)
+        .into_iter()
+        .map(|(_, placeholder, value)| parts::text_field(placeholder, &value, cx))
+        .collect();
+    if let Some(first) = fields.first() {
+        window.focus(&gpui::Focusable::focus_handle(first.read(cx), cx), cx);
+    }
+    view.pane_state.live_sheet = Some(LiveSheet {
+        source: source.to_owned(),
+        fields,
+        busy: false,
+        error: None,
+    });
+    cx.notify();
+}
+
+fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    // The sheet closing while a sign-in waits ends the sign-in, and its tab goes with it.
+    if let Some(sheet) = view.pane_state.live_sheet.take() {
+        live::accounts::cancel_flow(&view.shell, &sheet.source, cx);
+    }
+    cx.notify();
+}
+
+/// What a check that finished does to the sheet: closed when it connected, its error shown when not.
+fn finished(this: gpui::WeakEntity<SettingsWindow>) -> live::accounts::Done {
+    Box::new(move |result, cx| {
+        let _ = this.update(cx, |view, cx| {
+            match result {
+                Ok(()) => view.pane_state.live_sheet = None,
+                Err(error) => {
+                    if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
+                        sheet.busy = false;
+                        sheet.error = (!live::accounts::is_cancelled(&error)).then_some(error);
+                    }
+                }
+            }
+            cx.notify();
+        });
+    })
+}
+
+fn values(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> {
+    view.pane_state
+        .live_sheet
+        .as_ref()
+        .map(|s| {
+            s.fields
+                .iter()
+                .map(|f| f.read(cx).text().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
+        sheet.busy = true;
+        sheet.error = None;
+    }
+    cx.notify();
+}
+
+/// Connect: the fields checked with the service.
+fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(source) = view
+        .pane_state
+        .live_sheet
+        .as_ref()
+        .map(|s| s.source.clone())
+    else {
+        return;
+    };
+    let mut fields = values(view, cx);
+    if source == "github" {
+        fields.truncate(1);
+    }
+    begin(view, cx);
+    let done = finished(cx.entity().downgrade());
+    live::accounts::connect(&source, fields, cx, done);
+}
+
+/// Sign In with GitHub… (the device flow) or Sign In with Google….
+fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(source) = view
+        .pane_state
+        .live_sheet
+        .as_ref()
+        .map(|s| s.source.clone())
+    else {
+        return;
+    };
+    let fields = values(view, cx);
+    begin(view, cx);
+    let done = finished(cx.entity().downgrade());
+    let shell = view.shell.clone();
+    if source == "github" {
+        live::accounts::start_device_flow(
+            &shell,
+            fields.get(1).map_or("", String::as_str),
+            cx,
+            done,
+        );
+    } else {
+        let f = |i: usize| fields.get(i).map_or("", String::as_str).to_owned();
+        live::accounts::sign_in_with_google(&shell, &f(0), &f(1), cx, done);
+    }
+}
+
+/// The Connect sheet over Settings, when one is open.
+pub(super) fn connect_sheet(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    let sheet = view.pane_state.live_sheet.as_ref()?;
+    let source = sheet.source.clone();
+    let info = bay_live::sources::source_info(&source);
+    let filled: Vec<bool> = sheet
+        .fields
+        .iter()
+        .map(|f| !f.read(cx).text().trim().is_empty())
+        .collect();
+    let (busy, error) = (sheet.busy, sheet.error.clone());
+    let fields = sheet.fields.clone();
+    let specs = field_specs(&source);
+    let form = bay_theme::form::form_colors(theme.dark);
+    let icon = super::site_icon(&view.shell, info.site, theme, cx);
+    let mut body = vec![
+        div()
+            .mb(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(icon)
+            .child(parts::sheet_title(format!("Connect {}", info.name)))
+            .into_any_element(),
+    ];
+    let flow = live::with(|m| m.flow.clone())
+        .flatten()
+        .filter(|f| f.source == source);
+    let actions = |children: Vec<AnyElement>| {
+        div()
+            .mt(px(14.))
+            .flex()
+            .justify_end()
+            .gap(px(8.))
+            .children(children)
+            .into_any_element()
+    };
+    let cancel = || {
+        crate::pages::button("live-sheet-cancel", "Cancel", false, theme)
+            .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx)))
+            .into_any_element()
+    };
+    match (
+        source.as_str(),
+        flow.as_ref().and_then(|f| f.user_code.clone()),
+    ) {
+        ("github", Some(code)) => {
+            let uri = flow.and_then(|f| f.verification_uri).unwrap_or_default();
+            let shell = view.shell.clone();
+            body.push(parts::note(
+                theme,
+                "Enter this code on GitHub (it's on your clipboard), then approve Bay. This sheet closes when you're signed in.",
+                None,
+            ));
+            body.push(
+                div()
+                    .my(px(8.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(26.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_family("Menlo")
+                    .text_color(gpui::rgb(if theme.dark { 0xffffff } else { 0x000000 }))
+                    .child(SharedString::from(code))
+                    .into_any_element(),
+            );
+            body.push(actions(vec![
+                cancel(),
+                push_button(
+                    "live-open-github",
+                    "Open GitHub",
+                    true,
+                    false,
+                    theme,
+                    move |_, cx| {
+                        let window = shell.read(cx).store.resolve_window_id(None);
+                        if let Some(window) = window {
+                            live::open_url(&shell, &window, &uri, cx);
+                        }
+                    },
+                ),
+            ]));
+        }
+        _ => {
+            body.push(parts::note(theme, help(&source), None));
+            // GitHub's token is the first field; its device flow's client ID comes after a divider.
+            let token_fields = if source == "github" { 1 } else { fields.len() };
+            for (i, field) in fields.iter().enumerate().take(token_fields) {
+                body.push(parts::labelled(
+                    theme,
+                    specs[i].0,
+                    parts::field_box(theme, field),
+                    None,
+                ));
+            }
+            let (primary, ready) = if source == "gdrive" {
+                (
+                    if busy {
+                        "Waiting for Google…"
+                    } else {
+                        "Sign In with Google…"
+                    },
+                    filled.iter().all(|f| *f),
+                )
+            } else {
+                (
+                    if busy { "Checking…" } else { "Connect" },
+                    filled.iter().take(token_fields).all(|f| *f),
+                )
+            };
+            let this = cx.entity().downgrade();
+            let google = source == "gdrive";
+            body.push(actions(vec![
+                cancel(),
+                push_button(
+                    "live-sheet-connect",
+                    primary,
+                    true,
+                    !ready || busy,
+                    theme,
+                    move |_, cx| {
+                        let _ = this.update(cx, |view, cx| {
+                            if google {
+                                sign_in(view, cx)
+                            } else {
+                                connect(view, cx)
+                            }
+                        });
+                    },
+                ),
+            ]));
+            if source == "github" {
+                body.push(
+                    div()
+                        .my(px(14.))
+                        .h(px(1.))
+                        .bg(gpui::rgba(if theme.dark { 0xffffff1f } else { 0x0000001a }))
+                        .into_any_element(),
+                );
+                body.push(parts::note(
+                    theme,
+                    "Or sign in with your own GitHub OAuth app (Settings › Developer settings › OAuth Apps, with Device Flow enabled).",
+                    None,
+                ));
+                body.push(parts::labelled(
+                    theme,
+                    specs[1].0,
+                    parts::field_box(theme, &fields[1]),
+                    None,
+                ));
+                let this = cx.entity().downgrade();
+                body.push(actions(vec![push_button(
+                    "live-sheet-device",
+                    "Sign In with GitHub…",
+                    false,
+                    !filled[1] || busy,
+                    theme,
+                    move |_, cx| {
+                        let _ = this.update(cx, sign_in);
+                    },
+                )]));
+            }
+        }
+    }
+    if let Some(error) = error {
+        body.push(parts::note(theme, error, Some(form.destructive)));
+    }
+    Some(parts::sheet(
+        "live-connect-sheet",
+        460.,
+        theme,
+        body,
+        close_sheet,
+        cx,
+    ))
+}
+
 fn source_row(
     view: &SettingsWindow,
-    doc: Option<&str>,
     id: &str,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let (_, name, site, about) = live_doc::SOURCES
-        .iter()
-        .find(|(s, ..)| *s == id)
-        .copied()
-        .unwrap_or((id, id, "", ""));
-    let account = live_doc::connected_as(doc, id);
-    let text = account
-        .as_ref()
-        .map_or_else(|| about.to_owned(), |who| format!("Connected as {who}"));
+    let info = bay_live::sources::source_info(id);
+    let account = live::read(|s| s.accounts.get(id).cloned());
+    let text = account.as_ref().map_or_else(
+        || description(id).to_owned(),
+        |a| format!("Connected as {}", connected_as(id, a)),
+    );
+    let source = id.to_owned();
     let control = if account.is_some() {
         push_button(
             SharedString::from(format!("live-disconnect-{id}")),
             "Disconnect",
             false,
-            true,
+            false,
             theme,
-            |_, _| {},
+            move |_, cx| live::accounts::disconnect(&source, cx),
         )
     } else {
+        let this = cx.entity().downgrade();
         push_button(
             SharedString::from(format!("live-connect-{id}")),
             "Connect…",
             false,
-            true,
+            false,
             theme,
-            |_, _| {},
+            move |window, cx| {
+                let _ = this.update(cx, |view, cx| open_sheet(view, &source, window, cx));
+            },
         )
     };
-    let icon = super::site_icon(&view.shell, site, theme, cx);
-    icon_row(theme, icon, name, Some(&text), Some(control))
+    let icon = super::site_icon(&view.shell, info.site, theme, cx);
+    icon_row(theme, icon, info.name, Some(&text), Some(control))
 }
 
 /// Settings › Live Folders (LiveFoldersPane).
@@ -56,8 +468,18 @@ pub(super) fn pane(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let doc = live_text();
-    let folders = live_doc::folders(doc.as_deref());
+    let folders = live::read(|s| {
+        s.folder_order
+            .iter()
+            .filter_map(|id| s.folders.get(id))
+            .map(|f| {
+                (
+                    f.clone(),
+                    bay_live::refresh::status_text(s, &f.id, live::now()),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
     let mut out = vec![section_header(
         theme,
         "Live folders",
@@ -69,42 +491,21 @@ pub(super) fn pane(
         let shell = view.shell.clone();
         let rows = folders
             .iter()
-            .map(|f| {
+            .map(|(f, status)| {
                 let space = shell
                     .read(cx)
                     .store
                     .spaces
                     .get(&f.space_id)
                     .map_or_else(|| "Space".to_owned(), |s| s.name.clone());
-                let sources: Vec<&str> =
-                    f.sources.iter().map(|s| live_doc::source_name(s)).collect();
-                let text = format!("{space} · {} · Not updated yet", sources.join(", "));
-                let delete = {
-                    let (shell, id) = (shell.clone(), f.id.clone());
-                    parts::destructive_button(
-                        SharedString::from(format!("live-delete-{}", f.id)),
-                        "Delete",
-                        theme,
-                        move |_, cx| {
-                            // Its tabs go with it (deleteLiveFolder).
-                            update_store(&shell, cx, |b| {
-                                let tabs: Vec<String> = b
-                                    .tabs
-                                    .values()
-                                    .filter(|t| {
-                                        t.live_item.as_ref().is_some_and(|l| l.folder_id == id)
-                                    })
-                                    .map(|t| t.id.clone())
-                                    .collect();
-                                if !tabs.is_empty() {
-                                    b.close_tabs(&tabs);
-                                }
-                            });
-                            write_live(&live_doc::without_folder(live_text().as_deref(), &id));
-                            cx.refresh_windows();
-                        },
-                    )
-                };
+                let sources: Vec<&str> = f
+                    .sources
+                    .iter()
+                    .map(|s| bay_live::sources::source_info(s).name)
+                    .collect();
+                let text = format!("{space} · {} · {status}", sources.join(", "));
+                let (refresh_id, delete_id, delete_shell) =
+                    (f.id.clone(), f.id.clone(), shell.clone());
                 rich_row(
                     theme,
                     SharedString::from(f.name.clone()),
@@ -114,11 +515,16 @@ pub(super) fn pane(
                             SharedString::from(format!("live-refresh-{}", f.id)),
                             "Refresh",
                             false,
-                            true,
+                            false,
                             theme,
-                            |_, _| {},
+                            move |_, cx| live::refresh_folder(&refresh_id, cx),
                         ),
-                        delete,
+                        parts::destructive_button(
+                            SharedString::from(format!("live-delete-{}", f.id)),
+                            "Delete",
+                            theme,
+                            move |_, cx| live::delete_folder(&delete_shell, &delete_id, cx),
+                        ),
                     ],
                 )
             })
@@ -126,17 +532,21 @@ pub(super) fn pane(
         out.push(group(theme, rows));
     }
     out.push(section_header(theme, "Pull Requests", None));
-    let prs =
-        ["github", "gitlab", "bitbucket"].map(|id| source_row(view, doc.as_deref(), id, theme, cx));
+    let prs = ["github", "gitlab", "bitbucket"].map(|id| source_row(view, id, theme, cx));
     out.push(group(theme, prs.into()));
     out.push(section_header(theme, "Documents", None));
-    let docs = ["notion", "confluence", "gdrive"]
-        .map(|id| source_row(view, doc.as_deref(), id, theme, cx));
+    let docs = ["notion", "confluence", "gdrive"].map(|id| source_row(view, id, theme, cx));
     out.push(group(theme, docs.into()));
-    out.push(parts::note(
-        theme,
-        "Connecting services and refreshing folders come with the live folders' service in a later part of the GPUI app.",
-        None,
-    ));
+    if live::with(|m| m.endpoints.mock.is_some()) == Some(true) {
+        out.push(
+            div()
+                .id("live-mock-note")
+                .mt(px(10.))
+                .text_size(px(11.))
+                .text_color(gpui::rgb(0xD29922))
+                .child("Development build: services are served by BAY_LIVE_MOCK.")
+                .into_any_element(),
+        );
+    }
     out
 }

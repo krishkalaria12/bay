@@ -8,6 +8,7 @@ pub mod documents;
 pub mod github;
 pub mod gitlab;
 pub mod net;
+pub mod preview;
 pub mod refresh;
 pub mod rows;
 pub mod sources;

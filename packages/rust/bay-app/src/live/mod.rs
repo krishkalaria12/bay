@@ -1,0 +1,752 @@
+//! Live folders in the app (activity/index.ts, activityEngine.ts, activityService.ts, activityStore.ts): the folders'
+//! state, saved to live.json, their refresh (one at a time per folder, every source asked on its own), the sweep that
+//! asks for the stale ones, and the watch on the store (a tab left, a space gone, a tab pinned). The logic is
+//! bay_live's; this runs it on the app's executor, the engine's network and the secret store.
+
+pub mod accounts;
+pub mod block;
+pub mod card;
+mod http;
+pub mod menus;
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use bay_live::net::Endpoints;
+use bay_live::refresh::{self, Before};
+use bay_live::rows::{BlockLayout, BlockView, block_layout};
+use bay_live::sources::{self, SourceEnv};
+use bay_live::store::{FolderPatch, LIVE_DOC};
+use bay_live::{FolderKind, LiveItem, LiveState};
+use bay_secrets::Secrets;
+use bay_state::Browser;
+use gpui::{App, AsyncApp, Entity};
+use serde_json::{Value, json};
+
+use crate::app::{Shell, update_store};
+
+/// How soon a change is written (the store's debounce).
+const SAVE_AFTER: Duration = Duration::from_millis(800);
+/// How often the app looks at the store for what changes the folders: tabs left, spaces gone.
+const WATCH_EVERY: Duration = Duration::from_millis(1000);
+
+/// The live folders' state and what their refresh and connections keep.
+pub struct Model {
+    pub state: LiveState,
+    pub endpoints: Endpoints,
+    secrets: Secrets,
+    /// The folders refreshing now: a second ask while one runs is the same refresh.
+    running: HashSet<String>,
+    /// The sources each folder heard from last, so an item that arrives quietly is not shown as new.
+    fetched_sources: HashMap<String, HashSet<String>>,
+    /// Each account's generation: a disconnect moves it, so a late answer cannot bring the account back.
+    account_gens: HashMap<String, u64>,
+    dirty_since: Option<Instant>,
+    /// The folders whose completed footer the pointer is on.
+    pub completed_open: HashSet<String>,
+    /// Each window's shown tab when last looked, and when each folder was last nudged.
+    last_active: HashMap<String, String>,
+    last_nudge: HashMap<String, i64>,
+    last_focused: Option<String>,
+    /// The sign-in an account is having (GitHub's device flow, Google's tab).
+    pub flow: Option<accounts::Flow>,
+    next_id: u64,
+}
+
+thread_local! {
+    static MODEL: RefCell<Option<Model>> = const { RefCell::new(None) };
+}
+
+/// Now, in milliseconds.
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Works on the model (None before the app started it).
+pub fn with<R>(f: impl FnOnce(&mut Model) -> R) -> Option<R> {
+    MODEL.with_borrow_mut(|m| m.as_mut().map(f))
+}
+
+/// Reads the folders' state (the defaults before the app started).
+pub fn read<R>(f: impl FnOnce(&LiveState) -> R) -> R {
+    MODEL.with_borrow(|m| match m {
+        Some(m) => f(&m.state),
+        None => f(&LiveState::default()),
+    })
+}
+
+/// Changes the folders' state: it's saved soon, and the windows draw it.
+pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R> {
+    let out = with(|m| {
+        let out = f(&mut m.state);
+        m.dirty_since.get_or_insert_with(Instant::now);
+        out
+    });
+    cx.refresh_windows();
+    out
+}
+
+fn data_dir() -> Option<bay_state::DataDir> {
+    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+}
+
+fn read_doc() -> Option<String> {
+    data_dir()?.read(LIVE_DOC).ok().flatten()
+}
+
+/// Writes live.json now: this state's keys, every other one (the calendar's) as the file has it.
+pub fn flush() {
+    let Some(text) = with(|m| {
+        m.dirty_since = None;
+        m.state.save_into(read_doc().as_deref())
+    }) else {
+        return;
+    };
+    if let Some(dir) = data_dir()
+        && let Err(error) = dir.write(LIVE_DOC, &text)
+    {
+        eprintln!("bay: live.json couldn't be saved: {error}");
+    }
+}
+
+impl Model {
+    fn new_id(&mut self, prefix: &str) -> String {
+        self.next_id += 1;
+        format!("{prefix}-{:x}-{:x}", now(), self.next_id)
+    }
+
+    /// An account's secret, from the secret store (a mock's apart from the real ones).
+    pub fn secret(&self, source: &str) -> Option<String> {
+        self.secrets.account(&self.endpoints.secret_account(source))
+    }
+
+    pub fn set_secret(&self, source: &str, secret: Option<&str>) -> bool {
+        self.secrets
+            .set_account(&self.endpoints.secret_account(source), secret)
+    }
+
+    pub fn account_gen(&self, source: &str) -> u64 {
+        self.account_gens.get(source).copied().unwrap_or(0)
+    }
+
+    pub fn bump_account(&mut self, source: &str) {
+        *self.account_gens.entry(source.to_owned()).or_default() += 1;
+    }
+}
+
+/// Starts the live folders: their state from live.json, the first refresh once the app settles, the sweep, the save
+/// and the watch on the store.
+pub fn start(shell: &Entity<Shell>, cx: &mut App) {
+    let mock = std::env::var("BAY_LIVE_MOCK").ok();
+    MODEL.with_borrow_mut(|m| {
+        *m = Some(Model {
+            state: LiveState::load(read_doc().as_deref()),
+            endpoints: Endpoints::with_mock(mock.as_deref()),
+            secrets: Secrets::for_process(),
+            running: HashSet::new(),
+            fetched_sources: HashMap::new(),
+            account_gens: HashMap::new(),
+            dirty_since: None,
+            completed_open: HashSet::new(),
+            last_active: HashMap::new(),
+            last_nudge: HashMap::new(),
+            last_focused: None,
+            flow: None,
+            next_id: 0,
+        })
+    });
+    let shell = shell.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(refresh::FIRST_REFRESH_MS))
+            .await;
+        cx.update(|cx| {
+            for id in read(|s| s.folder_order.clone()) {
+                refresh_folder(&id, cx);
+            }
+        });
+        let mut last_sweep = Instant::now();
+        loop {
+            cx.background_executor().timer(WATCH_EVERY).await;
+            cx.update(|cx| {
+                if with(|m| m.dirty_since.is_some_and(|at| at.elapsed() >= SAVE_AFTER))
+                    == Some(true)
+                {
+                    flush();
+                }
+                watch_store(&shell, cx);
+                // The sweep asks for the folders that are stale, on the sweep's grid.
+                if last_sweep.elapsed() >= Duration::from_millis(refresh::SWEEP_MS) {
+                    last_sweep = Instant::now();
+                    for id in read(|s| refresh::due_folders(s, now())) {
+                        refresh_folder(&id, cx);
+                    }
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// What the store's changes do to the folders (activityService's subscriptions): a tab whose folder went or that was
+/// pinned leaves its folder, a space that went takes its folders, a window that comes forward asks for its stale
+/// folders, and leaving an item's tab refreshes its folder a moment later.
+fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
+    let (orphans, gone_spaces, active, focused) = {
+        let b = &shell.read(cx).store;
+        let folders = read(|s| {
+            s.folders
+                .iter()
+                .map(|(id, f)| (id.clone(), f.space_id.clone()))
+                .collect::<BTreeMap<_, _>>()
+        });
+        let orphans: Vec<String> = b
+            .tabs
+            .values()
+            .filter(|t| {
+                t.live_item
+                    .as_ref()
+                    .is_some_and(|l| !folders.contains_key(&l.folder_id) || t.pinned_page())
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        let gone_spaces: Vec<String> = folders
+            .iter()
+            .filter(|(_, space)| !b.spaces.contains_key(*space))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let active: Vec<(String, String)> = b
+            .window_order
+            .iter()
+            .filter_map(|w| Some((w.clone(), b.active_tab_id(w, None)?)))
+            .collect();
+        (orphans, gone_spaces, active, b.ui.focused_window_id.clone())
+    };
+    if !orphans.is_empty() {
+        update_store(shell, cx, |b| {
+            for id in &orphans {
+                if let Some(t) = b.tabs.get_mut(id) {
+                    t.live_item = None;
+                }
+            }
+        });
+    }
+    if !gone_spaces.is_empty() {
+        change(cx, |s| {
+            for id in &gone_spaces {
+                s.remove_folder(id);
+            }
+        });
+    }
+    // The tab a window showed before, when it was an item's: its folder refreshes a moment later.
+    let mut nudge = Vec::new();
+    let previous: Vec<(String, String)> = with(|m| {
+        let before = m.last_active.clone();
+        m.last_active = active.iter().cloned().collect();
+        before.into_iter().collect()
+    })
+    .unwrap_or_default();
+    {
+        let b = &shell.read(cx).store;
+        for (w, before) in previous {
+            if active.iter().any(|(aw, at)| *aw == w && *at == before) {
+                continue;
+            }
+            if let Some(folder) = b
+                .tabs
+                .get(&before)
+                .and_then(|t| t.live_item.as_ref())
+                .map(|l| l.folder_id.clone())
+            {
+                nudge.push(folder);
+            }
+        }
+    }
+    for folder in nudge {
+        let due = with(|m| {
+            let last = m.last_nudge.get(&folder).copied().unwrap_or(0);
+            let due = now() - last >= refresh::NUDGE_EVERY_MS;
+            if due {
+                m.last_nudge.insert(folder.clone(), now());
+            }
+            due
+        });
+        if due == Some(true) {
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(refresh::NUDGE_DELAY_MS))
+                    .await;
+                cx.update(|cx| refresh_folder(&folder, cx));
+            })
+            .detach();
+        }
+    }
+    // A window came forward: the folders a minute old or more refresh.
+    let came_forward = with(|m| {
+        let changed = focused.is_some() && m.last_focused != focused;
+        m.last_focused = focused.clone();
+        changed
+    });
+    if came_forward == Some(true) {
+        let stale: Vec<String> = read(|s| {
+            s.folder_order
+                .iter()
+                .filter(|id| refresh::due(s, id, refresh::STALE_ON_FOCUS_MS, now()))
+                .cloned()
+                .collect()
+        });
+        for id in stale {
+            refresh_folder(&id, cx);
+        }
+    }
+}
+
+/// What a source's fetch reaches: its secret, refreshed for Google Drive.
+async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> Option<String> {
+    let (secret, endpoints, client) = with(|m| {
+        (
+            m.secret(source),
+            m.endpoints.clone(),
+            m.state.config.google_client_id.clone(),
+        )
+    })?;
+    let secret = secret?;
+    if source != "gdrive" {
+        return Some(secret);
+    }
+    let generation = with(|m| m.account_gen(source))?;
+    match bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await {
+        Ok((token, kept)) => {
+            if let Some(kept) = kept {
+                cx.update(|_| {
+                    with(|m| {
+                        if m.account_gen(source) == generation {
+                            m.set_secret(source, Some(&kept));
+                        }
+                    })
+                });
+            }
+            Some(token)
+        }
+        Err(_) => None,
+    }
+}
+
+/// Refreshes a folder (refreshFolder): the sources are asked, and the answers land in the state. One already
+/// refreshing is left to finish.
+pub fn refresh_folder(folder_id: &str, cx: &mut App) {
+    let id = folder_id.to_owned();
+    let begun = with(|m| {
+        if !m.state.folders.contains_key(&id) || !m.running.insert(id.clone()) {
+            return None;
+        }
+        let before = Before::begin(&mut m.state, &id);
+        Some((before, m.state.folders[&id].clone()))
+    })
+    .flatten();
+    let Some((before, folder)) = begun else {
+        return;
+    };
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let http = http::EngineHttp;
+        let (endpoints, accounts, config) = with(|m| {
+            (
+                m.endpoints.clone(),
+                m.state.accounts.clone(),
+                m.state.config.clone(),
+            )
+        })
+        .unwrap_or_default();
+        let asks = folder.sources.iter().map(|source| {
+            let (http, endpoints, accounts, config, folder) =
+                (&http, &endpoints, &accounts, &config, &folder);
+            let cx = cx.clone();
+            async move {
+                let secret = source_secret(source, http, &cx).await;
+                let env = SourceEnv {
+                    http,
+                    endpoints,
+                    secret,
+                    accounts,
+                    config,
+                };
+                (source.clone(), sources::fetch(source, folder, &env).await)
+            }
+        });
+        let results = futures::future::join_all(asks).await;
+        let fetched = refresh::collect(&before, results);
+        let missing = refresh::missing(&before, &fetched);
+        let mut gone = BTreeMap::new();
+        for (source, items) in missing {
+            let secret = source_secret(&source, &http, cx).await;
+            let env = SourceEnv {
+                http: &http,
+                endpoints: &endpoints,
+                secret,
+                accounts: &accounts,
+                config: &config,
+            };
+            if let Ok(resolved) = sources::resolve_gone(&source, &items, &env).await {
+                gone.extend(resolved);
+            }
+        }
+        let leaving = cx
+            .update(|cx| {
+                let settled = with(|m| {
+                    m.running.remove(&id);
+                    let last = m.fetched_sources.get(&id).cloned();
+                    let settled = refresh::settle(
+                        &mut m.state,
+                        &id,
+                        &before,
+                        fetched,
+                        &gone,
+                        last.as_ref(),
+                        now(),
+                    )?;
+                    if let Some(answered) = settled.answered.clone() {
+                        m.fetched_sources.insert(id.clone(), answered);
+                    }
+                    m.dirty_since.get_or_insert_with(Instant::now);
+                    Some(settled.leaving)
+                })
+                .flatten();
+                cx.refresh_windows();
+                settled
+            })
+            .unwrap_or_default();
+        // The items that left show it for a moment, then they're gone.
+        if !leaving.is_empty() {
+            cx.background_executor()
+                .timer(Duration::from_millis(refresh::COMPLETION_MS))
+                .await;
+            cx.update(|cx| {
+                change(cx, |s| s.finish_completing(&id, &leaving));
+            });
+        }
+    })
+    .detach();
+}
+
+// MARK: Folder actions
+
+/// A new folder of a kind in the window's space, with the connected sources (newLiveFolder); it refreshes at once.
+pub fn new_folder(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    kind: FolderKind,
+    cx: &mut App,
+) -> Option<String> {
+    let space = {
+        let b = &shell.read(cx).store;
+        let w = b.windows.get(window_id).filter(|w| !w.incognito)?;
+        w.space_id.clone()
+    };
+    let id = with(|m| m.new_id("lf"))?;
+    let id = change(cx, |s| {
+        let sources = s.new_folder_sources(kind);
+        s.create_folder(id, &space, kind, sources, now())
+    })?;
+    refresh_folder(&id, cx);
+    Some(id)
+}
+
+/// Deletes a folder and the tabs opened from it (deleteLiveFolder).
+pub fn delete_folder(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
+    let id = folder_id.to_owned();
+    update_store(shell, cx, |b| {
+        let tabs: Vec<String> = b
+            .tabs
+            .values()
+            .filter(|t| t.live_item.as_ref().is_some_and(|l| l.folder_id == id))
+            .map(|t| t.id.clone())
+            .collect();
+        if !tabs.is_empty() {
+            b.close_tabs(&tabs);
+        }
+    });
+    change(cx, |s| s.remove_folder(folder_id));
+}
+
+pub fn update_folder(folder_id: &str, patch: FolderPatch, cx: &mut App) {
+    change(cx, |s| s.update_folder(folder_id, patch));
+}
+
+/// The window's tab for an item of a folder, if it has one.
+pub fn item_tab(b: &Browser, window_id: &str, folder_id: &str, item_id: &str) -> Option<String> {
+    b.view_tab_ids(window_id, None).into_iter().find(|id| {
+        b.tabs
+            .get(id)
+            .and_then(|t| t.live_item.as_ref())
+            .is_some_and(|l| l.folder_id == folder_id && l.item_id == item_id)
+    })
+}
+
+/// Opens an item (openLiveItem): read now, its tab shown when the window has one, else a new tab in the folder.
+pub fn open_item(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    folder_id: &str,
+    item: &LiveItem,
+    background: bool,
+    cx: &mut App,
+) {
+    change(cx, |s| {
+        s.mark_read(folder_id, Some(std::slice::from_ref(&item.id)))
+    });
+    let (w, f, i, url) = (
+        window_id.to_owned(),
+        folder_id.to_owned(),
+        item.id.clone(),
+        item.url.clone(),
+    );
+    update_store(shell, cx, |b| {
+        if let Some(existing) = item_tab(b, &w, &f, &i) {
+            if !background {
+                b.activate(&existing, Some(&w));
+            }
+            return;
+        }
+        let Some(tab) = b.new_tab(
+            &w,
+            bay_state::store::NewTab {
+                url: Some(url),
+                background,
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        if let Some(t) = b.tabs.get_mut(&tab) {
+            t.live_item = Some(bay_state::model::LiveItem {
+                folder_id: f,
+                item_id: i,
+                extra: Default::default(),
+            });
+        }
+    });
+}
+
+/// Opens a page in a new tab of the window (a failing check, a conflict's page).
+pub fn open_url(shell: &Entity<Shell>, window_id: &str, url: &str, cx: &mut App) {
+    let (w, url) = (window_id.to_owned(), url.to_owned());
+    update_store(shell, cx, |b| {
+        let _ = b.new_tab(
+            &w,
+            bay_state::store::NewTab {
+                url: Some(url),
+                ..Default::default()
+            },
+        );
+    });
+}
+
+// MARK: The sidebar
+
+/// The block a folder has in the window's sidebar, its rows placed.
+pub fn block_of(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    folder_id: &str,
+) -> BlockLayout {
+    let Some(w) = b.windows.get(window_id) else {
+        return BlockLayout::default();
+    };
+    let space = space_id.unwrap_or(&w.space_id);
+    let view = b.view_tab_ids(window_id, Some(space));
+    let active = b.active_tab_id(window_id, Some(space));
+    MODEL.with_borrow(|m| {
+        let Some(m) = m else {
+            return BlockLayout::default();
+        };
+        let items: HashSet<&str> = m
+            .state
+            .items_of(folder_id)
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect();
+        let strays: Vec<String> = view
+            .iter()
+            .filter(|id| {
+                b.tabs
+                    .get(*id)
+                    .and_then(|t| t.live_item.as_ref())
+                    .is_some_and(|l| {
+                        l.folder_id == folder_id && !items.contains(l.item_id.as_str())
+                    })
+            })
+            .cloned()
+            .collect();
+        let active_live = active
+            .as_ref()
+            .and_then(|id| b.tabs.get(id))
+            .and_then(|t| t.live_item.as_ref())
+            .filter(|l| l.folder_id == folder_id);
+        let active_stray = active
+            .as_deref()
+            .filter(|id| strays.iter().any(|s| s == id));
+        block_layout(
+            &m.state,
+            folder_id,
+            &BlockView {
+                strays: &strays,
+                active_item: active_live.map(|l| l.item_id.as_str()),
+                active_stray,
+                completed_open: m.completed_open.contains(folder_id),
+                now: now(),
+            },
+        )
+    })
+}
+
+/// The live folders a window's sidebar shows for a space, with each block's height (LiveFolders): none in a private
+/// window.
+pub fn sidebar_blocks(b: &Browser, window_id: &str, space_id: Option<&str>) -> Vec<(String, f64)> {
+    let Some(w) = b.windows.get(window_id).filter(|w| !w.incognito) else {
+        return Vec::new();
+    };
+    let space = space_id.unwrap_or(&w.space_id).to_owned();
+    let ids: Vec<String> = read(|s| {
+        s.space_folders(&space)
+            .iter()
+            .map(|f| f.id.clone())
+            .collect()
+    });
+    ids.into_iter()
+        .map(|id| {
+            let height = block_of(b, window_id, Some(&space), &id).height;
+            (id, height)
+        })
+        .collect()
+}
+
+/// The name a folder's rename starts from.
+pub fn folder_name(folder_id: &str) -> Option<String> {
+    read(|s| s.folders.get(folder_id).map(|f| f.name.clone()))
+}
+
+/// A folder renamed in place; an empty name changes nothing.
+pub fn rename_folder(folder_id: &str, name: &str, cx: &mut App) {
+    let name = name.trim();
+    if !name.is_empty() {
+        update_folder(
+            folder_id,
+            FolderPatch {
+                name: Some(name.to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+}
+
+// MARK: The dev harness
+
+/// The harness's reads (`{"app": "live", "get": "state"}`): the state as saved, with its run-only parts.
+pub fn dev_read(command: &Value) -> Value {
+    if command.get("get").and_then(Value::as_str) != Some("state") {
+        return Value::Null;
+    }
+    MODEL.with_borrow(|m| {
+        let Some(m) = m else {
+            return Value::Null;
+        };
+        let mut saved = serde_json::to_value(&m.state).unwrap_or_default();
+        saved["status"] = serde_json::to_value(&m.state.status).unwrap_or_default();
+        saved["completing"] = serde_json::to_value(&m.state.completing).unwrap_or_default();
+        saved["showAll"] = serde_json::to_value(&m.state.show_all).unwrap_or_default();
+        saved["running"] = json!(m.running.iter().collect::<Vec<_>>());
+        saved["flow"] = m
+            .flow
+            .as_ref()
+            .map_or(Value::Null, accounts::Flow::describe);
+        saved["mock"] = json!(m.endpoints.mock);
+        saved
+    })
+}
+
+/// The harness's actions (`{"app": "live", "run": …}`): create, refresh, open, menu choices, connect and disconnect
+/// (against the mock in tests), the connect sheet, the completed footer.
+pub fn dev(command: Value, shell: &Entity<Shell>, cx: &mut App) {
+    let s = |k: &str| {
+        command
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let window = shell
+        .read(cx)
+        .store
+        .resolve_window_id(command.get("window").and_then(Value::as_str));
+    match s("run").as_str() {
+        "create" => {
+            let kind = if s("kind") == "documents" {
+                FolderKind::Documents
+            } else {
+                FolderKind::PullRequests
+            };
+            if let Some(w) = window {
+                new_folder(shell, &w, kind, cx);
+            }
+        }
+        "refresh" => refresh_folder(&s("folder"), cx),
+        "open" => {
+            if let (Some(w), Some(item)) = (
+                window,
+                read(|st| st.find_item(&s("folder"), &s("item")).cloned()),
+            ) {
+                let background = command.get("background").and_then(Value::as_bool) == Some(true);
+                open_item(shell, &w, &s("folder"), &item, background, cx);
+            }
+        }
+        "folderMenu" => {
+            if let Some(w) = window {
+                menus::run_folder_choice(shell, &w, &s("folder"), &s("choice"), cx);
+            }
+        }
+        "itemMenu" => {
+            if let Some(w) = window
+                && let Some(item) = read(|st| st.find_item(&s("folder"), &s("item")).cloned())
+            {
+                menus::run_item_choice(shell, &w, &s("folder"), &item, &s("choice"), cx);
+            }
+        }
+        "connect" => {
+            let fields: Vec<String> = command
+                .get("fields")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            accounts::connect(&s("source"), fields, cx, |result, _| {
+                if let Err(error) = result {
+                    eprintln!("bay-dev live connect: {error}");
+                }
+            });
+        }
+        "disconnect" => accounts::disconnect(&s("source"), cx),
+        "completedOpen" => {
+            let open = command.get("open").and_then(Value::as_bool) == Some(true);
+            with(|m| {
+                if open {
+                    m.completed_open.insert(s("folder"));
+                } else {
+                    m.completed_open.remove(&s("folder"));
+                }
+            });
+            cx.refresh_windows();
+        }
+        "sheet" => crate::settings::open_live_connect(shell, &s("source"), cx),
+        "flush" => flush(),
+        other => eprintln!("bay-dev live: no action called {other}"),
+    }
+}

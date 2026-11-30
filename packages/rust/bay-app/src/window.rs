@@ -528,6 +528,7 @@ impl BrowserWindow {
                     .map(|t| t.custom_title.clone().unwrap_or_else(|| t.title.clone())),
                 Some(("g", id)) => b.groups.get(id).map(|g| g.name.clone()),
                 Some(("f", id)) => b.pinned_folders.get(id).map(|f| f.name.clone()),
+                Some(("l", id)) => crate::live::folder_name(id),
                 _ => None,
             }
         };
@@ -546,6 +547,10 @@ impl BrowserWindow {
             return;
         };
         let text = self.rename_field.read(cx).text().trim().to_owned();
+        if let Some(folder) = key.strip_prefix("l:") {
+            crate::live::rename_folder(folder, &text, cx);
+            return window.focus(&self.focus_handle_for_page(cx), cx);
+        }
         let (shell, w) = (self.shell.clone(), self.id.clone());
         update_store(&shell, cx, |b| {
             b.record_sidebar_edit(Some(&w), |b| match key.split_once(':') {

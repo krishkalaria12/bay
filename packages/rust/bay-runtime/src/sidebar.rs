@@ -54,6 +54,8 @@ pub enum RowKind {
     /// The line under the Pinned section.
     Divider,
     NewTab,
+    /// A live folder's block (sidebar/LiveFolderBlock.tsx), after the pinned groups.
+    Live(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +259,19 @@ pub fn sidebar_layout(
     inner_width: f64,
     field_shown: bool,
 ) -> SidebarLayout {
+    sidebar_layout_with(b, window_id, space_id, inner_width, field_shown, &[])
+}
+
+/// The rows with the space's live folders' blocks (`live`: each folder's id and its block's height) after the pinned
+/// groups (Sidebar.tsx LiveFolders).
+pub fn sidebar_layout_with(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+    live: &[(String, f64)],
+) -> SidebarLayout {
     let Some(w) = b.windows.get(window_id) else {
         return SidebarLayout::default();
     };
@@ -336,6 +351,22 @@ pub fn sidebar_layout(
         for group in &entries.pinned_groups {
             s.entry(&format!("g:{group}"), Section::PinnedGroups, None, 0.);
         }
+    }
+    if !live.is_empty() {
+        for (id, height) in live {
+            s.push(
+                format!("l:{id}"),
+                RowKind::Live(id.clone()),
+                None,
+                None,
+                0.,
+                *height,
+                Vec::new(),
+            );
+        }
+        // Under open pinned groups the list keeps its own gap below.
+        let spaced = !folded && !entries.pinned_groups.is_empty();
+        s.y += if spaced { 14. } else { 7. } - ROW_GAP;
     }
     let single_tab = entries.list.len() == 1 && entries.list[0].starts_with("t:");
     let at_top = single_tab || b.settings.new_tabs_at_top();

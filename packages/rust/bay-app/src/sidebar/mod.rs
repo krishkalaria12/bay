@@ -3,7 +3,7 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
-mod hover;
+pub(crate) mod hover;
 mod menus;
 mod pager;
 mod rows;
@@ -11,9 +11,7 @@ pub mod site_preview;
 
 use std::time::{Duration, Instant};
 
-use bay_runtime::sidebar::{
-    DragSource, DropTarget, RowKind, SidebarLayout, apply_drop, drop_at, sidebar_layout,
-};
+use bay_runtime::sidebar::{DragSource, DropTarget, RowKind, SidebarLayout, apply_drop, drop_at};
 use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::{Icon, ListItem, color, virtual_list};
@@ -131,6 +129,25 @@ pub struct SidebarState {
     /// The card beside a hovered row, and the count that ends a pending show or hide.
     pub hover: Option<hover::HoverCard>,
     pub hover_ticket: u64,
+}
+
+/// The window's rows, its space's live folders among them (crate::live).
+pub fn sidebar_layout(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+) -> SidebarLayout {
+    let live = crate::live::sidebar_blocks(b, window_id, space_id);
+    bay_runtime::sidebar::sidebar_layout_with(
+        b,
+        window_id,
+        space_id,
+        inner_width,
+        field_shown,
+        &live,
+    )
 }
 
 pub fn inner_width(width: f32) -> f32 {
