@@ -6,6 +6,8 @@ mod app;
 #[cfg(target_os = "macos")]
 mod calendar;
 #[cfg(target_os = "macos")]
+mod capture;
+#[cfg(target_os = "macos")]
 mod card;
 #[cfg(target_os = "macos")]
 mod command_bar;

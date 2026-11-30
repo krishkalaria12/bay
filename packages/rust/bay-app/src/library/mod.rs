@@ -297,7 +297,7 @@ fn downloads_dir() -> Option<PathBuf> {
 }
 
 /// A name in the folder no file has yet: "Name.png", else "Name 2.png", …
-fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
+pub(crate) fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
     let stem: String = name
         .chars()
         .map(|c| if matches!(c, '/' | ':') { '-' } else { c })
@@ -336,7 +336,7 @@ fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
 }
 
 /// Copies an image into the Library's own folder as a PNG (EaselFiles.retain): its path and size.
-fn retain_image(path: &str) -> Option<(String, u32, u32)> {
+pub(crate) fn retain_image(path: &str) -> Option<(String, u32, u32)> {
     let image = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -453,7 +453,7 @@ pub fn media_menu(
 }
 
 /// Add to Easel…: a new Easel or one of them, the image put on it and the Easel opened (chooseEasel).
-fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &str, cx: &mut App) {
+pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &str, cx: &mut App) {
     let mut docs: Vec<(String, String, f64)> = state(cx)
         .map(|s| {
             s.data

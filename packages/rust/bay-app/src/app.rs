@@ -105,6 +105,8 @@ pub enum Inbound {
         tab_id: String,
         step: bay_runtime::history::HistoryStep,
     },
+    /// The engine's answer for a capture.
+    Capture(crate::capture::Reply),
 }
 
 thread_local! {
@@ -789,6 +791,7 @@ impl Shell {
         crate::calendar::follow(&mut self.store, cx);
         crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
+        crate::capture::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1269,8 +1272,12 @@ impl Shell {
                 }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
+                    && !crate::capture::escape(self, &tab_id, cx)
                 {
                     self.escape_in_page(&tab_id);
+                }
+                if name == "pageMessage" {
+                    crate::capture::page_message(self, &tab_id, &payload, cx);
                 }
                 if let PageEvent::Swipe {
                     phase,
@@ -1292,6 +1299,7 @@ impl Shell {
                 crate::commands::run(self, &id, cx)
             }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
             Inbound::HistoryMenu { tab_id, back, json } => {
                 self.history_read(&tab_id, back, json.as_deref(), cx)
             }
@@ -1455,6 +1463,7 @@ impl Shell {
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
+        let mut capture_dev: Option<serde_json::Value> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1540,6 +1549,12 @@ impl Shell {
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
+                    }
+                    // Capture's sessions and toasts: `{"app": "capture"}`; with `"dev": {…}` a step of capture's first
+                    // (capture::dev), run once this poll is done.
+                    "capture" => {
+                        capture_dev = command.get("dev").cloned();
+                        Some(Ok(crate::capture::describe(cx)))
                     }
                     // The menu bar as AppKit holds it: titles, commands, states and submenus.
                     "menuBar" => Some(Ok(bay_widgets::describe_menu_bar())),
@@ -1663,6 +1678,9 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
+        }
+        if let Some(dev) = capture_dev {
+            crate::capture::dev(self, &dev, cx);
         }
         if let Some((onboarding, command)) = screens {
             cx.defer(move |cx| {

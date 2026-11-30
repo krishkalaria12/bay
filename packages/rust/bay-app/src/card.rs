@@ -284,6 +284,8 @@ pub fn render(
     {
         root = root.child(peek_layer(view, theme, &peek, *rect, cx));
     }
+    // The window's toast (capture/toast.rs), at the card's foot.
+    root = root.children(crate::capture::toast_layer(view, theme, cx));
     root.into_any_element()
 }
 
@@ -406,6 +408,21 @@ fn pane(
         if let Some(blocked) = facts.blocked_page.clone() {
             body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
         }
+    }
+    // A capture over the page (capture/layer.rs), under the toolbar.
+    if !elsewhere && !blank && internal.is_none() {
+        let page_height = rect.height
+            - if toolbar {
+                f64::from(TOOLBAR_HEIGHT)
+            } else {
+                0.
+            };
+        body = body.children(crate::capture::layer(
+            view,
+            tab_id,
+            (rect.width, page_height),
+            cx,
+        ));
     }
     let activate = view.shell.clone();
     let activate_id = tab_id.to_owned();
