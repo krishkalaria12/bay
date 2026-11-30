@@ -63,6 +63,8 @@ pub struct Calendar {
     next_check: f64,
     next_sweep: f64,
     minute: i64,
+    /// The meeting Join Meeting would join, as the menu last named it.
+    joinable: Option<String>,
     seen: Option<Seen>,
 }
 
@@ -197,11 +199,11 @@ pub fn refresh(now: f64, cx: &mut App) {
 }
 
 /// The shell's tick: the reads when due, the alert and the badges' minute, and the sweep of the call groups. True
-/// when the store changed.
+/// when the store changed, or the meeting Join Meeting joins did (the menu follows the store).
 pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
     let now = b.now();
     let mut redraw = false;
-    let mut swept = false;
+    let mut changed = false;
     CALENDAR.with_borrow_mut(|cal| {
         if cal.launched_at == 0. {
             cal.launched_at = now;
@@ -226,6 +228,14 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             let minute = (now / 60_000.).floor() as i64;
             redraw |= minute != cal.minute;
             cal.minute = minute;
+            // Join Meeting's title and state follow the meeting it would join.
+            let joinable =
+                meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS)
+                    .map(|e| e.occurrence.clone());
+            if joinable != cal.joinable {
+                cal.joinable = joinable;
+                changed = true;
+            }
         }
         if now >= cal.next_refresh {
             let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
@@ -242,14 +252,14 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
                 if out.groups {
                     write_groups(doc.as_deref(), &groups);
                 }
-                swept = out.store;
+                changed |= out.store;
             }
         }
     });
     if redraw {
         cx.refresh_windows();
     }
-    swept
+    changed
 }
 
 fn write_groups(doc: Option<&str>, groups: &MeetingGroups) {
@@ -360,6 +370,11 @@ fn join_in(b: &mut Browser, window: &str, event: &CalendarEvent, url: &str, open
     let mut groups = live_doc::meeting_groups(doc.as_deref());
     meeting_groups::join_meeting(b, &mut groups, window, event, url, open_all);
     write_groups(doc.as_deref(), &groups);
+}
+
+/// The meeting ⌃⌘J would join now (meetingToJoin).
+pub fn meeting_to_join(now: f64) -> Option<CalendarEvent> {
+    with(|cal| meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS).cloned())
 }
 
 /// ⌃⌘J (joinMeetingNow): joins the meeting on now, or about to start, in the front main window (a new one when there's

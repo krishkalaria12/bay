@@ -710,6 +710,8 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
         .as_ref()
         .and_then(|w| b.windows.get(w))
         .is_some_and(|w| w.is_small());
+    // Join Meeting names the meeting it joins (shellBridge.ts).
+    let joining = crate::calendar::meeting_to_join(b.now());
     crate::menu_bar::command_ids(b)
         .into_iter()
         .map(|id| {
@@ -733,6 +735,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     "bookmarkPage" | "addBookmarkToFolder" => page,
                     "openBookmark" => tab.is_some(),
                     "bookmarkAllTabs" => window.is_some(),
+                    "joinMeeting" => joining.is_some(),
                     _ => true,
                 };
             let checked = if command == "toggleKeepOnTop" {
@@ -740,12 +743,19 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
             } else {
                 checked(b, window.as_deref(), &id)
             };
+            let title = (command == "joinMeeting").then(|| match &joining {
+                Some(e) => format!(
+                    "Join \u{201c}{}\u{201d}",
+                    crate::calendar::preview::title_of(e)
+                ),
+                None => "Join Meeting".to_owned(),
+            });
             (
                 id,
                 MenuState {
                     enabled: Some(enabled),
                     checked,
-                    ..Default::default()
+                    title,
                 },
             )
         })

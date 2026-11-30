@@ -1,5 +1,5 @@
-//! What Settings reads from macOS beyond the windows (src/macos/system.mm): Calendar access and the calendars
-//! (packages/desktop/ios/Calendar.swift), and the app's icon (AppIcon.swift). Main thread only.
+//! What the app reads from macOS beyond the windows (src/macos/system.mm): Calendar access, the calendars and their
+//! events (packages/desktop/ios/Calendar.swift), and the app's icon (AppIcon.swift). Main thread only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
