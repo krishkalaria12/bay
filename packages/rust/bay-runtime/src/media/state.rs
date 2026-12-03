@@ -363,6 +363,12 @@ impl MediaState {
         }
     }
 
+    /// Whether the page has a video to float; a page's own Picture in Picture window counts without one.
+    pub fn has_video(&self, tab_id: &str) -> bool {
+        self.pip_open.contains_key(tab_id)
+            || self.sessions.get(tab_id).is_some_and(|s| s.now.has_video)
+    }
+
     /// The page answered a request for Picture in Picture.
     pub fn pip_requested(&mut self, tab_id: &str, ok: bool) {
         if ok {
@@ -415,15 +421,18 @@ pub fn is_tab_shown(b: &Browser, tab_id: &str) -> bool {
             .is_some_and(|s| s.tab_ids.iter().any(|t| t == tab_id))
 }
 
+/// Automatic Picture in Picture, in Settings.
+pub fn auto_pip_on(b: &Browser) -> bool {
+    b.settings
+        .value("autoPictureInPicture")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 /// Automatic Picture in Picture for a page: on in Settings, and not turned off for its site.
 pub fn auto_pip_at(b: &Browser, url: &str) -> bool {
     let host = super::host_of(url);
-    let on = b
-        .settings
-        .value("autoPictureInPicture")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    on && !(!host.is_empty() && no_auto_pip_sites(b).contains(&host))
+    auto_pip_on(b) && !(!host.is_empty() && no_auto_pip_sites(b).contains(&host))
 }
 
 fn no_auto_pip_sites(b: &Browser) -> Vec<String> {

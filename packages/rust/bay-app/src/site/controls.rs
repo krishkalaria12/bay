@@ -4,6 +4,8 @@
 //! its zoom, permissions and Show Full URL. The footer's badge shows the connection and its certificate; More opens
 //! the menu of the rest.
 
+use bay_runtime::extensions::{ActionState, Extension};
+use bay_runtime::media::state::{auto_pip_at, auto_pip_on, set_auto_pip_for_site};
 use bay_runtime::site::controls::{
     self as model, MoreItem, PERMISSIONS, Tone, blocker_detail, boost_site, certificate_rows,
     connection, more_items, origin_of, permission_label, security_badge, sidebar_geometry,
@@ -197,7 +199,7 @@ fn panel(
                 site.copied(now),
                 bookmarked,
             ))
-            .children(extensions(&shell, theme, tab_id, width))
+            .children(extensions(&shell, theme, tab_id, width, cx))
             .children(
                 origin
                     .as_ref()
@@ -366,9 +368,97 @@ fn tiles(
         .into_any_element()
 }
 
-/// The Extensions section: its heading with Manage, and Add Extension (the installed ones' tiles come with the
-/// extensions toolbar).
-fn extensions(shell: &Entity<Shell>, theme: &Theme, tab_id: &str, width: f32) -> Vec<AnyElement> {
+/// An extension's tile (ExtensionTile): its action's icon and badge on this tab, and a click as on its toolbar button.
+fn extension_tile(
+    ext: &Extension,
+    browser_id: i64,
+    theme: &Theme,
+    tab_id: &str,
+    window_id: &str,
+    width: f32,
+    cx: &App,
+) -> AnyElement {
+    let (look, tab_state) = crate::extensions::toolbar::look(ext, browser_id, cx);
+    let (tab, window, id) = (tab_id.to_owned(), window_id.to_owned(), ext.id.clone());
+    tile(
+        SharedString::from(format!("site-extension-{}", ext.id)),
+        theme,
+        &look.title,
+        Some(width),
+        false,
+    )
+    .child(crate::extensions::toolbar::anchor_probe(
+        crate::extensions::tile_key(window_id, &ext.id),
+    ))
+    .child(
+        match look.icon.as_deref().and_then(crate::extensions::icon) {
+            Some(image) => img(image)
+                .size(px(22.))
+                .when(look.dimmed, |i| i.opacity(0.45))
+                .into_any_element(),
+            None => tile_icon(theme, "puzzlepiece.extension").into_any_element(),
+        },
+    )
+    .children(look.badge.map(|badge| {
+        div()
+            .absolute()
+            .bottom(px(3.))
+            .right(px(3.))
+            .px(px(3.))
+            .rounded(px(3.))
+            .bg(crate::extensions::toolbar::hex(&badge.fill))
+            .text_size(px(8.))
+            .line_height(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(crate::extensions::toolbar::hex(&badge.text_color))
+            .whitespace_nowrap()
+            .child(SharedString::from(badge.text))
+    }))
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        press_extension(&tab, &window, &id, tab_state.clone(), cx);
+    })
+    .into_any_element()
+}
+
+/// An extension's tile pressed: the panel closes and its action runs, its popup where the tile was.
+pub fn press_extension(
+    tab_id: &str,
+    window_id: &str,
+    id: &str,
+    tab_state: Option<ActionState>,
+    cx: &mut App,
+) {
+    let anchor = crate::extensions::tile_anchor(window_id, id);
+    super::close(tab_id, cx);
+    crate::extensions::activate(window_id, id, anchor, tab_state, cx);
+}
+
+/// The Extensions section: its heading with Manage, the window's extensions, and Add Extension.
+fn extensions(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    width: f32,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let tiles: Vec<AnyElement> = {
+        let s = shell.read(cx);
+        let browser_id = s.page_facts(tab_id).browser_id;
+        s.store
+            .tabs
+            .get(tab_id)
+            .map(|tab| {
+                crate::extensions::window_extensions(cx, &s.store, &tab.window_id)
+                    .iter()
+                    .map(|ext| {
+                        let (w, t) = (&tab.window_id, tile_width(width));
+                        extension_tile(ext, browser_id, theme, tab_id, w, t, cx)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let (s1, s2) = (shell.clone(), shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
     vec![
@@ -403,6 +493,7 @@ fn extensions(shell: &Entity<Shell>, theme: &Theme, tab_id: &str, width: f32) ->
             .flex_wrap()
             .gap(px(7.))
             .px(px(10.))
+            .children(tiles)
             .child(
                 tile(
                     "site-add-extension",
@@ -699,7 +790,15 @@ fn details(
         .child(identity)
         .child(zoom_row)
         .child(separator(theme));
-    // Picture in Picture and Cast… come with media; Translate's rows with page translation.
+    col = col.children(media_rows(
+        &shell,
+        theme,
+        tab_id,
+        &tab.url,
+        origin.is_some(),
+        cx,
+    ));
+    // Translate's rows come with page translation.
     if origin.is_some() {
         let settings = origin.and_then(|o| site.settings_of(o));
         for p in PERMISSIONS {
@@ -756,6 +855,107 @@ fn details(
     .into_any_element()
 }
 
+/// The page's video (Picture in Picture, and whether it opens by itself on this site) and Cast….
+fn media_rows(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    url: &str,
+    web: bool,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let (video, open, everywhere, auto) = {
+        let s = shell.read(cx);
+        let media = &s.media.state;
+        (
+            media.has_video(tab_id),
+            media.pip_open.contains_key(tab_id),
+            auto_pip_on(&s.store),
+            auto_pip_at(&s.store, url),
+        )
+    };
+    let mut out = Vec::new();
+    if video {
+        let (shell, tab) = (shell.clone(), tab_id.to_owned());
+        out.push(
+            row(
+                "site-pip",
+                if open {
+                    "Exit Picture in Picture"
+                } else {
+                    "Picture in Picture"
+                },
+            )
+            .icon(if open { "pip.exit" } else { "pip.enter" })
+            .acts(true)
+            .build(theme)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                run_media(&shell, &tab, "pip", cx);
+            })
+            .into_any_element(),
+        );
+    }
+    if video && web && everywhere {
+        let (shell, tab) = (shell.clone(), tab_id.to_owned());
+        let switch = toggle("site-auto-pip", auto, theme).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            run_media(&shell, &tab, "autoPip", cx);
+        });
+        out.push(
+            row("site-auto-pip-row", "Automatic Picture in Picture")
+                .icon("pip")
+                .accessory(Some(switch.into_any_element()))
+                .build(theme)
+                .into_any_element(),
+        );
+    }
+    if web {
+        let (shell, tab) = (shell.clone(), tab_id.to_owned());
+        out.push(
+            row("site-cast", "Cast…")
+                .icon("tv.and.mediabox")
+                .acts(true)
+                .build(theme)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    run_media(&shell, &tab, "cast", cx);
+                })
+                .into_any_element(),
+        );
+    }
+    if !out.is_empty() {
+        out.push(separator(theme).into_any_element());
+    }
+    out
+}
+
+/// One of the media rows pressed: "pip", "autoPip" (the site's switch) or "cast".
+pub fn run_media(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
+    let Some(tab) = shell.read(cx).store.tabs.get(tab_id).cloned() else {
+        return;
+    };
+    match id {
+        "autoPip" => update_store(shell, cx, |b| {
+            let on = auto_pip_at(b, &tab.url);
+            set_auto_pip_for_site(b, tab_id, !on);
+        }),
+        "pip" | "cast" => {
+            super::close(tab_id, cx);
+            shell.update(cx, |shell, cx| {
+                if id == "pip" {
+                    crate::media::toggle_pip(shell, tab_id);
+                } else {
+                    crate::media::toggle_cast(shell, Some(&tab.window_id));
+                }
+                shell.changed(cx);
+            });
+        }
+        _ => {}
+    }
+    cx.refresh_windows();
+}
+
 /// A tile pressed: "share", "copy" (Copy Clean Link), "capture", "bookmark" or "details".
 pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
     let Some(tab) = shell.read(cx).store.tabs.get(tab_id).cloned() else {
@@ -799,7 +999,7 @@ fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let origin = origin_of(&url);
     let host = model::host_of(origin.as_deref());
     let details = super::tab(tab_id, cx).details_open;
-    let items: Vec<MenuItem> = more_items(origin.as_ref().map(|_| host.as_str()), details, false)
+    let items: Vec<MenuItem> = more_items(origin.as_ref().map(|_| host.as_str()), details)
         .into_iter()
         .map(|i| match i {
             MoreItem::Separator => MenuItem::separator(),
@@ -868,6 +1068,14 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
                     },
                 );
             });
+        }
+        "unpacked" => {
+            super::close(tab_id, cx);
+            let profile = bay_runtime::extensions::extension_profile(
+                &shell.read(cx).store,
+                Some(&tab.window_id),
+            );
+            crate::extensions::load_unpacked(&tab.window_id, &profile, None, cx);
         }
         "settings" => {
             let t = state(cx).tabs.tab(tab_id);

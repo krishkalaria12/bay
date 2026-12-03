@@ -566,6 +566,11 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             shell.update(cx, |s, cx| page_event(s, &id, "command", &payload, cx));
         }
         "more" => controls::run_more(shell, &tab_id, text("id"), cx),
+        "media" => controls::run_media(shell, &tab_id, text("id"), cx),
+        "extension" => {
+            let window = shell.read(cx).store.tabs[&tab_id].window_id.clone();
+            controls::press_extension(&tab_id, &window, text("id"), None, cx)
+        }
         "tile" => controls::run_tile(shell, &tab_id, text("id"), cx),
         "boost" => {
             let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);

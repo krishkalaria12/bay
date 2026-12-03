@@ -293,7 +293,14 @@ pub fn toolbar_marks(
     };
     let capture = access.map(|a| {
         let tip = format!("This page is using your {}", a.names());
+        let (shell, tab) = (shell.clone(), tab_id.to_owned());
         mark("toolbar-capture", a.symbol(), 12., color(CAPTURE_RED), tip)
+            .role(gpui::Role::Button)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let controls = bay_runtime::site::Popover::SiteControls;
+                crate::site::toggle(&shell, &tab, controls, cx);
+            })
     });
     let cast = (!routes.is_empty()).then(|| {
         let tip = routes

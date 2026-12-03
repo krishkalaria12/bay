@@ -431,7 +431,7 @@ fn item(id: &'static str, title: impl Into<String>, symbol: Option<&'static str>
 
 /// The More menu (more): Clear Cookies and Data for a web page, the Markdown link, the full-page captures, the
 /// extension items and All Site Settings…. Translate's item comes with page translation (Phase 3e).
-pub fn more_items(host: Option<&str>, details_open: bool, load_unpacked: bool) -> Vec<MoreItem> {
+pub fn more_items(host: Option<&str>, details_open: bool) -> Vec<MoreItem> {
     let mut items = Vec::new();
     if let Some(host) = host {
         items.push(item(
@@ -454,13 +454,7 @@ pub fn more_items(host: Option<&str>, details_open: bool, load_unpacked: bool) -
         MoreItem::Separator,
         item("manage", "Manage Extensions…", None),
         item("store", "Chrome Web Store…", None),
-        MoreItem::Item {
-            id: "unpacked",
-            title: "Load Unpacked…".into(),
-            symbol: None,
-            checked: false,
-            enabled: load_unpacked,
-        },
+        item("unpacked", "Load Unpacked…", None),
         MoreItem::Separator,
         MoreItem::Item {
             id: "settings",
@@ -705,11 +699,11 @@ mod tests {
 
     #[test]
     fn the_more_menu_follows_the_page() {
-        let web = more_items(Some("example.com"), false, false);
+        let web = more_items(Some("example.com"), false);
         assert!(
             matches!(&web[0], MoreItem::Item { id: "clear", title, .. } if title == "Clear Cookies and Data for example.com…")
         );
-        let local = more_items(None, true, false);
+        let local = more_items(None, true);
         assert!(matches!(&local[0], MoreItem::Item { id: "markdown", .. }));
         assert!(matches!(
             local.last(),

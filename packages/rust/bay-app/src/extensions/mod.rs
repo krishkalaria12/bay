@@ -179,6 +179,17 @@ fn anchor(window_id: &str, extension_id: &str) -> Anchor {
     })
 }
 
+/// Where a Site Controls tile was last painted, kept apart from the toolbar's button for the same extension.
+pub fn tile_key(window_id: &str, extension_id: &str) -> String {
+    format!("{window_id}|tile|{extension_id}")
+}
+
+pub fn tile_anchor(window_id: &str, extension_id: &str) -> Anchor {
+    ANCHORS
+        .with_borrow(|a| a.get(&tile_key(window_id, extension_id)).copied())
+        .unwrap_or_else(|| anchor(window_id, extension_id))
+}
+
 /// An icon as GPUI draws it, from its data: address.
 pub fn icon(url: &str) -> Option<Arc<Image>> {
     if url.is_empty() {

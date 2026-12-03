@@ -28,7 +28,7 @@ pub fn width(view: &BrowserWindow, cx: &App) -> f32 {
 }
 
 /// Records a button's frame in its window as it's painted: a popup opens under it.
-fn anchor_probe(key: String) -> impl IntoElement {
+pub fn anchor_probe(key: String) -> impl IntoElement {
     gpui::canvas(
         move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
             set_anchor(
@@ -191,6 +191,20 @@ pub fn render(
         });
     }
     Some(row.into_any_element())
+}
+
+/// An extension's button as Site Controls' tile draws it: its look on the tab, and that tab's state for its click.
+pub fn look(
+    ext: &Extension,
+    browser_id: i64,
+    cx: &App,
+) -> (model::ButtonLook, Option<model::ActionState>) {
+    let tab_state = state(cx)
+        .filter(|_| browser_id != 0)
+        .and_then(|s| s.actions.get(&browser_id))
+        .and_then(|a| a.get(&ext.id))
+        .cloned();
+    (model::button_look(ext, tab_state.as_ref()), tab_state)
 }
 
 /// A "#RRGGBB" colour.
