@@ -122,3 +122,70 @@ pub fn route(b: &Browser, request: &TabsRequest) -> TabRoute {
         },
     }
 }
+
+/// The space a popup's or side panel's link opens in: the window's when it runs in that profile, else the first of
+/// that profile's (pageSpaceId).
+pub fn page_space_id(b: &Browser, window_id: &str, page_profile: &str) -> String {
+    let window_space = b.windows.get(window_id).map(|w| w.space_id.clone());
+    if let Some(space) = window_space
+        .as_ref()
+        .filter(|s| b.engine_profile(s) == page_profile)
+    {
+        return space.clone();
+    }
+    b.space_order
+        .iter()
+        .find(|s| b.engine_profile(s) == page_profile)
+        .cloned()
+        .or(window_space)
+        .unwrap_or_else(|| b.settings.default_space_id().to_owned())
+}
+
+/// A link a popup or side panel opened (openFromPage without a tab of its own): a new window for "window" and
+/// "incognito", else a tab in its window, behind for "background". "current" has no tab to load in. Whether a popup
+/// closes after: anything not opened behind.
+pub fn open_from_extension_page(
+    b: &mut Browser,
+    window_id: &str,
+    page_profile: &str,
+    request: &crate::pages::OpenRequest,
+) -> bool {
+    use bay_state::store::{CreateWindow, NewTab};
+    let Some(w) = b.windows.get(window_id).cloned() else {
+        return false;
+    };
+    let space_id = page_space_id(b, window_id, page_profile);
+    match request.disposition.as_str() {
+        "current" => return false,
+        "incognito" => {
+            b.create_window(CreateWindow {
+                incognito: true,
+                url: Some(request.url.clone()),
+                adopt_id: request.adopt_id.clone().filter(|a| a.starts_with("tab:")),
+                ..Default::default()
+            });
+        }
+        "window" => {
+            b.create_window(CreateWindow {
+                incognito: w.incognito,
+                space_id: (!w.incognito).then_some(space_id),
+                url: Some(request.url.clone()),
+                adopt_id: request.adopt_id.clone().filter(|_| !w.incognito),
+                ..Default::default()
+            });
+        }
+        disposition => {
+            b.new_tab(
+                window_id,
+                NewTab {
+                    url: Some(request.url.clone()),
+                    adopt_id: request.adopt_id.clone(),
+                    space_id: Some(space_id),
+                    background: disposition == "background" || w.is_small(),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    request.disposition != "background"
+}

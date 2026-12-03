@@ -598,3 +598,45 @@ fn a_tab_an_extension_opened_goes_to_a_window_of_its_profile() {
     }
     assert_eq!(route(&b, &TabsRequest::default()), TabRoute::None);
 }
+
+#[test]
+fn a_link_from_a_popup_opens_in_its_window() {
+    use super::tabs::{open_from_extension_page, page_space_id};
+    let (mut b, normal, _) = windows();
+    let space = b.windows[&normal].space_id.clone();
+    assert_eq!(page_space_id(&b, &normal, ""), space);
+    let tabs = b.tabs.len();
+    let request = |disposition: &str| crate::pages::OpenRequest {
+        url: "https://linked.example".into(),
+        disposition: disposition.into(),
+        ..Default::default()
+    };
+    assert!(!open_from_extension_page(
+        &mut b,
+        &normal,
+        "",
+        &request("background")
+    ));
+    assert_eq!(b.tabs.len(), tabs + 1);
+    assert!(open_from_extension_page(
+        &mut b,
+        &normal,
+        "",
+        &request("foreground")
+    ));
+    assert_eq!(b.tabs.len(), tabs + 2);
+    let windows = b.windows.len();
+    assert!(open_from_extension_page(
+        &mut b,
+        &normal,
+        "",
+        &request("window")
+    ));
+    assert_eq!(b.windows.len(), windows + 1);
+    assert!(!open_from_extension_page(
+        &mut b,
+        &normal,
+        "",
+        &request("current")
+    ));
+}

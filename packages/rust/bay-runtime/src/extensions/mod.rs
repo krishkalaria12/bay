@@ -314,9 +314,9 @@ pub fn popup_size(width: f32, height: f32) -> (f32, f32) {
     )
 }
 
-/// The script a popup's page runs to say its size, and to wait for the next change (ExtensionOverlays MEASURE): its
-/// answer is `{w, h}` as JSON text.
-pub const MEASURE_POPUP: &str = r#"(() => new Promise((resolve) => {
+/// The script a popup's page runs to say its size, or to wait for its next change (ExtensionOverlays MEASURE): it
+/// posts `{w, h}` as JSON text.
+pub const MEASURE_POPUP: &str = r#"
 const measure = () => {
   const d = document.documentElement, b = document.body;
   return { w: Math.ceil(Math.max(d.scrollWidth, b ? b.scrollWidth : 0)), h: Math.ceil(Math.max(d.scrollHeight, b ? b.scrollHeight : 0)) };
@@ -325,19 +325,18 @@ const last = window.__baySize;
 const now = measure();
 if (!last || last.w !== now.w || last.h !== now.h) {
   window.__baySize = now;
-  resolve(JSON.stringify(now));
+  post("result", JSON.stringify(now));
 } else {
   const ro = new ResizeObserver(() => {
     const m = measure();
     if (m.w === window.__baySize.w && m.h === window.__baySize.h) return;
     ro.disconnect();
     window.__baySize = m;
-    resolve(JSON.stringify(m));
+    post("result", JSON.stringify(m));
   });
   ro.observe(document.documentElement);
   if (document.body) ro.observe(document.body);
-}
-}))()"#;
+}"#;
 
 /// The size a measure's answer gives, within the popup's range.
 pub fn parse_measure(answer: &str) -> Option<(f32, f32)> {
