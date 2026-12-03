@@ -85,6 +85,7 @@ pub struct PaneData {
     pub extensions: Slot<Vec<extensions::Extension>>,
     /// The extension whose details show.
     pub extension: Option<String>,
+    pub extension_link: Option<Entity<TextInput>>,
     pub images: HashMap<String, Option<Arc<Image>>>,
     pub sheet: Option<Sheet>,
     /// The pane last drawn: coming back to one reads it again, as a pane mounting does.

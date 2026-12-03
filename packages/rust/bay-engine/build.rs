@@ -60,6 +60,7 @@ fn main() {
     sources.push(manifest.join("src/macos/system.mm"));
     sources.push(manifest.join("src/macos/little_bay.mm"));
     sources.push(manifest.join("src/macos/capture.mm"));
+    sources.push(manifest.join("src/macos/extensions.mm"));
     for file in sources.iter().chain(&files(&glue, "h")) {
         println!("cargo:rerun-if-changed={}", file.display());
     }

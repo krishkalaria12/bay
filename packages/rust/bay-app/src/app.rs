@@ -150,6 +150,7 @@ fn launch() {
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::live::start(&shell, cx);
+        crate::extensions::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
@@ -795,6 +796,7 @@ impl Shell {
         crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
         crate::capture::follow(self, cx);
+        crate::extensions::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1255,6 +1257,9 @@ impl Shell {
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::Page { token, name, json } => {
+                if crate::extensions::page_event(token, &name, &json, cx) {
+                    return;
+                }
                 let Some(tab_id) = self.tokens.get(&token).cloned() else {
                     return;
                 };
@@ -1477,6 +1482,7 @@ impl Shell {
         let mut screens: Option<(bool, serde_json::Value)> = None;
         let mut capture_dev: Option<serde_json::Value> = None;
         let mut live: Option<serde_json::Value> = None;
+        let mut extensions: Option<serde_json::Value> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1651,6 +1657,11 @@ impl Shell {
                         live = command.get("run").map(|_| command.clone());
                         Some(Ok(crate::live::dev_read(command)))
                     }
+                    // Extensions (crate::extensions::dev): `{"app": "extensions"}` reads, `"do": …` acts.
+                    "extensions" => {
+                        extensions = command.get("do").map(|_| command.clone());
+                        Some(Ok(crate::extensions::describe(cx)))
+                    }
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
@@ -1707,6 +1718,9 @@ impl Shell {
         if let Some(command) = live {
             let shell = cx.entity();
             cx.defer(move |cx| crate::live::dev(command, &shell, cx));
+        }
+        if let Some(command) = extensions {
+            cx.defer(move |cx| crate::extensions::dev(command, cx));
         }
         if let Some((onboarding, command)) = screens {
             cx.defer(move |cx| {

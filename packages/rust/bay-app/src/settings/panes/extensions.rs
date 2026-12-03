@@ -13,24 +13,14 @@ use serde_json::{Value, json};
 use super::data::{self, ask};
 use super::kit::{self, Kind};
 use crate::app::Shell;
+use crate::extensions::{SETTINGS_WINDOW, add_from_web_store, load_unpacked};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, toggle};
 
+/// The space's extensions are read when the pane first shows them, and followed from then on (crate::extensions).
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
     if view.data.extensions.want(profile) {
-        let key = profile.to_owned();
-        ask(
-            view,
-            "nn_extensions_list",
-            profile,
-            json!({}),
-            cx,
-            move |this, a, _| {
-                this.data
-                    .extensions
-                    .answer(&key, Extension::parse_list(&a).unwrap_or_default());
-            },
-        );
+        crate::extensions::refresh(profile, true, cx);
     }
 }
 
@@ -42,8 +32,9 @@ fn change(
     args: Value,
     cx: &mut Context<SettingsWindow>,
 ) {
-    ask(view, name, profile, args, cx, |this, _, _| {
-        this.data.extensions.reset()
+    let key = profile.to_owned();
+    ask(view, name, profile, args, cx, move |_, _, cx| {
+        crate::extensions::refresh(&key, true, cx);
     });
 }
 
@@ -109,7 +100,7 @@ pub(super) fn pane(
     let space = kit::shown_space(view, "extensions", cx);
     let profile = data::profile_of(view, &space, cx);
     load(view, &profile, cx);
-    let list = view.data.extensions.value.clone().unwrap_or_default();
+    let list = crate::extensions::list(cx, &profile).unwrap_or_default();
     if let Some(ext) = view
         .data
         .extension
@@ -206,7 +197,13 @@ pub(super) fn pane(
             .on_click(move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx))
             .into_any_element()
     };
-    // Adding from a link and loading a folder need the install prompt, which the GPUI app doesn't have yet.
+    let field = view
+        .data
+        .extension_link
+        .get_or_insert_with(|| kit::new_field("chromewebstore.google.com/detail/…", "", cx))
+        .clone();
+    let can_add = !field.read(cx).text().trim().is_empty();
+    let to = profile.clone();
     let link = div()
         .flex()
         .items_center()
@@ -214,31 +211,25 @@ pub(super) fn pane(
         .child(
             div()
                 .w(px(210.))
-                .h(px(26.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .bg(color(bay_theme::form::form_colors(theme.dark).field))
-                .border(px(1.))
-                .border_color(color(bay_theme::form::form_colors(theme.dark).field_border))
-                .opacity(0.6)
-                .child(
-                    kit::note(
-                        "chromewebstore.google.com/detail/…",
-                        13.,
-                        &theme.text_tertiary,
-                    )
-                    .truncate(),
-                ),
+                .overflow_hidden()
+                .child(kit::field(&field, None, theme)),
         )
-        .child(kit::button(
-            "add-extension-link",
-            "Add",
-            Kind::Plain,
-            false,
-            theme,
-        ))
+        .child(
+            kit::button("add-extension-link", "Add", Kind::Plain, can_add, theme).when(
+                can_add,
+                |b| {
+                    b.on_click(cx.listener(move |_, _, _, cx| {
+                        let text = field.read(cx).text().trim().to_owned();
+                        field.update(cx, |f, cx| f.set_text("", cx));
+                        add_from_web_store(SETTINGS_WINDOW, &text, &to, cx);
+                    }))
+                },
+            ),
+        )
+        .into_any_element();
+    let to = profile.clone();
+    let unpacked = kit::button("load-unpacked", "Choose Folder…", Kind::Plain, true, theme)
+        .on_click(move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx))
         .into_any_element();
     out.push(section_header(theme, "Add extensions", None));
     out.push(group(
@@ -260,10 +251,7 @@ pub(super) fn pane(
                 theme,
                 "Load unpacked extension",
                 Some("For developers: load an extension folder with a manifest.json."),
-                Some(
-                    kit::button("load-unpacked", "Choose Folder…", Kind::Plain, false, theme)
-                        .into_any_element(),
-                ),
+                Some(unpacked),
             ),
         ],
     ));
