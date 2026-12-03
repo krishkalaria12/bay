@@ -46,6 +46,8 @@ pub struct PromptState {
     shell: Option<WeakEntity<Shell>>,
     /// Requests a check made up, by kind and key: answered here, never sent to the engine.
     fake: HashSet<String>,
+    /// The browser each window last made Chrome's active one.
+    active: HashMap<String, i64>,
     /// How many requests checks have made up.
     made_up: i64,
     /// The dialogs' views, by request.
@@ -171,6 +173,7 @@ pub fn page_event(
     match name {
         // Requests held for a browser no tab had yet.
         "ready" => {
+            follow_active(shell, cx);
             let tabs: Vec<(i64, String)> = shell
                 .store
                 .tabs
@@ -310,8 +313,32 @@ fn send_navigated(navigated: Navigated, cx: &mut App) {
     }
 }
 
+/// Each window's tab is Chrome's active one in it too: Chrome offers to save a password in that tab only.
+fn follow_active(shell: &Shell, cx: &mut App) {
+    with_state(cx, |s| {
+        s.active
+            .retain(|window, _| shell.store.windows.contains_key(window))
+    });
+    for window in shell.store.windows.keys() {
+        let Some(tab) = shell.store.active_tab_id(window, None) else {
+            continue;
+        };
+        let browser = shell.page_facts(&tab).browser_id;
+        let Some(live) = shell.live(&tab).filter(|_| browser != 0) else {
+            continue;
+        };
+        if with_state(cx, |s| s.active.get(window) == Some(&browser)) {
+            continue;
+        }
+        if engine::make_active(live.page()) {
+            with_state(cx, |s| s.active.insert(window.clone(), browser));
+        }
+    }
+}
+
 /// The tabs that went: what they asked is dismissed, and dialogs of windows that went answer no (follows the store).
 pub fn follow(shell: &Shell, cx: &mut App) {
+    follow_active(shell, cx);
     let Some(state) = cx.try_global::<PromptState>() else {
         return;
     };

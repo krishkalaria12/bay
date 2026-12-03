@@ -29,6 +29,7 @@ unsafe extern "C" {
         action: *const c_char,
     );
     fn bay_prompts_page_open_blocked_popup(page: *mut c_void, id: *const c_char, always: bool);
+    fn bay_prompts_page_make_active(page: *mut c_void) -> bool;
     fn bay_prompts_dev_bluetooth_chooser(browser_id: i32, unauthorized: bool) -> bool;
     fn bay_prompts_dev_records() -> *mut c_char;
     fn free(pointer: *mut c_void);
@@ -73,6 +74,9 @@ mod stub {
         _: *const c_char,
         _: bool,
     ) {
+    }
+    pub(super) unsafe fn bay_prompts_page_make_active(_: *mut c_void) -> bool {
+        false
     }
     pub(super) unsafe fn bay_prompts_dev_bluetooth_chooser(_: i32, _: bool) -> bool {
         false
@@ -184,6 +188,13 @@ pub fn open_blocked_popup(page: &PageView, id: &str, always: bool) {
     let id = c(id);
     // SAFETY: as resolve_password.
     unsafe { bay_prompts_page_open_blocked_popup(page.view().as_ptr(), id.as_ptr(), always) }
+}
+
+/// The page's tab made the active one of its Chrome window, so Chrome opens its bubbles (save password) for it. False
+/// before the page has a tab.
+pub fn make_active(page: &PageView) -> bool {
+    // SAFETY: as resolve_password.
+    unsafe { bay_prompts_page_make_active(page.view().as_ptr()) }
 }
 
 /// Tests (--bay-test-bluetooth-chooser): Chrome's Bluetooth chooser for the tab, no adapter behind it.

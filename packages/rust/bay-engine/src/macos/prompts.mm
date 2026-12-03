@@ -4,6 +4,8 @@
 #import <AppKit/AppKit.h>
 
 #import "NNCoreHost.h"
+#import "NNCoreInternal.h"
+#import "NNCoreTabStrip.h"
 #import "NNCoreWebView.h"
 
 namespace {
@@ -85,6 +87,18 @@ extern "C" void bay_prompts_page_resolve_autofill(void *page, long prompt_id, co
 
 extern "C" void bay_prompts_page_open_blocked_popup(void *page, const char *popup_id, bool always) {
   [(__bridge NNCoreWebView *)page openBlockedPopup:Text(popup_id) always:always];
+}
+
+// The page's tab made the active one of its Chrome window, as the app's own change (no "activateRequest" follows): Chrome
+// opens its bubbles (save password) for that tab only, so the one the app shows must be it. False before it has a tab.
+extern "C" bool bay_prompts_page_make_active(void *page) {
+  NNCoreWebView *view = (__bridge NNCoreWebView *)page;
+  NNCoreTab *tab = nncore_host::TabWithBrowserId(view.browserId);
+  NNCoreWindowController *window = tab ? [NNCoreWindowController holding:tab] : nil;
+  if (!window || window.standalone || !view.transferKey.length) return false;
+  const int strip = [window.coreWindow chromeWindowIdForProfile:tab.profile];
+  [NNCoreTabStrip command:0 command:@{@"op" : @"activate", @"strip" : @(strip), @"key" : view.transferKey}];
+  return true;
 }
 
 // Tests (--bay-test-bluetooth-chooser): Chrome's Bluetooth chooser for the tab with no adapter behind it.
