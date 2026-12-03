@@ -21,6 +21,9 @@ pub const SIDE_PANEL_MIN_WIDTH: f32 = 320.;
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 600.;
 pub const SIDE_PANEL_WIDTH: f32 = 360.;
 pub const SIDE_PANEL_HEADER: f32 = 40.;
+/// How far a side panel's edge stretches past its range, and how soon (window/constants.ts).
+const RESIZE_BAND: f32 = 36.;
+const RESIZE_BAND_SCALE: f32 = 90.;
 /// An action popup's size range (ExtensionOverlays.tsx).
 pub const POPUP_MIN_SIZE: (f32, f32) = (25., 25.);
 pub const POPUP_MAX_SIZE: (f32, f32) = (800., 600.);
@@ -107,6 +110,30 @@ pub fn toolbar_width(buttons: usize) -> f32 {
     } else {
         buttons as f32 * EXTENSION_BUTTON + 6.
     }
+}
+
+// MARK: Side panel (SidePanel.tsx, useResizeDrag.ts)
+
+/// The room a panel takes beside the card, `appear` of the way in (0 to 1).
+pub fn side_panel_room(width: f32, appear: f32, card_inset: f32) -> f32 {
+    appear * (width + card_inset - 1.)
+}
+
+/// A panel's width while its edge is dragged: past its range it stretches less and less.
+pub fn drag_width(width: f32) -> f32 {
+    let band = |over: f32| RESIZE_BAND * (1. - (-over / RESIZE_BAND_SCALE).exp());
+    if width > SIDE_PANEL_MAX_WIDTH {
+        SIDE_PANEL_MAX_WIDTH + band(width - SIDE_PANEL_MAX_WIDTH)
+    } else if width < SIDE_PANEL_MIN_WIDTH {
+        SIDE_PANEL_MIN_WIDTH - band(SIDE_PANEL_MIN_WIDTH - width)
+    } else {
+        width
+    }
+}
+
+/// The width kept when the edge is let go.
+pub fn settled_width(width: f32) -> f32 {
+    width.clamp(SIDE_PANEL_MIN_WIDTH, SIDE_PANEL_MAX_WIDTH)
 }
 
 /// An action's state for a tab, as the engine answers it (ActionState).

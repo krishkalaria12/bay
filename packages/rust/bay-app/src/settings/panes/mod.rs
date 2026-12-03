@@ -191,4 +191,5 @@ pub fn pane_sheet(
     links::rule_sheet(view, theme, cx)
         .or_else(|| plugins::plugin_sheet(view, theme, cx))
         .or_else(|| live_folders::connect_sheet(view, theme, cx))
+        .or_else(|| crate::extensions::overlays::settings_dialog(theme, cx))
 }

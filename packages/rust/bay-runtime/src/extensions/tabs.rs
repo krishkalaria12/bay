@@ -58,6 +58,24 @@ pub enum TabRoute {
     Window { url: String },
 }
 
+/// The request's window, else the last focused one of its profile that isn't private (addFromWebStore's target).
+pub fn window_of_profile(b: &Browser, request: &TabsRequest) -> Option<String> {
+    request
+        .window
+        .clone()
+        .filter(|w| b.windows.contains_key(w))
+        .or_else(|| {
+            b.ui.focus_order
+                .iter()
+                .find(|id| {
+                    b.windows.get(*id).is_some_and(|w| {
+                        !w.incognito && b.engine_profile(&w.space_id) == request.profile
+                    })
+                })
+                .cloned()
+        })
+}
+
 /// Where the request's tab opens: its window, else the last focused one of its profile, else the last focused. A
 /// live tab keeps its profile's cookies and storage: adopted only in a window showing that profile, else in a new
 /// window of it; without one, the address opens afresh.

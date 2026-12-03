@@ -640,3 +640,13 @@ fn a_link_from_a_popup_opens_in_its_window() {
         &request("current")
     ));
 }
+
+#[test]
+fn a_panels_edge_stretches_past_its_range_and_settles_in_it() {
+    assert_eq!(drag_width(400.), 400.);
+    assert!(drag_width(700.) > SIDE_PANEL_MAX_WIDTH && drag_width(5000.) <= 636.);
+    assert!(drag_width(100.) < SIDE_PANEL_MIN_WIDTH && drag_width(-5000.) >= 284.);
+    assert_eq!(settled_width(drag_width(700.)), 600.);
+    assert_eq!(side_panel_room(360., 1., 7.), 366.);
+    assert_eq!(side_panel_room(360., 0., 7.), 0.);
+}

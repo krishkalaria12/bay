@@ -60,6 +60,8 @@ struct Dynamic {
     closed_groups: Vec<(String, String)>,
     /// Bookmarks' lists, for the focused window's space.
     bookmarks: bay_runtime::menu_lists::BookmarkMenus,
+    /// Extensions' own items for the window in front: (id, name, icon).
+    extensions: Vec<(String, String, String)>,
     /// The person's shortcuts (Settings › Shortcuts).
     shortcuts: bay_runtime::shortcuts::Overrides,
 }
@@ -99,6 +101,7 @@ impl Dynamic {
             closed: bay_runtime::menu_lists::recently_closed(b),
             closed_groups: bay_runtime::menu_lists::recently_closed_groups(b),
             bookmarks,
+            extensions: crate::extensions::menu_bar_items(b),
             shortcuts: bay_runtime::shortcuts::overrides_of(b.settings.value("shortcuts")),
         }
     }
@@ -110,6 +113,7 @@ impl PartialEq for Dynamic {
             && self.closed == other.closed
             && self.closed_groups == other.closed_groups
             && self.bookmarks == other.bookmarks
+            && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
             && self.windows.len() == other.windows.len()
             && self
@@ -565,14 +569,7 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
         MenuItem::submenu("Tabs", tabs),
         MenuItem::submenu("Bookmarks", bookmarks_menu(d)),
         MenuItem::submenu("History", history_menu(d)),
-        MenuItem::submenu(
-            "Extensions",
-            vec![
-                cmd("Add Extension…", "addExtension"),
-                cmd("Manage Extensions…", "manageExtensions"),
-                cmd("Pin Extensions…", "pinExtensions"),
-            ],
-        ),
+        MenuItem::submenu("Extensions", extensions_menu(d)),
         MenuItem::submenu("Window", window).role("windows"),
         MenuItem::submenu(
             "Help",
@@ -587,6 +584,27 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
         )
         .role("help"),
     ]
+}
+
+/// The window's extensions, then Add, Manage and Pin (Menus.swift buildExtensions).
+fn extensions_menu(d: &Dynamic) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = d
+        .extensions
+        .iter()
+        .map(|(id, name, icon)| MenuItem {
+            image: icon.starts_with("data:").then(|| icon.clone()),
+            ..cmd_arg(name, "openExtension", id)
+        })
+        .collect();
+    if !items.is_empty() {
+        items.push(MenuItem::separator());
+    }
+    items.extend([
+        cmd("Add Extension…", "addExtension"),
+        cmd("Manage Extensions…", "manageExtensions"),
+        cmd("Pin Extensions…", "pinExtensions"),
+    ]);
+    items
 }
 
 fn spaces(d: &Dynamic) -> Vec<MenuItem> {

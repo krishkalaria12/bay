@@ -797,6 +797,9 @@ impl Render for BrowserWindow {
         if self.animating(cx) {
             window.request_animation_frame();
         }
+        let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
+        let panel_room = extension_panel.as_ref().map_or(0., |(room, _)| *room);
+        let extension_overlays = crate::extensions::overlays::render(self, &theme, window, cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let Some(w) = b.windows.get(&self.id) else {
@@ -827,6 +830,7 @@ impl Render for BrowserWindow {
         } else {
             layout::CARD_INSET
         };
+        let panel_room = if fullscreen_page { 0. } else { panel_room };
         let viewport = window.viewport_size();
         let (top, bottom, end) = if fullscreen_page {
             (0., 0., 0.)
@@ -844,7 +848,7 @@ impl Render for BrowserWindow {
             (layout::CARD_TOP, layout::CARD_INSET, layout::CARD_INSET)
         };
         let card_layout = CardLayout {
-            width: (f32::from(viewport.width) - slot - end).max(0.),
+            width: (f32::from(viewport.width) - slot - end - panel_room).max(0.),
             height: (f32::from(viewport.height) - top - bottom).max(0.),
             tab_layout_top,
             sidebar_open: w.sidebar_open,
@@ -956,7 +960,14 @@ impl Render for BrowserWindow {
             .pb(px(bottom))
             .when(right, |c| c.pl(px(end)))
             .when(!right, |c| c.pr(px(end)))
-            .child(card);
+            .flex()
+            .flex_row()
+            .child(div().flex_1().min_w_0().h_full().child(card))
+            .children(
+                extension_panel
+                    .filter(|_| !fullscreen_page)
+                    .map(|(_, panel)| panel),
+            );
         let shown_width = if sidebar_open { sidebar_width } else { 0. };
         div()
             .relative()
@@ -1164,6 +1175,7 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .when(panel_open, |root| {

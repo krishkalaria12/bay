@@ -525,12 +525,22 @@ fn toolbar_bar(
         tab.id.clone(),
     );
     let url_for_bar = tab.url.clone();
+    let end = if g.sidebar_button_end {
+        TOOLBAR_BUTTON + 2.
+    } else {
+        0.
+    };
     let right = if in_split { 12. + 2. * 28. } else { 12. }
-        + if g.sidebar_button_end {
-            TOOLBAR_BUTTON + 2.
-        } else {
-            0.
-        };
+        + end
+        + crate::extensions::toolbar::width(view, cx);
+    let extensions = crate::extensions::toolbar::render(
+        view,
+        theme,
+        &tab.id,
+        TOOLBAR_BUTTON_MID - 14.,
+        if in_split { 68. } else { 8. } + end,
+        cx,
+    );
     let mut bar = div()
         .id("toolbar")
         .relative()
@@ -668,6 +678,7 @@ fn toolbar_bar(
                             });
                         }),
                 )
+                .children(extensions)
                 .when(in_split, |d| {
                     d.child(
                         div()

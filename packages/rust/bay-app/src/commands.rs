@@ -113,6 +113,10 @@ const RUNS: &[&str] = &[
     "capture",
     "captureFullPage",
     "capturePortrait",
+    "openExtension",
+    "addExtension",
+    "manageExtensions",
+    "pinExtensions",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -155,6 +159,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             arg
         };
         shell.settings_request = Some(pane.map(str::to_owned));
+        return;
+    }
+    if command == "manageExtensions" {
+        shell.settings_request = Some(Some("extensions".to_owned()));
         return;
     }
     if command == "importBrowserData" {
@@ -676,6 +684,9 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             if let Some(t) = &page {
                 crate::capture::command(shell, command, &t.id, cx);
             }
+        }
+        "openExtension" | "addExtension" | "pinExtensions" => {
+            crate::extensions::command(shell, &window_id, command, arg, cx)
         }
         "moveTabToWindow" => {
             if let (Some(t), Some(to)) = (&tab, arg) {
