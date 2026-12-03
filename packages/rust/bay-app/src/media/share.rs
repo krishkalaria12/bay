@@ -31,6 +31,12 @@ pub struct ShareViews {
     icons: HashMap<i64, Option<Arc<Image>>>,
 }
 
+impl ShareViews {
+    pub fn forget_gone(&mut self, exists: impl Fn(&str) -> bool) {
+        self.bars.retain(|id, _| exists(id));
+    }
+}
+
 struct Bar {
     capturer: String,
     share: TabShare,

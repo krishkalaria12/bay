@@ -187,6 +187,17 @@ impl MediaState {
         self.casts.dialogs.retain(|id, _| exists(id));
     }
 
+    /// The tab's page went (unloaded, or closed): nothing of its plays, floats, captures or waits any more.
+    pub fn page_gone(&mut self, tab_id: &str) {
+        self.sessions.shift_remove(tab_id);
+        self.pip.remove(tab_id);
+        self.pip_open.remove(tab_id);
+        self.access.remove(tab_id);
+        self.auto_pip.remove(tab_id);
+        self.shares.page_gone(tab_id);
+        self.casts.dialogs.remove(tab_id);
+    }
+
     /// Why a tab stays awake for its media (tabLifecycle.ts): it captures, or its video floats.
     pub fn keep_alive_reason(&self, tab_id: &str) -> Option<&'static str> {
         if self.access.contains_key(tab_id) {
@@ -718,6 +729,25 @@ pub(crate) mod tests {
             1.,
         );
         assert!(!m.shows_mini_player(&b, &t), "nothing to show");
+    }
+
+    #[test]
+    fn an_unloaded_page_takes_its_media_with_it() {
+        let (mut b, w) = browser();
+        let t = tab(&mut b, &w, "https://music.example/");
+        let mut m = MediaState::default();
+        m.set_now_playing(&t, Some(report(PlaybackState::Playing, 1.)), 1.);
+        m.set_pip_state(&t, PipKind::Video, true);
+        m.set_access(
+            &t,
+            MediaAccess {
+                microphone: true,
+                ..Default::default()
+            },
+        );
+        m.page_gone(&t);
+        assert_eq!(m.sidebar_player_tab(&b, &w, Some(&t)), None);
+        assert_eq!(m.keep_alive_reason(&t), None);
     }
 
     #[test]

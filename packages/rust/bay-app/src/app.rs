@@ -941,6 +941,9 @@ impl Shell {
                 if hand_off {
                     shell::prepare_transfer(&tab_id);
                 }
+                if !hand_off {
+                    self.media.page_gone(&tab_id);
+                }
                 if let Some(live) = self.live.remove(&tab_id) {
                     self.tokens.remove(&live.token);
                 }

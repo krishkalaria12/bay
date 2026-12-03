@@ -342,7 +342,6 @@ fn corner_button(
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
         .shadow_sm()
-        .occlude()
         .role(gpui::Role::Button)
         .aria_label(name)
         .tooltip(bay_widgets::tooltip(name))

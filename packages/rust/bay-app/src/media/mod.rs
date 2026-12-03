@@ -95,6 +95,12 @@ impl Media {
         state
     }
 
+    /// The tab's page view went, for good: its media goes, and a new page is told of Picture in Picture again.
+    pub fn page_gone(&mut self, tab_id: &str) {
+        self.state.page_gone(tab_id);
+        self.auto_pip_pages.remove(tab_id);
+    }
+
     /// The artwork of a tab's session, when fetched; a data: PNG or JPEG shows at once.
     pub fn artwork(&self, tab_id: &str, url: &str) -> Option<Arc<Image>> {
         self.artwork
@@ -350,6 +356,7 @@ pub fn follow(shell: &mut Shell) {
         .media
         .artwork_order
         .retain(|(id, _)| tabs.contains(id));
+    shell.media.share_views.forget_gone(|id| tabs.contains(id));
     // A popover that closed goes, and the keyboard with it.
     let state = &shell.media.state;
     shell.media.popovers.retain(|kind, _| match kind {

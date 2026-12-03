@@ -229,6 +229,14 @@ impl Shares {
             .map(|(id, share)| (id.clone(), share))
     }
 
+    /// The tab's page went: its request and the share it captured go, unanswered.
+    pub fn page_gone(&mut self, tab_id: &str) {
+        self.requests.remove(tab_id);
+        self.sources.remove(tab_id);
+        self.selected.remove(tab_id);
+        self.tab_shares.shift_remove(tab_id);
+    }
+
     pub fn forget_gone(&mut self, exists: &impl Fn(&str) -> bool) {
         self.requests.retain(|id, _| exists(id));
         self.sources.retain(|id, _| exists(id));
