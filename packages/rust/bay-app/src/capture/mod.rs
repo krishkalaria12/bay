@@ -324,7 +324,10 @@ pub fn reply(shell: &Shell, reply: Reply, cx: &mut App) {
             tab_id,
             url,
             answer,
-        } => quote::selection_read(shell, &tab_id, &url, answer.as_deref(), cx),
+        } => {
+            let copied = quote::selection_read(shell, &tab_id, &url, answer.as_deref(), cx);
+            crate::site::quoted(&tab_id, copied, cx);
+        }
     }
 }
 

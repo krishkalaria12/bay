@@ -2,6 +2,7 @@
 //! and the selection popover, and each tab's part in them (`SiteTabs`): which popover is open, what the engine said
 //! of the site, and the page's selection and held link, dropped when the tab goes to another page.
 
+pub mod address;
 pub mod controls;
 pub mod link_preview;
 pub mod selection;
@@ -48,6 +49,8 @@ pub struct TabSite {
     /// The page's selection, and since when (ms); it shows after a moment.
     selection: Option<(PageSelection, f64)>,
     shown_selection: Option<PageSelection>,
+    /// Share Quote is making the selection's card: its button waits.
+    pub quoting: bool,
     pub preview: Option<Preview>,
     /// The page it's about (its address without the fragment).
     page: Option<String>,
@@ -155,6 +158,16 @@ impl SiteTabs {
         if let Some(t) = self.tabs.get_mut(tab_id) {
             t.selection = None;
             t.shown_selection = None;
+        }
+    }
+
+    /// Share Quote is over: the bar goes once the card is copied, and stays to try again when it wasn't.
+    pub fn quoted(&mut self, tab_id: &str, copied: bool) {
+        if let Some(t) = self.tabs.get_mut(tab_id) {
+            t.quoting = false;
+        }
+        if copied {
+            self.clear_selection(tab_id);
         }
     }
 
@@ -300,6 +313,20 @@ mod tests {
             Reaction::Redraw
         );
         assert_eq!(s.get("t").unwrap().shown_selection(), None);
+    }
+
+    #[test]
+    fn the_bar_goes_once_its_quote_is_copied() {
+        let mut s = SiteTabs::default();
+        s.page_event("t", "pageMessage", &selection("hello"), 0.);
+        s.tick(200.);
+        s.tab("t").quoting = true;
+        s.quoted("t", false);
+        assert!(!s.get("t").unwrap().quoting);
+        assert!(s.get("t").unwrap().shown_selection().is_some());
+        s.quoted("t", true);
+        assert_eq!(s.get("t").unwrap().shown_selection(), None);
+        s.quoted("gone", true);
     }
 
     #[test]

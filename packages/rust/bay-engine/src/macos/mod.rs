@@ -387,6 +387,7 @@ unsafe extern "C" fn perform_key_equivalent_hook(
 
 pub mod capture;
 pub mod shell;
+pub mod site;
 pub mod system;
 
 /// What the app hears of itself.

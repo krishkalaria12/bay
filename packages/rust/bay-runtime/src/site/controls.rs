@@ -374,6 +374,35 @@ pub fn clear_question(host: &str) -> (String, &'static str) {
     )
 }
 
+/// The command bar's Clear Cookies and Cache asks first (clearCookiesAndCache): its title and message.
+pub fn clear_cache_question(host: &str) -> (String, &'static str) {
+    (
+        format!("Clear cookies and cache for {host}?"),
+        "You'll be signed out of this site, and its offline data will be deleted. Cached files are cleared for the whole space.",
+    )
+}
+
+/// What Clear Cookies and Cache did: whether it worked, and its toast's title and message.
+pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, String) {
+    if answer.get("storage").and_then(Value::as_bool) != Some(true) {
+        return (
+            false,
+            "Couldn't Clear Site Data",
+            format!("Cookies for {host} may still be there. Try again."),
+        );
+    }
+    let cookies = answer.get("cookies").and_then(Value::as_u64).unwrap_or(0);
+    let message = if cookies > 0 {
+        format!(
+            "{} removed from {host}.",
+            crate::settings_panes::plural(cookies as usize, "cookie")
+        )
+    } else {
+        format!("Removed site data for {host}.")
+    };
+    (true, "Cookies and Cache Cleared", message)
+}
+
 /// An item in the More menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MoreItem {
@@ -645,6 +674,25 @@ mod tests {
             "Cleared site data"
         );
         assert_eq!(cleared_text(&json!({"cookies": 0})), "Cleared site data");
+    }
+
+    #[test]
+    fn clearing_the_cache_says_what_went_or_that_it_failed() {
+        assert_eq!(
+            clear_cache_toast("a.test", &json!({"cookies": 2, "storage": true})),
+            (
+                true,
+                "Cookies and Cache Cleared",
+                "2 cookies removed from a.test.".into()
+            )
+        );
+        assert_eq!(
+            clear_cache_toast("a.test", &json!({"cookies": false, "storage": true})).2,
+            "Removed site data for a.test."
+        );
+        let failed = clear_cache_toast("a.test", &json!({"error": "no"}));
+        assert!(!failed.0);
+        assert_eq!(failed.1, "Couldn't Clear Site Data");
     }
 
     #[test]

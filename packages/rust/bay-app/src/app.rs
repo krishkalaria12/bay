@@ -150,6 +150,7 @@ fn launch() {
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::live::start(&shell, cx);
+        crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();

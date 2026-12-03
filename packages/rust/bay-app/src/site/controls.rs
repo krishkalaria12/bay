@@ -189,7 +189,14 @@ fn panel(
         .pb(px(5.));
     if !site.details_open {
         scroll = scroll
-            .child(tiles(&shell, theme, tab_id, site.copied(now), bookmarked))
+            .child(tiles(
+                &shell,
+                theme,
+                tab_id,
+                origin.is_some(),
+                site.copied(now),
+                bookmarked,
+            ))
             .children(extensions(&shell, theme, tab_id, width))
             .children(
                 origin
@@ -304,6 +311,7 @@ fn tiles(
     shell: &Entity<Shell>,
     theme: &Theme,
     tab_id: &str,
+    web: bool,
     copied: bool,
     bookmarked: bool,
 ) -> AnyElement {
@@ -322,8 +330,7 @@ fn tiles(
         .flex()
         .gap(px(7.))
         .px(px(10.))
-        // No share sheet in this build yet: Share Page waits for it.
-        .child(action("share", "square.and.arrow.up", "Share Page", true))
+        .child(action("share", "square.and.arrow.up", "Share Page", !web))
         .child(action(
             "copy",
             if copied { "checkmark" } else { "link" },
@@ -746,7 +753,7 @@ fn details(
     .into_any_element()
 }
 
-/// A tile pressed: "copy" (Copy Clean Link), "capture", "bookmark" or "details".
+/// A tile pressed: "share", "copy" (Copy Clean Link), "capture", "bookmark" or "details".
 pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
     let Some(tab) = shell.read(cx).store.tabs.get(tab_id).cloned() else {
         return;
@@ -757,6 +764,10 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
             let now = shell.read(cx).store.now();
             state(cx).tabs.tab(tab_id).copied_until = now + 1400.;
             super::redraw_after(shell, 1400., cx);
+        }
+        "share" => {
+            super::close(tab_id, cx);
+            super::share_page(shell, tab_id, cx);
         }
         "capture" => {
             super::close(tab_id, cx);

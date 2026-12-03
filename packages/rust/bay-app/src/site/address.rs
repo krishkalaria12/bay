@@ -3,8 +3,11 @@
 //! toolbar; always in the sidebar, beside Copy Link).
 
 use bay_runtime::site::Popover;
+use bay_runtime::site::address::address;
 use bay_runtime::site::controls::{Level, insecure_warning};
-use bay_runtime::site::zoom::{indicator_icon, indicator_shown, label};
+use bay_runtime::site::selection::quote_available;
+use bay_runtime::site::zoom::{self, indicator_icon, indicator_shown};
+use bay_state::model::Tab;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, App, Context, Entity, MouseButton, SharedString, div, prelude::*, px};
@@ -104,13 +107,13 @@ fn warning(
         .into_any_element()
 }
 
-fn zoom_button(shell: &Entity<Shell>, theme: &Theme, tab_id: &str, zoom: f64) -> AnyElement {
+fn zoom_button(shell: &Entity<Shell>, theme: &Theme, tab_id: &str, factor: f64) -> AnyElement {
     let (shell, tab) = (shell.clone(), tab_id.to_owned());
     field_button(
         "address-zoom",
         theme,
-        indicator_icon(zoom),
-        &label(zoom),
+        indicator_icon(factor),
+        &zoom::label(factor),
         13.,
         24.,
         false,
@@ -187,22 +190,88 @@ pub fn toolbar_accessories(
     out
 }
 
-/// Copy Link in the sidebar's field (copyPageUrl): the page's clean address.
-fn copy_page_url(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
-    let Some(tab) = shell.read(cx).store.tabs.get(tab_id).cloned() else {
+const HAS_SELECTION: &str = "post('result', JSON.stringify(!!String(getSelection() || '').trim()))";
+
+/// Copy Link and ⇧⌘C (copyPageUrl): the page's address without its trackers, offering a link to the selected text
+/// when there is some.
+pub fn copy_page_url(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    let s = shell.read(cx);
+    let Some(tab) = s.store.tabs.get(tab_id).cloned() else {
         return;
     };
     if tab.url.is_empty() {
         return;
     }
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
+    if quote_available(&tab.url) {
+        s.evaluate_in(tab_id, HAS_SELECTION, move |answer| {
+            let _ = tx.send(answer);
+        });
+    }
     let clean = bay_core::input::clean::clean_url(&tab.url);
     copy_text(&clean, cx);
-    let title = if clean != tab.url {
-        "Copied a clean link without trackers"
-    } else {
+    let title = if clean == tab.url {
         "Copied Current URL"
+    } else {
+        "Copied a clean link without trackers"
     };
-    show(cx, &tab.window_id, Toast::new("link", title));
+    super::when_answered(rx, cx, move |answer, cx| {
+        let selected = answer.flatten().as_deref() == Some("true");
+        let mut toast = Toast::new("link", title);
+        if selected {
+            toast = toast
+                .message("Share a link directly to this text instead?")
+                .quote_link(&tab.id);
+        }
+        show(cx, &tab.window_id, toast);
+    });
+}
+
+/// The address in its field (AddressField): the site, and the rest of it under the pointer (the field is the
+/// "toolbar-url" group) or with Show Full URL.
+pub fn label(view: &BrowserWindow, theme: &Theme, tab: &Tab, cx: &App) -> AnyElement {
+    let full = view
+        .shell
+        .read(cx)
+        .store
+        .settings
+        .value("showFullUrl")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let parts = address(&tab.url, &tab.title, full);
+    let rest = |text: String| {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .child(div().min_w_0().truncate().child(SharedString::from(text)))
+    };
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(SharedString::from(parts.host)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .relative()
+                .text_color(color(&theme.text_secondary))
+                .child(rest(parts.trail).group_hover("toolbar-url", |s| s.invisible()))
+                .child(
+                    rest(parts.path)
+                        .invisible()
+                        .group_hover("toolbar-url", |s| s.visible()),
+                ),
+        )
+        .into_any_element()
 }
 
 /// The sidebar field's site buttons and its room for them at the start and end: the warning, the zoom button, Copy

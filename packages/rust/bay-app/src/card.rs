@@ -527,17 +527,17 @@ fn toolbar_bar(
 ) -> AnyElement {
     let site_buttons = crate::site::toolbar_accessories(view, theme, &tab.id, cx);
     let (url_start, url_end) = crate::site::toolbar_padding(view, &tab.id, cx);
+    let address = if tab.url.is_empty() {
+        "Search or enter address".into_any_element()
+    } else {
+        crate::site::label(view, theme, tab, cx)
+    };
     let shell = view.shell.read(cx);
     let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
     let history = shell.history_state(&tab.id);
     let window_id = view.id.clone();
     let has_page = !tab.url.is_empty();
     let progress = live.progress.clamp(0.08, 1.) as f32;
-    let url = if has_page {
-        bay_core::input::url::url_for_display(&tab.url)
-    } else {
-        "Search or enter address".to_owned()
-    };
     let (s1, s2, s3, s4, s5, s6) = (
         view.shell.clone(),
         view.shell.clone(),
@@ -690,7 +690,7 @@ fn toolbar_bar(
                         .text_ellipsis()
                         .role(Role::Button)
                         .aria_label("Address")
-                        .child(SharedString::from(url))
+                        .child(address)
                         .children(site_buttons)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

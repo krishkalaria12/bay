@@ -21,16 +21,71 @@ use crate::app::Shell;
 use crate::capture::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-pub use address::{sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
 pub use controls::sidebar_controls;
+pub use selection::{copy_link_to_selection, quoted};
 
 /// Every tab's site chrome.
 #[derive(Default)]
 pub struct SiteState {
     pub tabs: SiteTabs,
+    shell: Option<Entity<Shell>>,
 }
 
 impl Global for SiteState {}
+
+/// Keeps the shell for the commands, and the pages' "Search … for" menu item named after the default engine
+/// (startSelectionTools).
+pub fn start(shell: &Entity<Shell>, cx: &mut App) {
+    state(cx).shell = Some(shell.clone());
+    let mut named = String::new();
+    let mut name_engine = move |shell: &Entity<Shell>, cx: &App| {
+        let name = shell.read(cx).store.settings.search_engine().name;
+        if name != named {
+            bay_engine::macos::site::set_search_engine_name(&name);
+            named = name;
+        }
+    };
+    name_engine(shell, cx);
+    cx.observe(shell, move |shell, cx| name_engine(&shell, cx))
+        .detach();
+}
+
+/// One of the app's commands on the tab's page, run once the shell's update is over: "copyUrl", "share" or
+/// "clearCookiesAndCache".
+pub fn command(command: &str, tab_id: &str, cx: &mut App) {
+    let (command, tab_id) = (command.to_owned(), tab_id.to_owned());
+    cx.defer(move |cx| {
+        let Some(shell) = state(cx).shell.clone() else {
+            return;
+        };
+        match command.as_str() {
+            "copyUrl" => address::copy_page_url(&shell, &tab_id, cx),
+            "share" => share_page(&shell, &tab_id, cx),
+            "clearCookiesAndCache" => clear_cookies_and_cache(&shell, &tab_id, false, cx),
+            _ => {}
+        }
+    });
+}
+
+/// The share sheet for the tab's page (sharePage).
+pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
+    let s = shell.read(cx);
+    let (Some(tab), Some(live)) = (s.store.tabs.get(tab_id), s.live(tab_id)) else {
+        return;
+    };
+    if origin_of(&tab.url).is_some() {
+        bay_engine::macos::site::share(live.page(), &tab.url, page_title(tab));
+    }
+}
+
+/// The name a tab's page goes by: the person's, else its own.
+fn page_title(tab: &bay_state::model::Tab) -> &str {
+    tab.custom_title
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&tab.title)
+}
 
 fn state(cx: &mut App) -> &mut SiteState {
     cx.default_global::<SiteState>()
@@ -101,6 +156,13 @@ pub fn toggle(shell: &Entity<Shell>, tab_id: &str, popover: Popover, cx: &mut Ap
         load(shell, tab_id, cx);
     }
     cx.refresh_windows();
+}
+
+/// Opens Site Controls for the tab (its menu's item).
+pub fn open_controls(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    if tab(tab_id, cx).popover != Some(Popover::SiteControls) {
+        toggle(shell, tab_id, Popover::SiteControls, cx);
+    }
 }
 
 pub fn close(tab_id: &str, cx: &mut App) {
@@ -317,6 +379,56 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     );
 }
 
+/// Clear Cookies and Cache (clearSiteData.ts): asked first unless `confirmed`, then the site's cookies and storage go,
+/// and the whole space's cache (Chromium clears it only whole); a private window's goes when it closes.
+fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut App) {
+    let s = shell.read(cx);
+    let Some(tab) = s.store.tabs.get(tab_id) else {
+        return;
+    };
+    let (Some(origin), Some(profile)) = (origin_of(&tab.url), profile(s, tab_id)) else {
+        return;
+    };
+    let window = tab.window_id.clone();
+    let private = s.store.windows.get(&window).is_some_and(|w| w.incognito);
+    let host = model::host_of(Some(&origin));
+    let (title, message) = model::clear_cache_question(&host);
+    if !confirmed && !bay_engine::macos::shell::confirm_destructive(&title, message, "Clear") {
+        return;
+    }
+    let (cleared, cache) = futures::channel::oneshot::channel::<()>();
+    if private {
+        let _ = cleared.send(());
+    } else {
+        bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move || {
+            let _ = cleared.send(());
+        });
+    }
+    let (shell2, id) = (shell.clone(), tab_id.to_owned());
+    let args = json!({ "origin": origin });
+    ask(
+        shell,
+        "nn_site_data_clear",
+        &profile,
+        args,
+        cx,
+        move |answer, cx| {
+            when_answered(cache, cx, move |_, cx| {
+                let (done, title, message) = model::clear_cache_toast(&host, &answer);
+                let icon = if done {
+                    "trash"
+                } else {
+                    "exclamationmark.triangle"
+                };
+                show(cx, &window, Toast::new(icon, title).message(message));
+                if done {
+                    shell2.read(cx).tab_command(&id, "reload");
+                }
+            });
+        },
+    );
+}
+
 /// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs.
 pub fn copy_text(text: &str, cx: &mut App) {
     if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
@@ -375,7 +487,10 @@ pub fn page_event(
                 );
                 cx.defer(move |cx| selection::search(&entity, &id, &text, keys, cx));
             }
-            Some("copyLinkToHighlight") => selection::copy_link_to_selection(shell, tab_id, cx),
+            Some("copyLinkToHighlight") => {
+                let (entity, id) = (cx.entity(), tab_id.to_owned());
+                cx.defer(move |cx| selection::copy_link_to_selection(&entity, &id, cx));
+            }
             _ => {}
         }
         return;
@@ -402,7 +517,8 @@ pub fn page_event(
 
 /// The harness's site commands: `{"app": "site", "do": …, "tab": id}`. "state" reads the tab's; "toggle" opens or
 /// closes Site Controls (`"popover": "zoom"` the bubble); "details" shows its details; "permission" sets `kind` to
-/// `value`; "blocking" switches the blocker (`on`); "clearData" clears without asking; "more" runs a More menu item
+/// `value`; "blocking" switches the blocker (`on`); "clearData" and "clearCache" clear without asking; "copyUrl" and "copyLink" copy; "pageCommand" is a page's own
+/// command (`data`: {command, text, modifiers}); "more" runs a More menu item
 /// (`id`); "message" posts a page message (`kind`, `data`) as the page's script would; "search" and "quote" press the
 /// selection's buttons; "preview" presses a link card's button (`id`); "boost" switches one (`id`, `on`).
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
@@ -439,6 +555,16 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             set_blocking(shell, &tab_id, on, cx)
         }
         "clearData" => clear_data(shell, &tab_id, true, cx),
+        "clearCache" => clear_cookies_and_cache(shell, &tab_id, true, cx),
+        "copyUrl" => address::copy_page_url(shell, &tab_id, cx),
+        "copyLink" => selection::copy_link_to_selection(shell, &tab_id, cx),
+        "pageCommand" => {
+            let (id, payload) = (
+                tab_id.clone(),
+                command.get("data").cloned().unwrap_or_default(),
+            );
+            shell.update(cx, |s, cx| page_event(s, &id, "command", &payload, cx));
+        }
         "more" => controls::run_more(shell, &tab_id, text("id"), cx),
         "tile" => controls::run_tile(shell, &tab_id, text("id"), cx),
         "boost" => {
@@ -491,6 +617,7 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "settings": t.settings.as_ref().map(|(o, s)| json!({ "origin": o, "values": s.0 })),
         "blocker": t.blocker.map(|b| json!({ "enabled": b.enabled, "allowed": b.allowed })),
         "selection": t.shown_selection().map(|s| s.text.clone()),
+        "quoting": t.quoting,
         "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
     })
 }

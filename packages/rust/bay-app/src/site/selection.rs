@@ -61,9 +61,10 @@ pub fn search(
     });
 }
 
-/// Share Quote: the selection on a card with a link to it (capture's share_selection_quote).
+/// Share Quote: the selection on a card with a link to it (capture's share_selection_quote), which says when it's over
+/// (`quoted`).
 pub fn share_quote(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
-    state(cx).tabs.clear_selection(tab_id);
+    state(cx).tabs.tab(tab_id).quoting = true;
     let id = tab_id.to_owned();
     shell.update(cx, |shell, cx| {
         crate::capture::share_selection_quote(shell, &id, cx)
@@ -71,9 +72,16 @@ pub fn share_quote(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The selection's card is on the clipboard, or couldn't be made.
+pub fn quoted(tab_id: &str, copied: bool, cx: &mut App) {
+    state(cx).tabs.quoted(tab_id, copied);
+    cx.refresh_windows();
+}
+
 /// Copy Link to Highlight (copyLinkToSelection): a link straight to the selected text.
-pub fn copy_link_to_selection(shell: &Shell, tab_id: &str, cx: &mut Context<Shell>) {
-    let Some(tab) = shell.store.tabs.get(tab_id) else {
+pub fn copy_link_to_selection(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    let s = shell.read(cx);
+    let Some(tab) = s.store.tabs.get(tab_id) else {
         return;
     };
     if !quote_available(&tab.url) {
@@ -81,12 +89,21 @@ pub fn copy_link_to_selection(shell: &Shell, tab_id: &str, cx: &mut Context<Shel
     }
     let (url, window) = (tab.url.clone(), tab.window_id.clone());
     let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-    shell.evaluate_in(tab_id, SELECTION_CONTEXT, move |answer| {
+    s.evaluate_in(tab_id, SELECTION_CONTEXT, move |answer| {
         let _ = tx.send(answer);
     });
+    let (shell, id) = (shell.clone(), tab_id.to_owned());
     super::when_answered(rx, cx, move |answer, cx| {
+        // The page may have gone on to another while it answered.
+        let there = shell
+            .read(cx)
+            .store
+            .tabs
+            .get(&id)
+            .is_some_and(|t| t.url == url);
         let link = answer
             .flatten()
+            .filter(|_| there)
             .and_then(|a| serde_json::from_str::<SelectionContext>(&a).ok())
             .and_then(|context| selection_link(&url, &context));
         if let Some(link) = link {
@@ -161,7 +178,7 @@ pub fn bar(
     let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(quote), area)?;
     let (s1, s2) = (view.shell.clone(), view.shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
-    let text = selection.text.clone();
+    let (text, quoting) = (selection.text.clone(), site.quoting);
     let search_button = button(
         "selection-search",
         theme,
@@ -192,12 +209,15 @@ pub fn bar(
             "Share Quote",
             "Share Quote".to_owned(),
         )
+        .when(site.quoting, |d| d.opacity(0.5))
         .tooltip(bay_widgets::tooltip(
             "Copy the selected text as a card and link",
         ))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            share_quote(&s2, &t2, cx);
+            if !quoting {
+                share_quote(&s2, &t2, cx);
+            }
         })
     });
     let key = format!("selection-bar-{}-{}", selection.rect.x, selection.rect.y);
