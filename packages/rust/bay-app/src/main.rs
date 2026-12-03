@@ -46,6 +46,8 @@ mod sharing;
 #[cfg(target_os = "macos")]
 mod sidebar;
 #[cfg(target_os = "macos")]
+mod site;
+#[cfg(target_os = "macos")]
 mod space_icons;
 #[cfg(target_os = "macos")]
 mod space_panel;

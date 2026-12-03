@@ -9,7 +9,7 @@
 mod layer;
 mod markup;
 mod quote;
-mod toast;
+pub mod toast;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

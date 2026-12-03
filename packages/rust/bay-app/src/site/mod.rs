@@ -1,0 +1,496 @@
+//! What sits on a site's page and its address (components/site): Site Controls (controls.rs), the zoom button and
+//! bubble (zoom.rs), the link preview (preview.rs) and the selection popover (selection.rs). Each tab's part is
+//! bay-runtime's `SiteTabs`, kept here as a global; the page's events reach it from the shell (`page_event`).
+
+mod address;
+mod controls;
+pub mod popover;
+mod preview;
+mod selection;
+mod zoom;
+
+use std::time::Duration;
+
+use bay_runtime::site::controls::{self as model, Blocker, SecurityInfo, SiteSettings, origin_of};
+use bay_runtime::site::{Popover, Reaction, SiteTabs};
+use bay_theme::Theme;
+use gpui::{AnyElement, App, Context, Entity, Global};
+use serde_json::{Value, json};
+
+use crate::app::Shell;
+use crate::capture::toast::{Toast, show};
+use crate::window::BrowserWindow;
+
+pub use address::{sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub use controls::sidebar_controls;
+
+/// Every tab's site chrome.
+#[derive(Default)]
+pub struct SiteState {
+    pub tabs: SiteTabs,
+}
+
+impl Global for SiteState {}
+
+fn state(cx: &mut App) -> &mut SiteState {
+    cx.default_global::<SiteState>()
+}
+
+/// The tab's site chrome as it is now.
+pub fn tab(tab_id: &str, cx: &App) -> bay_runtime::site::TabSite {
+    cx.try_global::<SiteState>()
+        .and_then(|s| s.tabs.get(tab_id).cloned())
+        .unwrap_or_default()
+}
+
+/// What the page's pane shows over it: Site Controls or the zoom bubble (in the toolbar's layout), the selection's bar
+/// and a held link's card. `area`: the page's size; `side`: where a popover lines up (right of the toolbar's end, or
+/// left at the address's start).
+pub fn page_layer(
+    view: &BrowserWindow,
+    theme: &Theme,
+    tab_id: &str,
+    area: (f64, f64),
+    side: PopoverSide,
+    cx: &mut Context<BrowserWindow>,
+) -> Vec<AnyElement> {
+    let shell = view.shell.read(cx);
+    let zoom = shell.store.tabs.get(tab_id).map_or(1., |t| t.zoom.0);
+    let zoom = if zoom > 0. { zoom } else { 1. };
+    let site = tab(tab_id, cx);
+    let mut out = Vec::new();
+    out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
+    out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
+    match site.popover {
+        Some(Popover::SiteControls) if !side.in_sidebar => out.extend(controls::in_page(
+            view,
+            theme,
+            tab_id,
+            &site,
+            side,
+            area.1 as f32,
+            cx,
+        )),
+        Some(Popover::Zoom) => out.extend(zoom::bubble(view, theme, tab_id, side, cx)),
+        _ => {}
+    }
+    out
+}
+
+/// Where a pane's popovers line up (TabPageCard's popoverSide).
+#[derive(Clone, Copy, Debug)]
+pub struct PopoverSide {
+    /// Points from the pane's right edge, under the toolbar; else from its left.
+    pub right: Option<f32>,
+    pub left: f32,
+    /// Site Controls opens from the sidebar's field instead (SidebarSiteControls).
+    pub in_sidebar: bool,
+}
+
+/// The engine profile of the tab's space.
+fn profile(shell: &Shell, tab_id: &str) -> Option<String> {
+    let t = shell.store.tabs.get(tab_id)?;
+    Some(shell.store.engine_profile(&t.space_id))
+}
+
+/// Opens the popover, or closes it when it's the one open; Site Controls reads the site's settings as it opens.
+pub fn toggle(shell: &Entity<Shell>, tab_id: &str, popover: Popover, cx: &mut App) {
+    let open = state(cx).tabs.toggle(tab_id, popover);
+    if open && popover == Popover::SiteControls {
+        crate::library::start(cx);
+        load(shell, tab_id, cx);
+    }
+    cx.refresh_windows();
+}
+
+pub fn close(tab_id: &str, cx: &mut App) {
+    if state(cx).tabs.close(tab_id) {
+        cx.refresh_windows();
+    }
+}
+
+/// Runs `then` with the answer in the app, once it comes.
+fn when_answered<T: 'static>(
+    rx: futures::channel::oneshot::Receiver<T>,
+    cx: &mut App,
+    then: impl FnOnce(Option<T>, &mut App) + 'static,
+) {
+    cx.spawn(async move |cx| {
+        let answer = rx.await.ok();
+        cx.update(|cx| then(answer, cx));
+    })
+    .detach();
+}
+
+/// Asks the engine (a service call) and hands its answer to `then`.
+fn ask(
+    shell: &Entity<Shell>,
+    name: &str,
+    profile: &str,
+    args: Value,
+    cx: &mut App,
+    then: impl FnOnce(Value, &mut App) + 'static,
+) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    shell.update(cx, |shell, _| {
+        shell.engine.call(name, profile, args, move |answer| {
+            let _ = tx.send(answer);
+        })
+    });
+    when_answered(rx, cx, move |a, cx| {
+        then(a.unwrap_or_else(|| json!({ "error": "no answer" })), cx)
+    });
+}
+
+/// A content blocker command, its answer to `then`.
+fn blocker(command: &str, args: Value, cx: &mut App, then: impl FnOnce(Value, &mut App) + 'static) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    bay_engine::macos::shell::content_blocker(command, args, move |answer| {
+        let _ = tx.send(answer);
+    });
+    when_answered(rx, cx, move |a, cx| then(a.unwrap_or(Value::Null), cx));
+}
+
+/// What Site Controls shows of the site: its settings, the ad blocker and the connection, read again.
+fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    let s = shell.read(cx);
+    let url = s.store.tabs.get(tab_id).map(|t| t.url.clone());
+    let profile = profile(s, tab_id);
+    if let Some(live) = s.live(tab_id) {
+        let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
+        live.page().security_info(move |json| {
+            let _ = tx.send(json);
+        });
+        let id = tab_id.to_owned();
+        when_answered(rx, cx, move |json, cx| {
+            let info = json
+                .flatten()
+                .and_then(|j| serde_json::from_str::<Value>(&j).ok())
+                .and_then(|v| SecurityInfo::parse(&v));
+            if info.is_some() {
+                state(cx).tabs.tab(&id).security = info;
+                cx.refresh_windows();
+            }
+        });
+    }
+    let (Some(url), Some(profile)) = (url, profile) else {
+        return;
+    };
+    let Some(origin) = origin_of(&url) else {
+        return;
+    };
+    read_settings(shell, tab_id, &profile, &origin, cx);
+    let host = model::host_of(Some(&origin));
+    let id = tab_id.to_owned();
+    blocker("state", json!({}), cx, move |st, cx| {
+        let enabled = st.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+        blocker("isAllowed", json!({ "host": host }), cx, move |a, cx| {
+            let allowed = a.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+            state(cx).tabs.tab(&id).blocker = Some(Blocker { enabled, allowed });
+            cx.refresh_windows();
+        });
+    });
+}
+
+fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &str, cx: &mut App) {
+    let (id, o) = (tab_id.to_owned(), origin.to_owned());
+    ask(
+        shell,
+        "nn_site_settings_get",
+        profile,
+        json!({ "origin": origin }),
+        cx,
+        move |a, cx| {
+            if let Some(settings) = SiteSettings::from_answer(&a) {
+                state(cx).tabs.tab(&id).settings = Some((o, settings));
+                cx.refresh_windows();
+            }
+        },
+    );
+}
+
+/// A permission chosen (setPermission): written for the site, read back; Sound mutes or unmutes the tab too.
+pub fn set_permission(shell: &Entity<Shell>, tab_id: &str, kind: &str, value: &str, cx: &mut App) {
+    let s = shell.read(cx);
+    let (Some(url), Some(profile)) = (
+        s.store.tabs.get(tab_id).map(|t| t.url.clone()),
+        profile(s, tab_id),
+    ) else {
+        return;
+    };
+    let Some(origin) = origin_of(&url) else {
+        return;
+    };
+    let args = json!({ "origin": origin, "type": kind, "value": value });
+    let (shell2, id, p) = (shell.clone(), tab_id.to_owned(), profile.clone());
+    ask(
+        shell,
+        "nn_site_settings_set",
+        &profile,
+        args,
+        cx,
+        move |_, cx| {
+            read_settings(&shell2, &id, &p, &origin, cx);
+        },
+    );
+    if kind == "sound" {
+        let (id, muted) = (tab_id.to_owned(), value == "block");
+        crate::app::update_store(shell, cx, |b| b.set_muted(&[id], muted));
+    }
+}
+
+/// Block ads and trackers switched (toggleBlocker): the blocker lets the site through or not, the switch shows what
+/// it has, and the page loads again for its requests to follow.
+pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App) {
+    let s = shell.read(cx);
+    let Some(t) = s.store.tabs.get(tab_id) else {
+        return;
+    };
+    let host = model::host_of(origin_of(&t.url).as_deref());
+    let window = t.window_id.clone();
+    let (shell, id) = (shell.clone(), tab_id.to_owned());
+    blocker(
+        "setAllowed",
+        json!({ "host": host, "allowed": !on }),
+        cx,
+        move |answer, cx| {
+            let failed = answer.is_null() || answer.get("error").is_some();
+            blocker(
+                "isAllowed",
+                json!({ "host": host.clone() }),
+                cx,
+                move |a, cx| {
+                    let allowed = a.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+                    if let Some(b) = state(cx).tabs.tab(&id).blocker.as_mut() {
+                        b.allowed = allowed;
+                    }
+                    if failed {
+                        show(
+                            cx,
+                            &window,
+                            Toast::new(
+                                "exclamationmark.triangle",
+                                "Couldn't Change the Ad Blocker",
+                            )
+                            .message(format!("Blocking on {host} is as it was. Try again.")),
+                        );
+                    } else {
+                        shell.read(cx).tab_command(&id, "reload");
+                    }
+                    cx.refresh_windows();
+                },
+            );
+        },
+    );
+}
+
+/// Clear Cookies and Data (clearData): asked first unless `confirmed`, then the site's cookies and storage go and the
+/// page loads again.
+pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut App) {
+    let s = shell.read(cx);
+    let (Some(url), Some(profile)) = (
+        s.store.tabs.get(tab_id).map(|t| t.url.clone()),
+        profile(s, tab_id),
+    ) else {
+        return;
+    };
+    let Some(origin) = origin_of(&url) else {
+        return;
+    };
+    let host = model::host_of(Some(&origin));
+    let (title, message) = model::clear_question(&host);
+    if !confirmed && !bay_engine::macos::shell::confirm_destructive(&title, message, "Clear") {
+        return;
+    }
+    let (shell2, id) = (shell.clone(), tab_id.to_owned());
+    ask(
+        shell,
+        "nn_site_data_clear",
+        &profile,
+        json!({ "origin": origin }),
+        cx,
+        move |a, cx| {
+            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a));
+            shell2.read(cx).tab_command(&id, "reload");
+            cx.refresh_windows();
+        },
+    );
+}
+
+/// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs.
+pub fn copy_text(text: &str, cx: &mut App) {
+    if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
+        use std::io::Write;
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| writeln!(f, "text\t{text}"));
+        return;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// Redraws after `ms`, promoting what has waited (a selection) on the way.
+fn redraw_after(shell: &Entity<Shell>, ms: f64, cx: &mut App) {
+    let shell = shell.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(ms.max(0.) as u64 + 5))
+            .await;
+        cx.update(|cx| {
+            let now = shell.read(cx).store.now();
+            state(cx).tabs.tick(now);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// A page event of the tab's: its popovers, selection, held link and connection follow it, and the page's Search and
+/// Copy Link to Highlight run.
+pub fn page_event(
+    shell: &Shell,
+    tab_id: &str,
+    name: &str,
+    payload: &Value,
+    cx: &mut Context<Shell>,
+) {
+    if name == "command" {
+        let text = payload
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mods = payload.get("modifiers").unwrap_or(&Value::Null);
+        let flag = |k: &str| mods.get(k).and_then(Value::as_bool).unwrap_or(false);
+        match payload.get("command").and_then(Value::as_str) {
+            Some("search") => {
+                let entity = cx.entity();
+                let (id, text) = (tab_id.to_owned(), text.to_owned());
+                let keys = (
+                    flag("metaKey") || flag("ctrlKey"),
+                    flag("shiftKey"),
+                    flag("altKey"),
+                    flag("middle"),
+                );
+                cx.defer(move |cx| selection::search(&entity, &id, &text, keys, cx));
+            }
+            Some("copyLinkToHighlight") => selection::copy_link_to_selection(shell, tab_id, cx),
+            _ => {}
+        }
+        return;
+    }
+    if name == "ready" {
+        state(cx)
+            .tabs
+            .retain(|id| shell.store.tabs.contains_key(id));
+    }
+    let now = shell.store.now();
+    match state(cx).tabs.page_event(tab_id, name, payload, now) {
+        Reaction::None => {}
+        Reaction::Redraw => cx.refresh_windows(),
+        Reaction::RedrawAfter(ms) => {
+            cx.refresh_windows();
+            redraw_after(&cx.entity(), ms, cx);
+        }
+        Reaction::FetchPreview { url, generation } => {
+            cx.refresh_windows();
+            preview::fetch(tab_id, &url, generation, cx);
+        }
+    }
+}
+
+/// The harness's site commands: `{"app": "site", "do": …, "tab": id}`. "state" reads the tab's; "toggle" opens or
+/// closes Site Controls (`"popover": "zoom"` the bubble); "details" shows its details; "permission" sets `kind` to
+/// `value`; "blocking" switches the blocker (`on`); "clearData" clears without asking; "more" runs a More menu item
+/// (`id`); "message" posts a page message (`kind`, `data`) as the page's script would; "search" and "quote" press the
+/// selection's buttons; "preview" presses a link card's button (`id`); "boost" switches one (`id`, `on`).
+pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
+    let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
+    let tab_id = text("tab").to_owned();
+    if !shell.read(cx).store.tabs.contains_key(&tab_id) {
+        return Err(format!("no tab {tab_id}"));
+    }
+    match text("do") {
+        "state" => {}
+        "toggle" => toggle(
+            shell,
+            &tab_id,
+            if text("popover") == "zoom" {
+                Popover::Zoom
+            } else {
+                Popover::SiteControls
+            },
+            cx,
+        ),
+        "details" => {
+            let t = state(cx).tabs.tab(&tab_id);
+            t.details_open = !t.details_open;
+            cx.refresh_windows();
+        }
+        "certificate" => {
+            let t = state(cx).tabs.tab(&tab_id);
+            t.certificate_open = !t.certificate_open;
+            cx.refresh_windows();
+        }
+        "permission" => set_permission(shell, &tab_id, text("kind"), text("value"), cx),
+        "blocking" => {
+            let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
+            set_blocking(shell, &tab_id, on, cx)
+        }
+        "clearData" => clear_data(shell, &tab_id, true, cx),
+        "more" => controls::run_more(shell, &tab_id, text("id"), cx),
+        "tile" => controls::run_tile(shell, &tab_id, text("id"), cx),
+        "boost" => {
+            let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
+            controls::set_boost(shell, text("id"), on, cx)
+        }
+        "message" => {
+            let payload = json!({ "kind": text("kind"), "data": command.get("data").cloned().unwrap_or_default() });
+            let id = tab_id.clone();
+            shell.update(cx, |s, cx| page_event(s, &id, "pageMessage", &payload, cx));
+        }
+        "search" => selection::search(
+            &shell.clone(),
+            &tab_id,
+            "",
+            (false, false, false, false),
+            cx,
+        ),
+        "quote" => selection::share_quote(shell, &tab_id, cx),
+        "preview" => preview::run(shell, &tab_id, text("id"), cx),
+        "zoom" => {
+            let step = command.get("step").and_then(Value::as_i64).unwrap_or(0) as i32;
+            zoom::step(shell, &tab_id, step, cx)
+        }
+        other => return Err(format!("no site command {other}")),
+    }
+    Ok(describe(&tab_id, cx))
+}
+
+/// The harness's read of the tab named in a site command, before the command runs.
+pub fn dev_state(command: &Value, cx: &App) -> Value {
+    describe(
+        command
+            .get("tab")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        cx,
+    )
+}
+
+/// The tab's site chrome, for the harness.
+fn describe(tab_id: &str, cx: &App) -> Value {
+    let t = tab(tab_id, cx);
+    json!({
+        "popover": t.popover.map(|p| format!("{p:?}")),
+        "details": t.details_open,
+        "certificate": t.certificate_open,
+        "cleared": t.cleared,
+        "security": t.security.as_ref().map(|s| format!("{:?}", s.level)),
+        "settings": t.settings.as_ref().map(|(o, s)| json!({ "origin": o, "values": s.0 })),
+        "blocker": t.blocker.map(|b| json!({ "enabled": b.enabled, "allowed": b.allowed })),
+        "selection": t.shown_selection().map(|s| s.text.clone()),
+        "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
+    })
+}

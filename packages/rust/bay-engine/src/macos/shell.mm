@@ -1039,6 +1039,16 @@ extern "C" void bay_shell_page_capture_picture(void *page, double scale, void *c
                                    }];
 }
 
+// The page's connection (securityInfo: level, certificate, protocol): JSON to `done` on the main thread, once.
+extern "C" void bay_shell_page_security_info(void *page, void *context, void (*done)(void *, const char *)) {
+  [Object<NNCoreWebView>(page) securityInfo:^(NSDictionary<NSString *, id> *info) {
+    NSString *json = Json(info);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(context, json.UTF8String);
+    });
+  }];
+}
+
 // The page's back and forward list: JSON [{url, title, offset}], to `done` on the main thread, once.
 extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *)) {
   [Object<NNCoreWebView>(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {
@@ -1168,6 +1178,8 @@ extern "C" void bay_shell_content_blocker(const char *command, const char *args,
     [NNCoreContentBlocker setList:string(@"id") enabled:boolean(@"enabled") completion:changed];
   } else if ([name isEqualToString:@"setAllowed"]) {
     [NNCoreContentBlocker setAllowed:boolean(@"allowed") onHost:string(@"host") completion:changed];
+  } else if ([name isEqualToString:@"isAllowed"]) {
+    [NNCoreContentBlocker isAllowedOnHost:string(@"host") completion:^(BOOL allowed) { answer(@{@"allowed" : @(allowed)}); }];
   } else if ([name isEqualToString:@"setPageAllowed"]) {
     [NNCoreContentBlocker setPageAllowed:boolean(@"allowed") onHost:string(@"host") remember:boolean(@"remember") completion:changed];
   } else if ([name isEqualToString:@"addList"]) {

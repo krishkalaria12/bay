@@ -409,6 +409,34 @@ fn pane(
             body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
         }
     }
+    // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
+    if !elsewhere && !blank && internal.is_none() {
+        let page_height = rect.height
+            - if toolbar {
+                f64::from(TOOLBAR_HEIGHT)
+            } else {
+                0.
+            };
+        let side = crate::site::PopoverSide {
+            right: toolbar.then_some(
+                8. + if geometry.sidebar_button_end {
+                    TOOLBAR_BUTTON + 2.
+                } else {
+                    0.
+                },
+            ),
+            left: geometry.url_left,
+            in_sidebar: card.address_in_sidebar && card.sidebar_open,
+        };
+        body = body.children(crate::site::page_layer(
+            view,
+            theme,
+            tab_id,
+            (rect.width, page_height),
+            side,
+            cx,
+        ));
+    }
     // A capture over the page (capture/layer.rs), under the toolbar.
     if !elsewhere && !blank && internal.is_none() {
         let page_height = rect.height
@@ -497,6 +525,8 @@ fn toolbar_bar(
     focused: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let site_buttons = crate::site::toolbar_accessories(view, theme, &tab.id, cx);
+    let (url_start, url_end) = crate::site::toolbar_padding(view, &tab.id, cx);
     let shell = view.shell.read(cx);
     let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
     let history = shell.history_state(&tab.id);
@@ -644,7 +674,9 @@ fn toolbar_bar(
                         .h(px(30.))
                         .flex()
                         .items_center()
-                        .px(px(10.))
+                        .pl(px(url_start))
+                        .pr(px(url_end))
+                        .group("toolbar-url")
                         .rounded(px(8.))
                         .bg(color(&theme.url_pill))
                         .text_size(px(13.))
@@ -659,6 +691,7 @@ fn toolbar_bar(
                         .role(Role::Button)
                         .aria_label("Address")
                         .child(SharedString::from(url))
+                        .children(site_buttons)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let (w, t, u) = (w2.clone(), t4.clone(), url_for_bar.clone());

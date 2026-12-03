@@ -133,6 +133,7 @@ unsafe extern "C" {
         done: Done,
     );
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_capture_picture(
         page: *mut c_void,
         scale: f64,
@@ -363,6 +364,14 @@ mod stub {
         // SAFETY: as evaluate.
         unsafe { done(context, std::ptr::null()) }
     }
+    pub(super) unsafe fn bay_shell_page_security_info(
+        _: *mut c_void,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
     pub(super) unsafe fn bay_shell_page_history(
         _: *mut c_void,
         context: *mut c_void,
@@ -573,7 +582,7 @@ pub fn components(done: impl FnOnce(Option<serde_json::Value>) + 'static) {
 }
 
 /// A content blocker command from Settings (NNCoreContentBlocker: "state", "setEnabled", "setList", "setAllowed",
-/// "setPageAllowed", "addList", "removeList", "userFilters", "setUserFilters"); `done` gets its JSON answer, with
+/// "isAllowed", "setPageAllowed", "addList", "removeList", "userFilters", "setUserFilters"); `done` gets its JSON answer, with
 /// "error" when it failed.
 pub fn content_blocker(
     command: &str,
@@ -1088,6 +1097,13 @@ impl PageView {
         let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_capture_picture(self.0.as_ptr(), scale, context, reply) }
+    }
+
+    /// The page's connection (securityInfo), as JSON: its level, certificate and protocol.
+    pub fn security_info(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_security_info(self.0.as_ptr(), context, reply) }
     }
 
     /// The page's back and forward list, as JSON.
