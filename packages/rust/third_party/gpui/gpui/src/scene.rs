@@ -71,7 +71,11 @@ pub struct Scene {
     pub subpixel_sprites: Vec<SubpixelSprite>,
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
+    /// The regions erased for native views and glass: a view with rounded
+    /// corners has several.
     pub native_views: Vec<PaintNativeView>,
+    /// The native views themselves, each once per occurrence.
+    attached_views: Vec<PaintNativeView>,
     pub liquid_glass_regions: Vec<LiquidGlassRegion>,
     pub visual_effect_regions: Vec<VisualEffectRegion>,
     animations: Vec<SpriteAnimation>,
@@ -95,6 +99,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.native_views.clear();
+        self.attached_views.clear();
         self.liquid_glass_regions.clear();
         self.visual_effect_regions.clear();
         self.animations.clear();
@@ -376,9 +381,7 @@ impl Scene {
     }
 
     pub fn attached_native_views(&self) -> impl DoubleEndedIterator<Item = &PaintNativeView> {
-        self.native_views
-            .iter()
-            .filter(|native_view| native_view.id != NativeViewId::LIQUID_GLASS)
+        self.attached_views.iter()
     }
 
     /// Returns whether the primitive was kept, rather than clipped away.
@@ -436,10 +439,23 @@ impl Scene {
                 surface.order = order;
                 self.surfaces.push(surface);
             }
-            Primitive::NativeView(native_view) => self.native_views.push(PaintNativeView {
-                order,
-                ..native_view
-            }),
+            Primitive::NativeView(native_view) => {
+                let native_view = PaintNativeView {
+                    order,
+                    ..native_view
+                };
+                self.attached_views.push(native_view);
+                let mask = native_view.content_mask.bounds;
+                self.native_views.extend(
+                    rounded_cutouts(native_view.bounds, native_view.corner_radii)
+                        .into_iter()
+                        .filter(|bounds| bounds.intersects(&mask))
+                        .map(|bounds| PaintNativeView {
+                            bounds,
+                            ..native_view
+                        }),
+                );
+            }
         }
     }
 
@@ -484,6 +500,8 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
         self.native_views
             .sort_by_key(|native_view| native_view.order);
+        self.attached_views
+            .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
         self.liquid_glass_regions.sort_by_key(|region| region.order);
         self.visual_effect_regions
@@ -525,10 +543,12 @@ impl Scene {
                 first_painted.push((native_view.id, native_view.hitbox_id));
             }
         }
-        self.native_views.retain(|native_view| {
+        let kept = |native_view: &PaintNativeView| {
             native_view.id == NativeViewId::LIQUID_GLASS
                 || first_painted.contains(&(native_view.id, native_view.hitbox_id))
-        });
+        };
+        self.native_views.retain(kept);
+        self.attached_views.retain(kept);
     }
 
     #[cfg_attr(
@@ -1385,6 +1405,8 @@ pub struct PaintNativeView {
     pub axis_scale: Point<f32>,
     /// How opaque the view is, from 0 to 1.
     pub opacity: f32,
+    /// The corners of `bounds` left as painted, once scaled.
+    pub corner_radii: Corners<ScaledPixels>,
 }
 
 impl PaintNativeView {
@@ -1407,6 +1429,7 @@ impl PaintNativeView {
             scale: 1.,
             axis_scale: Point { x: 1., y: 1. },
             opacity: 1.,
+            corner_radii: Corners::default(),
         }
     }
 
@@ -1481,6 +1504,77 @@ impl LiquidGlassRegion {
     pub fn is_clipped(&self) -> bool {
         self.visible_bounds() != self.bounds
     }
+}
+
+/// The rows that erase `bounds` within its rounded corners. No row reaches a
+/// pixel the corner only partly covers, so what was painted there keeps its
+/// smooth edge.
+fn rounded_cutouts(
+    bounds: Bounds<ScaledPixels>,
+    radii: Corners<ScaledPixels>,
+) -> SmallVec<[Bounds<ScaledPixels>; 1]> {
+    let (left, top) = (bounds.left().0, bounds.top().0);
+    let (right, bottom) = (bounds.right().0, bounds.bottom().0);
+    let limit = ((right - left) / 2.).min((bottom - top) / 2.).max(0.);
+    let [tl, tr, br, bl] = [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ]
+    .map(|radius| {
+        if radius.0 >= 1. {
+            radius.0.min(limit)
+        } else {
+            0.
+        }
+    });
+    let mut cutouts = SmallVec::new();
+    let mut push = |from: f32, to: f32, left_inset: f32, right_inset: f32| {
+        if to > from && right - right_inset > left + left_inset {
+            cutouts.push(Bounds::from_corners(
+                point(ScaledPixels(left + left_inset), ScaledPixels(from)),
+                point(ScaledPixels(right - right_inset), ScaledPixels(to)),
+            ));
+        }
+    };
+    let inset = |radius: f32, row: f32| {
+        let distance = radius - row;
+        if distance <= 0. {
+            0.
+        } else {
+            (radius - (radius * radius - distance * distance).max(0.).sqrt()).ceil()
+        }
+    };
+    // Both ends of the bounds, as runs of rows with the same insets.
+    for (left_radius, right_radius, at_top) in [(tl, tr, true), (bl, br, false)] {
+        let rows = left_radius.max(right_radius).ceil() as u32;
+        let mut run: Option<(u32, f32, f32)> = None;
+        for row in 0..=rows {
+            let insets = (row < rows).then(|| {
+                let row = row as f32;
+                (inset(left_radius, row), inset(right_radius, row))
+            });
+            if let Some((start, left_inset, right_inset)) = run
+                && insets != Some((left_inset, right_inset))
+            {
+                let (start, end) = (start as f32, row as f32);
+                if at_top {
+                    push(top + start, top + end, left_inset, right_inset);
+                } else {
+                    push(bottom - end, bottom - start, left_inset, right_inset);
+                }
+                run = None;
+            }
+            if let Some((left_inset, right_inset)) = insets
+                && run.is_none()
+            {
+                run = Some((row, left_inset, right_inset));
+            }
+        }
+    }
+    push(top + tl.max(tr).ceil(), bottom - bl.max(br).ceil(), 0., 0.);
+    cutouts
 }
 
 fn liquid_glass_cutouts(
@@ -1783,6 +1877,48 @@ mod tests {
             group_id: None,
             alpha: 1.,
         }
+    }
+
+    #[test]
+    fn a_rounded_native_view_keeps_what_was_painted_in_its_corners() {
+        let whole = Bounds::from_corners(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            point(ScaledPixels(100.), ScaledPixels(80.)),
+        );
+        assert_eq!(
+            rounded_cutouts(whole, Corners::default()).as_slice(),
+            [whole]
+        );
+
+        let radii = Corners {
+            bottom_left: ScaledPixels(20.),
+            bottom_right: ScaledPixels(20.),
+            ..Corners::default()
+        };
+        let cutouts = rounded_cutouts(whole, radii);
+        let erased = |x: f32, y: f32| {
+            let pixel = point(ScaledPixels(x + 0.5), ScaledPixels(y + 0.5));
+            cutouts
+                .iter()
+                .filter(|cutout| cutout.contains(&pixel))
+                .count()
+        };
+        assert_eq!(
+            (erased(0., 0.), erased(99., 0.)),
+            (1, 1),
+            "square at the top"
+        );
+        assert_eq!(
+            (erased(0., 79.), erased(99., 79.)),
+            (0, 0),
+            "round at the foot"
+        );
+        assert_eq!(
+            (erased(50., 79.), erased(50., 60.)),
+            (1, 1),
+            "each row once"
+        );
+        assert_eq!((erased(0., 59.), erased(8., 73.)), (1, 1));
     }
 
     fn native_view(id: u64, x: f32) -> PaintNativeView {

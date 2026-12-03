@@ -840,7 +840,8 @@ impl CornerShape {
         let Some(layer) = layer else {
             return;
         };
-        let continuous = NSString::from_str("continuous");
+        // As GPUI's own quads and the opening GPUI leaves for the view.
+        let circular = NSString::from_str("circular");
         unsafe {
             let (radius, corners, mask) = match self {
                 Self::Square => (0., 15, None),
@@ -855,7 +856,7 @@ impl CornerShape {
                     let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
                     let _: () = msg_send![&*mask, setFrame: frame];
                     let _: () = msg_send![&*mask, setCornerRadius: radius];
-                    let _: () = msg_send![&*mask, setCornerCurve: &*continuous];
+                    let _: () = msg_send![&*mask, setCornerCurve: &*circular];
                     let _: () = msg_send![&*mask, setMaskedCorners: corners];
                     set_layer_color(&mask, Some(&NSColor::blackColor()));
                     (0., 15, Some(mask))
@@ -873,7 +874,7 @@ impl CornerShape {
                 }
             };
             let _: () = msg_send![&*layer, setCornerRadius: radius];
-            let _: () = msg_send![&*layer, setCornerCurve: &*continuous];
+            let _: () = msg_send![&*layer, setCornerCurve: &*circular];
             let _: () = msg_send![&*layer, setMaskedCorners: corners];
             if radius > 0. {
                 let _: () = msg_send![&*layer, setMasksToBounds: Bool::YES];

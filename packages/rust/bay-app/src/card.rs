@@ -368,6 +368,10 @@ fn pane(
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
     let find = b.find.get(tab_id).cloned().filter(|f| f.open && !blank);
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
+    // A share's bar is over the page, which it pushes down.
+    let share_bar = (!elsewhere && !blank && internal.is_none() && !fullscreen)
+        .then(|| crate::media::share_bar(view, theme, tab_id, cx))
+        .flatten();
     let mut body = div().id("pane-body").relative().flex_1().min_h_0();
     if elsewhere {
         body = body.child(open_elsewhere(view, theme, tab_id));
@@ -384,7 +388,13 @@ fn pane(
     } else if let Some(page_name) = internal {
         body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {
-        body = body.child(page);
+        let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
+        let top = if toolbar || share_bar.is_some() {
+            0.
+        } else {
+            radius
+        };
+        body = body.child(rounded_page(page, top, radius));
     }
     // The app's own pages have no web page to load, find in, swipe or point at.
     if !elsewhere && !blank && internal.is_none() {
@@ -462,16 +472,12 @@ fn pane(
             cx,
         ));
     }
-    // Media over the page: the bar of a share (which pushes it down), and the share and cast pickers.
-    let mut share_bar = None;
+    // Media over the page: the share and cast pickers.
     if !elsewhere && !blank && internal.is_none() {
         let area = (rect.width as f32, rect.height as f32);
         body = body
             .children(crate::media::share_picker(view, theme, tab_id, area, cx))
             .children(crate::media::cast_picker(view, theme, tab_id, area, cx));
-        if !fullscreen {
-            share_bar = crate::media::share_bar(view, theme, tab_id, cx);
-        }
     }
     let activate = view.shell.clone();
     let activate_id = tab_id.to_owned();
@@ -505,6 +511,29 @@ fn pane(
         .children(share_bar)
         .child(body)
         .into_any_element()
+}
+
+/// A page filling its card, with the card's corners at its top and bottom: a div's own clip is square to a native view.
+fn rounded_page(page: gpui::NativeView, top: f32, bottom: f32) -> impl IntoElement {
+    let radii = gpui::Corners {
+        top_left: px(top),
+        top_right: px(top),
+        bottom_right: px(bottom),
+        bottom_left: px(bottom),
+    };
+    let rounded = page.clone();
+    div()
+        .size_full()
+        .relative()
+        .child(
+            gpui::canvas(
+                move |_, window, _| window.set_native_view_corner_radius(&rounded, radii),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0(),
+        )
+        .child(page)
 }
 
 // MARK: Toolbar (toolbar/Toolbar.tsx)
@@ -1493,7 +1522,10 @@ fn peek_layer(
                 .border_color(color(&theme.panel_border))
                 .shadow_lg()
                 .occlude()
-                .children(page)
+                .children(page.map(|page| {
+                    let radius = layout::CARD_RADIUS + 1.5;
+                    rounded_page(page, radius, radius)
+                }))
                 .with_animation(
                     SharedString::from(format!("peek-card:{}", peek.tab_id)),
                     animation.clone(),

@@ -324,6 +324,14 @@ impl Element for NativeViewElement {
             bounds: window.cover_bounds(hitbox.content_mask.bounds),
         };
         let opacity = window.element_opacity();
+        // The platform rounds the view; what was painted under its corners stays.
+        let painted_scale = window.scale_factor() * scale * axis_scale.x.min(axis_scale.y);
+        let corner_radii = self
+            .0
+            .0
+            .corner_radii
+            .get()
+            .map(|radius| radius.scale(painted_scale));
         window.next_frame.scene.insert_primitive(PaintNativeView {
             order: 0,
             id,
@@ -339,6 +347,7 @@ impl Element for NativeViewElement {
             } else {
                 opacity.clamp(0., 1.)
             },
+            corner_radii,
         });
     }
 }
