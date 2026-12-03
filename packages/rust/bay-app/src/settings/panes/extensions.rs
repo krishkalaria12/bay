@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::data::{self, ask};
 use super::kit::{self, Kind};
 use crate::app::Shell;
+use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, toggle};
 
@@ -492,15 +493,16 @@ fn details(
                     theme,
                 )
                 .when(may, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        if bay_engine::macos::shell::confirm_destructive(
-                            &format!("Remove “{name}”?"),
-                            message,
-                            "Remove",
-                        ) {
+                    b.on_click(cx.listener(move |_, _, _, cx| {
+                        let options =
+                            ConfirmOptions::new(&format!("Remove “{name}”?"), message, "Remove")
+                                .destructive()
+                                .within(SETTINGS);
+                        let (id, p) = (id.clone(), p.clone());
+                        when_confirmed_in(options, cx, move |this, cx| {
                             this.data.extension = None;
                             change(this, "nn_extensions_uninstall", &p, json!({ "id": id }), cx);
-                        }
+                        });
                     }))
                 }),
             )

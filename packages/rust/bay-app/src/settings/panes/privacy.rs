@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, blocker};
 use super::kit::{self, Kind};
 use super::site_icon;
+use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, row, section_header, toggle};
 
@@ -220,18 +221,6 @@ fn toggle_category(
     let Some(Some(state)) = view.data.blocker.value.as_ref() else {
         return;
     };
-    if !on
-        && category == "ads"
-        && !bay_engine::macos::shell::confirm(
-            "Turn Off Ad Blocker?",
-            "Bay's Ad Blocker hides ads so pages load faster and feel cleaner.",
-            "Turn Off",
-            None,
-        )
-        .0
-    {
-        return;
-    }
     let (lists, enabled) = state.category_change(category, on);
     let mut steps: Vec<(&'static str, Value)> = lists
         .into_iter()
@@ -240,7 +229,16 @@ fn toggle_category(
     if let Some(enabled) = enabled {
         steps.push(("setEnabled", json!({ "enabled": enabled })));
     }
-    blocker_steps(steps, cx);
+    if on || category != "ads" {
+        return blocker_steps(steps, cx);
+    }
+    let options = ConfirmOptions::new(
+        "Turn Off Ad Blocker?",
+        "Bay's Ad Blocker hides ads so pages load faster and feel cleaner.",
+        "Turn Off",
+    )
+    .within(SETTINGS);
+    when_confirmed_in(options, cx, |_, cx| blocker_steps(steps, cx));
 }
 
 /// A list turned on turns the blocker on too (enableFilterList).

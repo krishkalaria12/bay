@@ -26,6 +26,7 @@ use gpui::{
 
 use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::app::{Shell, update_store};
+use crate::prompts::{ConfirmOptions, change_store, when_confirmed};
 
 const ROW: f32 = 36.;
 const TREE_ROW: f32 = 28.;
@@ -168,19 +169,19 @@ impl BookmarksPage {
     /// Open All (openFolder), asking first for a big folder.
     fn open_all(&mut self, folder: &str, mode: FolderMode, cx: &mut Context<Self>) {
         let count = folder_urls(&self.shell.read(cx).store, folder).len();
-        if count > FOLDER_CONFIRM_OVER {
-            let (ok, _) = bay_engine::macos::shell::confirm(
-                &format!("Open {count} tabs?"),
-                "This folder has a lot of bookmarks.",
-                "Open All",
-                None,
-            );
-            if !ok {
-                return;
-            }
-        }
         let (folder, w) = (folder.to_owned(), self.window_id.clone());
-        update_store(&self.shell, cx, |b| open_folder(b, &folder, Some(&w), mode));
+        let options = ConfirmOptions::new(
+            &format!("Open {count} tabs?"),
+            "This folder has a lot of bookmarks.",
+            "Open All",
+        )
+        .within(&w);
+        let open = move |b: &mut bay_state::Browser| open_folder(b, &folder, Some(&w), mode);
+        if count > FOLDER_CONFIRM_OVER {
+            when_confirmed(options, cx, move |cx| change_store(cx, open));
+        } else {
+            update_store(&self.shell, cx, open);
+        }
     }
 
     /// Opens the bookmark sheet: on a bookmark or folder, or to add one into the folder shown (editBookmark).

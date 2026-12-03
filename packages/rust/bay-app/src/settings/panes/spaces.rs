@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::app::update_store;
 use crate::pages::button;
+use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 
@@ -30,31 +31,34 @@ fn edit_space_in_window(
     });
 }
 
-/// Delete Space… (deleteSpace): asks first; the store queues its engine data for deletion.
-fn delete_space(shell: &gpui::Entity<crate::app::Shell>, space: &str, cx: &mut gpui::App) -> bool {
-    let (name, only) = {
-        let b = &shell.read(cx).store;
-        (
-            b.spaces
-                .get(space)
-                .map(|s| s.name.clone())
-                .unwrap_or_default(),
-            b.space_order.len() <= 1,
-        )
+/// Delete Space… (deleteSpace): asks first; the store queues its engine data for deletion. The space's own page goes
+/// back to the list.
+fn delete_space(view: &SettingsWindow, space: &str, cx: &mut Context<SettingsWindow>) {
+    let name = {
+        let b = &view.shell.read(cx).store;
+        if b.space_order.len() <= 1 {
+            return;
+        }
+        b.spaces
+            .get(space)
+            .map(|s| s.name.clone())
+            .unwrap_or_default()
     };
-    if only {
-        return false;
-    }
-    let ok = bay_engine::macos::shell::confirm_destructive(
+    let options = ConfirmOptions::new(
         &format!("Delete \u{201c}{name}\u{201d}?"),
         "Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.",
         "Delete Space",
-    );
-    if ok {
-        let space = space.to_owned();
-        update_store(shell, cx, |b| b.delete_space(&space));
-    }
-    ok
+    )
+    .destructive()
+    .within(SETTINGS);
+    let space = space.to_owned();
+    when_confirmed_in(options, cx, move |this, cx| {
+        update_store(&this.shell, cx, |b| b.delete_space(&space));
+        if this.nav.space_id.as_ref() == Some(&space) {
+            this.nav.go("spaces", None);
+        }
+        cx.notify();
+    });
 }
 
 /// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
@@ -145,7 +149,7 @@ pub(super) fn spaces(
                                 update_store(&shell_menu, cx, |b| b.set_default_space(&menu_id))
                             }
                             Some("delete") => {
-                                delete_space(&shell_menu, &menu_id, cx);
+                                delete_space(this, &menu_id, cx);
                             }
                             _ => {}
                         }
@@ -591,13 +595,8 @@ pub(super) fn space_details(
                             .text_color(color(form.destructive))
                             .when(only, |b| b.opacity(0.5))
                             .on_click(cx.listener({
-                                let (shell, space) = (shell.clone(), space_owned.clone());
-                                move |this, _, _, cx| {
-                                    if !only && delete_space(&shell, &space, cx) {
-                                        this.nav.go("spaces", None);
-                                        cx.notify();
-                                    }
-                                }
+                                let space = space_owned.clone();
+                                move |this, _, _, cx| delete_space(this, &space, cx)
                             }))
                             .into_any_element(),
                     ),

@@ -284,7 +284,7 @@ pub fn follow(b: &mut Browser, cx: &mut App) {
 }
 
 /// "Would you like to see meeting alerts for this calendar?" (offerAlerts): Show Alerts connects the calendar,
-/// Cancel turns the alerts off. Asked once. A test instance (BAY_BACKGROUND) never shows it.
+/// Don't Show These Alerts turns them off. Asked once. A test instance (BAY_BACKGROUND) never shows it.
 fn offer_alerts(cx: &mut App) {
     if std::env::var_os("BAY_BACKGROUND").is_some() {
         return;
@@ -293,13 +293,13 @@ fn offer_alerts(cx: &mut App) {
         live_text().as_deref(),
         serde_json::json!({ "prompted": true }),
     ));
-    cx.defer(|cx| {
-        let (confirmed, _) = bay_engine::macos::shell::confirm(
-            "Would you like to see meeting alerts for this calendar?",
-            "Bay can alert you when a new meeting is about to begin. You can hide these alerts or manage how close to a meeting start they show up.",
-            "Show Alerts",
-            None,
-        );
+    let mut options = crate::prompts::ConfirmOptions::new(
+        "Would you like to see meeting alerts for this calendar?",
+        "Bay can alert you when a new meeting is about to begin. You can hide these alerts or manage how close to a meeting start they show up.",
+        "Show Alerts",
+    );
+    options.cancel_title = Some("Don't Show These Alerts".to_owned());
+    crate::prompts::confirm(options, cx, |confirmed, _, cx| {
         if !confirmed {
             write_live(&live_doc::with_calendar(
                 live_text().as_deref(),

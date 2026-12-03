@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
+use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, pop_up_row, row};
 
@@ -455,29 +456,31 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
-    if !bay_engine::macos::shell::confirm_destructive(
+    let options = ConfirmOptions::new(
         &format!(
             "Delete the password for {}?",
             host_label(&sheet.login.origin)
         ),
         "You won't be able to sign in with it automatically any more.",
         "Delete",
-    ) {
-        return;
-    }
+    )
+    .destructive()
+    .within(SETTINGS);
     let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
     let profile = sheet.profile.clone();
-    ask(
-        this,
-        "nn_passwords_remove",
-        &profile,
-        args,
-        cx,
-        |this, _, _| {
-            this.data.logins.reset();
-            this.data.sheet = None;
-        },
-    );
+    when_confirmed_in(options, cx, move |this, cx| {
+        ask(
+            this,
+            "nn_passwords_remove",
+            &profile,
+            args,
+            cx,
+            |this, _, _| {
+                this.data.logins.reset();
+                this.data.sheet = None;
+            },
+        );
+    });
 }
 
 pub(super) fn sheet(

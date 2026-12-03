@@ -19,6 +19,7 @@ use gpui::{
 
 use super::{button, checkbox, empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::app::{Shell, update_store};
+use crate::prompts::{ConfirmOptions, when_confirmed_in};
 
 const PAGE_WIDTH: f32 = 880.;
 const ROW: f32 = 38.;
@@ -166,15 +167,17 @@ impl HistoryPage {
     }
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let ok = bay_engine::macos::shell::confirm_destructive(
+        let ask = ConfirmOptions::new(
             "Remove selected items?",
             "Are you sure you want to delete these pages from your history?",
             "Remove",
-        );
-        if ok {
-            let urls = self.selected.drain().collect();
-            self.remove(urls, cx);
-        }
+        )
+        .destructive()
+        .within(&self.window_id);
+        when_confirmed_in(ask, cx, |this, cx| {
+            let urls = this.selected.drain().collect();
+            this.remove(urls, cx);
+        });
     }
 
     /// The row's menu (HistoryRow menu).
