@@ -207,14 +207,24 @@ NSDictionary *PictureInPictureState(NSDictionary *d) {
   };
 }
 
-NSDictionary *SelectionState(NSDictionary *d) {
-  NSString *text = Text(d, @"text", 4000);
+NSDictionary *RectState(NSDictionary *d) {
   NSDictionary *rect = Field<NSDictionary>(d, @"rect");
   double x, y, width, height;
-  if (!text || !Finite(rect, @"x", &x) || !Finite(rect, @"y", &y) || !Finite(rect, @"width", &width) ||
-      !Finite(rect, @"height", &height))
+  if (!Finite(rect, @"x", &x) || !Finite(rect, @"y", &y) || !Finite(rect, @"width", &width) || !Finite(rect, @"height", &height))
     return nil;
-  return @{@"text" : text, @"rect" : @{@"x" : @(x), @"y" : @(y), @"width" : @(width), @"height" : @(height)}};
+  return @{@"x" : @(x), @"y" : @(y), @"width" : @(width), @"height" : @(height)};
+}
+
+NSDictionary *SelectionState(NSDictionary *d) {
+  NSString *text = Text(d, @"text", 4000);
+  NSDictionary *rect = RectState(d);
+  return text && rect ? @{@"text" : text, @"rect" : rect} : nil;
+}
+
+NSDictionary *LinkPreviewState(NSDictionary *d) {
+  NSString *url = Text(d, @"url", 8192);
+  NSDictionary *rect = RectState(d);
+  return url.length && rect ? @{@"url" : url, @"rect" : rect} : nil;
 }
 
 // The last events each tab's view sent (names and payloads), for tests (devEvents).
@@ -1316,6 +1326,9 @@ const char kPageReportsKey = 0;
     }
   } else if ([kind isEqualToString:@"selection"] && main) {
     [self emit:@"pageMessage" payload:@{@"kind" : @"selection", @"data" : SelectionState(dict) ?: NSNull.null}];
+  } else if ([kind isEqualToString:@"linkPreview"] && main) {
+    // A link held under the pointer with Shift (page_script.js › Link previews).
+    [self emit:@"pageMessage" payload:@{@"kind" : @"linkPreview", @"data" : LinkPreviewState(dict) ?: NSNull.null}];
   } else if ([kind isEqualToString:@"devMode"] && main && dict) {
     // Developer Mode's inspector, which the app put in the page (apps/browser developer/inspectorScript.ts).
     [self emit:@"pageMessage" payload:@{@"kind" : @"devMode", @"data" : dict}];
