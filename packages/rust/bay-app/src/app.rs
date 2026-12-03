@@ -151,6 +151,7 @@ fn launch() {
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::live::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
+        crate::prompts::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -481,49 +482,78 @@ impl Shell {
             .collect()
     }
 
-    /// "Close N tabs?", if the setting asks and the window takes tabs with it; false if the answer was no.
-    pub fn confirm_closing(&mut self, window_id: &str, setting: &str) -> bool {
-        let closing = self.closing_tabs(window_id);
-        let count = closing.len();
-        let b = &self.store;
+    /// Runs `close`, asking "Close N tabs?" in the window first if the setting asks and the window takes tabs with it.
+    fn close_asking(
+        &mut self,
+        window_id: &str,
+        setting: &'static str,
+        cx: &mut App,
+        close: impl FnOnce(&mut Browser) + 'static,
+    ) {
+        let count = self.closing_tabs(window_id).len();
+        let b = &mut self.store;
         if b.settings.value(setting).and_then(|v| v.as_bool()) != Some(true) || count < 2 {
-            return true;
+            return close(b);
+        }
+        if crate::prompts::is_asking(window_id, cx) {
+            return;
         }
         let space = b
             .windows
             .get(window_id)
             .and_then(|w| b.spaces.get(&w.space_id))
             .map_or("Incognito".to_owned(), |s| s.name.clone());
-        let title = format!("Close {count} tabs?");
-        let message = format!("This window has {count} tabs open in your {space} space.");
-        let (ok, suppressed) = shell::confirm(
-            &title,
-            &message,
+        let mut options = crate::prompts::ConfirmOptions::new(
+            &format!("Close {count} tabs?"),
+            &format!("This window has {count} tabs open in your {space} space."),
             "Close All Tabs",
-            Some("Don’t ask me again"),
-        );
-        if suppressed {
-            self.store
-                .update_settings([(setting.to_owned(), serde_json::json!(false))]);
+        )
+        .within(window_id);
+        options.suppression = Some("Don’t ask me again".to_owned());
+        crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
+            crate::prompts::change_store(cx, move |b| {
+                if suppressed {
+                    b.update_settings([(setting.to_owned(), serde_json::json!(false))]);
+                }
+                if confirmed {
+                    close(b);
+                }
+            })
+        });
+    }
+
+    /// Closes a window, asking first when it's a private one with several tabs (lib/windowClose.ts requestClose).
+    pub fn close_window(&mut self, window_id: &str, cx: &mut App) {
+        let private = self
+            .store
+            .windows
+            .get(window_id)
+            .is_some_and(|w| w.incognito);
+        let id = window_id.to_owned();
+        if private {
+            self.close_asking(window_id, "warnBeforeClosingWindow", cx, move |b| {
+                b.close_window(&id)
+            });
+        } else {
+            self.store.close_window(&id);
         }
-        ok
     }
 
     /// Closes a tab, asking first when it's the window's last and the setting asks (lib/actions.ts closeTab).
-    pub fn close_tab(&mut self, tab_id: &str) {
+    pub fn close_tab(&mut self, tab_id: &str, cx: &mut App) {
         let Some(w) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
         };
         let private = self.store.windows.get(&w).is_some_and(|w| w.incognito);
-        if self.store.closes_window(tab_id)
-            && !private
-            && !self.confirm_closing(&w, "warnBeforeClosingLastTab")
-        {
-            return;
+        let (tab, window) = (tab_id.to_owned(), w.clone());
+        let close = move |b: &mut Browser| {
+            b.record_sidebar_edit(Some(&window), |b| b.close_tab(&tab));
+        };
+        if self.store.closes_window(tab_id) && !private {
+            self.close_asking(&w, "warnBeforeClosingLastTab", cx, close);
+        } else {
+            close(&mut self.store);
         }
-        let window = Some(w.as_str());
-        self.store
-            .record_sidebar_edit(window, |b| b.close_tab(tab_id));
     }
 
     /// ⌘Q (Windows.swift confirmQuit): "Are you sure?" when the setting asks, then the quit.
@@ -795,6 +825,7 @@ impl Shell {
         crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
         crate::capture::follow(self, cx);
+        crate::prompts::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1298,6 +1329,7 @@ impl Shell {
                 }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
             Inbound::MenuIn(window, id) => {
@@ -1412,10 +1444,7 @@ impl Shell {
             }
             // Its close button: a private window with tabs asks first (lib/windowClose.ts requestClose).
             WindowEventKind::CloseRequest => {
-                let private = self.store.windows.get(&id).is_some_and(|w| w.incognito);
-                if !private || self.confirm_closing(&id, "warnBeforeClosingWindow") {
-                    self.store.close_window(&id);
-                }
+                self.close_window(&id, cx);
             }
             // The window's own full screen changes nothing in the store.
             WindowEventKind::FullscreenEntered | WindowEventKind::FullscreenExited => {}
@@ -1476,6 +1505,7 @@ impl Shell {
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
         let mut capture_dev: Option<serde_json::Value> = None;
+        let mut prompts_dev: Option<serde_json::Value> = None;
         let mut live: Option<serde_json::Value> = None;
         let queue = self.queue();
         if let Some(harness) = &mut self.harness {
@@ -1568,6 +1598,12 @@ impl Shell {
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
                         Some(Ok(crate::capture::describe(cx)))
+                    }
+                    // The page's prompts and the app's dialogs: `{"app": "prompts"}`; with `"dev": {…}` a step first
+                    // (prompts::dev), run once this poll is done.
+                    "prompts" => {
+                        prompts_dev = command.get("dev").cloned();
+                        Some(Ok(crate::prompts::describe(cx)))
                     }
                     // The menu bar as AppKit holds it: titles, commands, states and submenus.
                     "menuBar" => Some(Ok(bay_widgets::describe_menu_bar())),
@@ -1700,6 +1736,9 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
+        }
+        if let Some(dev) = prompts_dev {
+            crate::prompts::dev(self, &dev, cx);
         }
         if let Some(dev) = capture_dev {
             crate::capture::dev(self, &dev, cx);

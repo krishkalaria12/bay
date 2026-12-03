@@ -11,6 +11,8 @@ pub mod permission;
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub use chooser::{ChooserBody, ChooserEvent, ChooserState, Choosers, DeviceChooser, DeviceOption};
 pub use dialog::{DialogAnswer, DialogKind, DialogRequest, Dialogs};
@@ -18,6 +20,11 @@ pub use forms::{AutofillAnswer, AutofillPrompt, PasswordAnswer, PasswordPrompt, 
 pub use permission::{
     PermissionAnswer, PermissionDescription, PermissionQueue, PermissionRequest, PermissionResult,
 };
+
+/// A report's payload, what's missing in it empty.
+pub fn read<T: DeserializeOwned + Default>(payload: &Value) -> T {
+    T::deserialize(payload).unwrap_or_default()
+}
 
 /// A site's name in a prompt: its host without "www.", else the origin as given.
 pub fn host_of(origin: &str) -> String {

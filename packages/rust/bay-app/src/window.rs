@@ -1172,6 +1172,7 @@ impl Render for BrowserWindow {
                 root.child(self.command_bar.clone())
             })
             .children(crate::onboarding::overlay(&self.id, cx))
+            .children(crate::prompts::dialog_overlay(&self.id, cx))
             .into_any_element()
     }
 }

@@ -38,6 +38,8 @@ mod onboarding;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
+mod prompts;
+#[cfg(target_os = "macos")]
 mod routes;
 #[cfg(target_os = "macos")]
 mod settings;

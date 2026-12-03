@@ -28,6 +28,59 @@ pub struct PromptOptions {
     pub window_id: Option<String>,
 }
 
+impl ConfirmOptions {
+    pub fn new(title: &str, message: &str, action: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            message: Some(message.to_owned()),
+            confirm_title: Some(action.to_owned()),
+            ..Default::default()
+        }
+    }
+
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+
+    /// Asked in this window.
+    pub fn within(mut self, window_id: &str) -> Self {
+        self.window_id = Some(window_id.to_owned());
+        self
+    }
+}
+
+impl PromptOptions {
+    pub fn new(title: &str, action: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            confirm_title: Some(action.to_owned()),
+            ..Default::default()
+        }
+    }
+
+    pub fn value(mut self, value: &str) -> Self {
+        self.value = Some(value.to_owned());
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: &str) -> Self {
+        self.placeholder = Some(placeholder.to_owned());
+        self
+    }
+
+    pub fn message(mut self, message: &str) -> Self {
+        self.message = Some(message.to_owned());
+        self
+    }
+
+    /// Asked in this window.
+    pub fn within(mut self, window_id: &str) -> Self {
+        self.window_id = Some(window_id.to_owned());
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DialogKind {
     Confirm(ConfirmOptions),

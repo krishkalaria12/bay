@@ -409,6 +409,16 @@ fn pane(
             body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
         }
     }
+    // What the page asks, and what Chrome offers for it (prompts/view.rs).
+    if !elsewhere && !blank && internal.is_none() {
+        body = body.children(crate::prompts::overlays(
+            theme,
+            tab_id,
+            &geometry,
+            rect.width as f32,
+            cx,
+        ));
+    }
     // A capture over the page (capture/layer.rs), under the toolbar.
     if !elsewhere && !blank && internal.is_none() {
         let page_height = rect.height
