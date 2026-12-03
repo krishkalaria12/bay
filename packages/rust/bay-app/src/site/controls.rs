@@ -712,12 +712,15 @@ fn details(
             )
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
+                // Not read yet, or a private window's, which the engine doesn't give.
+                let Some(current) = &current else {
+                    return;
+                };
                 let items: Vec<MenuItem> = p
                     .choices
                     .iter()
                     .map(|v| {
-                        MenuItem::action(*v, model::choice_title(p.kind, v))
-                            .checked(current.as_deref() == Some(*v))
+                        MenuItem::action(*v, model::choice_title(p.kind, v)).checked(current == v)
                     })
                     .collect();
                 if let Some(choice) = show_menu(&items) {

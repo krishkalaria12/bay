@@ -311,9 +311,9 @@ pub fn certificate_date(ms: f64) -> String {
         .unwrap_or_default()
 }
 
-/// The fingerprint in pairs, cut to its first sixteen with an ellipsis.
+/// The fingerprint in pairs (the engine writes it with or without colons), cut to its first sixteen with an ellipsis.
 pub fn fingerprint(sha256: &str) -> String {
-    let chars: Vec<char> = sha256.chars().collect();
+    let chars: Vec<char> = sha256.chars().filter(|c| *c != ':').collect();
     let pairs: Vec<String> = chars.chunks(2).map(|c| c.iter().collect()).collect();
     let spaced: String = pairs.join(" ").chars().take(47).collect();
     format!("{spaced}…")
@@ -350,6 +350,9 @@ pub fn certificate_rows(security: &SecurityInfo) -> Vec<(&'static str, String)> 
 
 /// What Clear Cookies and Data says it did, from the engine's answer (`cookies`: a count, or false).
 pub fn cleared_text(answer: &Value) -> String {
+    if answer.get("error").is_some() {
+        return "Couldn't clear site data".into();
+    }
     match answer
         .get("cookies")
         .and_then(Value::as_f64)
@@ -657,6 +660,7 @@ mod tests {
             "AB 12 CD 34 EF 56 AB 12 CD 34 EF 56 AB 12 CD 34…"
         );
         assert!(rows[3].1.ends_with("2023"));
+        assert_eq!(fingerprint("AB:12:CD"), "AB 12 CD…");
     }
 
     #[test]
@@ -674,6 +678,10 @@ mod tests {
             "Cleared site data"
         );
         assert_eq!(cleared_text(&json!({"cookies": 0})), "Cleared site data");
+        assert_eq!(
+            cleared_text(&json!({"error": "no engine data for a private profile"})),
+            "Couldn't clear site data"
+        );
     }
 
     #[test]
