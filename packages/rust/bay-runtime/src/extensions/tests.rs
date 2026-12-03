@@ -459,6 +459,8 @@ fn installing() {
         ]
     );
     assert!(permission_warnings(&[], &[]).is_empty());
+    assert_eq!(middle_ellipsis("/short", 8), "/short");
+    assert_eq!(middle_ellipsis("/a/long/é/path", 9), "/a/l…path");
 }
 
 // MARK: service.test.mjs
@@ -649,4 +651,41 @@ fn a_panels_edge_stretches_past_its_range_and_settles_in_it() {
     assert_eq!(settled_width(drag_width(700.)), 600.);
     assert_eq!(side_panel_room(360., 1., 7.), 366.);
     assert_eq!(side_panel_room(360., 0., 7.), 0.);
+}
+
+// MARK: bridge.ts startWebStoreIntegration
+
+#[test]
+fn the_store_script_waits_once_in_each_loaded_store_page() {
+    use super::web_store::{StorePages, removed_id};
+    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let w = b.create_window(CreateWindow {
+        url: Some("https://chromewebstore.google.com/detail/a".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&w, None).unwrap();
+    let loading = |b: &mut Browser, is_loading: bool| {
+        b.update_live(
+            &tab,
+            bay_state::store::LivePatch {
+                is_loading: Some(is_loading),
+                ..Default::default()
+            },
+        )
+    };
+    let mut pages = StorePages::default();
+    loading(&mut b, true);
+    assert!(pages.follow(&b).is_empty(), "not while it loads");
+    loading(&mut b, false);
+    assert_eq!(pages.follow(&b), [tab.as_str()]);
+    assert!(pages.follow(&b).is_empty(), "it waits already");
+    assert!(pages.answered(&tab));
+    assert_eq!(pages.follow(&b), [tab.as_str()], "and waits for the next");
+    loading(&mut b, true);
+    pages.follow(&b);
+    assert!(!pages.answered(&tab), "a reload's late answer is dropped");
+
+    let id = "abcdefghijklmnopabcdefghijklmnop";
+    assert_eq!(removed_id(Some(&format!("\"{id}\""))).as_deref(), Some(id));
+    assert!(removed_id(Some("\"x\"")).is_none() && removed_id(None).is_none());
 }

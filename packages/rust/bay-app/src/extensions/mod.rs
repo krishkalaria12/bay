@@ -20,6 +20,7 @@ use bay_engine::macos::extensions as engine;
 use bay_engine::macos::shell::PageView;
 use bay_runtime::extensions::service::{ACTION_POLL_MS, Service};
 use bay_runtime::extensions::side_panels::{PanelContext, SidePanels};
+use bay_runtime::extensions::web_store::{STORE_SCRIPT, StorePages, removed_id};
 use bay_runtime::extensions::{
     self as model, ActionState, Activation, Anchor, Extension, Lists, MenuLine,
 };
@@ -66,6 +67,11 @@ enum Msg {
         answer: Option<String>,
     },
     Installed {
+        answer: Option<String>,
+    },
+    /// A Chrome Web Store page's Remove.
+    Store {
+        tab_id: String,
         answer: Option<String>,
     },
     Measured {
@@ -135,6 +141,7 @@ pub struct ExtensionsState {
     pub pin_dialog: Option<String>,
     pub panels: SidePanels,
     service: Service,
+    store_pages: StorePages,
     /// Profiles whose list is being read.
     loading: HashSet<String>,
     /// Popup and side panel pages, by "popup:<window>" and "panel:<window>".
@@ -252,6 +259,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         pin_dialog: None,
         panels: SidePanels::default(),
         service: Service::default(),
+        store_pages: StorePages::default(),
         loading: HashSet::new(),
         pages: HashMap::new(),
         next_token: FIRST_TOKEN,
@@ -326,6 +334,14 @@ pub fn follow(shell: &Shell, cx: &mut App) {
         .keys()
         .map(|w| (w.clone(), b.active_tab_id(w, None)))
         .collect();
+    let (due, sender) =
+        cx.update_global::<ExtensionsState, _>(|s, _| (s.store_pages.follow(b), s.sender.clone()));
+    for tab_id in due {
+        let (sender, id) = (sender.clone(), tab_id.clone());
+        shell.evaluate_in(&tab_id, STORE_SCRIPT, move |answer| {
+            let _ = sender.unbounded_send(Msg::Store { tab_id: id, answer });
+        });
+    }
     let (profiles, moved) = cx.update_global::<ExtensionsState, _>(|s, _| {
         let profiles = s.service.profiles_to_read(b);
         let moved = active != s.active;
@@ -340,6 +356,9 @@ pub fn follow(shell: &Shell, cx: &mut App) {
             for w in gone {
                 s.panels.forget(&w);
                 s.drawn.remove(&w);
+                s.held.retain(|(window_id, _), _| *window_id != w);
+                let prefix = format!("{w}|");
+                ANCHORS.with_borrow_mut(|a| a.retain(|key, _| !key.starts_with(&prefix)));
                 s.pages.remove(&format!("popup:{w}"));
                 s.pages.remove(&format!("panel:{w}"));
             }
@@ -384,6 +403,7 @@ fn handle(msg: Msg, cx: &mut App) {
             }
             refresh(&profile, false, cx);
         }
+        Msg::Store { tab_id, answer } => store_remove(&tab_id, answer.as_deref(), cx),
         Msg::Installed { answer } => install::installed(answer, cx),
         Msg::Measured {
             window_id,
@@ -443,6 +463,28 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
             }
         }
         _ => {}
+    }
+}
+
+/// Remove on a Chrome Web Store page: the app's own question, and the page waits for the next.
+fn store_remove(tab_id: &str, answer: Option<&str>, cx: &mut App) {
+    if with(cx, |s| s.store_pages.answered(tab_id)) != Some(true) {
+        return;
+    }
+    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
+        return;
+    };
+    let profile = {
+        let b = &shell.read(cx).store;
+        let window_id = b.tabs.get(tab_id).map(|t| t.window_id.clone());
+        model::extension_profile(b, window_id.as_deref())
+    };
+    if let Some(ext) = removed_id(answer).and_then(|id| find(cx, &profile, &id)) {
+        remove(&profile, &ext, false, cx);
+    }
+    // No answer: the page is gone or can't run it, and waits for its next load.
+    if answer.is_some() {
+        shell.update(cx, |shell, cx| shell.changed(cx));
     }
 }
 
@@ -755,7 +797,13 @@ pub fn refresh_actions(cx: &mut App) {
             Some((browser_id, model::parse_action_states(&answer)))
         })
         .collect();
+    let pages: HashSet<i64> = b
+        .tabs
+        .keys()
+        .map(|id| shell.page_facts(id).browser_id)
+        .collect();
     let changed = with(cx, |s| {
+        s.actions.retain(|id, _| pages.contains(id));
         let mut changed = false;
         for (browser_id, states) in answers {
             if s.actions.get(&browser_id) != Some(&states) {

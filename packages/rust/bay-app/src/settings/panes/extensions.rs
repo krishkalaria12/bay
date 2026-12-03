@@ -208,7 +208,12 @@ pub(super) fn pane(
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(kit::field(&field, Some(210.), theme))
+        .child(
+            div()
+                .w(px(210.))
+                .overflow_hidden()
+                .child(kit::field(&field, None, theme)),
+        )
         .child(
             kit::button("add-extension-link", "Add", Kind::Plain, can_add, theme).when(
                 can_add,

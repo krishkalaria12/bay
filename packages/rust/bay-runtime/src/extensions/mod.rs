@@ -6,6 +6,7 @@ pub mod search_engines;
 pub mod service;
 pub mod side_panels;
 pub mod tabs;
+pub mod web_store;
 
 use std::collections::HashMap;
 
@@ -596,6 +597,19 @@ pub fn install_words(kind: Option<&str>, name: &str) -> (String, &'static str) {
         Some("permissions") => (format!("“{name}” needs new permissions"), "Allow"),
         _ => (format!("Add “{name}”?"), "Add Extension"),
     }
+}
+
+/// `text` in at most `max` characters, its middle left out (a folder's path keeps its ends).
+pub fn middle_ellipsis(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_owned();
+    }
+    let kept = max.saturating_sub(1);
+    let head = kept / 2;
+    let tail = &chars[chars.len() - (kept - head)..];
+    let head = chars[..head].iter();
+    head.chain(&['…']).chain(tail).collect()
 }
 
 /// What an unpacked extension's permissions let it do, as Chrome words it (permissionWarnings).

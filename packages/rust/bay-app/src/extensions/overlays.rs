@@ -311,7 +311,7 @@ fn install_dialog(theme: &Theme, request: &super::InstallRequest) -> AnyElement 
             body.push(
                 line(
                     theme,
-                    format!("Loaded from {}", request.path),
+                    model::middle_ellipsis(&format!("Loaded from {}", request.path), 100),
                     11.,
                     &theme.text_tertiary,
                 )

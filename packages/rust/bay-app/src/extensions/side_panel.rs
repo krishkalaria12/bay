@@ -289,13 +289,21 @@ fn resize_handle(width: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
                 cx.notify();
             },
         ))
-        .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-            if let Some(r) = with(cx, |s| s.resize.remove(&this.id)).flatten()
-                && r.width != r.start
-            {
-                save_width(this, settled_width(r.width), cx);
-            }
-            cx.notify();
-        }))
+        .capture_any_mouse_up(cx.listener(|this, _, _, cx| let_go(this, cx)))
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| let_go(this, cx)),
+        )
         .into_any_element()
+}
+
+/// The edge let go: the width it has, back in its range, is the one kept.
+fn let_go(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    let Some(resize) = with(cx, |s| s.resize.remove(&view.id)).flatten() else {
+        return;
+    };
+    if resize.width != resize.start {
+        save_width(view, settled_width(resize.width), cx);
+    }
+    cx.notify();
 }
