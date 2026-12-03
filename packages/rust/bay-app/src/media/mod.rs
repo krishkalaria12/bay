@@ -95,9 +95,12 @@ impl Media {
         state
     }
 
-    /// The tab's page view went, for good: its media goes, and a new page is told of Picture in Picture again.
-    pub fn page_gone(&mut self, tab_id: &str) {
-        self.state.page_gone(tab_id);
+    /// The tab's page view went: the next one is told of Picture in Picture anew, and unless its page was handed to
+    /// it, the media goes.
+    pub fn page_gone(&mut self, tab_id: &str, handed_off: bool) {
+        if !handed_off {
+            self.state.page_gone(tab_id);
+        }
         self.auto_pip_pages.remove(tab_id);
     }
 
