@@ -68,8 +68,15 @@ fn ask(
     }
 }
 
-/// The artwork in its square, or the tab's icon.
-fn art(shell: &Entity<Shell>, s: &Shown, side: f32, icon: f32, theme: &Theme, cx: &mut App) -> Div {
+/// The artwork in its square, or the tab's icon (its size, and how faint it is).
+fn art(
+    shell: &Entity<Shell>,
+    s: &Shown,
+    side: f32,
+    (icon, faint): (f32, f32),
+    theme: &Theme,
+    cx: &mut App,
+) -> Div {
     let frame = div()
         .size(px(side))
         .flex_none()
@@ -86,7 +93,11 @@ fn art(shell: &Entity<Shell>, s: &Shown, side: f32, icon: f32, theme: &Theme, cx
                 .rounded(px(6.))
                 .object_fit(gpui::ObjectFit::Cover),
         ),
-        None => frame.child(kit::tab_icon(shell, &s.tab.id, icon, theme, cx)),
+        None => frame.child(
+            div()
+                .opacity(faint)
+                .child(kit::tab_icon(shell, &s.tab.id, icon, theme, cx)),
+        ),
     }
 }
 
@@ -254,7 +265,7 @@ pub fn sidebar_player(
                         .id("player-art")
                         .flex_none()
                         .tooltip(bay_widgets::tooltip("Back to Tab"))
-                        .child(art(&shell, &s, 32., 18., theme, cx))
+                        .child(art(&shell, &s, 32., (18., 1.), theme, cx))
                         .on_click(ask(&shell, &tab_id, super::go_to_tab)),
                 )
                 .child(words),
@@ -427,7 +438,7 @@ pub fn hover_player(
         .relative()
         .size(px(art_side))
         .tooltip(bay_widgets::tooltip("Back to Tab"))
-        .child(art(&shell, &s, art_side, 24., theme, cx))
+        .child(art(&shell, &s, art_side, (24., 0.5), theme, cx))
         .child(
             div()
                 .absolute()

@@ -127,7 +127,8 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             .collect::<Vec<_>>()
     };
     let (screens, windows) = (of(SourceKind::Screen), of(SourceKind::Window));
-    let tile_width = (width - 20. - 12. - 8.) / 2.;
+    // Two in a row, within the popover's edge.
+    let tile_width = (width - 1. - 20. - 12. - 8.) / 2.;
     let window_rows: Vec<AnyElement> = windows
         .iter()
         .map(|s| {
