@@ -424,6 +424,17 @@ fn pane(
             cx,
         ));
     }
+    // Media over the page: the bar of a share (which pushes it down), and the share and cast pickers.
+    let mut share_bar = None;
+    if !elsewhere && !blank && internal.is_none() {
+        let area = (rect.width as f32, rect.height as f32);
+        body = body
+            .children(crate::media::share_picker(view, theme, tab_id, area, cx))
+            .children(crate::media::cast_picker(view, theme, tab_id, area, cx));
+        if !fullscreen {
+            share_bar = crate::media::share_bar(view, theme, tab_id, cx);
+        }
+    }
     let activate = view.shell.clone();
     let activate_id = tab_id.to_owned();
     div()
@@ -453,6 +464,7 @@ fn pane(
                 view, theme, &geometry, &tab, in_split, focused, cx,
             ))
         })
+        .children(share_bar)
         .child(body)
         .into_any_element()
 }
@@ -525,6 +537,7 @@ fn toolbar_bar(
         tab.id.clone(),
     );
     let url_for_bar = tab.url.clone();
+    let marks = crate::media::toolbar_marks(&view.shell, &view.id, &tab.id, theme, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + if g.sidebar_button_end {
             TOOLBAR_BUTTON + 2.
@@ -658,7 +671,14 @@ fn toolbar_bar(
                         .text_ellipsis()
                         .role(Role::Button)
                         .aria_label("Address")
-                        .child(SharedString::from(url))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(SharedString::from(url)),
+                        )
+                        .children(marks)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let (w, t, u) = (w2.clone(), t4.clone(), url_for_bar.clone());

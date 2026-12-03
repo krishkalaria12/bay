@@ -173,7 +173,15 @@ impl BrowserWindow {
         let inset = crate::window::layout::SIDEBAR_INSET;
         let mut width = CARD_WIDTH;
         let mut pad = CARD_PAD;
+        let player = match &card.target {
+            HoverTarget::Tab(id) => crate::media::hover_player(self, theme, id, cx),
+            _ => None,
+        };
         let body = match &card.target {
+            _ if let Some(player) = player => {
+                (width, pad) = (crate::media::HOVER_SIZE.0, 0.);
+                player
+            }
             HoverTarget::Tab(id) if crate::calendar::preview::shows(self, id, cx) => {
                 (width, pad) = (
                     crate::calendar::preview::WIDTH,

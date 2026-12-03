@@ -107,6 +107,17 @@ pub struct CastRoute {
     pub source: String,
 }
 
+impl CastRoute {
+    /// The toolbar's line for it: "Tab on Living Room", "Casting to Living Room".
+    pub fn label(&self) -> String {
+        if self.description.is_empty() {
+            format!("Casting to {}", self.sink)
+        } else {
+            format!("{} on {}", self.description, self.sink)
+        }
+    }
+}
+
 /// The first mode a sink takes, in Chrome's order of preference (preferredCastMode).
 pub fn preferred_cast_mode(modes: u32) -> u32 {
     [

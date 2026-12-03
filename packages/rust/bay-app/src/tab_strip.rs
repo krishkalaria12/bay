@@ -316,6 +316,7 @@ fn tab_chip(
         .unwrap_or_default();
     let compact = width < COMPACT_CHIP;
     let icon = favicon(view, theme, tab_id, 16., cx);
+    let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
     let (activate, close) = (view.shell.clone(), view.shell.clone());
     let (t1, t2, w) = (tab_id.to_owned(), tab_id.to_owned(), view.id.clone());
     chip_frame(
@@ -393,6 +394,7 @@ fn pinned_cell(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let icon = favicon(view, theme, tab_id, 16., cx);
+    let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
     let shell = view.shell.clone();
     let (t, w) = (tab_id.to_owned(), view.id.clone());
     div()

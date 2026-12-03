@@ -40,6 +40,8 @@ unsafe extern "C" {
     fn bay_media_cast_stop(dialog_id: i32, route: *const c_char);
     fn bay_media_cast_close(dialog_id: i32);
     fn bay_media_cast_watch_routes(profile: *const c_char);
+    fn bay_media_cast_terminate_route(route: *const c_char);
+    fn bay_media_app_path(pid: i32) -> *mut c_char;
     fn bay_media_share_tab_instead(capturer: i32, target: i32) -> bool;
     fn bay_media_stop_capture(browser_id: i32) -> bool;
     fn free(pointer: *mut c_void);
@@ -98,6 +100,10 @@ mod stub {
     pub(super) unsafe fn bay_media_cast_stop(_: i32, _: *const c_char) {}
     pub(super) unsafe fn bay_media_cast_close(_: i32) {}
     pub(super) unsafe fn bay_media_cast_watch_routes(_: *const c_char) {}
+    pub(super) unsafe fn bay_media_cast_terminate_route(_: *const c_char) {}
+    pub(super) unsafe fn bay_media_app_path(_: i32) -> *mut c_char {
+        ptr::null_mut()
+    }
     pub(super) unsafe fn bay_media_share_tab_instead(_: i32, _: i32) -> bool {
         false
     }
@@ -296,6 +302,19 @@ pub fn cast_watch_routes(profile: &str) {
     let profile = c(profile);
     // SAFETY: as cast_start.
     unsafe { bay_media_cast_watch_routes(profile.as_ptr()) }
+}
+
+/// Ends a route a profile casts on.
+pub fn terminate_cast_route(route: &str) {
+    let route = c(route);
+    // SAFETY: as cast_start.
+    unsafe { bay_media_cast_terminate_route(route.as_ptr()) }
+}
+
+/// The bundle of the running app with this process id.
+pub fn app_path(pid: i64) -> Option<String> {
+    // SAFETY: main thread; a malloc'd string or null comes back.
+    owned(unsafe { bay_media_app_path(id(pid)) })
 }
 
 /// Moves the capturer's tab share to the tab of `target`; true when it did.

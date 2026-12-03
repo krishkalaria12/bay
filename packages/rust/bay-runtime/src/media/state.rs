@@ -65,6 +65,30 @@ impl MediaAccess {
     pub fn any(self) -> bool {
         self.camera || self.microphone || self.screen
     }
+
+    /// "camera and microphone", for the toolbar's tooltip.
+    pub fn names(self) -> String {
+        [
+            (self.camera, "camera"),
+            (self.microphone, "microphone"),
+            (self.screen, "screen"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect::<Vec<_>>()
+        .join(" and ")
+    }
+
+    /// The toolbar's symbol: the screen before the camera, before the microphone.
+    pub fn symbol(self) -> &'static str {
+        if self.screen {
+            "rectangle.inset.filled.on.rectangle"
+        } else if self.camera {
+            "video.fill"
+        } else {
+            "mic.fill"
+        }
+    }
 }
 
 /// The Media Tabs list a window shows, and the point it opened from (the +N button's frame in the window).

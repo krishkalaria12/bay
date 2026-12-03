@@ -946,6 +946,8 @@ impl Render for BrowserWindow {
             viewport_width,
             cx,
         );
+        let size = (viewport_width, f32::from(viewport.height));
+        let media_tabs = crate::media::session_list(self, &theme, size, right, cx);
         let id = self.id.clone();
         self.shell
             .update(cx, |shell, _| shell.set_lights(&id, lights));
@@ -1166,6 +1168,7 @@ impl Render for BrowserWindow {
             ))
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
+            .children(media_tabs)
             .when(panel_open, |root| {
                 self.command_bar
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

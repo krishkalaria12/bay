@@ -128,6 +128,16 @@ extern "C" void bay_media_cast_watch_routes(const char *profile) {
   [NNCoreHost watchCastRoutes:Text(profile)];
 }
 
+extern "C" void bay_media_cast_terminate_route(const char *route) {
+  [NNCoreHost terminateCastRoute:Text(route)];
+}
+
+// The running app's bundle, for its icon beside its windows in the share picker; malloc'd, or NULL.
+extern "C" char *bay_media_app_path(int pid) {
+  NSString *path = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleURL.path;
+  return path ? strdup(path.UTF8String) : nullptr;
+}
+
 extern "C" bool bay_media_share_tab_instead(int capturer, int target) {
   return [NNCoreHost shareTabInstead:capturer target:target];
 }

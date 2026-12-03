@@ -107,6 +107,8 @@ pub enum Inbound {
     },
     /// The engine's answer for a capture.
     Capture(crate::capture::Reply),
+    /// The engine's answer for media, and its cast reports.
+    Media(crate::media::Reply),
 }
 
 thread_local! {
@@ -250,6 +252,8 @@ pub struct Shell {
     pub anchors: HashMap<String, String>,
     /// When tabs sleep (bay_runtime::lifecycle), and when the next sweep and clean-up are due.
     pub lifecycle: bay_runtime::lifecycle::Lifecycle,
+    /// What plays, floats, is shared and is cast.
+    pub media: crate::media::Media,
     /// Little Bay's shortcut, button and put-away times.
     little_bay: crate::little_bay::LittleBay,
     next_sweep: f64,
@@ -311,6 +315,7 @@ impl Shell {
             focus_sidebar_request: None,
             switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
+            media: Default::default(),
             little_bay: Default::default(),
             next_sweep: 0.,
             next_clean_up: 0.,
@@ -397,7 +402,9 @@ impl Shell {
         {
             return;
         }
-        if bay_runtime::lifecycle::keep_alive_reason(&self.store, tab_id).is_some() {
+        if bay_runtime::lifecycle::keep_alive_reason(&self.store, tab_id).is_some()
+            || self.media.state.keep_alive_reason(tab_id).is_some()
+        {
             return;
         }
         if let Some(live) = self.live.get(tab_id) {
@@ -795,6 +802,7 @@ impl Shell {
         crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
         crate::capture::follow(self, cx);
+        crate::media::follow(self);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1287,6 +1295,7 @@ impl Shell {
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                 }
+                crate::media::page_event(self, &tab_id, &name, &payload, cx);
                 if let PageEvent::Swipe {
                     phase,
                     back,
@@ -1308,6 +1317,7 @@ impl Shell {
             }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
             Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
+            Inbound::Media(reply) => crate::media::reply(self, reply, cx),
             Inbound::HistoryMenu { tab_id, back, json } => {
                 self.history_read(&tab_id, back, json.as_deref(), cx)
             }
@@ -1477,7 +1487,9 @@ impl Shell {
         let mut screens: Option<(bool, serde_json::Value)> = None;
         let mut capture_dev: Option<serde_json::Value> = None;
         let mut live: Option<serde_json::Value> = None;
+        let mut media: Option<serde_json::Value> = None;
         let queue = self.queue();
+        let media_state = &self.media;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -1646,6 +1658,12 @@ impl Shell {
                             crate::import::describe(cx)
                         }))
                     }
+                    // What media holds and sent: `{"app": "media"}`; with "event", "chromeUi" or "do", a step of it
+                    // (media::dev), run once this poll is done.
+                    "media" => {
+                        media = Some(command.clone());
+                        Some(Ok(media_state.describe()))
+                    }
                     // Live folders (crate::live::dev): `{"app": "live", "get": "state"}` reads, `"run": …` acts.
                     "live" => {
                         live = command.get("run").map(|_| command.clone());
@@ -1703,6 +1721,9 @@ impl Shell {
         }
         if let Some(dev) = capture_dev {
             crate::capture::dev(self, &dev, cx);
+        }
+        if let Some(command) = media {
+            crate::media::dev(self, &command, cx);
         }
         if let Some(command) = live {
             let shell = cx.entity();
