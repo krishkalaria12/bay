@@ -203,6 +203,8 @@ pub fn render(
     let field_el = field.then(|| address_field(view, theme, &active_url));
     let footer = footer(view, theme, width, has_spaces, cx);
     let resize = resize_handle(right, cx);
+    let player = crate::media::sidebar_player(view, theme, cx);
+    let player_room = player.as_ref().map_or(0., |(room, _)| *room);
     let keyboard_on = view.sidebar.keyboard_row.is_some();
     div()
         .id("sidebar")
@@ -259,7 +261,7 @@ pub fn render(
                 .top(px(header))
                 .left_0()
                 .right_0()
-                .bottom(px(FOOTER))
+                .bottom(px(FOOTER + player_room))
                 .when(keyboard_on, |d| d.border_l(px(0.)))
                 .child(list),
         )
@@ -272,6 +274,15 @@ pub fn render(
                 .h(px(FOOTER))
                 .child(footer),
         )
+        .children(player.map(|(_, player)| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(FOOTER + 8.))
+                .h(px(player_room))
+                .child(player)
+        }))
         .child(resize)
         .into_any_element()
 }

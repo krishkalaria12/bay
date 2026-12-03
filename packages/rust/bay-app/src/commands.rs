@@ -117,6 +117,7 @@ const RUNS: &[&str] = &[
     "addExtension",
     "manageExtensions",
     "pinExtensions",
+    "cast",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -167,6 +168,9 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     if command == "importBrowserData" {
         return crate::import::open(arg.map(str::to_owned), cx);
+    }
+    if command == "cast" {
+        return crate::media::toggle_cast(shell, None);
     }
     if command == "joinMeeting" {
         crate::calendar::join_now(&mut shell.store, cx);
@@ -548,7 +552,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "toggleMute" => {
             if let Some(t) = &page {
-                b.set_muted(std::slice::from_ref(&t.id), !t.muted);
+                b.set_site_muted(&t.id, !t.muted);
             }
         }
         "closeOtherTabs" => {

@@ -327,6 +327,8 @@ impl RowContext {
                     )
                 };
                 let icon = self.favicon(id, 16., cx);
+                let icon =
+                    crate::media::badged(icon, self.shell.read(cx), id, 16., true, theme.dark);
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
                 let tile = div()
                     .id(SharedString::from(format!("tile:{id}")))
@@ -556,6 +558,7 @@ impl RowContext {
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         let icon = self.favicon(tab_id, 16., cx);
+        let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
         let (close_symbol, close_label) = match (tab.is_row(), tab.is_unloaded()) {
             (false, _) => ("xmark", "Close Tab"),
             (true, true) => ("xmark", "Remove Pinned Tab"),
@@ -580,6 +583,11 @@ impl RowContext {
                     div()
                         .id(SharedString::from(format!("mute:{tab_id}")))
                         .ml(px(2.))
+                        .tooltip(bay_widgets::tooltip(if tab.muted {
+                            "Unmute Site"
+                        } else {
+                            "Mute Site"
+                        }))
                         .child(
                             Icon::new(if tab.muted {
                                 "speaker.slash"
@@ -594,7 +602,7 @@ impl RowContext {
                             let t = t_mute.clone();
                             update_store(&mute, cx, |b| {
                                 let muted = b.tabs.get(&t).is_some_and(|t| t.muted);
-                                b.set_muted(std::slice::from_ref(&t), !muted);
+                                b.set_site_muted(&t, !muted);
                             });
                         }),
                 )
