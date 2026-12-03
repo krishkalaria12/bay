@@ -118,6 +118,8 @@ const RUNS: &[&str] = &[
     "manageExtensions",
     "pinExtensions",
     "cast",
+    "share",
+    "clearCookiesAndCache",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -499,23 +501,20 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 );
             }
         }
-        "copyUrl" | "copyUrlAsMarkdown" => {
+        "copyUrl" | "share" | "clearCookiesAndCache" => {
             if let Some(t) = &page {
-                let text = if command == "copyUrl" {
-                    t.url.clone()
-                } else {
-                    let title = [t.custom_title.as_deref(), Some(t.title.as_str())]
-                        .into_iter()
-                        .flatten()
-                        .find(|s| !s.is_empty())
-                        .unwrap_or(&t.url);
-                    format!(
-                        "[{}]({})",
-                        title.replace('[', "\\[").replace(']', "\\]"),
-                        t.url
-                    )
-                };
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                crate::site::command(command, &t.id, cx);
+            }
+        }
+        "copyUrlAsMarkdown" => {
+            if let Some(t) = &page {
+                let title = [t.custom_title.as_deref(), Some(t.title.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or(&t.url);
+                let text = crate::live::menus::markdown_link(title, &t.url);
+                crate::site::copy_text(&text, cx);
             }
         }
         "emailPageLocation" => {
@@ -749,6 +748,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
             let enabled = runs(command)
                 && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
                 && match command {
+                    "share" => tab.is_some_and(|t| t.url.starts_with("http")),
                     "back" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).0),
                     "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
                     "stop" => live.is_some_and(|l| l.is_loading),

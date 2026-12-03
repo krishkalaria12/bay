@@ -409,6 +409,34 @@ fn pane(
             body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
         }
     }
+    // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
+    if !elsewhere && !blank && internal.is_none() {
+        let page_height = rect.height
+            - if toolbar {
+                f64::from(TOOLBAR_HEIGHT)
+            } else {
+                0.
+            };
+        let side = crate::site::PopoverSide {
+            right: toolbar.then_some(
+                8. + if geometry.sidebar_button_end {
+                    TOOLBAR_BUTTON + 2.
+                } else {
+                    0.
+                },
+            ),
+            left: geometry.url_left,
+            in_sidebar: card.address_in_sidebar && card.sidebar_open,
+        };
+        body = body.children(crate::site::page_layer(
+            view,
+            theme,
+            tab_id,
+            (rect.width, page_height),
+            side,
+            cx,
+        ));
+    }
     // A capture over the page (capture/layer.rs), under the toolbar.
     if !elsewhere && !blank && internal.is_none() {
         let page_height = rect.height
@@ -509,17 +537,19 @@ fn toolbar_bar(
     focused: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let site_buttons = crate::site::toolbar_accessories(view, theme, &tab.id, cx);
+    let (url_start, url_end) = crate::site::toolbar_padding(view, &tab.id, cx);
+    let address = if tab.url.is_empty() {
+        "Search or enter address".into_any_element()
+    } else {
+        crate::site::label(view, theme, tab, cx)
+    };
     let shell = view.shell.read(cx);
     let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
     let history = shell.history_state(&tab.id);
     let window_id = view.id.clone();
     let has_page = !tab.url.is_empty();
     let progress = live.progress.clamp(0.08, 1.) as f32;
-    let url = if has_page {
-        bay_core::input::url::url_for_display(&tab.url)
-    } else {
-        "Search or enter address".to_owned()
-    };
     let (s1, s2, s3, s4, s5, s6) = (
         view.shell.clone(),
         view.shell.clone(),
@@ -667,7 +697,9 @@ fn toolbar_bar(
                         .h(px(30.))
                         .flex()
                         .items_center()
-                        .px(px(10.))
+                        .pl(px(url_start))
+                        .pr(px(url_end))
+                        .group("toolbar-url")
                         .rounded(px(8.))
                         .bg(color(&theme.url_pill))
                         .text_size(px(13.))
@@ -681,13 +713,8 @@ fn toolbar_bar(
                         .text_ellipsis()
                         .role(Role::Button)
                         .aria_label("Address")
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(SharedString::from(url)),
-                        )
+                        .child(address)
+                        .children(site_buttons)
                         .children(marks)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

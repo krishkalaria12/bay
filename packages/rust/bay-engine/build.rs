@@ -62,6 +62,7 @@ fn main() {
     sources.push(manifest.join("src/macos/capture.mm"));
     sources.push(manifest.join("src/macos/extensions.mm"));
     sources.push(manifest.join("src/macos/media.mm"));
+    sources.push(manifest.join("src/macos/site.mm"));
     for file in sources.iter().chain(&files(&glue, "h")) {
         println!("cargo:rerun-if-changed={}", file.display());
     }

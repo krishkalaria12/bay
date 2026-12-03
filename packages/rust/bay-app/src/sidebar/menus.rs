@@ -158,6 +158,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             ));
         }
         more.push(MenuItem::separator());
+        more.push(item("siteControls", "Site Controls", "slider.horizontal.3").enabled(has_page));
         more.push(
             item(
                 "mute",
@@ -312,6 +313,11 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             return cx.write_to_clipboard(ClipboardItem::new_string(
                 text.trim_start_matches("- ").to_owned(),
             ));
+        }
+        "siteControls" => {
+            let (window, id) = (window_id.to_owned(), tab.clone());
+            update_store(shell, cx, |b| b.activate(&id, Some(&window)));
+            return crate::site::open_controls(shell, &tab, cx);
         }
         "shareSplit" => {
             let split = shell.read(cx).store.split_of(&tab).map(|s| s.id.clone());

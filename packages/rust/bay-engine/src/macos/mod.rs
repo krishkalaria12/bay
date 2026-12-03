@@ -389,6 +389,7 @@ pub mod capture;
 pub mod extensions;
 pub mod media;
 pub mod shell;
+pub mod site;
 pub mod system;
 
 /// What the app hears of itself.

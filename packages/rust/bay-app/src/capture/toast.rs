@@ -23,6 +23,8 @@ pub struct Toast {
     pub sticky: bool,
     /// A file its action shows in Finder.
     pub reveal: Option<String>,
+    /// The tab whose selection its Copy Quote Link copies a link to.
+    pub quote_link: Option<String>,
 }
 
 impl Toast {
@@ -33,6 +35,7 @@ impl Toast {
             message: None,
             sticky: false,
             reveal: None,
+            quote_link: None,
         }
     }
 
@@ -51,8 +54,14 @@ impl Toast {
         self
     }
 
+    pub fn quote_link(mut self, tab_id: &str) -> Self {
+        self.quote_link = Some(tab_id.to_owned());
+        self
+    }
+
     fn duration(&self) -> Duration {
-        Duration::from_millis(if self.reveal.is_some() { 4000 } else { 2600 })
+        let acts = self.reveal.is_some() || self.quote_link.is_some();
+        Duration::from_millis(if acts { 4000 } else { 2600 })
     }
 }
 
@@ -122,7 +131,7 @@ pub fn toast_layer(
         .get(&view.id)?
         .clone();
     let window_id = view.id.clone();
-    let action = toast.reveal.clone().map(|path| {
+    let button = |label: &'static str| {
         div()
             .id("toast-action")
             .flex_none()
@@ -138,13 +147,23 @@ pub fn toast_layer(
             .text_size(px(12.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(color(&theme.text_primary))
-            .child("Show in Finder")
-            .on_click(move |_, _, cx| {
-                use bay_engine::macos::shell::{FileAction, file_action};
-                file_action(FileAction::Reveal, &path);
+            .child(label)
+    };
+    let action = if let Some(path) = toast.reveal.clone() {
+        Some(button("Show in Finder").on_click(move |_, _, cx| {
+            use bay_engine::macos::shell::{FileAction, file_action};
+            file_action(FileAction::Reveal, &path);
+            hide(cx, &window_id, id);
+        }))
+    } else {
+        let shell = view.shell.clone();
+        toast.quote_link.clone().map(|tab| {
+            button("Copy Quote Link").on_click(move |_, _, cx| {
                 hide(cx, &window_id, id);
+                crate::site::copy_link_to_selection(&shell, &tab, cx);
             })
-    });
+        })
+    };
     let (fill, border) = if theme.dark {
         ("rgba(44,42,43,0.9)", "rgba(255,255,255,0.14)")
     } else {

@@ -42,6 +42,7 @@ pub mod settings_panes;
 pub mod sharing;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod site;
 pub mod site_previews;
 pub mod theme_controls;
 pub mod tidy;

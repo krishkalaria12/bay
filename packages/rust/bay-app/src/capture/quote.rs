@@ -69,23 +69,24 @@ pub fn render(card: &QuoteCard) -> Option<CapturedImage> {
         .and_then(CapturedImage::from_json)
 }
 
-/// The page answered with its selection (`url`: the address it was asked at).
+/// The page answered with its selection (`url`: the address it was asked at); whether its card was copied.
 pub(super) fn selection_read(
     shell: &Shell,
     tab_id: &str,
     url: &str,
     answer: Option<&str>,
     cx: &mut App,
-) {
+) -> bool {
     let Some(tab) = shell.store.tabs.get(tab_id) else {
-        return;
+        return false;
     };
     let window = tab.window_id.clone();
     let context: Option<SelectionContext> = answer
         .filter(|_| tab.url == url)
         .and_then(|a| serde_json::from_str(a).ok());
     let Some(context) = context else {
-        return failed(cx, &window, QuoteProblem::NoSelection.message());
+        failed(cx, &window, QuoteProblem::NoSelection.message());
+        return false;
     };
     let title = if tab.title.is_empty() {
         tab.url.clone()
@@ -95,16 +96,20 @@ pub(super) fn selection_read(
     let (colors, dark) = card_look(shell, tab_id, cx);
     let card = match quote_card(&context, url, &title, &colors, dark) {
         Ok(card) => card,
-        Err(problem) => return failed(cx, &window, problem.message()),
+        Err(problem) => {
+            failed(cx, &window, problem.message());
+            return false;
+        }
     };
     let copied =
         render(&card).is_some_and(|image| super::copy_to_clipboard(&image.path, Some(&card.url)));
     if !copied {
-        return failed(
+        failed(
             cx,
             &window,
             "The card couldn't be copied. Try a shorter selection.",
         );
+        return false;
     }
     show(
         cx,
@@ -112,4 +117,5 @@ pub(super) fn selection_read(
         Toast::new("quote.bubble.fill", "Copied Quote")
             .message("Paste the card or its link into another app."),
     );
+    true
 }

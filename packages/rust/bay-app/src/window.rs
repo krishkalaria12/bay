@@ -952,6 +952,18 @@ impl Render for BrowserWindow {
         );
         let size = (viewport_width, f32::from(viewport.height));
         let media_tabs = crate::media::session_list(self, &theme, size, right, cx);
+        // Site Controls from the sidebar's address field (SidebarSiteControls).
+        let site_controls = (sidebar_open && address_in_sidebar)
+            .then(|| {
+                let left = if right {
+                    viewport_width - sidebar_width
+                } else {
+                    0.
+                };
+                let size = (viewport_width, f32::from(viewport.height));
+                crate::site::sidebar_controls(self, &theme, left, sidebar_width, size, cx)
+            })
+            .flatten();
         let id = self.id.clone();
         self.shell
             .update(cx, |shell, _| shell.set_lights(&id, lights));
@@ -1071,6 +1083,7 @@ impl Render for BrowserWindow {
             .children(switcher)
             .children(hover_card)
             .children(meeting_alert)
+            .children(site_controls)
             .when(can_peek, |root| {
                 let strip = div()
                     .id("peek-strip")

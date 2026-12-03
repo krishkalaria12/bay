@@ -153,6 +153,7 @@ fn launch() {
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::live::start(&shell, cx);
         crate::extensions::start(&shell, cx);
+        crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
@@ -1302,6 +1303,7 @@ impl Shell {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
+                crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 if let PageEvent::Swipe {
                     phase,
                     back,
@@ -1685,6 +1687,17 @@ impl Shell {
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
                     "sharing" => Some(crate::sharing::dev(command, cx)),
+                    // Site Controls, zoom, the link preview and the selection popover (site::dev), run once this poll
+                    // is done: `{"app": "site", "do": …, "tab": id}`.
+                    "site" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| {
+                            if let Err(error) = crate::site::dev(&request, &entity, cx) {
+                                eprintln!("bay-dev site: {error}");
+                            }
+                        });
+                        Some(Ok(crate::site::dev_state(command, cx)))
+                    }
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });

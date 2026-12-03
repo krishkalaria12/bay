@@ -35,8 +35,8 @@ actions!(
 /// The sidebar's narrowest and widest (sidebar/constants.ts).
 pub const MIN_WIDTH: f32 = 160.;
 pub const MAX_WIDTH: f32 = 400.;
-const FIELD_TOP: f32 = 48.;
-const FIELD_HEIGHT: f32 = 32.;
+pub(crate) const FIELD_TOP: f32 = 48.;
+pub(crate) const FIELD_HEIGHT: f32 = 32.;
 const HEADER_WITH_FIELD: f32 = FIELD_TOP + FIELD_HEIGHT;
 const BUTTON: f32 = 30.;
 const LIGHTS_Y: f32 = 26.75;
@@ -200,7 +200,21 @@ pub fn render(
     let list = list(view, theme, width, &layout_rows, window, cx);
     let list = pager::paged(view, theme, width, list, window, cx);
     let header_el = header_tools(view, theme, width, right, cx);
-    let field_el = field.then(|| address_field(view, theme, &active_url));
+    let field_el = field.then(|| {
+        let site = crate::site::sidebar_field_accessories(view, theme, cx);
+        let tab = {
+            let b = &view.shell.read(cx).store;
+            b.active_tab_id(&view.id, None)
+                .and_then(|id| b.tabs.get(&id))
+                .filter(|t| !t.url.is_empty())
+                .cloned()
+        };
+        let label = match &tab {
+            Some(tab) => crate::site::label(view, theme, tab, cx),
+            None => "Search or enter address".into_any_element(),
+        };
+        address_field(view, theme, &active_url, label, site)
+    });
     let footer = footer(view, theme, width, has_spaces, cx);
     let resize = resize_handle(right, cx);
     let player = crate::media::sidebar_player(view, theme, cx);
@@ -441,22 +455,25 @@ fn tool_button(
 }
 
 /// The sidebar's address field (AddressBar.tsx SidebarAddressRow): the page's address, or the prompt on a new tab.
-fn address_field(view: &BrowserWindow, theme: &Theme, url: &str) -> AnyElement {
+fn address_field(
+    view: &BrowserWindow,
+    theme: &Theme,
+    url: &str,
+    label: AnyElement,
+    (site, (start, end)): (Vec<AnyElement>, (f32, f32)),
+) -> AnyElement {
     let (shell, w) = (view.shell.clone(), view.id.clone());
-    let text = if url.is_empty() {
-        "Search or enter address".to_owned()
-    } else {
-        bay_core::input::url::url_for_display(url)
-    };
     let page = url.to_owned();
     div()
         .id("sidebar-address")
+        .group("toolbar-url")
         .absolute()
         .left(px(layout::SIDEBAR_INSET))
         .right(px(layout::SIDEBAR_INSET))
         .top(px(FIELD_TOP))
         .h(px(FIELD_HEIGHT))
-        .px(px(10.))
+        .pl(px(start))
+        .pr(px(end))
         .flex()
         .items_center()
         .rounded(px(10.))
@@ -475,7 +492,8 @@ fn address_field(view: &BrowserWindow, theme: &Theme, url: &str) -> AnyElement {
         .text_ellipsis()
         .role(Role::Button)
         .aria_label("Address")
-        .child(SharedString::from(text))
+        .child(label)
+        .children(site)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             let (w, u) = (w.clone(), page.clone());

@@ -767,7 +767,7 @@ impl PageEvent {
 }
 
 /// Where a page's new tab, window or split goes (components/window/openFromPage.ts).
-fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
+pub fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
     let OpenRequest {
         url,
         disposition,
