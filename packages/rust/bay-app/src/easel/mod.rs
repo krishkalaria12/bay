@@ -625,11 +625,7 @@ impl EaselPage {
         match choice {
             "rename" => {
                 let title = self.editor.document.title.clone();
-                if let Some(next) =
-                    bay_engine::macos::shell::prompt("Rename Easel", "", &title, "Rename")
-                {
-                    crate::library::change(cx, |d| d.rename_easel(&id, &next, now_ms()));
-                }
+                crate::library::rename_easel(&self.shell, &self.window_id, &id, &title, cx);
             }
             "selectAll" => self.editor.select_all(),
             "duplicate" => self.editor.duplicate_selection(),
@@ -638,7 +634,7 @@ impl EaselPage {
             "deleteSelection" => self.editor.delete_selection(),
             "html" => return self.export_html(window, cx),
             "delete" => {
-                crate::library::remove_easel(&self.shell, &id, cx);
+                crate::library::remove_easel(&self.shell, &self.window_id, &id, cx);
                 return;
             }
             other => {
@@ -893,14 +889,19 @@ impl EaselPage {
             .child(
                 icon_button("easel-add-link", "link", 15., 30., "Add Link", theme).on_click(
                     cx.listener(|this, _, window, cx| {
-                        if let Some(url) = bay_engine::macos::shell::prompt(
-                            "Add Link",
-                            "Paste the address of a webpage.",
-                            "https://",
-                            "Add",
-                        ) {
-                            this.add_link(url.trim(), window, cx);
-                        }
+                        let options = crate::prompts::PromptOptions::new("Add Link", "Add")
+                            .message("Paste the address of a webpage.")
+                            .placeholder("https://")
+                            .within(&this.window_id);
+                        let (easel, handle) = (cx.weak_entity(), window.window_handle());
+                        crate::prompts::prompt(options, cx, move |url, cx| {
+                            if url.is_empty() {
+                                return;
+                            }
+                            let _ = handle.update(cx, |_, window, cx| {
+                                easel.update(cx, |easel, cx| easel.add_link(&url, window, cx))
+                            });
+                        });
                     }),
                 ),
             )

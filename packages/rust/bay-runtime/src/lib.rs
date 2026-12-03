@@ -36,6 +36,7 @@ pub mod open;
 pub mod pages;
 pub mod palette_menu;
 pub mod plugins_pane;
+pub mod prompts;
 pub mod saver;
 pub mod settings_nav;
 pub mod settings_panes;

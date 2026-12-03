@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::app::Shell;
 use crate::capture::toast::{Toast, show};
+use crate::prompts::{ConfirmOptions, when_confirmed};
 use crate::window::BrowserWindow;
 
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
@@ -361,8 +362,10 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     };
     let host = model::host_of(Some(&origin));
     let (title, message) = model::clear_question(&host);
-    if !confirmed && !bay_engine::macos::shell::confirm_destructive(&title, message, "Clear") {
-        return;
+    if !confirmed {
+        let options = ConfirmOptions::new(&title, message, "Clear").destructive();
+        let (shell, id) = (shell.clone(), tab_id.to_owned());
+        return when_confirmed(options, cx, move |cx| clear_data(&shell, &id, true, cx));
     }
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
     ask(
@@ -393,8 +396,12 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
     let private = s.store.windows.get(&window).is_some_and(|w| w.incognito);
     let host = model::host_of(Some(&origin));
     let (title, message) = model::clear_cache_question(&host);
-    if !confirmed && !bay_engine::macos::shell::confirm_destructive(&title, message, "Clear") {
-        return;
+    if !confirmed {
+        let options = ConfirmOptions::new(&title, message, "Clear").destructive();
+        let (shell, id) = (shell.clone(), tab_id.to_owned());
+        return when_confirmed(options, cx, move |cx| {
+            clear_cookies_and_cache(&shell, &id, true, cx)
+        });
     }
     let (cleared, cache) = futures::channel::oneshot::channel::<()>();
     if private {

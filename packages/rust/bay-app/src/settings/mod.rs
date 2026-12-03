@@ -155,6 +155,7 @@ impl SettingsWindow {
         let shell_for_close = shell.clone();
         window.on_window_should_close(cx, move |_, cx| {
             shell_for_close.update(cx, |shell, _| shell.settings_window = None);
+            crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
             true
         });
         Self {
@@ -973,6 +974,7 @@ impl Render for SettingsWindow {
             .children(sheet)
             .children(data_sheet)
             .children(pane_sheet)
+            .children(crate::prompts::dialog_overlay(crate::prompts::SETTINGS, cx))
             .children(self.clear.clone())
     }
 }

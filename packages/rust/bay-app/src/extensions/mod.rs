@@ -34,6 +34,7 @@ use gpui::{App, BorrowAppContext, Entity, Global, Image, NativeView};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
+use crate::prompts::{ConfirmOptions, when_confirmed};
 pub use dev::{describe, dev};
 pub use install::{
     SETTINGS_WINDOW, add_from_web_store, cancel_install, confirm_install, load_unpacked,
@@ -705,16 +706,17 @@ pub fn set_enabled(profile: &str, id: &str, enabled: bool, cx: &mut App) {
     );
 }
 
-/// Remove Extension…: asked first (an alert), then its popup and panels close and it goes.
+/// Remove Extension…: asked first in the window, then its popup and panels close and it goes.
 pub fn remove(profile: &str, ext: &Extension, confirmed: bool, cx: &mut App) {
-    let asked = confirmed
-        || bay_engine::macos::shell::confirm_destructive(
+    if !confirmed {
+        let options = ConfirmOptions::new(
             &format!("Remove “{}”?", ext.name),
             remove_message(ext.from_web_store),
             "Remove",
-        );
-    if !asked {
-        return;
+        )
+        .destructive();
+        let (profile, ext) = (profile.to_owned(), ext.clone());
+        return when_confirmed(options, cx, move |cx| remove(&profile, &ext, true, cx));
     }
     with(cx, |s| {
         if s.popup.as_ref().is_some_and(|p| p.extension_id == ext.id) {

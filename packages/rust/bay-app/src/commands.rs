@@ -10,6 +10,7 @@ use bay_widgets::MenuState;
 use serde_json::json;
 
 use crate::app::Shell;
+use crate::prompts::PromptOptions;
 
 /// The commands this build runs.
 const RUNS: &[&str] = &[
@@ -120,6 +121,7 @@ const RUNS: &[&str] = &[
     "cast",
     "share",
     "clearCookiesAndCache",
+    "autofill",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -173,6 +175,9 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     if command == "cast" {
         return crate::media::toggle_cast(shell, None);
+    }
+    if command == "autofill" {
+        return crate::prompts::request_autofill(shell, arg);
     }
     if command == "joinMeeting" {
         crate::calendar::join_now(&mut shell.store, cx);
@@ -336,16 +341,22 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         // The page into a folder, or into a new one named in a prompt.
         "addBookmarkToFolder" => {
             if arg == Some("new") {
-                if let Some(name) =
-                    bay_engine::macos::shell::prompt("New Folder", "", "Folder name", "Create")
-                {
-                    bay_runtime::bookmark_dialog::add_to_folder(
-                        b,
-                        Some(&window_id),
-                        None,
-                        Some(&name),
-                    );
-                }
+                let options = PromptOptions::new("New Folder", "Create")
+                    .placeholder("Folder name")
+                    .within(&window_id);
+                crate::prompts::prompt(options, cx, move |name, cx| {
+                    if name.is_empty() {
+                        return;
+                    }
+                    crate::prompts::change_store(cx, move |b| {
+                        bay_runtime::bookmark_dialog::add_to_folder(
+                            b,
+                            Some(&window_id),
+                            None,
+                            Some(&name),
+                        );
+                    })
+                });
             } else if let Some(folder) = arg {
                 bay_runtime::bookmark_dialog::add_to_folder(
                     b,
@@ -369,15 +380,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             } else if let (true, Some(id)) = (find_open, &tab_id) {
                 b.set_find(id, |find| find.open = false);
             } else if let Some(id) = tab_id.clone() {
-                shell.close_tab(&id);
+                shell.close_tab(&id, cx);
             }
         }
-        "closeWindow" => {
-            let private = b.windows.get(&window_id).is_some_and(|w| w.incognito);
-            if !private || shell.confirm_closing(&window_id, "warnBeforeClosingWindow") {
-                shell.store.close_window(&window_id);
-            }
-        }
+        "closeWindow" => shell.close_window(&window_id, cx),
         "stop" => shell.page_command(&window_id, "stop"),
         "reload" => shell.page_command(&window_id, "reload"),
         "forceReload" => shell.page_command(&window_id, "reloadIgnoringCache"),

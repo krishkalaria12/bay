@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
+use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, row, toggle};
 
@@ -443,17 +444,20 @@ fn delete_entry(
         })) => (profile.clone(), c.id.clone()),
         _ => return,
     };
-    if !bay_engine::macos::shell::confirm_destructive(title, message, "Delete") {
-        return;
-    }
-    ask(
-        this,
-        "nn_autofill_remove",
-        &profile,
-        json!({ "id": id }),
-        cx,
-        |this, _, _| changed(this),
-    );
+    let options = ConfirmOptions::new(title, message, "Delete")
+        .destructive()
+        .within(SETTINGS);
+    when_confirmed_in(options, cx, move |this, cx| {
+        let args = json!({ "id": id });
+        ask(
+            this,
+            "nn_autofill_remove",
+            &profile,
+            args,
+            cx,
+            |this, _, _| changed(this),
+        );
+    });
 }
 
 fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {

@@ -13,10 +13,13 @@ use bay_runtime::sharing::collections::{
 use gpui::{App, ClipboardItem, Context, Entity};
 
 use crate::app::Shell;
+use crate::prompts::{ConfirmOptions, confirm, when_confirmed};
 
 /// Says what went wrong, with only an OK (the toast React shows).
-fn tell(title: &str, message: &str) {
-    bay_engine::macos::shell::confirm(title, message, "OK", None);
+fn tell(title: &str, message: &str, cx: &mut App) {
+    let mut options = ConfirmOptions::new(title, message, "OK");
+    options.cancel_title = Some("Close".to_owned());
+    when_confirmed(options, cx, |_| {});
 }
 
 /// Copies the collection's share link once the person agrees (shareCollection).
@@ -29,17 +32,13 @@ pub fn share_collection(
     let plan = prepare_share(&shell.read(cx).store, window_id, &source);
     match plan {
         Ok(plan) => {
-            let (ok, _) = bay_engine::macos::shell::confirm(
-                &plan.title,
-                &plan.message,
-                "Copy Share Link",
-                None,
-            );
-            if ok {
+            let options = ConfirmOptions::new(&plan.title, &plan.message, "Copy Share Link")
+                .within(window_id);
+            when_confirmed(options, cx, |cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(plan.url));
-            }
+            });
         }
-        Err(message) => tell("Cannot Share Collection", &message),
+        Err(message) => tell("Cannot Share Collection", &message, cx),
     }
 }
 
@@ -65,7 +64,6 @@ pub fn catch_link(url: &str, window_id: Option<&str>, cx: &mut Context<Shell>) -
     let (shell, url, window) = (cx.entity(), url.to_owned(), window_id.map(str::to_owned));
     cx.defer(move |cx| {
         import_url(&shell, &url, window.as_deref(), cx);
-        PENDING.with(|p| p.borrow_mut().remove(&url));
     });
     true
 }
@@ -75,21 +73,29 @@ pub fn import_url(shell: &Entity<Shell>, url: &str, window_id: Option<&str>, cx:
     let plan = prepare_import(&shell.read(cx).store, url, window_id);
     let plan = match plan {
         Ok(plan) => plan,
-        Err(message) => return tell("Cannot Add Shared Folder", &message),
+        Err(message) => {
+            PENDING.with(|p| p.borrow_mut().remove(url));
+            return tell("Cannot Add Shared Folder", &message, cx);
+        }
     };
-    let (ok, _) = bay_engine::macos::shell::confirm(&plan.title, &plan.message, "Add Folder", None);
-    if !ok {
-        return;
-    }
-    let mut failed = None;
-    crate::app::update_store(shell, cx, |b| {
-        if let Err(e) = finish_import(b, &plan) {
-            failed = Some(e);
+    let mut options = ConfirmOptions::new(&plan.title, &plan.message, "Add Folder");
+    options.window_id = window_id.map(str::to_owned);
+    let (shell, url) = (shell.clone(), url.to_owned());
+    confirm(options, cx, move |confirmed, _, cx| {
+        PENDING.with(|p| p.borrow_mut().remove(&url));
+        if !confirmed {
+            return;
+        }
+        let mut failed = None;
+        crate::app::update_store(&shell, cx, |b| {
+            if let Err(e) = finish_import(b, &plan) {
+                failed = Some(e);
+            }
+        });
+        if let Some(message) = failed {
+            tell("Cannot Add Shared Folder", &message, cx);
         }
     });
-    if let Some(message) = failed {
-        tell("Cannot Add Shared Folder", &message);
-    }
 }
 
 thread_local! {

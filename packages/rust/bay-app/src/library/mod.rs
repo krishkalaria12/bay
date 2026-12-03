@@ -19,6 +19,7 @@ use bay_widgets::{MenuItem, show_menu};
 use gpui::{App, Entity, Global};
 
 use crate::app::{Shell, update_store};
+use crate::prompts::{ConfirmOptions, PromptOptions, prompt, when_confirmed};
 
 pub use button::library_button;
 pub use page::LibraryPage;
@@ -240,12 +241,7 @@ pub fn easel_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App
             else {
                 return;
             };
-            let at = now(shell, cx);
-            if let Some(next) =
-                bay_engine::macos::shell::prompt("Rename Easel", "", &title, "Rename")
-            {
-                change(cx, |d| d.rename_easel(id, &next, at));
-            }
+            rename_easel(shell, window_id, id, &title, cx);
         }
         Some("duplicate") => {
             let (copy_id, at) = (new_id(shell, "easel", cx), now(shell, cx));
@@ -262,31 +258,53 @@ pub fn easel_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App
                 open_easel(shell, window_id, &copy_id, cx);
             }
         }
-        Some("delete") => remove_easel(shell, id, cx),
+        Some("delete") => remove_easel(shell, window_id, id, cx),
         _ => {}
     }
 }
 
+/// Asks for the Easel's new name (renameEasel).
+pub(crate) fn rename_easel(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    id: &str,
+    title: &str,
+    cx: &mut App,
+) {
+    let options = PromptOptions::new("Rename Easel", "Rename")
+        .value(title)
+        .within(window_id);
+    let (shell, id) = (shell.clone(), id.to_owned());
+    prompt(options, cx, move |next, cx| {
+        let at = now(&shell, cx);
+        change(cx, |d| d.rename_easel(&id, &next, at));
+    });
+}
+
 /// Deletes the Easel after asking, and closes its tabs (removeEasel).
-pub(crate) fn remove_easel(shell: &Entity<Shell>, id: &str, cx: &mut App) {
+pub(crate) fn remove_easel(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App) {
     let Some(title) = state(cx)
         .and_then(|s| s.data.easels.get(id))
         .map(|e| e.title.clone())
     else {
         return;
     };
-    let ok = bay_engine::macos::shell::confirm_destructive(
+    let options = ConfirmOptions::new(
         &format!("Delete “{title}”?"),
         "This removes the Easel from Library. Saved media stays in Library.",
         "Delete",
-    );
-    if ok && change(cx, |d| d.delete_easel(id)) {
-        let id = id.to_owned();
-        update_store(shell, cx, |b| {
-            let tabs = bay_runtime::library::actions::easel_tabs(b, &id);
-            b.close_tabs(&tabs);
-        });
-    }
+    )
+    .destructive()
+    .within(window_id);
+    let (shell, id) = (shell.clone(), id.to_owned());
+    when_confirmed(options, cx, move |cx| {
+        if change(cx, |d| d.delete_easel(&id)) {
+            update_store(&shell, cx, |b| {
+                let tabs = bay_runtime::library::actions::easel_tabs(b, &id);
+                b.close_tabs(&tabs);
+            });
+        }
+    });
 }
 
 /// Where a copy saved to Downloads goes: `BAY_DOWNLOADS_DIR`, else ~/Downloads.
@@ -480,39 +498,21 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
     }));
     let easel = match show_menu(&items).as_deref() {
         Some("new") => {
-            let Some(title) = bay_engine::macos::shell::prompt(
-                "New Easel",
-                "Give your Easel a name.",
-                "Untitled Easel",
-                "Create Easel",
-            ) else {
-                return;
-            };
-            let Some(w) = library_window(shell, Some(window_id), cx) else {
-                return;
-            };
-            let Some(space) = shell
-                .read(cx)
-                .store
-                .windows
-                .get(&w)
-                .map(|w| w.space_id.clone())
-            else {
-                return;
-            };
-            let (id, at) = (new_id(shell, "easel", cx), now(shell, cx));
-            let title = if title.trim().is_empty() {
-                "Untitled Easel".into()
-            } else {
-                title.trim().to_owned()
-            };
-            if !change(cx, |d| {
-                d.create_easel(id.clone(), &space, &title, at);
-                true
-            }) {
-                return;
-            }
-            id
+            let options = PromptOptions::new("New Easel", "Create Easel")
+                .message("Give your Easel a name.")
+                .value("Untitled Easel")
+                .within(window_id);
+            let (shell, window, media) = (shell.clone(), window_id.to_owned(), media_id.to_owned());
+            return prompt(options, cx, move |title, cx| {
+                let title = if title.is_empty() {
+                    "Untitled Easel"
+                } else {
+                    &title
+                };
+                if let Some(id) = create_easel_in(&shell, &window, title, cx) {
+                    place_in_easel(&shell, &window, &id, &media, cx);
+                }
+            });
         }
         Some(choice) => match choice.strip_prefix("easel:") {
             Some(id) => id.to_owned(),
@@ -520,9 +520,36 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
         },
         None => return,
     };
+    place_in_easel(shell, window_id, &easel, media_id, cx);
+}
+
+/// A new Easel of the window's space, by its id.
+fn create_easel_in(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    title: &str,
+    cx: &mut App,
+) -> Option<String> {
+    let w = library_window(shell, Some(window_id), cx)?;
+    let space = shell.read(cx).store.windows.get(&w)?.space_id.clone();
+    let (id, at) = (new_id(shell, "easel", cx), now(shell, cx));
+    change(cx, |d| {
+        d.create_easel(id.clone(), &space, title, at);
+        true
+    })
+    .then_some(id)
+}
+
+fn place_in_easel(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    easel: &str,
+    media_id: &str,
+    cx: &mut App,
+) {
     let (item, at) = (new_id(shell, "item", cx), now(shell, cx));
-    if change(cx, |d| d.add_media_to_easel(&easel, media_id, item, at)) {
-        open_easel(shell, window_id, &easel, cx);
+    if change(cx, |d| d.add_media_to_easel(easel, media_id, item, at)) {
+        open_easel(shell, window_id, easel, cx);
     }
 }
 
@@ -561,7 +588,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         Some("open") => update_store(shell, cx, |b| {
             bay_runtime::library::actions::show_tab(b, &w, &tab)
         }),
-        Some("close") => shell.update(cx, |shell, _| shell.close_tab(&tab)),
+        Some("close") => shell.update(cx, |shell, cx| shell.close_tab(&tab, cx)),
         Some(other) => {
             if let Some(space) = other.strip_prefix("space:").map(str::to_owned) {
                 update_store(shell, cx, |b| b.move_tab_to_space(&tab, &space, Some(&w)));
@@ -588,16 +615,19 @@ pub fn boost_menu(
     match show_menu(&items).as_deref() {
         Some("edit") => edit_boost_on_site(shell, window_id, host, cx),
         Some("delete") => {
-            let ok = bay_engine::macos::shell::confirm_destructive(
+            let options = ConfirmOptions::new(
                 &format!("Delete “{name}”?"),
                 &format!(
                     "{host} goes back to how it looks without it, on your other computers too."
                 ),
                 "Delete",
-            );
-            if ok {
-                change_boosts(cx, |d| d.delete(id));
-            }
+            )
+            .destructive()
+            .within(window_id);
+            let id = id.to_owned();
+            when_confirmed(options, cx, move |cx| {
+                change_boosts(cx, |d| d.delete(&id));
+            });
         }
         _ => {}
     }
