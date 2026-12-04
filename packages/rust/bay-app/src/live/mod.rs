@@ -7,7 +7,10 @@ pub mod accounts;
 pub mod block;
 pub mod card;
 mod http;
+pub mod icons;
+pub mod keyboard;
 pub mod menus;
+pub mod motion;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -203,6 +206,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
     let (orphans, gone_spaces, active, focused) = {
         let b = &shell.read(cx).store;
+        read(|s| motion::prune(b, s));
         let folders = read(|s| {
             s.folders
                 .iter()
@@ -689,8 +693,22 @@ pub fn open_url(shell: &Entity<Shell>, window_id: &str, url: &str, cx: &mut App)
 
 // MARK: The sidebar
 
-/// The block a folder has in the window's sidebar, its rows placed.
+/// The block a folder has in the window's sidebar, with its folds in flight.
 pub fn block_of(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    folder_id: &str,
+) -> BlockLayout {
+    motion::layout(
+        window_id,
+        folder_id,
+        raw_block_of(b, window_id, space_id, folder_id),
+    )
+}
+
+/// The folder's settled geometry, for keyboard order and motion targets.
+pub(super) fn raw_block_of(
     b: &Browser,
     window_id: &str,
     space_id: Option<&str>,
@@ -773,11 +791,44 @@ pub fn folder_name(folder_id: &str) -> Option<String> {
 }
 
 /// A folder renamed in place; an empty name changes nothing.
-pub fn rename_folder(folder_id: &str, name: &str, cx: &mut App) {
+pub fn rename_folder(
+    shell: &Entity<Shell>,
+    window: &str,
+    folder_id: &str,
+    name: &str,
+    cx: &mut App,
+) {
     let name = name.trim();
-    if !name.is_empty() {
+    let before = folder_name(folder_id);
+    if !name.is_empty() && before.as_deref().is_some_and(|old| old != name) {
+        update_store(shell, cx, |b| {
+            b.push_sidebar_undo(
+                window,
+                "liveFolderName",
+                json!({"id":folder_id,"name":before}),
+            )
+        });
         update_folder(
             folder_id,
+            FolderPatch {
+                name: Some(name.to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+}
+
+/// Reverses a live folder's edit from the window's shared Undo stack.
+pub fn undo(kind: &str, data: &Value, cx: &mut App) {
+    if kind == "liveFolderName"
+        && let (Some(id), Some(name)) = (
+            data.get("id").and_then(Value::as_str),
+            data.get("name").and_then(Value::as_str),
+        )
+    {
+        update_folder(
+            id,
             FolderPatch {
                 name: Some(name.to_owned()),
                 ..Default::default()
@@ -839,6 +890,21 @@ pub fn dev(command: Value, shell: &Entity<Shell>, cx: &mut App) {
             }
         }
         "refresh" => refresh_folder(&s("folder"), cx),
+        "rename" => {
+            if let Some(w) = window {
+                rename_folder(shell, &w, &s("folder"), &s("name"), cx);
+            }
+        }
+        "icon" => {
+            if let Some(w) = window {
+                icons::open(shell, &w, &s("folder"), cx);
+            }
+        }
+        "chooseIcon" => {
+            if let Some(w) = window {
+                icons::choose(shell, &w, &s("icon"), cx);
+            }
+        }
         "open" => {
             if let (Some(w), Some(item)) = (
                 window,

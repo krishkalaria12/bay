@@ -69,6 +69,7 @@ pub struct BrowserWindow {
     see_through: bool,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
+    pub live_icon: Option<Entity<crate::icon_grid::IconGrid>>,
     /// A bookmark sheet or ⌘D's panel, when the shell asks this window for one.
     bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
     /// The app's own pages its tabs show (bay://history…).
@@ -149,6 +150,7 @@ impl BrowserWindow {
             focused_tab: None,
             see_through: false,
             space_panel: None,
+            live_icon: None,
             bookmark_dialog: None,
             pages: crate::pages::Pages::default(),
             swipe: (0., None),
@@ -247,7 +249,7 @@ impl BrowserWindow {
                 None => {}
             }
         }
-        if self.bookmark_dialog.is_some() {
+        if self.bookmark_dialog.is_some() || self.live_icon.is_some() {
             return;
         }
         if let Some(key) = rename {
@@ -549,7 +551,7 @@ impl BrowserWindow {
         };
         let text = self.rename_field.read(cx).text().trim().to_owned();
         if let Some(folder) = key.strip_prefix("l:") {
-            crate::live::rename_folder(folder, &text, cx);
+            crate::live::rename_folder(&self.shell, &self.id, folder, &text, cx);
             return window.focus(&self.focus_handle_for_page(cx), cx);
         }
         let (shell, w) = (self.shell.clone(), self.id.clone());
@@ -923,6 +925,10 @@ impl Render for BrowserWindow {
         }
         let peek = (can_peek && self.peek_out)
             .then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
+        // Sidebar layout can start a fold after the earlier motion step.
+        if crate::live::motion::moving(&self.id) {
+            window.request_animation_frame();
+        }
         let strip = (tab_layout_top && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let little_bay_bar =
@@ -990,6 +996,7 @@ impl Render for BrowserWindow {
                     .filter(|_| !fullscreen_page)
                     .map(|(_, panel)| panel),
             );
+        let live_icon = crate::live::icons::render(self, &theme, cx);
         let shown_width = if sidebar_open { sidebar_width } else { 0. };
         div()
             .relative()
@@ -1207,6 +1214,7 @@ impl Render for BrowserWindow {
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
                 root.child(self.command_bar.clone())
             })
+            .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
             .into_any_element()

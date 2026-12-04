@@ -107,6 +107,15 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
             ),
             MenuItem::separator(),
             item("rename", "Rename…", "character.cursor.ibeam"),
+            item(
+                "icon",
+                if folder.icon.is_some() {
+                    "Change Icon…"
+                } else {
+                    "Add Icon…"
+                },
+                "face.smiling",
+            ),
             item("read", "Mark All as Read", "circle")
                 .enabled(s.unread.get(folder_id).is_some_and(|u| !u.is_empty())),
             item(
@@ -128,6 +137,12 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
             item("settings", "Live Folder Settings…", "gearshape"),
             item("delete", "Delete Live Folder", "trash"),
         ]);
+        if folder.icon.is_some() {
+            items.insert(
+                items.len().saturating_sub(3),
+                item("resetIcon", "Reset Icon", "arrow.counterclockwise"),
+            );
+        }
         items
     })
 }
@@ -197,6 +212,14 @@ pub fn run_folder_choice(
                 shell.changed(cx);
             });
         }
+        "icon" => super::icons::open(shell, window_id, folder_id, cx),
+        "resetIcon" => patch(
+            cx,
+            FolderPatch {
+                icon: Some(None),
+                ..Default::default()
+            },
+        ),
         "read" => {
             change(cx, |s| s.mark_read(folder_id, None));
         }

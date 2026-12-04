@@ -157,7 +157,11 @@ impl IconGrid {
         (rows, at)
     }
 
-    fn choose(&mut self, icon: String, cx: &mut Context<Self>) {
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&gpui::Focusable::focus_handle(self.search.read(cx), cx), cx);
+    }
+
+    pub(crate) fn choose(&mut self, icon: String, cx: &mut Context<Self>) {
         self.current = Some(icon.clone());
         cx.emit(IconChosen(icon));
         cx.notify();

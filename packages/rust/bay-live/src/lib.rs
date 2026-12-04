@@ -7,6 +7,7 @@ pub mod connect;
 pub mod documents;
 pub mod github;
 pub mod gitlab;
+pub mod motion;
 pub mod net;
 pub mod preview;
 pub mod refresh;

@@ -689,7 +689,9 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "openLibrary" => crate::library::open_library_in(b, &window_id, arg, cx),
         "undoPinnedFolderMove" => {
-            let _ = b.undo_sidebar_edit(&window_id);
+            if let Some(Some((kind, data))) = b.undo_sidebar_edit(&window_id) {
+                crate::live::undo(&kind, &data, cx);
+            }
         }
         "switchSpace" => {
             if let Some(space) = arg {
