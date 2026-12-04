@@ -213,3 +213,12 @@ pub fn clear_plan(
     }
     (since, types)
 }
+
+/// What the dialog says when the engine couldn't clear its part: the app's history had gone by then.
+pub fn clear_failed(history: bool) -> &'static str {
+    if history {
+        "History was cleared, but cookies, site data and cached files couldn't be. Try again."
+    } else {
+        "Cookies, site data and cached files couldn't be cleared. Try again."
+    }
+}

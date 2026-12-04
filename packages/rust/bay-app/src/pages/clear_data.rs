@@ -1,7 +1,7 @@
 //! Clear Browsing Data (components/pages/ClearDataDialog.tsx): a space's history, cookies, site data and cache, for
 //! a time range. History shows it (and ⇧⌘⌫), as does a space's details in Settings; it says when it's done.
 
-use bay_runtime::history_page::{CLEAR_RANGES, clear_plan};
+use bay_runtime::history_page::{CLEAR_RANGES, clear_failed, clear_plan};
 use bay_widgets::{MenuItem, color, show_menu};
 use gpui::{
     Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
@@ -23,6 +23,8 @@ pub struct ClearData {
     history: bool,
     site_data: bool,
     busy: bool,
+    /// The engine couldn't clear its part.
+    failed: bool,
 }
 
 impl EventEmitter<ClearDataDone> for ClearData {}
@@ -37,6 +39,7 @@ impl ClearData {
             history: true,
             site_data: true,
             busy: false,
+            failed: false,
         }
     }
 
@@ -59,14 +62,22 @@ impl ClearData {
             return self.close(cx);
         }
         self.busy = true;
+        self.failed = false;
         let profile = self.shell.read(cx).store.engine_profile(&space);
-        let (tx, rx) = futures::channel::oneshot::channel::<()>();
-        bay_engine::macos::shell::clear_browsing_data(&profile, &types, since, move || {
-            let _ = tx.send(());
+        let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+        bay_engine::macos::shell::clear_browsing_data(&profile, &types, since, move |cleared| {
+            let _ = tx.send(cleared);
         });
         cx.spawn(async move |this, cx| {
-            let _ = rx.await;
-            let _ = this.update(cx, |this, cx| this.close(cx));
+            let cleared = rx.await.unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                if cleared {
+                    return this.close(cx);
+                }
+                this.busy = false;
+                this.failed = true;
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
@@ -220,6 +231,15 @@ impl Render for ClearData {
                         cx,
                     )),
             )
+            .when(self.failed, |d| {
+                d.child(
+                    div()
+                        .mt(px(14.))
+                        .text_size(px(12.))
+                        .text_color(color(&theme.text_secondary))
+                        .child(clear_failed(self.history)),
+                )
+            })
             .child(
                 div()
                     .mt(px(22.))

@@ -108,3 +108,10 @@ fn clearing_takes_the_range_and_the_kinds_asked_for() {
         "a private space's data goes with it"
     );
 }
+
+#[test]
+fn a_failed_clear_says_what_went_and_what_stayed() {
+    use bay_runtime::history_page::clear_failed;
+    assert!(clear_failed(true).starts_with("History was cleared, but cookies"));
+    assert!(clear_failed(false).starts_with("Cookies, site data"));
+}

@@ -469,7 +469,7 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
     if private {
         let _ = cleared.send(());
     } else {
-        bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move || {
+        bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move |_| {
             let _ = cleared.send(());
         });
     }
