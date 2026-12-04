@@ -133,6 +133,35 @@ pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
     }
 }
 
+/// The development harness reads pane identity and readiness without exposing any field values.
+pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde_json::Value {
+    let view = handle.and_then(|handle| handle.read(cx).ok());
+    view.map_or(serde_json::Value::Null, |view| {
+        serde_json::json!({
+            "pane": view.nav.pane,
+            "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
+        "scrolling": view.scroll_to_mark,
+        })
+    })
+}
+
+/// Opens a searched setting through the same navigation and scroll path as the Settings search.
+pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+    let entry = request
+        .get("setting")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| {
+            bay_runtime::settings_nav::settings()
+                .iter()
+                .find(|entry| entry.id == id)
+        });
+    let Some(entry) = entry else { return };
+    open(shell, Some(&entry.pane), None, cx);
+    if let Some(handle) = shell.read(cx).settings_window {
+        let _ = handle.update(cx, |view, _, cx| view.go_setting(entry, cx));
+    }
+}
+
 impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;

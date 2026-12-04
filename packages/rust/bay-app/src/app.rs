@@ -1598,6 +1598,7 @@ impl Shell {
         let queue = self.queue();
         let media_state = &self.media;
         let page_facts = &self.pages;
+        let settings_window = self.settings_window;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -1857,6 +1858,13 @@ impl Shell {
                         Some(Ok(crate::site::dev_state(command, cx)))
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
+                    "settings" => {
+                        if command.get("setting").is_some() {
+                            let (entity, request) = (cx.entity(), command.clone());
+                            cx.defer(move |cx| crate::settings::dev(&request, &entity, cx));
+                        }
+                        Some(Ok(crate::settings::describe(settings_window, cx)))
+                    }
                     "telemetry" => {
                         let request = command.clone();
                         cx.defer(move |cx| crate::telemetry::dev(&request, cx));
