@@ -355,6 +355,7 @@ fn header_tools(
             .top(px(top))
             .left(px(toggle_x - BUTTON / 2.))
             .aria_label("Auto-Hide Tabs")
+            .child(crate::onboarding::tour::anchor(&view.id, "sidebarButton"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
                 let w = w.clone();
@@ -474,6 +475,7 @@ fn address_field(
     let page = url.to_owned();
     div()
         .id("sidebar-address")
+        .child(crate::onboarding::tour::anchor(&view.id, "commandBar"))
         .group("toolbar-url")
         .absolute()
         .left(px(layout::SIDEBAR_INSET))
@@ -543,6 +545,8 @@ fn list(
     let scrolled = f32::from(view.sidebar.scroll.offset().y);
     div()
         .id("sidebar-rows")
+        .relative()
+        .child(crate::onboarding::tour::anchor(&view.id, "tabs"))
         .size_full()
         .px(px(layout::SIDEBAR_INSET))
         .on_drag_move::<SidebarDrag>(cx.listener(

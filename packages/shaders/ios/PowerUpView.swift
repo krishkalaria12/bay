@@ -1,4 +1,6 @@
+#if canImport(ExpoModulesCore)
 import ExpoModulesCore
+#endif
 import MetalKit
 
 final class PowerUpView: MetalSurface {
@@ -88,7 +90,7 @@ final class PowerUpView: MetalSurface {
 
   func replay() {
     time = 0
-    metalView.isPaused = window == nil || WindowActivity.reduceMotion
+    metalView.isPaused = window == nil || ShaderWindowActivity.reduceMotion
   }
 
   override func viewDidMoveToWindow() {
@@ -157,7 +159,7 @@ final class HaloView: MetalSurface {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     time = 0
-    metalView.isPaused = window == nil || WindowActivity.reduceMotion
+    metalView.isPaused = window == nil || ShaderWindowActivity.reduceMotion
   }
 
   override class var premultipliedOutput: Bool { true }

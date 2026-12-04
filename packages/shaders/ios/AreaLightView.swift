@@ -36,7 +36,7 @@ final class AreaLightView: MetalSurface {
   private var lastTimestamp: CFTimeInterval?
   private var clockEnabled = false
   private var driving = false
-  private lazy var activity = WindowActivity { [weak self] in self?.windowStateChanged() }
+  private lazy var activity = ShaderWindowActivity { [weak self] in self?.windowStateChanged() }
 
   static let palettes: [String: [SIMD4<Float>]] = [
     "blue": ["#4691C3", "#4BA5B9", "#418CBE", "#48B6DA", "#55A2E4"],
@@ -75,7 +75,7 @@ final class AreaLightView: MetalSurface {
   func replayIntro() {
     time = 5
     lastTimestamp = nil
-    if activity.isKey && !WindowActivity.reduceMotion {
+    if activity.isKey && !ShaderWindowActivity.reduceMotion {
       time = 0
       clockEnabled = true
     } else {
@@ -88,7 +88,7 @@ final class AreaLightView: MetalSurface {
     let key = activity.isKey
     if key != lastKey {
       lastKey = key
-      clockEnabled = key && !WindowActivity.reduceMotion
+      clockEnabled = key && !ShaderWindowActivity.reduceMotion
     }
     updateDriving()
   }
@@ -188,7 +188,7 @@ final class AreaLightView: MetalSurface {
       "T": T, "areaRect": [p.areaRect.x, p.areaRect.y, p.areaRect.z, p.areaRect.w].map(Double.init),
       "viewSize": [Double(size.x), Double(size.y)], "lift": Double(uniforms.lift), "intensity": Double(uniforms.intensity),
       "tiltDeg": Double(a) * 180 / .pi, "k": Double(k), "running": driving, "key": activity.isKey,
-      "visible": activity.isVisible, "reduceMotion": WindowActivity.reduceMotion,
+      "visible": activity.isVisible, "reduceMotion": ShaderWindowActivity.reduceMotion,
       "colors": colors.count, "drawable": [Double(metalView.drawableSize.width), Double(metalView.drawableSize.height)],
       "opaque": metalView.layer?.isOpaque ?? false, "frames": (Self.lastState["frames"] as? Int ?? 0) + 1,
     ]

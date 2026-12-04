@@ -6,6 +6,7 @@
 // sendEvent:, keyDown:, makeFirstResponder: and performKeyEquivalent: ask GPUI first. The methods are replaced once
 // per window class, and only windows routed with bay_engine_route_window go through the hooks.
 #import <AppKit/AppKit.h>
+#import <MetalKit/MetalKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>

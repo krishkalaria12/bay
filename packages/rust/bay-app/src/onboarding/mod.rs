@@ -1,9 +1,11 @@
 //! Onboarding (components/onboarding): Set up Bay, the first launch's steps on a card over the window
 //! (OnboardingOverlay.tsx). When it starts and what each step sets are bay_runtime::onboarding's; the import step's
-//! handoff runs the import window's flow (handoff.rs). This build has no intro or tool tour.
+//! handoff runs the import window's flow (handoff.rs). The intro and tour use the same copy, shader and music as the React app.
 
 mod handoff;
+mod intro;
 mod steps;
+pub(crate) mod tour;
 mod ui;
 
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};
@@ -22,6 +24,8 @@ struct Onboard {
     shell: Option<Entity<Shell>>,
     view: Option<Entity<OnboardingView>>,
     session: u64,
+    tour: Option<Entity<tour::Tour>>,
+    background_imports: Vec<Entity<crate::import::flow::ImportFlow>>,
 }
 
 impl Global for Onboard {}
@@ -85,6 +89,7 @@ pub fn at_launch(shell: &Shell, cx: &mut Context<Shell>) {
 /// Set up Bay (startOnboarding): from the first step, in the focused window.
 pub fn start(shell: &Shell, _step: Option<Step>, cx: &mut App) {
     let window = shell.store.resolve_window_id(None);
+    save(serde_json::json!({"introSeen": false}));
     cx.defer(move |cx| show(window, logic::FIRST_STEP, Vec::new(), cx));
 }
 
@@ -97,6 +102,7 @@ fn show(window: Option<String>, step: Step, picked: Vec<(Step, Vec<String>)>, cx
     };
     let session = {
         let g = cx.default_global::<Onboard>();
+        g.tour = None;
         g.session += 1;
         g.session
     };
@@ -109,8 +115,22 @@ fn show(window: Option<String>, step: Step, picked: Vec<(Step, Vec<String>)>, cx
 
 /// The card over the window that runs onboarding, if it's this one.
 pub fn overlay(window_id: &str, cx: &App) -> Option<AnyView> {
-    let view = cx.try_global::<Onboard>()?.view.clone()?;
-    (view.read(cx).state.window_id == window_id).then(|| view.into())
+    let g = cx.try_global::<Onboard>()?;
+    if let Some(view) = &g.view
+        && view.read(cx).state.window_id == window_id
+    {
+        return Some(view.clone().into());
+    }
+    g.tour
+        .as_ref()
+        .filter(|v| v.read(cx).window == window_id)
+        .map(|v| v.clone().into())
+}
+
+pub fn start_tour(shell: &Shell, cx: &mut App) {
+    if let Some(window) = shell.store.resolve_window_id(None) {
+        cx.defer(move |cx| tour::start(&window, cx));
+    }
 }
 
 fn dismiss(cx: &mut App) {
@@ -121,10 +141,59 @@ fn dismiss(cx: &mut App) {
     }
 }
 
+fn keep_import(flow: Entity<crate::import::flow::ImportFlow>, window: String, cx: &mut App) {
+    if flow.read(cx).step != bay_runtime::import_flow::Step::Progress {
+        return;
+    }
+    cx.default_global::<Onboard>()
+        .background_imports
+        .push(flow.clone());
+    cx.observe(&flow, move |flow, cx| {
+        let f = flow.read(cx);
+        if f.step != bay_runtime::import_flow::Step::Done {
+            return;
+        }
+        let title = if f.failures.is_empty() {
+            "Moved in"
+        } else {
+            "Some of your things didn't move in"
+        };
+        let summary = f.counts.summary();
+        let mut toast = crate::capture::toast::Toast::new("checkmark", title);
+        if !summary.is_empty() {
+            toast = toast.message(format!(
+                "{} came along.",
+                bay_runtime::import_flow::listed(&summary)
+            ));
+        }
+        crate::capture::toast::show(cx, &window, toast);
+        let id = flow.entity_id();
+        cx.default_global::<Onboard>()
+            .background_imports
+            .retain(|f| f.entity_id() != id);
+    })
+    .detach();
+}
+
 /// The dev harness's `{"app": "onboarding", …}`: `"do": "start"` starts it; `"go": "<step>"` shows a step; the rest
 /// reach the shown step (OnboardingView::dev).
 pub fn dev(command: serde_json::Value, cx: &mut App) {
     let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+    if arg("do").as_deref() == Some("tour") {
+        if let Some(shell) = cx.default_global::<Onboard>().shell.clone() {
+            let window = shell.read(cx).store.resolve_window_id(None);
+            if let Some(window) = window {
+                tour::start(&window, cx);
+            }
+        }
+        return;
+    }
+    if arg("do").as_deref() == Some("tourNext") {
+        if let Some(view) = cx.default_global::<Onboard>().tour.clone() {
+            view.update(cx, |v, cx| v.step(1, cx));
+        }
+        return;
+    }
     if arg("do").as_deref() == Some("start") {
         let Some(shell) = cx.default_global::<Onboard>().shell.clone() else {
             return;
@@ -143,12 +212,12 @@ pub fn dev(command: serde_json::Value, cx: &mut App) {
 /// Where onboarding is, for the dev harness.
 pub fn describe(cx: &App) -> serde_json::Value {
     let Some(view) = cx.try_global::<Onboard>().and_then(|g| g.view.clone()) else {
-        return serde_json::Value::Null;
+        return cx.try_global::<Onboard>().and_then(|g| g.tour.clone()).map_or(serde_json::Value::Null, |v| serde_json::json!({"step":"tour", "window": v.read(cx).window, "index": v.read(cx).index}));
     };
     let view = view.read(cx);
     serde_json::json!({
         "window": view.state.window_id,
-        "step": view.state.step.name(),
+        "step": if view.intro.is_some() { "intro" } else { view.state.step.name() },
         "picked": view.state.postcard_lines(),
         "import": view.handoff.flow.read(cx).describe(),
         "phase": format!("{:?}", view.handoff.phase(cx)),
@@ -164,6 +233,7 @@ pub struct OnboardingView {
     handoff: handoff::Handoff,
     /// The steps' own choices while they show.
     steps: steps::StepState,
+    intro: Option<intro::Intro>,
 }
 
 impl OnboardingView {
@@ -171,16 +241,40 @@ impl OnboardingView {
         cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         let handoff = handoff::Handoff::new(shell.clone(), cx);
         let steps = steps::StepState::new(&shell.read(cx).store, &state);
+        let seen = read_saved()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|s| s["introSeen"] == true);
+        let reduced =
+            bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
+                == true;
+        let intro = (state.step == logic::FIRST_STEP && !seen && !reduced)
+            .then(|| intro::Intro::new(state.session));
+        if intro.is_some() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(intro::END).await;
+                let _ = this.update(cx, |v, cx| v.finish_intro(cx));
+            })
+            .detach();
+        }
         Self {
             shell,
             state,
             focus: cx.focus_handle(),
             handoff,
             steps,
+            intro,
+        }
+    }
+
+    fn finish_intro(&mut self, cx: &mut Context<Self>) {
+        if self.intro.take().is_some() {
+            save(serde_json::json!({"introSeen": true}));
+            cx.notify();
         }
     }
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
+        self.finish_intro(cx);
         self.state.step = step;
         self.steps = steps::StepState::new(&self.shell.read(cx).store, &self.state);
         save(self.state.saved_patch());
@@ -206,19 +300,33 @@ impl OnboardingView {
     /// Get Started: done for good, and the card leaves.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
         save(serde_json::json!({"completedAt": now()}));
+        self.intro = None;
+        if self.handoff.background {
+            keep_import(self.handoff.flow.clone(), self.state.window_id.clone(), cx);
+        }
         self.state.leaving = true;
+        let tour_after = self.state.tour_after;
+        let window = self.state.window_id.clone();
         cx.notify();
         cx.spawn(async move |_, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(420))
                 .await;
-            cx.update(dismiss);
+            cx.update(|cx| {
+                dismiss(cx);
+                if tour_after {
+                    tour::start(&window, cx);
+                }
+            });
         })
         .detach();
     }
 
     fn dev(&mut self, command: &serde_json::Value, cx: &mut Context<Self>) {
         let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        if arg("do") == "skipIntro" {
+            return self.finish_intro(cx);
+        }
         if let Some(step) = Step::parse(arg("go")) {
             return self.go(step, cx);
         }
@@ -266,6 +374,9 @@ impl OnboardingView {
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(Self::dark(window));
+        if self.intro.is_some() {
+            return intro::render(self, &colors, window, cx);
+        }
         if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
@@ -307,6 +418,15 @@ impl Render for OnboardingView {
             .flex()
             .items_center()
             .justify_center()
+            .child(
+                gpui::visual_effect(gpui::VisualEffectMaterial::HudWindow)
+                    .blending(gpui::VisualEffectBlending::WithinWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
             .child(
                 div()
                     .id("onboarding-card")
@@ -366,5 +486,6 @@ impl Render for OnboardingView {
                 })),
                 move |d, t| d.opacity(if leaving { 1. - t } else { t }),
             )
+            .into_any_element()
     }
 }

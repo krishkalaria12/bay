@@ -19,7 +19,7 @@ final class EdgeLightView: MetalSurface {
   }
 
   func replay() {
-    if WindowActivity.reduceMotion {
+    if ShaderWindowActivity.reduceMotion {
       startTime = CACurrentMediaTime() - Double(animationDelay + animationDuration + 5)
       metalView.isPaused = true
       metalView.enableSetNeedsDisplay = true

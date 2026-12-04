@@ -14,4 +14,5 @@ func registerMacServices() {
   registerSharingServices()
   registerPluginServices()
   registerImportServices()
+  registerOnboardingServices()
 }

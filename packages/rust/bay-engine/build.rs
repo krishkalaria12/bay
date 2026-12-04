@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 12] = [
+const SYSTEM_FRAMEWORKS: [&str; 14] = [
     "AppKit",
+    "AVFoundation",
+    "MetalKit",
     "AuthenticationServices",
     "Carbon",
     "EventKit",
@@ -29,8 +31,13 @@ const SYSTEM_FRAMEWORKS: [&str; 12] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 14] = [
+const SHARED_SWIFT: [&str; 19] = [
     "desktop/ios/AskPage.swift",
+    "desktop/ios/DockTile.swift",
+    "desktop/ios/IntroMusic.swift",
+    "shaders/ios/MetalSurface.swift",
+    "shaders/ios/PowerUpView.swift",
+    "shaders/ios/WindowBackdropView.swift",
     "desktop/ios/LocalFileAccess.swift",
     "desktop/ios/Notifications.swift",
     "desktop/ios/PageTranslation.swift",

@@ -184,6 +184,7 @@ pub fn render(
     let accent = color(&theme.accent);
     let mut root = div()
         .id("card")
+        .child(crate::onboarding::tour::anchor(&view.id, "page"))
         .relative()
         .size_full()
         // A tab dragged from the sidebar onto the page opens beside it in Split View, on the side it's dropped.
@@ -753,6 +754,7 @@ fn toolbar_bar(
                 .child(
                     div()
                         .id("toolbar-url")
+                        .child(crate::onboarding::tour::anchor(&view.id, "commandBar"))
                         .absolute()
                         .left(px(g.url_left))
                         .right(px(right))
