@@ -629,6 +629,10 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     weak var webView: WKWebView?
     let url: String
     let profile: String
+    /// The page it started from and the request's Referer, as Chromium reports them (for Tidy naming and the Library).
+    var tabURL: String?
+    var referrer: String?
+    var suggestedFilename: String?
     var request: URLRequest?
     var phase = Phase.running
     var filename = ""
@@ -669,6 +673,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   func adopt(_ download: WKDownload, profile: String, webView: WKWebView?) {
     let item = Item(url: download.originalRequest?.url?.absoluteString ?? "", profile: profile)
+    // A download never commits a navigation, so the web view still shows the page it came from.
+    item.tabURL = (webView?.backForwardList.currentItem?.url ?? webView?.url)?.absoluteString
+    item.referrer = download.originalRequest?.value(forHTTPHeaderField: "Referer")
     item.webView = webView
     item.request = download.originalRequest
     attach(download, to: item)
@@ -713,7 +720,8 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       "paused": item.phase == .pausing || item.phase == .paused || item.phase == .resuming,
       "received": Double(item.received), "total": Double(item.total), "speed": item.speed, "mimeType": item.mimeType,
       "profile": item.profile, "offTheRecord": false, "staging": item.staging?.path ?? NSNull(),
-      "destination": item.final?.path ?? NSNull(),
+      "destination": item.final?.path ?? NSNull(), "tabUrl": item.tabURL ?? NSNull(), "referrer": item.referrer ?? NSNull(),
+      "suggestedFilename": item.suggestedFilename ?? NSNull(),
     ])
   }
 
@@ -797,6 +805,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       return completionHandler(file)
     }
     let name = Self.safeName(suggestedFilename.isEmpty ? (response.suggestedFilename ?? "download") : suggestedFilename)
+    item.suggestedFilename = name
     item.mimeType = response.mimeType ?? ""
     item.total = max(0, response.expectedContentLength)
     let accept = { (target: URL?, replacing: Bool) in
