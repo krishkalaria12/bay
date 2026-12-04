@@ -433,6 +433,21 @@ mod tests {
     }
 
     #[test]
+    fn closing_and_reopening_the_popup_prompt_keeps_its_pending_rows() {
+        let mut p = PagePrompts::default();
+        p.popup_blocked("t", popup("1"));
+        p.show_popups("t", true);
+        p.show_popups("t", false);
+        assert!(!p.popups["t"].open);
+        assert_eq!(p.popups["t"].popups.len(), 1);
+        p.show_popups("t", true);
+        assert!(p.popups["t"].open);
+        p.take_popup("t", "1");
+        p.show_popups("t", true);
+        assert!(!p.popups.contains_key("t"));
+    }
+
+    #[test]
     fn password_answers_send_the_chosen_username_only_to_save() {
         let mut p = PagePrompts::default();
         let prompt = PasswordPrompt {

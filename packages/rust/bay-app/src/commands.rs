@@ -123,6 +123,7 @@ const RUNS: &[&str] = &[
     "cast",
     "share",
     "clearCookiesAndCache",
+    "siteControls",
     "autofill",
     "reopenInEngine",
     "alwaysOpenSiteIn",
@@ -194,7 +195,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         return;
     }
     if command == "autofill" {
-        return crate::prompts::request_autofill(shell, arg);
+        return crate::prompts::request_autofill(shell, arg, cx);
     }
     if command == "joinMeeting" {
         crate::calendar::join_now(&mut shell.store, cx);
@@ -524,7 +525,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 );
             }
         }
-        "copyUrl" | "share" | "clearCookiesAndCache" => {
+        "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" => {
             if let Some(t) = &page {
                 crate::site::command(command, &t.id, cx);
             }
