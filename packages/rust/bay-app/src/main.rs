@@ -66,6 +66,7 @@ mod tab_strip;
 mod tidy;
 #[cfg(target_os = "macos")]
 mod tokens;
+mod translate;
 #[cfg(target_os = "macos")]
 mod window;
 

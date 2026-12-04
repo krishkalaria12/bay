@@ -838,6 +838,7 @@ impl Shell {
         crate::capture::follow(self, cx);
         crate::extensions::follow(self, cx);
         crate::media::follow(self);
+        crate::translate::follow(self);
         crate::prompts::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
@@ -1348,6 +1349,23 @@ impl Shell {
                 }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                if name == "navigation"
+                    && payload
+                        .get("isLoading")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true)
+                {
+                    crate::translate::loading(&tab_id);
+                }
+                if name == "navigation"
+                    && payload
+                        .get("isLoading")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(false)
+                {
+                    let (entity, tab) = (cx.entity(), tab_id.clone());
+                    cx.defer(move |cx| crate::translate::detect(&entity, &tab, cx));
+                }
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
@@ -1762,6 +1780,16 @@ impl Shell {
                             }
                         });
                         Some(Ok(crate::ask::describe()))
+                    }
+                    "translate" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| crate::translate::dev(&request, &entity, cx));
+                        Some(Ok(crate::translate::describe(
+                            command
+                                .get("tab")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or_default(),
+                        )))
                     }
                     "tidy" => {
                         let request = command.clone();

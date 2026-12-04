@@ -38,11 +38,16 @@ pub fn engine_event(engine: &EngineLink, event: &Event, cx: &mut App) {
     else {
         return;
     };
+    reported(engine, &d, cx);
+}
+
+/// A download reported by either engine, before the store takes the update.
+pub fn reported(engine: &EngineLink, d: &Download, cx: &mut App) {
     let finished = DOWNLOADS.with_borrow_mut(|t| {
         if engine.open_when_done.contains(&d.id) {
             t.keep(&d.id);
         }
-        t.finished_live(&d)
+        t.finished_live(d)
     });
     if finished {
         let id = d.id.clone();

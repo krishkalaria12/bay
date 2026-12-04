@@ -153,6 +153,19 @@ fn hide(cx: &mut App, window_id: &str, id: u64) {
     }
 }
 
+/// Removes only the keyed toast, leaving a newer unrelated note in place.
+pub fn hide_key(cx: &mut App, window_id: &str, key: &str) {
+    let id = super::state(cx)
+        .toasts
+        .shown
+        .get(window_id)
+        .filter(|(_, t)| t.key.as_deref() == Some(key))
+        .map(|(id, _)| *id);
+    if let Some(id) = id {
+        hide(cx, window_id, id);
+    }
+}
+
 /// Shows `toast` in the window (showToast), in place of the one shown.
 pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
     let toasts = &mut super::state(cx).toasts;
