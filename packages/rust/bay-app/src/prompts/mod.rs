@@ -570,22 +570,45 @@ pub fn close_popups(tab_id: &str, cx: &mut App) {
     refresh(cx);
 }
 
+/// The address field keeps its button while any blocked pop-ups remain, even after the prompt is dismissed.
+pub fn popups(tab_id: &str, cx: &App) -> (usize, bool) {
+    cx.try_global::<PromptState>()
+        .and_then(|s| s.prompts.popups.get(tab_id))
+        .map_or((0, false), |state| (state.popups.len(), state.open))
+}
+
+pub fn toggle_popups(tab_id: &str, cx: &mut App) {
+    let (_, open) = popups(tab_id, cx);
+    with_state(cx, |s| s.prompts.show_popups(tab_id, !open));
+    refresh(cx);
+}
+
 /// Edit › AutoFill (Autofill.tsx requestAutofill): Chrome's suggestions under the focused field, else Settings'
 /// Passwords or Autofill pane.
-pub fn request_autofill(shell: &mut Shell, arg: Option<&str>) {
+pub fn request_autofill(shell: &mut Shell, arg: Option<&str>, cx: &mut App) {
     let passwords = arg == Some("passwords");
     let tab = shell
         .store
         .resolve_window_id(None)
         .and_then(|w| shell.store.active_tab_id(&w, None));
     let browser = tab
-        .map(|t| shell.page_facts(&t).browser_id)
+        .as_ref()
+        .map(|t| shell.page_facts(t).browser_id)
         .unwrap_or_default();
     if browser != 0 && engine::show_autofill_suggestions(browser, passwords) {
         return;
     }
     let pane = if passwords { "passwords" } else { "autofill" };
-    shell.settings_request = Some(Some(pane.to_owned()));
+    let space = tab
+        .as_ref()
+        .and_then(|id| shell.store.tabs.get(id))
+        .map(|t| t.space_id.clone());
+    let shell = shell_of(cx);
+    cx.defer(move |cx| {
+        if let Some(shell) = shell {
+            crate::settings::open(&shell, Some(pane), space.as_deref(), cx);
+        }
+    });
 }
 
 /// An external app's icon (a data: URL), decoded once.

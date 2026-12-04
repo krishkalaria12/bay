@@ -211,6 +211,15 @@ pub fn my_filters_description(mine: Option<&FilterList>) -> String {
     }
 }
 
+/// My Filters' Import…: the imported rules on a line after the field's, blank parts dropped.
+pub fn join_filters(current: &str, imported: &str) -> String {
+    [current, imported]
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Add List's address check: http or https and no spaces.
 pub fn valid_list_url(url: &str) -> bool {
     let url = url.trim();
@@ -521,6 +530,16 @@ pub fn template_from_entry(nextdns: bool, entry: &str) -> Result<String, &'stati
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imported_filters_follow_the_fields_on_their_own_line() {
+        assert_eq!(
+            join_filters("||a.com^", "||b.com^\n"),
+            "||a.com^\n||b.com^\n"
+        );
+        assert_eq!(join_filters("  \n", "||b.com^"), "||b.com^");
+        assert_eq!(join_filters("||a.com^", " "), "||a.com^");
+    }
 
     fn blocker() -> Blocker {
         Blocker::parse(&json!({

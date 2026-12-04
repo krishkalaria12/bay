@@ -334,6 +334,7 @@ pub fn new_field(
     let text = text.to_owned();
     let input = cx.new(|cx| {
         let mut f = TextInput::new(placeholder, cx);
+        f.set_text_size(13., cx);
         f.set_text(text, cx);
         f.move_to_end(cx);
         f

@@ -7,7 +7,7 @@ use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
@@ -400,7 +400,7 @@ fn changed(this: &mut SettingsWindow) {
     this.data.sheet = None;
 }
 
-fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Address(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
@@ -661,9 +661,7 @@ fn card_sheet(
                 .when(saved.is_some(), |d| {
                     d.child(
                         kit::icon_button("card-copy", "doc.on.doc", "Copy Card Number", theme)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                            }),
+                            .on_click(move |_, _, cx| bay_widgets::copy_text(&copy, cx)),
                     )
                 })
                 .into_any_element()

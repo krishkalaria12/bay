@@ -9,7 +9,7 @@ use bay_runtime::site::selection::quote_available;
 use bay_runtime::site::zoom::{self, indicator_icon, indicator_shown};
 use bay_state::model::Tab;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{AnyElement, App, Context, Entity, MouseButton, SharedString, div, prelude::*, px};
 
 use super::{copy_text, toggle};
@@ -125,12 +125,98 @@ fn zoom_button(shell: &Entity<Shell>, theme: &Theme, tab_id: &str, factor: f64) 
     .into_any_element()
 }
 
+fn popups_button(theme: &Theme, tab_id: &str, open: bool) -> AnyElement {
+    let tab = tab_id.to_owned();
+    field_button(
+        "address-popups",
+        theme,
+        "macwindow.badge.plus",
+        "Pop-ups blocked on this page",
+        13.,
+        24.,
+        open,
+    )
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        crate::prompts::toggle_popups(&tab, cx);
+    })
+    .into_any_element()
+}
+
+fn toggle_bookmark(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    crate::app::update_store(shell, cx, |b| {
+        if let Some(tab) = b.tabs.get(tab_id).cloned() {
+            let space = bay_runtime::bookmarks_page::bookmark_space_id(b, &tab.window_id);
+            b.toggle_bookmark(&space, &tab.url, page_title(&tab), tab.favicon.clone());
+        }
+    });
+}
+
+fn page_title(tab: &Tab) -> &str {
+    tab.custom_title
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&tab.title)
+}
+
+/// Copy URL and the clipboard's Paste and Go/Search action (commandBar/paste.ts showUrlBarMenu).
+fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    use bay_core::input::url::{PasteAction, classify_paste};
+    let text = match std::env::var_os("BAY_DEV_CLIPBOARD") {
+        Some(path) => std::fs::read_to_string(path).ok().and_then(|s| {
+            s.lines()
+                .last()
+                .and_then(|l| l.strip_prefix("text\t"))
+                .map(str::to_owned)
+        }),
+        None => cx.read_from_clipboard().and_then(|item| item.text()),
+    };
+    let paste = text.as_deref().and_then(classify_paste);
+    let mut items = Vec::new();
+    if let Some(action) = &paste {
+        let (title, icon) = match action {
+            PasteAction::Go { .. } => ("Paste and Go", "arrow.right.circle"),
+            PasteAction::Search { .. } => ("Paste and Search", "magnifyingglass"),
+        };
+        items.push(MenuItem::action("paste", title).symbol(icon));
+        items.push(MenuItem::separator());
+    }
+    items.push(MenuItem::action("copy", "Copy URL").symbol("link"));
+    match show_menu(&items).as_deref() {
+        Some("copy") => {
+            if let Some(tab) = shell.read(cx).store.tabs.get(tab_id) {
+                copy_text(&bay_core::input::clean::clean_url(&tab.url), cx);
+            }
+        }
+        Some("paste") => {
+            if let Some(action) = paste {
+                crate::app::update_store(shell, cx, |b| {
+                    let url = match action {
+                        PasteAction::Go { url } => url,
+                        PasteAction::Search { query } => bay_core::input::engines::search_url(
+                            &b.settings.search_engine().url,
+                            &query,
+                        ),
+                    };
+                    b.navigate(tab_id, &url, true);
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The toolbar field's room for these at its start and end.
 pub fn toolbar_padding(view: &BrowserWindow, tab_id: &str, cx: &App) -> (f32, f32) {
     let (zoom, warn, _) = facts(&view.shell, tab_id, cx);
     (
         if warn.is_some() { 28. } else { 10. },
-        3. + 24.
+        3. + 24. * 3.
+            + if crate::prompts::popups(tab_id, cx).0 > 0 {
+                24.
+            } else {
+                0.
+            }
             + if indicator_shown(zoom) { 24. } else { 0. }
             + if crate::translate::available() && crate::translate::state(tab_id).offered() {
                 24.
@@ -156,6 +242,15 @@ pub fn toolbar_accessories(
         return Vec::new();
     }
     let (zoom, warn, open) = facts(shell, tab_id, cx);
+    let (popups, popups_open) = crate::prompts::popups(tab_id, cx);
+    let (bookmarked, in_split) = {
+        let b = &shell.read(cx).store;
+        let space = bay_runtime::bookmarks_page::bookmark_space_id(b, &view.id);
+        (
+            b.bookmarks.is_bookmarked(&space, &url),
+            b.split_of(tab_id).is_some(),
+        )
+    };
     let mut out: Vec<AnyElement> = warn
         .map(|level| warning(shell, theme, tab_id, level, 30.))
         .into_iter()
@@ -190,6 +285,63 @@ pub fn toolbar_accessories(
             .children(crate::translate::view::button(shell, theme, tab_id))
             .when(indicator_shown(zoom), |d| {
                 d.child(zoom_button(shell, theme, tab_id, zoom))
+            })
+            .when(popups > 0, |d| {
+                d.child(popups_button(theme, tab_id, popups_open))
+            })
+            .child({
+                let (shell, tab) = (shell.clone(), tab_id.to_owned());
+                field_button(
+                    "address-bookmark",
+                    theme,
+                    if bookmarked {
+                        "bookmark.fill"
+                    } else {
+                        "bookmark"
+                    },
+                    if bookmarked {
+                        "Remove Bookmark"
+                    } else {
+                        "Bookmark This Page (⌘D)"
+                    },
+                    13.,
+                    24.,
+                    false,
+                )
+                .invisible()
+                .group_hover("toolbar-url", |s| s.visible())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    toggle_bookmark(&shell, &tab, cx);
+                })
+            })
+            .when(!in_split, |d| {
+                d.child({
+                    let (shell, tab, window) = (shell.clone(), tab_id.to_owned(), view.id.clone());
+                    field_button(
+                        "address-split",
+                        theme,
+                        "rectangle.split.2x1",
+                        "Open Split View (⌃⇧=)",
+                        13.,
+                        24.,
+                        false,
+                    )
+                    .invisible()
+                    .group_hover("toolbar-url", |s| s.visible())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        crate::app::update_store(&shell, cx, |b| {
+                            let _ = b.open_split_pane(
+                                &window,
+                                bay_state::store::OpenPane {
+                                    anchor_tab_id: Some(tab.clone()),
+                                    ..Default::default()
+                                },
+                            );
+                        });
+                    })
+                })
             })
             .child(controls)
             .into_any_element(),
@@ -235,7 +387,7 @@ pub fn copy_page_url(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
 }
 
 /// The address in its field (AddressField): the site, and the rest of it under the pointer (the field is the
-/// "toolbar-url" group) or with Show Full URL.
+/// "toolbar-url" group) or with Show Full URL, fading at its end. A right click offers Copy URL and Paste and Go.
 pub fn label(view: &BrowserWindow, theme: &Theme, tab: &Tab, cx: &App) -> AnyElement {
     let full = view
         .shell
@@ -252,9 +404,15 @@ pub fn label(view: &BrowserWindow, theme: &Theme, tab: &Tab, cx: &App) -> AnyEle
             .inset_0()
             .flex()
             .items_center()
-            .child(div().min_w_0().truncate().child(SharedString::from(text)))
+            .child(super::fade::fade_text(text))
     };
+    let (shell, id) = (view.shell.clone(), tab.id.clone());
     div()
+        .id(SharedString::from(format!("address-label:{}", tab.id)))
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            cx.stop_propagation();
+            url_menu(&shell, &id, cx);
+        })
         .size_full()
         .flex()
         .items_center()
@@ -342,6 +500,7 @@ pub fn sidebar_field_accessories(
     let zoomed = indicator_shown(zoom);
     let translate = crate::translate::view::button(shell, theme, &tab_id);
     let translate_width = if translate.is_some() { 24. } else { 0. };
+    let (popups, popups_open) = crate::prompts::popups(&tab_id, cx);
     out.push(
         div()
             .absolute()
@@ -351,6 +510,9 @@ pub fn sidebar_field_accessories(
             .flex()
             .items_center()
             .children(translate)
+            .when(popups > 0, |d| {
+                d.child(popups_button(theme, &tab_id, popups_open))
+            })
             .when(zoomed, |d| {
                 d.child(zoom_button(shell, theme, &tab_id, zoom))
             })
@@ -358,6 +520,12 @@ pub fn sidebar_field_accessories(
             .child(controls)
             .into_any_element(),
     );
-    let right = 3. + 26. + 28. + if zoomed { 24. } else { 0. } + 2. + translate_width;
+    let right = 3.
+        + 26.
+        + 28.
+        + if zoomed { 24. } else { 0. }
+        + 2.
+        + translate_width
+        + if popups > 0 { 24. } else { 0. };
     (out, (if warn.is_some() { 28. } else { 10. }, right))
 }

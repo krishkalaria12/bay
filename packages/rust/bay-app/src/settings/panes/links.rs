@@ -95,7 +95,7 @@ fn open_rule_sheet(
     cx.notify();
 }
 
-fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(sheet) = &view.pane_state.rule_sheet else {
         return;
     };

@@ -1,0 +1,315 @@
+//! Developer Mode (developer/devMode.ts, localDevSites.ts): a site being built gets its whole address over the page, an
+//! inspector and one-click DevTools. Turned on per site (its host and port); a local server is offered it the first
+//! time it's shown.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use bay_state::Browser;
+use bay_state::store::Settings;
+use serde_json::{Value, json};
+
+/// The site a URL is on, as Developer Mode keeps it: "localhost:3000", "app.test"; "" for anything but http(s).
+pub fn site_key(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return String::new();
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return String::new();
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    host.to_lowercase()
+}
+
+/// A site's host without its port; an IPv6 one keeps its brackets.
+fn hostname(site: &str) -> &str {
+    if site.starts_with('[') {
+        return site.find(']').map_or(site, |end| &site[..=end]);
+    }
+    match site.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => site,
+    }
+}
+
+/// A server on this machine or the local network: what someone building a site runs it on. A private address counts
+/// only with a port, since a router's or a printer's page is on one without.
+pub fn is_local_dev_site(url: &str) -> bool {
+    let site = site_key(url);
+    if site.is_empty() {
+        return false;
+    }
+    let host = hostname(&site);
+    if matches!(host, "localhost" | "[::1]" | "0.0.0.0")
+        || [".localhost", ".local", ".test"]
+            .iter()
+            .any(|end| host.ends_with(end))
+    {
+        return true;
+    }
+    let Ok(address) = host.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    address.is_loopback() || (address.is_private() && site.len() > host.len())
+}
+
+fn sites(settings: &Settings) -> impl Iterator<Item = &str> {
+    settings
+        .value("developerSites")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+pub fn is_developer_url(settings: &Settings, url: &str) -> bool {
+    let site = site_key(url);
+    !site.is_empty() && sites(settings).any(|s| s == site)
+}
+
+/// The window's shown tab is in Developer Mode: its address is over its page, not in the sidebar.
+pub fn developer_tab_shown(b: &Browser, window_id: &str) -> bool {
+    b.active_tab_id(window_id, None)
+        .and_then(|id| b.tabs.get(&id))
+        .is_some_and(|t| is_developer_url(&b.settings, &t.url))
+}
+
+/// The settings change that turns a site on or off.
+pub fn sites_patch(settings: &Settings, site: &str, on: bool) -> Value {
+    let mut next: Vec<&str> = sites(settings).filter(|s| *s != site).collect();
+    if on {
+        next.push(site);
+    }
+    json!({ "developerSites": next })
+}
+
+/// What the app does for an inspector's message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    CopyPath(String),
+    CopyElement(String),
+    Exit,
+    Elements,
+}
+
+/// What a page's inspector or JSON viewer sent (onDeveloperMessage): untrusted, as everything from a page. An
+/// inspector's counts only while the tab shows one.
+pub fn read_message(data: &Value, developer: bool, inspecting: bool) -> Option<Message> {
+    let text = |most: usize| -> Option<String> {
+        Some(data.get("text")?.as_str()?.chars().take(most).collect())
+    };
+    match data.get("type")?.as_str()? {
+        "copyJsonPath" if developer => text(2_000).map(Message::CopyPath),
+        "exit" if inspecting => Some(Message::Exit),
+        "copy" if inspecting => text(200_000).map(Message::CopyElement),
+        "elements" if inspecting => Some(Message::Elements),
+        _ => None,
+    }
+}
+
+/// Offers and inspectors (useDeveloperUi): the site offered on a tab until it's answered, the tabs whose page shows the
+/// inspector, and the sites answered this session, which aren't offered again until the app starts over.
+#[derive(Clone, Debug, Default)]
+pub struct Developer {
+    offers: BTreeMap<String, String>,
+    inspecting: BTreeSet<String>,
+    declined: BTreeSet<String>,
+    /// Each tab's load as last seen, and whether its site was in Developer Mode.
+    seen: BTreeMap<String, (bool, bool)>,
+}
+
+/// The page scripts to run after a change.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Run {
+    /// The inspector, on or off.
+    Inspector(String, bool),
+    JsonViewer(String),
+}
+
+impl Developer {
+    pub fn offer(&self, tab_id: &str) -> Option<&str> {
+        self.offers.get(tab_id).map(String::as_str)
+    }
+
+    pub fn inspecting(&self, tab_id: &str) -> bool {
+        self.inspecting.contains(tab_id)
+    }
+
+    /// A site was answered or switched: no tab is offered it again.
+    pub fn settle(&mut self, site: &str) {
+        self.declined.insert(site.to_owned());
+        self.offers.retain(|_, s| s != site);
+    }
+
+    /// True when it changed, so the page's script runs.
+    pub fn set_inspecting(&mut self, tab_id: &str, on: bool) -> bool {
+        if on {
+            self.inspecting.insert(tab_id.to_owned())
+        } else {
+            self.inspecting.remove(tab_id)
+        }
+    }
+
+    /// Follows the store (startDeveloperMode): offers a local server on the tab it was first shown on, shows a JSON
+    /// page's tree once it's loaded or its site is turned on, and puts the inspector back on a new document.
+    pub fn follow(&mut self, b: &Browser) -> Vec<Run> {
+        let url = |id: &str| b.tabs.get(id).map_or("", |t| t.url.as_str());
+        let declined = &self.declined;
+        self.offers
+            .retain(|id, site| site_key(url(id)) == *site && !declined.contains(site));
+        for window in b.windows.keys() {
+            let Some(id) = b.active_tab_id(window, None) else {
+                continue;
+            };
+            let shown = url(&id);
+            if self.offers.contains_key(&id)
+                || !is_local_dev_site(shown)
+                || is_developer_url(&b.settings, shown)
+            {
+                continue;
+            }
+            let site = site_key(shown);
+            if !self.declined.contains(&site) && !self.offers.values().any(|s| *s == site) {
+                self.offers.insert(id, site);
+            }
+        }
+        let mut out = Vec::new();
+        let mut seen = BTreeMap::new();
+        for (id, live) in &b.live {
+            let developer = is_developer_url(&b.settings, url(id));
+            let before = self.seen.get(id).copied();
+            let loaded = before.is_some_and(|(loading, _)| loading) && !live.is_loading;
+            let turned_on = !live.is_loading && before.is_some_and(|(_, on)| !on);
+            if developer && (loaded || turned_on) {
+                out.push(Run::JsonViewer(id.clone()));
+            }
+            if developer && loaded && self.inspecting.contains(id) {
+                out.push(Run::Inspector(id.clone(), true));
+            }
+            seen.insert(id.clone(), (live.is_loading, developer));
+        }
+        self.seen = seen;
+        let gone: Vec<String> = self
+            .inspecting
+            .iter()
+            .filter(|id| !is_developer_url(&b.settings, url(id)))
+            .cloned()
+            .collect();
+        for id in gone {
+            self.inspecting.remove(&id);
+            out.push(Run::Inspector(id, false));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
+
+    fn browser(url: &str) -> (Browser, String, String) {
+        let mut b = Browser::new(resolve_typed);
+        let w = b.create_window(CreateWindow::default());
+        b.new_tab(
+            &w,
+            NewTab {
+                url: Some(url.into()),
+                ..Default::default()
+            },
+        );
+        let tab = b.active_tab_id(&w, None).expect("a tab");
+        (b, w, tab)
+    }
+
+    fn turn(b: &mut Browser, site: &str, on: bool) {
+        let patch = sites_patch(&b.settings, site, on);
+        b.update_settings(patch.as_object().expect("a patch").clone());
+    }
+
+    #[test]
+    fn a_site_is_its_host_and_port() {
+        assert_eq!(
+            site_key("http://me:pw@LocalHost:3000/a?b#c"),
+            "localhost:3000"
+        );
+        assert_eq!(site_key("https://app.test"), "app.test");
+        assert_eq!(site_key("bay://history"), "");
+        assert_eq!(site_key("file:///a"), "");
+    }
+
+    #[test]
+    fn local_servers_are_this_machines_and_private_ports() {
+        for url in [
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://[::1]:80",
+            "https://app.test",
+            "http://mac.local",
+            "http://192.168.1.4:8080",
+            "http://172.20.0.2:3000",
+        ] {
+            assert!(is_local_dev_site(url), "{url}");
+        }
+        for url in [
+            "http://192.168.1.1",
+            "http://172.32.0.2:3000",
+            "https://example.com:3000",
+            "https://localhost.example.com",
+        ] {
+            assert!(!is_local_dev_site(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_local_server_is_offered_once() {
+        let (mut b, w, tab) = browser("http://localhost:3000/");
+        let mut d = Developer::default();
+        d.follow(&b);
+        assert_eq!(d.offer(&tab), Some("localhost:3000"));
+        d.settle("localhost:3000");
+        d.follow(&b);
+        assert_eq!(d.offer(&tab), None);
+        b.new_tab(
+            &w,
+            NewTab {
+                url: Some("http://localhost:4000/".into()),
+                ..Default::default()
+            },
+        );
+        turn(&mut b, "localhost:4000", true);
+        d.follow(&b);
+        assert!(d.offers.is_empty() && developer_tab_shown(&b, &w));
+        turn(&mut b, "localhost:4000", false);
+        assert!(!developer_tab_shown(&b, &w));
+    }
+
+    #[test]
+    fn the_inspector_goes_with_its_site() {
+        let (mut b, _, tab) = browser("http://localhost:3000/");
+        turn(&mut b, "localhost:3000", true);
+        let mut d = Developer::default();
+        assert!(d.set_inspecting(&tab, true) && !d.set_inspecting(&tab, true));
+        assert!(!d.follow(&b).contains(&Run::Inspector(tab.clone(), false)));
+        turn(&mut b, "localhost:3000", false);
+        assert!(d.follow(&b).contains(&Run::Inspector(tab.clone(), false)));
+        assert!(!d.inspecting(&tab));
+    }
+
+    #[test]
+    fn only_an_open_inspector_is_listened_to() {
+        let copy = json!({ "type": "copy", "text": "<a>" });
+        assert_eq!(read_message(&copy, true, false), None);
+        assert_eq!(
+            read_message(&copy, true, true),
+            Some(Message::CopyElement("<a>".into()))
+        );
+        let path = json!({ "type": "copyJsonPath", "text": "$.a" });
+        assert_eq!(read_message(&path, false, true), None);
+        assert_eq!(
+            read_message(&path, true, false),
+            Some(Message::CopyPath("$.a".into()))
+        );
+        assert_eq!(read_message(&json!("exit"), true, true), None);
+    }
+}

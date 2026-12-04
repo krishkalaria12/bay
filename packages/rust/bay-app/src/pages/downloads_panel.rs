@@ -11,10 +11,9 @@ use bay_state::model::Download;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
-    App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, deferred, div, prelude::FluentBuilder, px,
-    relative,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyBinding, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, actions, deferred, div, prelude::FluentBuilder, px, relative,
 };
 use serde_json::{Value, json};
 
@@ -266,7 +265,7 @@ impl DownloadsPanel {
 
     fn copy_link(&mut self, _: &CopyLink, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.current(cx) {
-            cx.write_to_clipboard(ClipboardItem::new_string(d.url));
+            bay_widgets::copy_text(&d.url, cx);
         }
     }
 
@@ -354,8 +353,8 @@ impl DownloadsPanel {
             "copyFile" => {
                 file_action(FileAction::Copy, &path);
             }
-            "copyPath" => cx.write_to_clipboard(ClipboardItem::new_string(path)),
-            "copy" => cx.write_to_clipboard(ClipboardItem::new_string(url)),
+            "copyPath" => bay_widgets::copy_text(&path, cx),
+            "copy" => bay_widgets::copy_text(&url, cx),
             "trash" => {
                 if file_action(FileAction::Trash, &path) {
                     update_store(&self.shell, cx, |b| b.remove_download(&id));

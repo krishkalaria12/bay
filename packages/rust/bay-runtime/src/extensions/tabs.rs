@@ -53,9 +53,10 @@ pub enum TabRoute {
         url: String,
         adopt_id: String,
         space_id: String,
+        background: bool,
     },
     /// A new window at the address.
-    Window { url: String },
+    Window { url: String, background: bool },
 }
 
 /// The request's window, else the last focused one of its profile that isn't private (addFromWebStore's target).
@@ -123,6 +124,7 @@ pub fn route(b: &Browser, request: &TabsRequest) -> TabRoute {
                     url: request.url.clone(),
                     adopt_id: adopt_id.clone(),
                     space_id,
+                    background,
                 },
             };
         }
@@ -137,6 +139,7 @@ pub fn route(b: &Browser, request: &TabsRequest) -> TabRoute {
         },
         None => TabRoute::Window {
             url: request.url.clone(),
+            background,
         },
     }
 }

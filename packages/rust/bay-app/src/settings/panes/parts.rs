@@ -205,6 +205,7 @@ pub fn text_field(
     let value = value.to_owned();
     let field = cx.new(|cx| {
         let mut f = TextInput::new(placeholder, cx);
+        f.set_text_size(13., cx);
         f.set_text(value, cx);
         f.move_to_end(cx);
         f

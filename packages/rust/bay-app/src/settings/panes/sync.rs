@@ -92,7 +92,11 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
             saved: None,
         },
         "phrase" => SyncSheet::Phrase {
-            input: kit::new_field("Enter your 24-word recovery phrase", "", cx),
+            input: {
+                let input = kit::new_field("Enter your 24-word recovery phrase", "", cx);
+                input.update(cx, |field, cx| field.set_multiline(4, cx));
+                input
+            },
             busy: false,
             error: None,
         },

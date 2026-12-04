@@ -4,6 +4,7 @@
 
 mod address;
 mod controls;
+mod fade;
 pub mod popover;
 mod preview;
 mod selection;
@@ -64,6 +65,7 @@ pub fn command(command: &str, tab_id: &str, cx: &mut App) {
             "copyUrl" => address::copy_page_url(&shell, &tab_id, cx),
             "share" => share_page(&shell, &tab_id, cx),
             "clearCookiesAndCache" => clear_cookies_and_cache(&shell, &tab_id, false, cx),
+            "siteControls" => open_controls(&shell, &tab_id, cx),
             _ => {}
         }
     });

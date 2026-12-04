@@ -586,7 +586,14 @@ fn a_tab_an_extension_opened_goes_to_a_window_of_its_profile() {
         other => panic!("{other:?}"),
     }
     match route(&b, &request(Some("tab:1"), Some(&private))) {
-        TabRoute::AdoptInWindow { adopt_id, .. } => assert_eq!(adopt_id, "tab:1"),
+        TabRoute::AdoptInWindow {
+            adopt_id,
+            background,
+            ..
+        } => {
+            assert_eq!(adopt_id, "tab:1");
+            assert!(background, "an unfocused adopted window stays behind");
+        }
         other => panic!("{other:?}"),
     }
     match route(&b, &request(Some("tab:1"), None)) {
@@ -599,6 +606,26 @@ fn a_tab_an_extension_opened_goes_to_a_window_of_its_profile() {
         other => panic!("{other:?}"),
     }
     assert_eq!(route(&b, &TabsRequest::default()), TabRoute::None);
+}
+
+#[test]
+fn unfocused_extension_windows_and_background_polling_keep_focus_and_cpu_quiet() {
+    let b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let request = TabsRequest {
+        url: "https://opened.example".into(),
+        active: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(
+        route(&b, &request),
+        TabRoute::Window {
+            url: request.url.clone(),
+            background: true
+        }
+    );
+    assert!(!super::service::actions_due(false, 0., 20_000.));
+    assert!(super::service::actions_due(true, 0., 20_000.));
+    assert!(!super::service::actions_due(true, 19_000., 20_000.));
 }
 
 #[test]

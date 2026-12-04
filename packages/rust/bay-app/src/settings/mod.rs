@@ -925,6 +925,9 @@ impl Render for SettingsWindow {
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
+            .on_key_down(
+                cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
+            )
             .child(self.sidebar(&theme, cx))
             .child(
                 div()

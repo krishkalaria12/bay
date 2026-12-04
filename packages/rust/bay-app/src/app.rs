@@ -124,6 +124,10 @@ pub fn run() -> i32 {
 /// The host glue refuses a development build without a scratch data folder (BAY_DATA_DIR), so the installed Bay's data
 /// is never opened by an unsigned build. One started from Finder or a test tool gets its own folder under Application
 /// Support, apart from the installed app's.
+/// Whether the app picked its data folder itself (no BAY_DATA_DIR given): not a test instance (cli::installer).
+pub static DATA_DIR_CHOSEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn use_dev_data_dir() {
     if std::env::var_os("BAY_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
         return;
@@ -136,6 +140,7 @@ fn use_dev_data_dir() {
     if std::fs::create_dir_all(&dir).is_ok() {
         // SAFETY: the process is still single-threaded; Chromium hasn't started.
         unsafe { std::env::set_var("BAY_DATA_DIR", &dir) };
+        DATA_DIR_CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1429,6 +1434,7 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::mac::set_active(active);
+                cx.defer(move |cx| crate::extensions::set_active(active, cx));
             }
             Inbound::App(AppEvent::Pressure(level)) => {
                 use bay_runtime::lifecycle::Pressure;

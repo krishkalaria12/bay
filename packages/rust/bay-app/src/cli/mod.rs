@@ -81,8 +81,8 @@ fn state(cx: &App) -> Option<&CliState> {
     cx.try_global::<CliState>()
 }
 
-/// The installer as this build runs it. Every GPUI build has a data folder of its own (BAY_DATA_DIR), so it's an
-/// isolated instance: it installs only into the BAY_CLI_HOME and BAY_CLI_BIN_DIR it's given, never the real command.
+/// The installer as this build runs it. A test instance or a development build is isolated: it installs only into the
+/// BAY_CLI_HOME and BAY_CLI_BIN_DIR it's given, never the real command.
 fn installer(data: Option<PathBuf>) -> Installer {
     Installer {
         resources: std::env::current_exe()
@@ -92,7 +92,11 @@ fn installer(data: Option<PathBuf>) -> Installer {
         version: bay_engine::macos::shell::info_string("CFBundleShortVersionString")
             .unwrap_or_default(),
         data: data.unwrap_or_default(),
-        isolated: true,
+        isolated: bay_runtime::cli::install::is_isolated(
+            !crate::app::DATA_DIR_CHOSEN.load(std::sync::atomic::Ordering::Relaxed),
+            std::env::var("BAY_BACKGROUND").is_ok_and(|v| v == "1"),
+            !cfg!(debug_assertions),
+        ),
         environment: std::env::vars().collect::<HashMap<_, _>>(),
     }
 }
@@ -101,10 +105,13 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (sender, mut inbound) = unbounded::<Msg>();
     let data = std::env::var_os("BAY_DATA_DIR").map(PathBuf::from);
     let installer = installer(data.clone());
-    let install = InstallState {
-        installed_version: installer.installed_version(),
-        ..Default::default()
-    };
+    let saved = data.as_ref().and_then(|dir| {
+        bay_state::DataDir::new(dir)
+            .read(INSTALL_DOC)
+            .ok()
+            .flatten()
+    });
+    let install = InstallState::restore(installer.installed_version(), saved.as_deref());
     let scripts = scripts::Runner::new(data.as_deref(), sender.clone());
     cx.set_global(CliState {
         shell: shell.clone(),
