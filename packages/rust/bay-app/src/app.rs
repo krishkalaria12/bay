@@ -838,7 +838,7 @@ impl Shell {
         crate::capture::follow(self, cx);
         crate::extensions::follow(self, cx);
         crate::media::follow(self);
-        crate::translate::follow(self);
+        crate::translate::follow(self, cx);
         crate::prompts::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
@@ -1355,7 +1355,7 @@ impl Shell {
                         .and_then(serde_json::Value::as_bool)
                         == Some(true)
                 {
-                    crate::translate::loading(&tab_id);
+                    crate::translate::loading(&tab_id, cx);
                 }
                 if name == "navigation"
                     && payload

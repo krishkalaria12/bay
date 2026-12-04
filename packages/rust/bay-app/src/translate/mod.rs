@@ -19,6 +19,9 @@ struct State {
     tabs: Translations,
     requests: HashMap<String, u64>,
     seq: u64,
+    progress: model::ProgressToasts,
+    #[cfg(debug_assertions)]
+    batches: u64,
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
@@ -108,7 +111,8 @@ async fn language(sample: &Sample) -> Option<String> {
     sample.language(detected.as_str())
 }
 
-fn request(tab: &str) -> u64 {
+fn request(tab: &str, cx: &mut App) -> u64 {
+    hide_progress(STATE.with_borrow_mut(|s| s.progress.cancel(tab)), cx);
     STATE.with_borrow_mut(|s| {
         s.seq += 1;
         s.requests.insert(tab.to_owned(), s.seq);
@@ -178,12 +182,17 @@ pub fn detect(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
 }
 
 /// A navigation cancels work even on a reload to the same URL.
-pub fn loading(tab: &str) {
-    request(tab);
+pub fn loading(tab: &str, cx: &mut App) {
+    request(tab, cx);
     STATE.with_borrow_mut(|s| s.tabs.clear(tab));
 }
 
-pub fn follow(shell: &Shell) {
+pub fn follow(shell: &Shell, cx: &mut App) {
+    let closed =
+        STATE.with_borrow_mut(|s| s.progress.closed(|id| shell.store.tabs.contains_key(id)));
+    for toast in closed {
+        hide_progress(Some(toast), cx);
+    }
     STATE.with_borrow_mut(|s| {
         s.tabs.retain(|id| shell.store.tabs.contains_key(id));
         s.requests.retain(|id, _| shell.store.tabs.contains_key(id));
@@ -218,8 +227,7 @@ fn toast(shell: &Entity<Shell>, tab: &str, title: String, cx: &mut App) {
 
 /// Show Original cancels pending work before it puts the original text back.
 pub fn revert(shell: &Entity<Shell>, tab: &str, quiet: bool, cx: &mut App) {
-    let generation = request(tab);
-    hide_progress(shell, tab, cx);
+    let generation = request(tab, cx);
     let before = STATE.with_borrow_mut(|s| s.tabs.revert(tab));
     if !quiet
         && before.translated
@@ -242,15 +250,9 @@ pub fn revert(shell: &Entity<Shell>, tab: &str, quiet: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn hide_progress(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
-    if let Some(window) = shell
-        .read(cx)
-        .store
-        .tabs
-        .get(tab)
-        .map(|t| t.window_id.clone())
-    {
-        crate::capture::toast::hide_key(cx, &window, model::PROGRESS_TOAST);
+fn hide_progress(progress: Option<model::ProgressToast>, cx: &mut App) {
+    if let Some(progress) = progress {
+        crate::capture::toast::hide_key(cx, &progress.window, &progress.key);
     }
 }
 
@@ -334,63 +336,67 @@ async fn drain(
         if batch.gone || !ours(shell, job, cx).await {
             return Ok(false);
         }
-        let translated = if fake() {
-            batch
-                .blocks()
-                .iter()
-                .map(|b| {
-                    Some(
-                        b.iter()
-                            .map(|t| model::fake_translation(t, &job.target))
-                            .collect(),
-                    )
-                })
-                .collect()
-        } else {
-            model::parse_blocks(
+        if !batch.passages.is_empty() {
+            #[cfg(debug_assertions)]
+            STATE.with_borrow_mut(|s| s.batches += 1);
+            let translated = if fake() {
+                batch
+                    .blocks()
+                    .iter()
+                    .map(|b| {
+                        Some(
+                            b.iter()
+                                .map(|t| model::fake_translation(t, &job.target))
+                                .collect(),
+                        )
+                    })
+                    .collect()
+            } else {
+                model::parse_blocks(
                 &crate::tidy::ask(
                     "translate.blocks",
                     json!({ "source": job.source, "target": job.target, "blocks": batch.blocks() }),
                 )
                 .await,
             )
-        };
-        let (mut results, loose) = batch.split(&translated);
-        if !loose.is_empty() {
-            let texts: Vec<_> = loose.iter().map(|(_, t)| t).collect();
-            let answer = crate::tidy::ask(
-                "translate.texts",
-                json!({ "source": job.source, "target": job.target, "texts": texts }),
-            )
-            .await;
-            if let Some(error) = answer.get("error").and_then(Value::as_str) {
-                return Err(error.to_owned());
+            };
+            let (mut results, loose) = batch.split(&translated);
+            if !loose.is_empty() {
+                let texts: Vec<_> = loose.iter().map(|(_, t)| t).collect();
+                let answer = crate::tidy::ask(
+                    "translate.texts",
+                    json!({ "source": job.source, "target": job.target, "texts": texts }),
+                )
+                .await;
+                if let Some(error) = answer.get("error").and_then(Value::as_str) {
+                    return Err(error.to_owned());
+                }
+                let texts = strings(answer.get("value").unwrap_or(&Value::Null));
+                if texts.len() != loose.len() {
+                    return Err("the translation didn't answer".to_owned());
+                }
+                results.extend(
+                    loose
+                        .into_iter()
+                        .zip(texts)
+                        .map(|((id, _), text)| (id, text)),
+                );
             }
-            let texts = strings(answer.get("value").unwrap_or(&Value::Null));
-            if texts.len() != loose.len() {
-                return Err("the translation didn't answer".to_owned());
-            }
-            results.extend(
-                loose
-                    .into_iter()
-                    .zip(texts)
-                    .map(|((id, _), text)| (id, text)),
-            );
-        }
-        if !ours(shell, job, cx).await {
-            return Ok(false);
-        }
-        if !results.is_empty() {
-            let applied = page(
-                shell,
-                &job.tab,
-                "apply",
-                &[json!(results), json!(job.token)],
-                cx,
-            )
-            .await;
-            if applied != Some(json!(true)) {
+            if !ours(shell, job, cx).await {
                 return Ok(false);
+            }
+            if !results.is_empty() {
+                let applied = page(
+                    shell,
+                    &job.tab,
+                    "apply",
+                    &[json!(results), json!(job.token)],
+                    cx,
+                )
+                .await;
+                if applied != Some(json!(true)) {
+                    return Ok(false);
+                }
             }
         }
         if progress
@@ -402,6 +408,9 @@ async fn drain(
             )
         {
             cx.update(|cx| {
+                if !current(&job.tab, job.generation) {
+                    return;
+                }
                 if let Some(window) = shell
                     .read(cx)
                     .store
@@ -414,7 +423,7 @@ async fn drain(
                         &window,
                         Toast::new("translate", title)
                             .message(message)
-                            .key(model::PROGRESS_TOAST)
+                            .key(model::progress_key(&job.tab, job.generation))
                             .sticky(),
                     );
                 }
@@ -437,16 +446,23 @@ pub fn translate(shell: &Entity<Shell>, tab: &str, target: &str, cx: &mut App) {
     if model::site_of(&url).is_empty() {
         return;
     }
-    let generation = request(tab);
-    STATE.with_borrow_mut(|s| s.tabs.revert(tab));
+    let generation = request(tab, cx);
+    let window = shell.read(cx).store.tabs[tab].window_id.clone();
+    STATE.with_borrow_mut(|s| {
+        s.tabs.revert(tab);
+        s.progress.start(tab, &window, generation);
+    });
     let (shell, tab, target) = (shell.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
         let outcome = run(&shell, &tab, &target, generation, cx).await;
-        if !current(&tab, generation) {
-            return;
-        }
         cx.update(|cx| {
-            hide_progress(&shell, &tab, cx);
+            hide_progress(
+                STATE.with_borrow_mut(|s| s.progress.finish(&tab, generation)),
+                cx,
+            );
+            if !current(&tab, generation) {
+                return;
+            }
             if let Some(title) = model::outcome_text(&outcome, language_name) {
                 toast(&shell, &tab, title, cx);
             }
@@ -540,6 +556,10 @@ async fn run(
     }
     STATE.with_borrow_mut(|s| s.tabs.translated(tab, &job.token));
     cx.update(|cx| {
+        hide_progress(
+            STATE.with_borrow_mut(|s| s.progress.finish(tab, generation)),
+            cx,
+        );
         toast(
             shell,
             tab,
@@ -606,5 +626,12 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
 
 pub fn describe(tab: &str) -> Value {
     let s = state(tab);
-    json!({ "source": s.source, "status": format!("{:?}", s.status), "target": s.target, "token": s.token })
+    let value = json!({ "source": s.source, "status": format!("{:?}", s.status), "target": s.target, "token": s.token });
+    #[cfg(debug_assertions)]
+    let value = {
+        let mut value = value;
+        value["batches"] = json!(STATE.with_borrow(|s| s.batches));
+        value
+    };
+    value
 }

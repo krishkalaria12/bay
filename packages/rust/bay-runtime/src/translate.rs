@@ -15,6 +15,60 @@ pub const FOLLOW_MS: u64 = 600;
 /// A translation that takes longer than this shows its progress.
 pub const PROGRESS_AFTER_MS: u64 = 1200;
 pub const PROGRESS_TOAST: &str = "translate-progress";
+
+/// A progress toast belongs to one request and the window where it began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgressToast {
+    pub window: String,
+    pub key: String,
+    generation: u64,
+}
+
+#[derive(Default)]
+pub struct ProgressToasts(HashMap<String, ProgressToast>);
+
+impl ProgressToasts {
+    pub fn start(&mut self, tab: &str, window: &str, generation: u64) -> Option<ProgressToast> {
+        self.0.insert(
+            tab.to_owned(),
+            ProgressToast {
+                window: window.to_owned(),
+                key: progress_key(tab, generation),
+                generation,
+            },
+        )
+    }
+
+    /// A late completion cannot remove the next request's progress.
+    pub fn finish(&mut self, tab: &str, generation: u64) -> Option<ProgressToast> {
+        if self.0.get(tab).is_some_and(|p| p.generation == generation) {
+            self.cancel(tab)
+        } else {
+            None
+        }
+    }
+
+    pub fn cancel(&mut self, tab: &str) -> Option<ProgressToast> {
+        self.0.remove(tab)
+    }
+
+    pub fn closed(&mut self, open: impl Fn(&str) -> bool) -> Vec<ProgressToast> {
+        let mut removed = Vec::new();
+        self.0.retain(|tab, toast| {
+            if open(tab) {
+                true
+            } else {
+                removed.push(toast.clone());
+                false
+            }
+        });
+        removed
+    }
+}
+
+pub fn progress_key(tab: &str, generation: u64) -> String {
+    format!("{PROGRESS_TOAST}:{tab}:{generation}")
+}
 /// Text shorter than this is too little to tell a language by.
 const DETECT_MIN_CHARS: usize = 40;
 

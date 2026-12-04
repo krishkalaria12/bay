@@ -9,6 +9,33 @@ use bay_runtime::translate::{
 use serde_json::json;
 
 #[test]
+fn progress_cancellation_keeps_its_window_and_cannot_remove_a_newer_requests_toast() {
+    use bay_runtime::translate::ProgressToasts;
+    let mut progress = ProgressToasts::default();
+    progress.start("tab", "window", 1);
+    let cancelled = progress.cancel("tab").unwrap();
+    assert_eq!(cancelled.window, "window");
+    progress.start("tab", "window", 2);
+    assert!(progress.finish("tab", 1).is_none());
+    let completed = progress.finish("tab", 2).unwrap();
+    assert_ne!(completed.key, cancelled.key);
+    assert!(progress.finish("tab", 2).is_none());
+}
+
+#[test]
+fn closing_a_tab_removes_its_progress_after_the_store_has_forgotten_its_window() {
+    use bay_runtime::translate::ProgressToasts;
+    let mut progress = ProgressToasts::default();
+    progress.start("gone", "old-window", 1);
+    progress.start("open", "other-window", 2);
+    let removed = progress.closed(|tab| tab == "open");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].window, "old-window");
+    assert!(progress.finish("gone", 1).is_none());
+    assert_eq!(progress.finish("open", 2).unwrap().window, "other-window");
+}
+
+#[test]
 fn a_document_that_was_replaced_never_gets_a_late_result() {
     let mut t = Translations::default();
     let first = t.begin("tab", "fr", "en", 1);
