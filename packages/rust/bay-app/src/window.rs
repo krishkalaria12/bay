@@ -923,7 +923,7 @@ impl Render for BrowserWindow {
         let little_bay_bar =
             (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
         self.make_pages(window, cx);
-        let card = card::render(self, &theme, &card_layout, cx);
+        let card = card::render(self, &theme, &card_layout, window, cx);
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
         let viewport_width = f32::from(viewport.width);
