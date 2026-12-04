@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bay_runtime::capture::markup::{
@@ -36,9 +37,23 @@ struct Typing {
     color: String,
 }
 
+struct Preview {
+    key: String,
+    path: String,
+    image: Arc<gpui::RenderImage>,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 pub struct Editor {
     tab_id: String,
     image: CapturedImage,
+    decoded: Option<Arc<gpui::RenderImage>>,
+    preview: Option<Preview>,
     pane: (f64, f64),
     theme: Option<Theme>,
     tool: Tool,
@@ -63,6 +78,8 @@ impl Editor {
         let pixels = (image.width, image.height);
         Self {
             tab_id,
+            decoded: crate::easel::decode_image(&image.path),
+            preview: None,
             image,
             pane: (0., 0.),
             theme: None,
@@ -525,8 +542,20 @@ fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp
         }
         Shape::Rect { from, to } => {
             let (a, b) = (at(*from), at(*to));
+            let (left, right) = (a.x.min(b.x), a.x.max(b.x));
+            let (top, bottom) = (a.y.min(b.y), a.y.max(b.y));
+            let radius = px(width).min((right - left) / 2.).min((bottom - top) / 2.);
             let mut path = stroked();
-            path.add_polygon(&[a, point(b.x, a.y), b, point(a.x, b.y)], true);
+            path.move_to(point(left + radius, top));
+            path.line_to(point(right - radius, top));
+            path.curve_to(point(right, top + radius), point(right, top));
+            path.line_to(point(right, bottom - radius));
+            path.curve_to(point(right - radius, bottom), point(right, bottom));
+            path.line_to(point(left + radius, bottom));
+            path.curve_to(point(left, bottom - radius), point(left, bottom));
+            path.line_to(point(left, top + radius));
+            path.curve_to(point(left + radius, top), point(left, top));
+            path.close();
             if let Ok(path) = path.build() {
                 window.paint_path(path, fill);
             }
@@ -559,7 +588,37 @@ impl Render for Editor {
         }
         let (panel_w, panel_h) = self.panel();
         let (rect, ppp) = self.fit(window);
-        let mut drawn: Vec<Mark> = self.marks.marks.clone();
+        let key = format!("{ppp}:{}", self.marks.to_json());
+        if self.marks.marks.is_empty() {
+            self.preview = None;
+        } else if self.marks.current.is_none() && self.preview.as_ref().is_none_or(|p| p.key != key)
+        {
+            // Use the export compositor for settled marks too: multiply highlighter, rounded boxes and text shadows.
+            if let Some(image) =
+                bay_engine::macos::capture::markup(&self.image.path, &self.marks.to_json(), ppp)
+                    .as_ref()
+                    .and_then(CapturedImage::from_json)
+                && image.path != self.image.path
+                && let Some(decoded) = crate::easel::decode_image(&image.path)
+            {
+                self.preview = Some(Preview {
+                    key,
+                    path: image.path,
+                    image: decoded,
+                });
+            }
+        }
+        let picture: gpui::ImageSource = self
+            .preview
+            .as_ref()
+            .map(|p| p.image.clone())
+            .or_else(|| self.decoded.clone())
+            .map_or_else(|| PathBuf::from(&self.image.path).into(), Into::into);
+        let mut drawn: Vec<Mark> = if self.preview.is_some() {
+            Vec::new()
+        } else {
+            self.marks.marks.clone()
+        };
         drawn.extend(self.marks.current.clone());
         let texts: Vec<(f32, f32, f32, String, String)> = drawn
             .iter()
@@ -632,7 +691,7 @@ impl Render for Editor {
                     .top(px(rect[1] as f32))
                     .w(px(rect[2] as f32))
                     .h(px(rect[3] as f32))
-                    .child(img(PathBuf::from(&self.image.path)).size_full()),
+                    .child(img(picture).size_full()),
             )
             .child(marks_layer)
             .children(texts.into_iter().map(|(x, y, size, text, c)| {

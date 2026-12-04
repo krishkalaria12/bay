@@ -315,14 +315,17 @@ pub(crate) fn remove_easel(shell: &Entity<Shell>, window_id: &str, id: &str, cx:
     )
     .destructive()
     .within(window_id);
-    let (shell, id) = (shell.clone(), id.to_owned());
+    let (shell, id, window) = (shell.clone(), id.to_owned(), window_id.to_owned());
     when_confirmed(options, cx, move |cx| {
-        if change(cx, |d| d.delete_easel(&id)) {
-            update_store(&shell, cx, |b| {
-                let tabs = bay_runtime::library::actions::easel_tabs(b, &id);
-                b.close_tabs(&tabs);
-            });
-        }
+        let deleting = id.clone();
+        crate::sharing::easels::before_delete(&id, &window, cx, move |ok, cx| {
+            if ok && change(cx, |d| d.delete_easel(&deleting)) {
+                update_store(&shell, cx, |b| {
+                    let tabs = bay_runtime::library::actions::easel_tabs(b, &deleting);
+                    b.close_tabs(&tabs);
+                });
+            }
+        });
     });
 }
 

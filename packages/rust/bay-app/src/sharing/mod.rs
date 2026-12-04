@@ -3,6 +3,7 @@
 //! decisions are bay-runtime's sharing; folders kept in a shared folder of link files are `folders`, the share sheet
 //! is `sheet`.
 
+pub mod easels;
 pub mod folders;
 pub mod sheet;
 

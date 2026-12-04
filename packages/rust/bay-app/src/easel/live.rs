@@ -1,0 +1,148 @@
+//! Live capture pages on the canvas, clipped at their original viewport and resized with their item.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use bay_engine::macos::easel_live::LiveClip;
+use bay_runtime::easel::editor::EaselEditor;
+use bay_runtime::easel::geometry::is_live;
+use gpui::{AnyElement, App, Entity, NativeView, Window, div, prelude::*, px};
+use serde_json::json;
+
+use crate::app::Shell;
+
+struct Clip {
+    source: String,
+    native: NativeView,
+    _page: LiveClip,
+}
+
+#[derive(Default)]
+pub struct Clips {
+    pages: HashMap<String, Clip>,
+    active: Rc<RefCell<Option<String>>>,
+}
+
+impl Clips {
+    pub fn render(
+        &mut self,
+        editor: &EaselEditor,
+        shell: &Entity<Shell>,
+        window_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let store = &shell.read(cx).store;
+        let profiles = store.engine_profiles();
+        let fallback = store
+            .windows
+            .get(window_id)
+            .map(|w| store.engine_profile(&w.space_id))
+            .unwrap_or_default();
+        let mut wanted = HashSet::new();
+        let mut views = Vec::new();
+        for item in editor.items().iter().filter(|i| is_live(i)) {
+            let Some(source) = &item.source else { continue };
+            let Some(clip) = &source.clip else { continue };
+            let profile = source.profile_id.as_ref().unwrap_or(&fallback);
+            if !profiles.contains(profile) {
+                continue;
+            }
+            let z = editor.zoom;
+            let x = (item.x.0 - editor.viewport.x) * z;
+            let y = (item.y.0 - editor.viewport.y) * z;
+            let width = item.width.0 * z;
+            let height = item.height.0 * z;
+            if x > editor.size.0 || y > editor.size.1 || x + width < 0. || y + height < 0. {
+                continue;
+            }
+            let spec = json!({"url":source.url, "profile":profile, "clip":clip, "viewportWidth":source.viewport_width, "viewportHeight":source.viewport_height});
+            let key = spec.to_string();
+            wanted.insert(item.id.clone());
+            if self.pages.get(&item.id).is_some_and(|c| c.source != key) {
+                self.pages.remove(&item.id);
+            }
+            if !self.pages.contains_key(&item.id) {
+                let Some(page) = LiveClip::new(&spec) else {
+                    continue;
+                };
+                // SAFETY: a new retained container, on the main thread, not yet in any view hierarchy.
+                let Ok(native) = (unsafe { NativeView::new(page.view(), window, cx) }) else {
+                    continue;
+                };
+                self.pages.insert(
+                    item.id.clone(),
+                    Clip {
+                        source: key,
+                        native,
+                        _page: page,
+                    },
+                );
+            }
+            let Some(clip) = self.pages.get(&item.id) else {
+                continue;
+            };
+            let active = self.active.borrow().as_ref() == Some(&item.id);
+            let (activate, active_id) = (self.active.clone(), item.id.clone());
+            let (easel_id, item_id) = (editor.document.id.clone(), item.id.clone());
+            views.push(
+                div()
+                    .absolute()
+                    .left(px(x as f32))
+                    .top(px(y as f32))
+                    .w(px(width as f32))
+                    .h(px(height as f32))
+                    .rounded(px(3.))
+                    .overflow_hidden()
+                    .child(clip.native.clone())
+                    .when(!active, |d| {
+                        d.child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "live-activate-{}",
+                                    item.id
+                                )))
+                                .absolute()
+                                .inset_0()
+                                .role(gpui::Role::Button)
+                                .aria_label("Interact with live clip")
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(move |_, _, cx| {
+                                    *activate.borrow_mut() = Some(active_id.clone());
+                                    cx.refresh_windows();
+                                }),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("live-pause-{}", item.id)))
+                            .absolute()
+                            .right(px(4.))
+                            .top(px(4.))
+                            .p(px(4.))
+                            .rounded(px(5.))
+                            .bg(gpui::rgba(0xeeeeeeeb))
+                            .text_color(gpui::rgb(0x242424))
+                            .text_size(px(11.))
+                            .role(gpui::Role::Button)
+                            .aria_label("Pause live clip")
+                            .child("Pause")
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .on_click(move |_, _, cx| {
+                                crate::library::change(cx, |d| {
+                                    d.set_item_live(&easel_id, &item_id, false, super::now_ms())
+                                });
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        self.pages.retain(|id, _| wanted.contains(id));
+        views
+    }
+}
