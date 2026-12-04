@@ -21,7 +21,8 @@ enum TidyNames {
     do {
       let response = try await session.respond(
         to: "Rename: \(filename), \(pageTitle), \(site)", options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 32))
-      return clean(response.content)
+      guard let name = clean(response.content) else { return nil }
+      return borrowsExample(name, from: [filename, pageTitle, site]) ? nil : name
     } catch {
       // The model can refuse or be unready; the local cleaner's answer stands.
       return nil
@@ -45,7 +46,33 @@ enum TidyNames {
     spoon-knife-main.zip, octocat/Spoon-Knife: a demo repository, github.com → Spoon Knife
     budget_final_2.xlsx, Inbox (3) - Gmail, mail.google.com → Budget
     annual-report-final(1).pdf, Annual report 2025 | Nordic Rail, nordicrail.com → Nordic Rail Annual Report 2025
+
+    The names in these examples are made up: never put one in an answer unless the file, title or site says it.
     """
+
+  /// Who and what the examples above are about. The model sometimes copies one into an unrelated answer
+  /// (Annual_Report_2026_FINAL.pdf became "Nordic Rail Annual Report 2026"), so an answer naming one the download
+  /// doesn't mention is dropped and the local cleaner's name stands.
+  private static let exampleNames = [
+    "acme hosting", "acme", "nordic rail", "beach trip", "logo feedback", "spoon knife", "octocat",
+  ]
+
+  /// Whether `name` uses one of the examples' names that none of `sources` (file, page title, site) contains.
+  static func borrowsExample(_ name: String, from sources: [String]) -> Bool {
+    let words = squash(name, separator: " ")
+    let given = squash(sources.joined(separator: " "), separator: "")
+    return exampleNames.contains { example in
+      " \(words) ".contains(" \(example) ") && !given.contains(example.replacingOccurrences(of: " ", with: ""))
+    }
+  }
+
+  /// Lowercased letters and digits, with each run of anything else turned into `separator`.
+  private static func squash(_ text: String, separator: String) -> String {
+    text.lowercased()
+      .components(separatedBy: CharacterSet.alphanumerics.inverted)
+      .filter { !$0.isEmpty }
+      .joined(separator: separator)
+  }
 
   private static func clean(_ answer: String) -> String? {
     let line = answer.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? answer
