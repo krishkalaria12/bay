@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod app;
+mod ask;
 #[cfg(target_os = "macos")]
 mod calendar;
 #[cfg(target_os = "macos")]

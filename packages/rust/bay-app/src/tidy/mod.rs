@@ -34,7 +34,7 @@ pub fn start(shell: &Entity<Shell>) {
     STATE.with_borrow_mut(|s| s.shell = Some(shell.clone()));
 }
 
-fn shell() -> Option<Entity<Shell>> {
+pub fn shell() -> Option<Entity<Shell>> {
     STATE.with_borrow(|s| s.shell.clone())
 }
 

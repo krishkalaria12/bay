@@ -147,6 +147,7 @@ fn launch() {
     let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::window::bind_keys(cx);
+        crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
         let shell = cx.new(|_| Shell::new(sender.clone()));
         listen(&sender);
@@ -1753,6 +1754,15 @@ impl Shell {
                     }
                     // Tidy Tabs, Tidy Downloads and Ask on Page (tidy::dev), run once this poll is done: `{"app": "tidy",
                     // "do": …}`.
+                    "ask" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| {
+                            if let Some(shell) = crate::tidy::shell() {
+                                crate::ask::dev(&request, &shell, cx);
+                            }
+                        });
+                        Some(Ok(crate::ask::describe()))
+                    }
                     "tidy" => {
                         let request = command.clone();
                         cx.defer(move |cx| crate::tidy::dev(&request, cx));

@@ -78,6 +78,7 @@ const RUNS: &[&str] = &[
     "closeAllTabs",
     "cleanUpTabs",
     "tidyTabs",
+    "askPage",
     "keepTab",
     "newTabInGroup",
     "newGroupWithTabs",
@@ -583,6 +584,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             b.clean_up_tabs(&window_id, None, None);
         }
         "tidyTabs" => crate::tidy::tidy_tabs(&window_id, cx),
+        "askPage" => crate::ask::open(&shell.store, &window_id),
         "keepTab" => {
             if let Some(t) = tab.as_ref().filter(|t| !t.pinned_page()) {
                 let kept = t.kept != Some(true);
@@ -774,6 +776,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     "openBookmark" => tab.is_some(),
                     "bookmarkAllTabs" => window.is_some(),
                     "joinMeeting" => joining.is_some(),
+                    "askPage" => tab.is_some_and(|t| crate::ask::can_ask(b, &t.id)),
                     _ => true,
                 };
             let checked = if command == "toggleKeepOnTop" {

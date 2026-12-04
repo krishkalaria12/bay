@@ -404,6 +404,7 @@ fn pane(
         if let Some(find) = find {
             body = body.child(find_bar(view, theme, tab_id, &find, cx));
         }
+        body = body.children(crate::ask::card(view, theme, tab_id, cx));
         if let Some(swipe) = nav_swipe {
             body = body.child(swipe_capsule(theme, swipe, &swipe_icons));
         }

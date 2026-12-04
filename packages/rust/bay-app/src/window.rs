@@ -175,6 +175,7 @@ impl BrowserWindow {
     /// page (as in Chrome, so Space reaches the page rather than the row that was clicked). A blank tab switched to opens
     /// the command bar (BlankTabSurface), unless the window opened showing it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::ask::follow(self, window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
         let (rename, focus) = self.shell.update(cx, |shell, _| {
             let rename = shell
