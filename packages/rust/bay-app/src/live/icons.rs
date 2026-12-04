@@ -98,7 +98,7 @@ pub fn render(
                     .w(px(388.))
                     .p(px(12.))
                     .rounded(px(12.))
-                    .bg(color(&theme.card))
+                    .bg(color(&theme.panel))
                     .border(px(0.5))
                     .border_color(color(&theme.panel_border))
                     .shadow_lg()
