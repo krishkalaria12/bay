@@ -4,6 +4,7 @@
 //! bay_live's; this runs it on the app's executor, the engine's network and the secret store.
 
 pub mod accounts;
+mod avatars;
 pub mod block;
 pub mod card;
 mod http;
@@ -842,6 +843,9 @@ pub fn undo(kind: &str, data: &Value, cx: &mut App) {
 
 /// The harness's reads (`{"app": "live", "get": "state"}`): the state as saved, with its run-only parts.
 pub fn dev_read(command: &Value) -> Value {
+    if command.get("get").and_then(Value::as_str) == Some("avatars") {
+        return avatars::describe();
+    }
     if command.get("get").and_then(Value::as_str) != Some("state") {
         return Value::Null;
     }
@@ -879,6 +883,9 @@ pub fn dev(command: Value, shell: &Entity<Shell>, cx: &mut App) {
         .store
         .resolve_window_id(command.get("window").and_then(Value::as_str));
     match s("run").as_str() {
+        "loadAvatar" => {
+            avatars::image(&s("uri"), cx);
+        }
         "create" => {
             let kind = if s("kind") == "documents" {
                 FolderKind::Documents
