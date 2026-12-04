@@ -4,8 +4,12 @@ use std::io::{IsTerminal, Read};
 
 use clap::{Args, Parser, Subcommand};
 
+use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
+use bay_cli::browser::Session;
 use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
+use bay_cli::hooks::{self, HookEvent, HookOptions, WatchOutcome, hook_filter, watch_hooks};
+use bay_cli::mcp::{self, McpAgent};
 use bay_cli::output::{complain, fail, say};
 use bay_cli::scripts_cli;
 use bay_cli::skills;
@@ -56,6 +60,12 @@ enum Command {
     /// write, test and install userscripts
     #[command(long_about = scripts_cli::SCRIPTS_DESCRIPTION)]
     Scripts(ScriptsArgs),
+    /// serve Bay to coding agents over MCP
+    #[command(long_about = mcp::MCP_DESCRIPTION)]
+    Mcp(McpArgs),
+    /// run a program when something happens in Bay
+    #[command(long_about = hooks::ON_DESCRIPTION)]
+    On(OnArgs),
 }
 
 #[derive(Args)]
@@ -170,12 +180,88 @@ enum SkillsCommand {
     /// install the skill
     Install {
         /// where the skill goes (repeatable)
-        #[arg(long = "target")]
+        #[arg(long = "target", value_parser = ["claude-code", "codex", "cursor", "general", "opencode"])]
         target: Vec<String>,
         /// install into the current directory instead of your home folder
         #[arg(long)]
         project: bool,
     },
+}
+
+#[derive(Args)]
+struct McpArgs {
+    #[command(subcommand)]
+    command: McpCommand,
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// serve MCP to an agent
+    #[command(long_about = "Serve MCP on stdin and stdout.")]
+    Serve {
+        /// ask Bay for this agent's own access, kept to the spaces you allow
+        #[arg(long, value_parser = agent_id)]
+        agent: Option<String>,
+        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+        #[arg(long = "data-dir")]
+        data_dir: Option<String>,
+        /// a plain DevTools server's port on 127.0.0.1
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
+        port: Option<i64>,
+        /// a ws://host:port/devtools/browser/<id> URL
+        #[arg(long)]
+        ws: Option<String>,
+    },
+    /// add Bay to an agent
+    #[command(long_about = "Add Bay to agents' MCP servers.")]
+    Install {
+        /// the agent to add Bay to (repeatable)
+        #[arg(long, value_enum, required = true)]
+        agent: Vec<McpAgent>,
+    },
+}
+
+#[derive(Args)]
+struct OnArgs {
+    /// what to run on
+    #[arg(value_enum)]
+    event: HookEvent,
+    /// only pages matching a Chrome match pattern, like https://*.example.com/*
+    #[arg(long = "match")]
+    match_pattern: Option<String>,
+    /// stop after the first run, with the program's exit status
+    #[arg(long)]
+    once: bool,
+    /// how many runs at once
+    #[arg(long, default_value_t = 4, value_parser = parallel_count)]
+    parallel: usize,
+    /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+    #[arg(long = "data-dir")]
+    data_dir: Option<String>,
+    /// a plain DevTools server's port on 127.0.0.1
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
+    port: Option<i64>,
+    /// a ws://host:port/devtools/browser/<id> URL
+    #[arg(long)]
+    ws: Option<String>,
+    /// the program and its arguments, after --
+    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    command: Vec<String>,
+}
+
+fn agent_id(text: &str) -> Result<String, String> {
+    if is_valid_agent_id(text) {
+        Ok(text.to_owned())
+    } else {
+        Err("--agent must be a short lowercase name, like claude-code".to_owned())
+    }
+}
+
+fn parallel_count(text: &str) -> Result<usize, String> {
+    match text.parse::<usize>() {
+        Ok(n) if (1..=32).contains(&n) => Ok(n),
+        _ => Err("--parallel must be between 1 and 32".to_owned()),
+    }
 }
 
 fn seconds(text: &str) -> Result<f64, String> {
@@ -214,10 +300,130 @@ fn run(args: &[String]) -> i32 {
             }
         },
         Command::Scripts(args) => run_scripts(args.command),
+        Command::Mcp(args) => run_mcp(args.command),
+        Command::On(args) => block_on(run_on(args)),
     };
 
     lease.release();
     status
+}
+
+fn run_mcp(command: McpCommand) -> i32 {
+    match command {
+        McpCommand::Serve {
+            agent,
+            data_dir,
+            port,
+            ws,
+        } => block_on(async move {
+            let choice = EndpointChoice { ws, port, data_dir };
+
+            mcp::serve_mcp(
+                || {
+                    let choice = choice.clone();
+                    let agent = agent.clone();
+
+                    async move {
+                        let endpoint = endpoint::resolve_endpoint(&choice)
+                            .await
+                            .map_err(|error| error.0)?;
+                        let session = Session::new(endpoint.clone());
+                        session.connect().await.map_err(|error| error.0)?;
+
+                        let Some(agent) = agent else {
+                            return Ok(session);
+                        };
+
+                        let mut notice = |message: &str| complain(&format!("bay: {message}"));
+                        let token_result = request_agent_access(
+                            &session.cdp,
+                            &agent,
+                            AccessOptions {
+                                notice: Some(&mut notice),
+                                ..AccessOptions::default()
+                            },
+                        )
+                        .await;
+                        session.close().await;
+
+                        let token = token_result.map_err(|error| error.0)?;
+                        let own_endpoint =
+                            with_token(&endpoint, &token).map_err(|error| error.0)?;
+                        let own = Session::new(own_endpoint);
+                        own.connect().await.map_err(|error| error.0)?;
+
+                        Ok(own)
+                    }
+                },
+                VERSION,
+            )
+            .await
+        }),
+        McpCommand::Install { agent } => {
+            for item in agent {
+                match mcp::install_mcp(item, None) {
+                    Ok(path) => say(&format!(
+                        "{}: added bay to {}",
+                        item.as_str(),
+                        path.display()
+                    )),
+                    Err(error) => {
+                        return fail(1, &format!("bay mcp install: {}: {error}", item.as_str()))
+                            .status;
+                    }
+                }
+            }
+
+            0
+        }
+    }
+}
+
+async fn run_on(args: OnArgs) -> i32 {
+    let match_filter = match hook_filter(args.match_pattern.as_deref()) {
+        Ok(filter) => filter,
+        Err(error) => return fail(1, &format!("bay on: --match: {error}")).status,
+    };
+
+    let choice = EndpointChoice {
+        ws: args.ws,
+        port: args.port,
+        data_dir: args.data_dir,
+    };
+    let endpoint = match endpoint::resolve_endpoint(&choice).await {
+        Ok(endpoint) => endpoint,
+        Err(error) => return fail(2, &format!("bay: {error}")).status,
+    };
+    let session = Session::new(endpoint);
+
+    if let Err(error) = session.connect().await {
+        return fail(2, &format!("bay: {error}")).status;
+    }
+
+    let options = HookOptions {
+        event: args.event,
+        match_filter,
+        command: args.command,
+        once: args.once,
+        parallel: args.parallel,
+        spawn: None,
+        warn: None,
+    };
+    let outcome = watch_hooks(std::sync::Arc::clone(&session), options).await;
+    session.close().await;
+
+    match outcome {
+        Ok(WatchOutcome::Once(status)) => status,
+        Ok(WatchOutcome::ConnectionLost) => {
+            fail(
+                2,
+                &format!("bay on: lost the connection to {}", session.lost()),
+            )
+            .status
+        }
+        Ok(WatchOutcome::Interrupted) => 130,
+        Err(error) => fail(2, &format!("bay on: {error}")).status,
+    }
 }
 
 fn run_scripts(command: ScriptsCommand) -> i32 {
@@ -280,12 +486,19 @@ fn clap_failure(error: &clap::Error, args: &[String]) -> i32 {
             0
         }
         _ => {
-            let command = args.first().map(String::as_str).unwrap_or("bay");
+            let top = args
+                .first()
+                .map(String::as_str)
+                .filter(|arg| matches!(*arg, "exec" | "skills" | "scripts" | "mcp" | "on"));
+            let command = match top {
+                Some(sub) => format!("bay {sub}"),
+                None => "bay".to_owned(),
+            };
             let message = error.to_string();
             let message = message.strip_prefix("error: ").unwrap_or(&message);
             let first = message.lines().next().unwrap_or("invalid arguments");
 
-            complain(&format!("bay {command}: {first}"));
+            complain(&format!("{command}: {first}"));
             1
         }
     }

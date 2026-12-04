@@ -34,12 +34,32 @@ struct Pending {
     reply: oneshot::Sender<Result<Value, CdpFailure>>,
 }
 
+type EventListeners = Arc<Mutex<Vec<(u64, mpsc::UnboundedSender<Value>)>>>;
+
+/// Drops a `Cdp::subscribe` listener when it leaves scope.
+pub struct EventSubscription {
+    id: u64,
+    listeners: EventListeners,
+}
+
+impl Drop for EventSubscription {
+    fn drop(&mut self) {
+        self.listeners
+            .lock()
+            .expect("the listener list is never poisoned")
+            .retain(|(id, _)| *id != self.id);
+    }
+}
+
 #[derive(Clone)]
 pub struct Cdp {
     next_id: Arc<AtomicU64>,
+    next_listener_id: Arc<AtomicU64>,
     outbound: Arc<Mutex<mpsc::UnboundedSender<String>>>,
     pending: Arc<Mutex<HashMap<u64, Pending>>>,
     events: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>>,
+    event_queue_enabled: Arc<AtomicBool>,
+    listeners: EventListeners,
     closed: Arc<AtomicBool>,
     opened: Arc<AtomicBool>,
     notify: Arc<Notify>,
@@ -53,13 +73,40 @@ impl Cdp {
 
         Self {
             next_id: Arc::new(AtomicU64::new(1)),
+            next_listener_id: Arc::new(AtomicU64::new(1)),
             outbound: Arc::new(Mutex::new(outbound)),
             pending: Arc::new(Mutex::new(HashMap::new())),
             events: Arc::new(tokio::sync::Mutex::new(events_receiver)),
+            event_queue_enabled: Arc::new(AtomicBool::new(true)),
+            listeners: Arc::new(Mutex::new(Vec::new())),
             closed: Arc::new(AtomicBool::new(false)),
             opened: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(Notify::new()),
         }
+    }
+
+    /// Stops buffering events for `next_event`, for callers that use `subscribe` instead.
+    pub fn disable_event_queue(&self) {
+        self.event_queue_enabled.store(false, Ordering::SeqCst);
+    }
+
+    /// Subscribes to CDP events; drop the returned guard to unsubscribe.
+    pub fn subscribe(&self) -> (EventSubscription, mpsc::UnboundedReceiver<Value>) {
+        let id = self.next_listener_id.fetch_add(1, Ordering::SeqCst);
+        let (sender, receiver) = mpsc::unbounded_channel();
+
+        self.listeners
+            .lock()
+            .expect("the listener list is never poisoned")
+            .push((id, sender));
+
+        (
+            EventSubscription {
+                id,
+                listeners: self.listeners.clone(),
+            },
+            receiver,
+        )
     }
 
     pub fn is_closed(&self) -> bool {
@@ -121,14 +168,24 @@ impl Cdp {
         let pending = self.pending.clone();
         let closed = self.closed.clone();
         let notify = self.notify.clone();
+        let listeners = self.listeners.clone();
+        let event_queue_enabled = self.event_queue_enabled.clone();
 
         tokio::spawn(async move {
             while let Some(message) = read.next().await {
                 match message {
-                    Ok(Message::Text(text)) => on_message(&text, &pending, &events),
+                    Ok(Message::Text(text)) => {
+                        on_message(
+                            text.as_str(),
+                            &pending,
+                            &events,
+                            &listeners,
+                            &event_queue_enabled,
+                        );
+                    }
                     Ok(Message::Binary(bytes)) => {
                         if let Ok(text) = std::str::from_utf8(&bytes) {
-                            on_message(text, &pending, &events);
+                            on_message(text, &pending, &events, &listeners, &event_queue_enabled);
                         }
                     }
                     Ok(Message::Close(_)) | Err(_) => break,
@@ -144,7 +201,9 @@ impl Cdp {
                 }
 
                 drop(waiting);
-                let _ = events.send(json!({"closed": true}));
+                if event_queue_enabled.load(Ordering::SeqCst) {
+                    let _ = events.send(json!({"closed": true}));
+                }
                 notify.notify_waiters();
             }
         });
@@ -276,6 +335,8 @@ fn on_message(
     text: &str,
     pending: &Mutex<HashMap<u64, Pending>>,
     events: &mpsc::UnboundedSender<Value>,
+    listeners: &Mutex<Vec<(u64, mpsc::UnboundedSender<Value>)>>,
+    event_queue_enabled: &AtomicBool,
 ) {
     let Ok(message) = serde_json::from_str::<Value>(text) else {
         return;
@@ -303,7 +364,20 @@ fn on_message(
         event["params"] = json!({});
     }
 
-    let _ = events.send(event);
+    let snapshot = listeners
+        .lock()
+        .expect("the listener list is never poisoned")
+        .iter()
+        .map(|(_, sender)| sender.clone())
+        .collect::<Vec<_>>();
+
+    for sender in snapshot {
+        let _ = sender.send(event.clone());
+    }
+
+    if event_queue_enabled.load(Ordering::SeqCst) {
+        let _ = events.send(event);
+    }
 }
 
 /// `1500` is `1.5s`, `1000` is `1s`, `250` is `0.25s`.
