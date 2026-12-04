@@ -14,13 +14,14 @@ pub fn fill(theme: &Theme) -> &'static str {
 }
 
 /// The popover's card: its fill, a hairline and a shadow.
-pub fn surface(theme: &Theme, width: f32) -> Div {
-    div()
+pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
+    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+        .blending(gpui::VisualEffectBlending::WithinWindow)
+        .state(gpui::VisualEffectState::Active)
         .w(px(width))
         .flex()
         .flex_col()
         .rounded(px(12.))
-        .bg(color(fill(theme)))
         .border(px(0.5))
         .border_color(color(if theme.dark {
             "rgba(255,255,255,0.14)"

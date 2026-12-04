@@ -121,17 +121,14 @@ pub fn prompt_button(
 }
 
 /// The popover's frame (toolbar/buttons.tsx Popover): its fill, edge and shadow.
-pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<Div> {
+pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<gpui::VisualEffect> {
     let dark = theme.dark;
-    div()
+    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+        .blending(gpui::VisualEffectBlending::WithinWindow)
+        .state(gpui::VisualEffectState::Active)
         .id(SharedString::from(id.to_owned()))
         .w(px(width))
         .rounded(px(12.))
-        .bg(if dark {
-            rgba(0x262425F0)
-        } else {
-            rgba(0xFCFBFCF5)
-        })
         .border(px(0.5))
         .border_color(if dark {
             rgba(0xFFFFFF24)

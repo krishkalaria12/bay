@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>NNFeedbackURL</key>
+	<string>https://github.com/krishkalaria12/bay/issues/new?body=%s</string>
 	<key>CFBundleDisplayName</key>
 	<string>Bay GPUI</string>
 	<key>CFBundleExecutable</key>

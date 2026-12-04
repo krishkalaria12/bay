@@ -264,34 +264,37 @@ fn sink_row(shell: &Entity<Shell>, tab_id: &str, sink: &CastSink, theme: &Theme)
 
 // MARK: The toolbar
 
+fn mark(
+    id: &'static str,
+    symbol: &str,
+    size: f32,
+    tint: gpui::Rgba,
+    tip: String,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(24.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .aria_label(SharedString::from(tip.clone()))
+        .tooltip(bay_widgets::tooltip(tip))
+        .child(Icon::new(symbol).size(size).color(tint))
+}
+
 /// The end of the address field: what the page captures, and the casts of the window's profile.
 pub fn toolbar_marks(
     shell: &Entity<Shell>,
-    window_id: &str,
+    _window_id: &str,
     tab_id: &str,
-    theme: &Theme,
+    _theme: &Theme,
     cx: &App,
 ) -> Option<AnyElement> {
     let s = shell.read(cx);
-    let access = s.media.state.access.get(tab_id).copied();
-    let routes = s.media.state.casts.routes_for(&s.store, window_id).to_vec();
-    if access.is_none() && routes.is_empty() {
-        return None;
-    }
-    let mark = |id: &'static str, symbol: &str, size: f32, tint: gpui::Rgba, tip: String| {
-        div()
-            .id(id)
-            .size(px(24.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.))
-            .aria_label(SharedString::from(tip.clone()))
-            .tooltip(bay_widgets::tooltip(tip))
-            .child(Icon::new(symbol).size(size).color(tint))
-    };
-    let capture = access.map(|a| {
+    let a = s.media.state.access.get(tab_id).copied()?;
+    let capture = {
         let tip = format!("This page is using your {}", a.names());
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         mark("toolbar-capture", a.symbol(), 12., color(CAPTURE_RED), tip)
@@ -301,8 +304,48 @@ pub fn toolbar_marks(
                 let controls = bay_runtime::site::Popover::SiteControls;
                 crate::site::toggle(&shell, &tab, controls, cx);
             })
-    });
-    let cast = (!routes.is_empty()).then(|| {
+    };
+    Some(
+        div()
+            .ml_auto()
+            .pl(px(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(capture)
+            .into_any_element(),
+    )
+}
+
+/// Whether the extensions row needs its Cast button (never scans for devices).
+pub fn has_cast(shell: &Entity<Shell>, window: &str, cx: &App) -> bool {
+    !shell
+        .read(cx)
+        .media
+        .state
+        .casts
+        .routes_for(&shell.read(cx).store, window)
+        .is_empty()
+}
+
+/// Active casts sit before plugin and extension buttons, as ToolbarExtensions does.
+pub fn cast_button(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    theme: &Theme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let routes = shell
+        .read(cx)
+        .media
+        .state
+        .casts
+        .routes_for(&shell.read(cx).store, window_id)
+        .to_vec();
+    if routes.is_empty() {
+        return None;
+    }
+    let cast = {
         let tip = routes
             .iter()
             .map(|r| r.label())
@@ -352,16 +395,14 @@ pub fn toolbar_marks(
                 });
             });
         })
-    });
+    };
     Some(
         div()
-            .ml_auto()
-            .pl(px(6.))
+            .size(px(28.))
             .flex()
-            .flex_none()
             .items_center()
-            .children(capture)
-            .children(cast)
+            .justify_center()
+            .child(cast)
             .into_any_element(),
     )
 }
