@@ -60,6 +60,15 @@ mkdir -p "$contents/Resources/FilterLists" "$contents/Resources/ContentBlocker"
 rsync -a --include '*.txt' --exclude '*' "$repo/packages/chromium/vendor/filter-lists/" "$contents/Resources/FilterLists/"
 rsync -a "$repo/packages/chromium/vendor/blocker-resources/" "$contents/Resources/ContentBlocker/"
 
+# The bay command's installer (packages/desktop/scripts/bundle-cli-installer.sh): a release build pins its CLI checksum;
+# a development build has none, so its Install says there's no verified release.
+install -m 0644 "$repo/apps/cli/install.sh" "$contents/Resources/bay-cli-install.sh"
+if [ -n "${BAY_CLI_SHA256_FILE:-}" ]; then
+  install -m 0644 "$BAY_CLI_SHA256_FILE" "$contents/Resources/bay-cli.sha256"
+else
+  rm -f "$contents/Resources/bay-cli.sha256"
+fi
+
 codesign --force --sign - "$contents/MacOS/bay"
 codesign --force --sign - "$app"
 echo "$app"
