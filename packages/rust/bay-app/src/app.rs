@@ -156,6 +156,7 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::cli::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -1366,7 +1367,11 @@ impl Shell {
                 generation,
                 json,
             } => self.swipe_list(&tab_id, generation, json.as_deref()),
-            Inbound::Engine(event) => self.engine.event(&mut self.store, event),
+            Inbound::Engine(event) => {
+                if !crate::cli::engine_event(&event, cx) {
+                    self.engine.event(&mut self.store, event);
+                }
+            }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
             Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),
@@ -1746,6 +1751,14 @@ impl Shell {
                             }
                         });
                         Some(Ok(crate::site::dev_state(command, cx)))
+                    }
+                    // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
+                    "cli" => {
+                        if command.get("do").is_some() {
+                            let request = command.clone();
+                            cx.defer(move |cx| crate::cli::dev(&request, cx));
+                        }
+                        Some(Ok(crate::cli::describe(cx)))
                     }
                     other => Some(Err(format!("no app command called {other}"))),
                 }

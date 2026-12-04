@@ -668,7 +668,11 @@
                     file). And Phase 2's polish: springs and haptics for the swipe capsule and space paging, a torn-off tab's window growing, a dragged bookmark
                     row sliding, a download's flight to its button, favicons in the Back and Forward menus, Tidy Name (<code>bay-core</code>'s port of
                     <code>tidyDownloads.ts</code>), the downloads palette's menus drawn in the palette, and the look's wave slider and grain dial. Checked
-                    through the harness on scratch data and fake browser profiles.
+                    through the harness on scratch data and fake browser profiles. 3e under way. The bay command (<code>bay-runtime</code>'s <code>cli</code>,
+                    with React's tests): the engine's server follows <code>cliControl</code> with the active tab, a coding agent is asked about once in a
+                    non-private window and listed in Settings › Advanced with its spaces sheet, Install runs the bundled script, and userscripts load from the
+                    Scripts folder into each space's profile with <code>status.json</code>. Checked with the real CLI and <code>bay mcp serve</code> against a
+                    test instance, installing into a scratch home.
                   </td>
                 </tr>
                 <tr>
@@ -809,9 +813,9 @@
               badge's spring, Refresh's spin and the alert's entrance aren't animated, and there's no Loading events state; a favorite's agenda card and alert
               line up with the grid's top row; Join, Connect and Open System Settings aren't run by the checks (Join is covered by tests). A page picture is
               taken after a tab has shown for a moment, not as it leaves. Plugins don't run: on is only saved, secret and text settings can't be edited, Bay's
-              kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced: Install the bay command is off, the CLI server doesn't follow
-              <code>cliControl</code>, there is no coding agents list, Show Boosts opens the Library without going to Boosts, and Turned Off by Bay is missing.
-              General's updates are drawn but inert (no Sparkle). The chosen app icon lasts while the app runs: there is no Dock tile plug-in.
+              kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced: Show Boosts opens the Library without going to Boosts, and
+              Turned Off by Bay is missing. General's updates are drawn but inert (no Sparkle). The chosen app icon lasts while the app runs: there is no Dock
+              tile plug-in.
             </li>
             <li>
               Library and New Tab against the React Native app: The Library button has no hover preview or Show Recent Media and Downloads items; the top strip
@@ -892,6 +896,14 @@
             </li>
             <li>
               The popovers, prompts and cards of 3d fade and slide in but don't scale, and have a solid fill, not the menu material; their switches don't slide.
+            </li>
+            <li>
+              The bay command (3e): every GPUI build has its own data folder, so it counts as a test instance and Install works only with
+              <code>BAY_CLI_HOME</code> and <code>BAY_CLI_BIN_DIR</code> set until a release build can tell it isn't one; a build without
+              <code>BAY_CLI_SHA256_FILE</code> has no checksum, so Install finds no verified release; the saved install path isn't read back at launch (as in
+              React), so the row then says only which version is installed. The only sign of a driving command is the "N commands are connected" line, as in
+              React. Settings' buttons and checkboxes were run through the harness, not clicked. After <code>bay scripts uninstall</code> the CLI prints
+              "unknown result" for each space (its status check drops <code>removed</code>; React's the same).
             </li>
             <li>
               The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
@@ -1781,7 +1793,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>CLI and agents</td>
                   <td><code>components/cli</code>, <code>CliModule.swift</code>, <code>apps/cli</code></td>
                   <td>3e</td>
-                  <td>Not started</td>
+                  <td>Done, with gaps</td>
                 </tr>
                 <tr>
                   <td>Mac extras</td>

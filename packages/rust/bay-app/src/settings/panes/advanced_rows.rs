@@ -70,13 +70,15 @@ pub(super) fn websites(view: &SettingsWindow, theme: &Theme) -> Vec<AnyElement> 
     ]
 }
 
-/// Terminal: installing the bay command, letting it control Bay, and coding agents over MCP.
+/// Terminal: installing the bay command, letting it control Bay, coding agents over MCP, and the agents' access.
 pub(super) fn terminal(
     view: &SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    vec![
+    let (install, title, installing) = crate::cli::install_row(cx);
+    let control = crate::cli::control_description(cx);
+    let mut out = vec![
         section_header(theme, "Terminal", None),
         group(
             theme,
@@ -84,14 +86,14 @@ pub(super) fn terminal(
                 row(
                     theme,
                     "Install the bay command",
-                    Some("Run Bay from your terminal with TypeScript or JavaScript."),
+                    Some(&install),
                     Some(push_button(
                         "advanced-install-cli",
-                        "Install",
+                        title,
                         false,
-                        true,
+                        installing,
                         theme,
-                        |_, _| {},
+                        |_, cx| crate::cli::install(cx),
                     )),
                 ),
                 setting_toggle(
@@ -99,9 +101,7 @@ pub(super) fn terminal(
                     theme,
                     "cliControl",
                     "Let the bay command control Bay",
-                    Some(
-                        "Commands can read and interact with open Chromium pages and install userscripts. Turning this off disconnects them.",
-                    ),
+                    Some(&control),
                     cx,
                 ),
                 row(
@@ -114,5 +114,7 @@ pub(super) fn terminal(
                 ),
             ],
         ),
-    ]
+    ];
+    out.extend(super::coding_agents::coding_agents(view, theme, cx));
+    out
 }

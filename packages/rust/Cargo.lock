@@ -733,6 +733,7 @@ dependencies = [
  "bay-state",
  "chrono",
  "indexmap 2.14.2",
+ "libc",
  "regex",
  "serde",
  "serde_json",

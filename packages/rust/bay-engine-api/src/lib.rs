@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 /// The engine services the app calls (packages/chromium/ios NNCoreEngineCalls.swift): history, icons, closed tabs,
 /// bookmarks, the preferences the engine allows, suggestions, spelling, the command-line agent, and the settings' saved
 /// passwords, autofill, extensions, site settings, zoom levels and external apps.
-pub const SERVICES: [&str; 53] = [
+pub const SERVICES: [&str; 54] = [
     "nn_history_query",
     "nn_history_add",
     "nn_history_import",
@@ -43,6 +43,7 @@ pub const SERVICES: [&str; 53] = [
     "nn_cli_control",
     "nn_cli_agents",
     "nn_cli_agent_answer",
+    "nn_cli_agent_revoke",
     // Settings › Privacy, Passwords, Autofill and Extensions.
     "nn_passwords_list",
     "nn_passwords_unlock",
