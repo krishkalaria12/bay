@@ -1140,7 +1140,8 @@ pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
 }
 
 /// Sends a request described as JSON ({url, method, headers: [[name, value]…], body}) with no cookies or cache kept;
-/// `done` gets {status, headers, body} as JSON, or {error} (None from the stand-in). Main thread in and out.
+/// `done` gets {status, headers, body} as JSON, or {error} (None from the stand-in). Main thread in and out. A body
+/// that isn't text goes as `bodyBase64`; with `binary: true` the answer has `bodyBase64` in place of `body`.
 pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
     let json = c(json);
     let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;

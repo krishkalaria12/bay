@@ -179,10 +179,14 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
         initialized: false,
         phone: None,
     };
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("bay-sync".into())
         .spawn(move || worker.run(&received))
-        .expect("the sync thread starts");
+    {
+        let mut state = ui.lock().unwrap_or_else(PoisonError::into_inner);
+        state.status = SyncStatus::Unavailable;
+        state.error = Some(format!("Could not start sync: {error}"));
+    }
     SyncHandle {
         requests,
         ui,

@@ -45,6 +45,8 @@ pub struct PaneState {
     /// Spelling's switch, as the engine's first profile has it (None until it answers).
     pub spell_check: Option<bool>,
     pub asked_spelling: bool,
+    pub sync_sheet: Option<super::sync::SyncSheet>,
+    pub sync_failure: Option<String>,
 }
 
 impl PaneState {

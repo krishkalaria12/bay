@@ -38,6 +38,7 @@ use super::controls::not_yet;
 pub use app_icon::restore as restore_app_icon;
 pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
+pub use sync::open_sheet as open_sync_sheet;
 
 pub fn pane(
     view: &mut SettingsWindow,
@@ -189,6 +190,7 @@ pub fn pane_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     links::rule_sheet(view, theme, cx)
+        .or_else(|| sync::sync_sheet(view, theme, cx))
         .or_else(|| plugins::plugin_sheet(view, theme, cx))
         .or_else(|| live_folders::connect_sheet(view, theme, cx))
         .or_else(|| crate::extensions::overlays::settings_dialog(theme, cx))

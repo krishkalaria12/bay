@@ -24,6 +24,11 @@ bay-runtime = { path = "../bay-runtime" }
 bay-secrets = { path = "../bay-secrets" }
 bay-dev = { path = "../bay-dev" }
 bay-state = { path = "../bay-state" }
+bay-sync = { path = "../bay-sync" }
+bay-sync-engine = { path = "../bay-sync-engine" }
+async-trait = "0.1"
+chrono = "0.4"
+zeroize = "1"
 bay-theme = { path = "../bay-theme" }
 bay-widgets = { path = "../bay-widgets" }
 base64 = "0.22"

@@ -13,7 +13,9 @@ mod doc;
 mod engine;
 mod folder;
 mod host;
+mod logins;
 mod mirror;
+pub mod ui;
 mod vault;
 mod worker;
 
@@ -24,7 +26,8 @@ pub use engine::{
     SyncStatus, SyncUi, SyncedDevice,
 };
 pub use folder::{FolderInfo, Folders};
-pub use host::{Host, StoreWork, on_store};
+pub use host::{Host, StoreWork, computer_name, is_local_relay, on_store};
+pub use logins::{read_logins, safe_storage_key};
 pub use vault::{FolderTransport, Vault};
 pub use worker::{SyncHandle, start};
 

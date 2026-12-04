@@ -1115,6 +1115,10 @@ extern "C" void bay_shell_request(const char *json, void *context, void (*done)(
   request.HTTPShouldHandleCookies = NO;
   if ([spec[@"method"] isKindOfClass:NSString.class]) request.HTTPMethod = spec[@"method"];
   if ([spec[@"body"] isKindOfClass:NSString.class]) request.HTTPBody = [spec[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
+  // A body that isn't text (sync's sealed files) goes as base64, and `binary` answers with the body as base64 too.
+  if ([spec[@"bodyBase64"] isKindOfClass:NSString.class])
+    request.HTTPBody = [[NSData alloc] initWithBase64EncodedString:spec[@"bodyBase64"] options:0];
+  BOOL binary = [spec[@"binary"] isEqual:@YES];
   if ([spec[@"headers"] isKindOfClass:NSArray.class]) {
     for (id pair in spec[@"headers"]) {
       if ([pair isKindOfClass:NSArray.class] && [pair count] == 2 && [pair[0] isKindOfClass:NSString.class] &&
@@ -1131,6 +1135,9 @@ extern "C" void bay_shell_request(const char *json, void *context, void (*done)(
                   if ([key isKindOfClass:NSString.class] && [value isKindOfClass:NSString.class])
                     headers[[key lowercaseString]] = value;
                 }];
+                if (binary)
+                  return answer(@{@"status" : @(http.statusCode), @"headers" : headers,
+                                  @"bodyBase64" : [body ?: [NSData data] base64EncodedStringWithOptions:0]});
                 NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
                 answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"body" : text ?: @""});
               }] resume];

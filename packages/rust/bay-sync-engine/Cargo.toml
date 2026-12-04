@@ -9,21 +9,26 @@ description = "The desktop app's sync: the store's spaces, bookmarks, history, t
 [dependencies]
 # The chain's merge, clocks, order keys, sealed files, relay and pairing: one Rust copy with the phones.
 bay-core = { path = "../../mobile-core/crates/bay-core" }
+bay-import = { path = "../bay-import" }
 bay-secrets = { path = "../bay-secrets" }
 bay-state = { path = "../bay-state" }
 async-trait = "0.1"
 futures = "0.3"
+pbkdf2 = "0.13"
 indexmap = { version = "2", features = ["serde"] }
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_with = "3"
+sha1 = "0.11"
 tempfile.workspace = true
+zeroize = "1"
+url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSError", "NSFileCoordinator", "NSFileManager", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSError", "NSFileCoordinator", "NSFileManager", "NSHost", "NSString", "NSURL", "NSValue"] }
 
 [dev-dependencies]
 bay-core = { path = "../../mobile-core/crates/bay-core", features = ["stand-in"] }

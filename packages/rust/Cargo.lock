@@ -582,6 +582,7 @@ dependencies = [
 name = "bay-app"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "bay-core",
  "bay-dev",
@@ -592,8 +593,11 @@ dependencies = [
  "bay-runtime",
  "bay-secrets",
  "bay-state",
+ "bay-sync",
+ "bay-sync-engine",
  "bay-theme",
  "bay-widgets",
+ "chrono",
  "futures",
  "gpui",
  "gpui_platform",
@@ -601,6 +605,7 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -798,6 +803,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bay-core",
+ "bay-import",
  "bay-secrets",
  "bay-state",
  "block2 0.6.2",
@@ -805,11 +811,15 @@ dependencies = [
  "indexmap 2.14.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "pbkdf2 0.13.0",
  "regex",
  "serde",
  "serde_json",
  "serde_with",
+ "sha1",
  "tempfile",
+ "url",
+ "zeroize",
 ]
 
 [[package]]
