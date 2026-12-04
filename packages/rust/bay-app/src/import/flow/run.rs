@@ -304,7 +304,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
                 )
                 .await;
                 if !active(&this, cx, &job, &cancel) { break }
-                if result.is_null() || result.get("error").is_some() || logic::kept_locked(&source, &result) {
+                if logic::password_retry_read_failed(&result) {
                     still.push(p.clone());
                     continue;
                 }

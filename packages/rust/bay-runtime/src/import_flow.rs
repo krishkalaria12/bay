@@ -654,6 +654,15 @@ pub fn kept_locked(source: &BrowserSource, result: &Value) -> bool {
         && listed("warnings").any(|w| w["kind"] == "passwords" && w["code"] == "locked")
 }
 
+/// A primary-password retry must not clear the original failure unless logins were read.
+pub fn password_retry_read_failed(result: &Value) -> bool {
+    result.is_null()
+        || result.get("error").is_some()
+        || result["failed"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "passwords"))
+}
+
 /// The failures once a primary password opened every locked profile but `still`.
 pub fn failures_after_unlock(
     failures: &[Failure],
@@ -1024,6 +1033,20 @@ mod tests {
             name: name.into(),
             spaces: vec!["space".into()],
         }
+    }
+
+    #[test]
+    fn failed_password_reads_remain_retryable_after_unlock() {
+        for result in [
+            Value::Null,
+            serde_json::json!({"error": "Read failed"}),
+            serde_json::json!({"failed": ["passwords"], "warnings": [{"kind": "passwords", "code": "corrupt"}]}),
+        ] {
+            assert!(password_retry_read_failed(&result));
+        }
+        assert!(!password_retry_read_failed(
+            &serde_json::json!({"credentials": [], "failed": []})
+        ));
     }
 
     #[test]
