@@ -54,44 +54,26 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
-const SHARING_SUMMARY: &str = "Crashes, errors, rough feature counts and speed. Never the sites you visit, anything you type or search, or what's in your tabs.";
+const SHARING_TOGGLE: &str = crate::telemetry::SHARING_TITLE;
+const SHARING_SUMMARY: &str = crate::telemetry::SHARING_SUMMARY;
 const WHATS_SENT: &str = "What's Sent";
 
-/// What diagnostics send (WHATS_SENT).
-const SENT: [(&str, &[&str]); 5] = [
+const SENT: [(&str, &[&str]); 3] = [
     (
-        "With everything",
+        "With every event",
         &[
-            "A random install ID, made on this computer (a new one each time sharing is turned back on)",
-            "App version and build, operating system version, processor architecture, engine version",
-            "Whether it's a test build",
-        ],
-    ),
-    (
-        "Crashes and errors",
-        &[
-            "The error's type and message, with web addresses, paths, file names, quoted text and long numbers taken out",
-            "Function names, script file names and line numbers from the stack trace",
-            "After a crash: the exception type and name (never its message), and the function names where it was thrown and on the crashing thread, from this app's crash report",
-            "Warning and error log lines, cleaned the same way",
+            "A random install ID, made on this computer, replaced each time sharing is turned back on",
+            "App version and build, macOS version, processor architecture, and whether it's a test build",
+            "An event ID and timestamp",
         ],
     ),
     (
         "Usage",
         &[
-            "Launches, updates, and whether the last session ended cleanly",
-            "How many tabs and windows you open (a count, not which)",
-            "Opening split view, switching spaces and opening the command bar",
-            "The kind of command bar row you pick: history, bookmark, tab, address, search, calculator, emoji or action",
-            "Installing an extension, turning sync on or off, translating a page, and which Settings sections you open",
-        ],
-    ),
-    (
-        "Speed",
-        &[
-            "Time to the first window, space switch time, and command bar speed (a sample of keystrokes)",
-            "Memory use and the number of tabs, once an hour",
+            "Launches and whether the previous session ended cleanly",
+            "Session length in minutes",
+            "Counts of tabs, windows and spaces, once an hour",
+            "Which Settings sections you open",
         ],
     ),
     (
@@ -791,10 +773,10 @@ fn zoom_levels(
     ]
 }
 
-/// Crash reports and usage (ShareDiagnosticsSection). The GPUI app has no telemetry yet: its switch shows off.
+/// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
 fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     vec![
-        section_header(theme, "Crash reports and usage", None),
+        section_header(theme, "Usage reports", None),
         group(
             theme,
             vec![
@@ -802,7 +784,18 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                     theme,
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
-                    Some(toggle("share-diagnostics", false, true, theme).into_any_element()),
+                    Some(
+                        toggle(
+                            "share-diagnostics",
+                            crate::telemetry::sharing(),
+                            false,
+                            theme,
+                        )
+                        .on_click(|_, _, cx| {
+                            crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx)
+                        })
+                        .into_any_element(),
+                    ),
                 ),
                 kit::pressable_row(
                     "whats-sent",

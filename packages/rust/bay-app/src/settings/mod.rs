@@ -901,6 +901,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::telemetry::settings(&self.nav.pane);
         let theme = self.theme(window, cx);
         let title = {
             let b = &self.shell.read(cx).store;

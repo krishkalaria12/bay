@@ -350,6 +350,7 @@ impl Shell {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        crate::telemetry::start();
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
@@ -1536,6 +1537,7 @@ impl Shell {
         self.quitting = true;
         crate::live::flush();
         crate::sync::prepare_quit();
+        crate::telemetry::prepare_quit();
         self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
@@ -1547,6 +1549,7 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        crate::telemetry::tick(&self.store);
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
         if now >= self.next_sweep && !self.quitting {
@@ -1854,6 +1857,11 @@ impl Shell {
                         Some(Ok(crate::site::dev_state(command, cx)))
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
+                    "telemetry" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::telemetry::dev(&request, cx));
+                        Some(Ok(crate::telemetry::describe()))
+                    }
                     "cli" => {
                         if command.get("do").is_some() {
                             let request = command.clone();

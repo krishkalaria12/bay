@@ -62,3 +62,5 @@ pub mod windows;
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};
 pub use saver::Saver;
 pub use windows::{WindowOp, WindowSpec, Windows};
+
+pub mod telemetry;
