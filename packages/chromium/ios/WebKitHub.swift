@@ -576,11 +576,19 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   func deleteProfileData(_ profile: String, completion: @escaping (Bool) -> Void) {
     guard !Self.isPrivate(profile) else { return completion(true) }
-    let store = dataStore(for: profile)
+    let identifier = Self.storeIdentifier(profile)
+    // WebKit refuses to remove a store while anything holds it: the removal waits until this one has been let go.
+    let remove = {
+      WKWebsiteDataStore.remove(forIdentifier: identifier) { error in
+        if let error { NSLog("[Bay] WebKit kept profile %@'s data: %@", profile, error.localizedDescription) }
+        completion(error == nil)
+      }
+    }
+    // A store this launch never opened is its folder alone: opening it only to empty it would keep it in use.
+    guard let store = persistentStores.removeValue(forKey: profile) else { return remove() }
+    if let host = resumeHosts.removeValue(forKey: profile) { Self.close(host) }
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
-      self.persistentStores.removeValue(forKey: profile)
-      if let host = self.resumeHosts.removeValue(forKey: profile) { Self.close(host) }
-      WKWebsiteDataStore.remove(forIdentifier: Self.storeIdentifier(profile)) { error in completion(error == nil) }
+      DispatchQueue.main.async(execute: remove)
     }
   }
 }

@@ -42,6 +42,7 @@ pub mod page_engines;
 pub mod pages;
 pub mod palette_menu;
 pub mod plugins_pane;
+pub mod profile_cleanup;
 pub mod prompts;
 pub mod saver;
 pub mod settings_nav;
