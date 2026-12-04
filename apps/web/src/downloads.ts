@@ -2,7 +2,7 @@
 // "latest" (scripts/linux/publish.sh), so their files are linked by version: bump `linuxVersion` with each linux-v tag.
 import { site } from "./site";
 
-export const linuxVersion = "1.0.0";
+export const linuxVersion = "1.0.1";
 
 const linuxFile = (name: string) => `${site.github}/releases/download/linux-v${linuxVersion}/${name}`;
 
