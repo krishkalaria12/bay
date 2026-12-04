@@ -1367,7 +1367,10 @@ impl Shell {
                 generation,
                 json,
             } => self.swipe_list(&tab_id, generation, json.as_deref()),
-            Inbound::Engine(event) => self.engine.event(&mut self.store, event),
+            Inbound::Engine(event) => {
+                crate::tidy::downloads::engine_event(&self.engine, &event, cx);
+                self.engine.event(&mut self.store, event)
+            }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
             Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),

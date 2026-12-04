@@ -342,7 +342,7 @@ impl DownloadsPanel {
                 if let Some(d) = &d
                     && let Some(t) = super::tidy_name::suggestion(&self.shell, d, cx)
                 {
-                    super::tidy_name::rename(&self.shell, d, &t.filename, cx);
+                    crate::tidy::downloads::rename_by_hand(&self.shell, d, &t, &self.window_id, cx);
                 }
             }
             "open" => {

@@ -149,7 +149,7 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
         Some("tidy") => {
             if let Some(t) = &tidy {
-                super::tidy_name::rename(shell, d, &t.filename, cx);
+                crate::tidy::downloads::rename_by_hand(shell, d, t, &w, cx);
             }
         }
         _ => {}
@@ -303,7 +303,7 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
         let path = d.path.clone();
         let tidy = super::tidy_name::suggestion(shell, d, cx);
         let tidy_button = tidy.map(|t| {
-            let (shell, d) = (shell.clone(), d.clone());
+            let (shell, d, w) = (shell.clone(), d.clone(), window_id.clone());
             button(
                 SharedString::from(format!("dl-tidy-{}", d.id)),
                 "Tidy Name",
@@ -311,7 +311,7 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
                 theme,
             )
             .on_click(move |_, _, cx| {
-                super::tidy_name::rename(&shell, &d, &t.filename, cx);
+                crate::tidy::downloads::rename_by_hand(&shell, &d, &t, &w, cx);
             })
             .into_any_element()
         });
