@@ -44,6 +44,7 @@ impl Folders {
     }
 
     pub fn new(home: &Path, data: Option<&Path>, test: Option<PathBuf>, background: bool) -> Self {
+        let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
         let icloud_drive = home.join("Library/Mobile Documents/com~apple~CloudDocs");
         Self {
             default: test
@@ -57,24 +58,52 @@ impl Folders {
 
     /// Whether sync may use the folder at all.
     pub fn allows(&self, folder: &Path) -> bool {
-        !self.forbid_icloud
-            || !(folder.starts_with(&self.icloud_drive)
-                || folder
-                    .canonicalize()
-                    .is_ok_and(|real| real.starts_with(&self.icloud_drive)))
+        if !self.forbid_icloud {
+            return true;
+        }
+        if folder.starts_with(&self.icloud_drive) {
+            return false;
+        }
+        resolved_location(folder).is_some_and(|resolved| !resolved.starts_with(&self.icloud_drive))
     }
 
     /// What the folder at `path` is (the default one when there's none picked).
     pub fn info(&self, path: Option<&str>) -> FolderInfo {
         let folder = path.map_or_else(|| self.default.clone(), PathBuf::from);
-        let exists = folder.is_dir();
+        let allowed = self.allows(&folder);
+        let exists = allowed && folder.is_dir();
         FolderInfo {
             path: folder.to_string_lossy().into_owned(),
             is_default: folder == self.default,
-            icloud_available: self.test || self.icloud_drive.is_dir(),
+            icloud_available: self.test || !self.forbid_icloud && self.icloud_drive.is_dir(),
             exists,
             has_sync_data: exists && has_sync_data(&folder),
         }
+    }
+}
+
+/// Resolves existing ancestors before adding a not-yet-created suffix, including paths under a symlink.
+fn resolved_location(path: &Path) -> Option<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut candidate = absolute.as_path();
+    let mut suffix = Vec::new();
+    loop {
+        if let Ok(mut real) = candidate.canonicalize() {
+            for component in suffix.into_iter().rev() {
+                if component == ".." {
+                    real.pop();
+                } else if component != "." {
+                    real.push(component);
+                }
+            }
+            return Some(real);
+        }
+        suffix.push(candidate.file_name()?.to_owned());
+        candidate = candidate.parent()?;
     }
 }
 
@@ -108,6 +137,20 @@ mod tests {
         let test = Folders::new(home, Some(Path::new("/d")), Some("/t".into()), true);
         assert_eq!(test.default, Path::new("/t"));
         assert!(test.info(None).icloud_available);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_under_a_symlink_into_icloud_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let folders = Folders::new(home.path(), Some(home.path()), None, true);
+        std::fs::create_dir_all(&folders.icloud_drive).unwrap();
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&folders.icloud_drive, &alias).unwrap();
+        let missing = alias.join("not-created");
+        assert!(!folders.allows(&missing));
+        let info = folders.info(missing.to_str());
+        assert!(!info.exists && !info.has_sync_data && !info.icloud_available);
     }
 
     #[test]

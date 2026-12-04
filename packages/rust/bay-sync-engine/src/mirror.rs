@@ -85,14 +85,18 @@ impl Transport for MirrorTransport {
             .chain(&on_relay.files)
             .map(|(id, payload)| (id, payload))
             .collect();
+        let mut copied_to_relay = HashSet::new();
+        let mut copied_to_folder = HashSet::new();
         for id in &copy_to_relay {
             if let Some(payload) = payloads.get(id) {
                 self.relay.write_as(scope, id, payload).await?;
+                copied_to_relay.insert(id);
             }
         }
         for id in &copy_to_folder {
             if let Some(payload) = payloads.get(id) {
                 self.folder.write_as(scope, id, payload)?;
+                copied_to_folder.insert(id);
             }
         }
         if !remove_from_folder.is_empty() {
@@ -117,8 +121,8 @@ impl Transport for MirrorTransport {
         let on_both = present
             .iter()
             .filter(|id| {
-                (in_folder.contains(id) || copy_to_folder.contains(id))
-                    && (in_relay.contains(id) || copy_to_relay.contains(id))
+                (in_folder.contains(id) || copied_to_folder.contains(id))
+                    && (in_relay.contains(id) || copied_to_relay.contains(id))
             })
             .cloned()
             .collect();
@@ -160,3 +164,7 @@ impl Transport for MirrorTransport {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "mirror_tests.rs"]
+mod tests;

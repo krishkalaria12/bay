@@ -89,16 +89,26 @@ impl Vault {
         }
     }
 
-    pub fn read(&self, scope: &str, known: &[String]) -> Listing {
+    pub fn read(&self, scope: &str, known: &[String]) -> io::Result<Listing> {
         let mut listing = Listing::default();
         let directory = self.scope(scope);
-        let Ok(entries) = fs::read_dir(&directory) else {
-            return listing;
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // An absent scope in an accessible chain is empty. A missing drive/chain is not a deletion.
+                if !fs::metadata(self.chain())?.is_dir() {
+                    return Err(io::Error::other("The sync chain is not a directory."));
+                }
+                return Ok(listing);
+            }
+            Err(error) => return Err(error),
         };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .collect();
+        let mut names = Vec::new();
+        for entry in entries {
+            if let Ok(name) = entry?.file_name().into_string() {
+                names.push(name);
+            }
+        }
         names.sort();
         let known: HashSet<&String> = known.iter().collect();
         let scope_tag = self.keys.scope_tag(scope);
@@ -125,11 +135,11 @@ impl Vault {
                 continue;
             }
             // Only a file of the folder's own, never a link to one somewhere else.
-            let Some(meta) = fs::symlink_metadata(&path)
-                .ok()
-                .filter(fs::Metadata::is_file)
-            else {
-                continue;
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() => meta,
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             if !listing.present.contains(&id) {
                 listing.present.push(id.clone());
@@ -159,7 +169,7 @@ impl Vault {
                 }
             }
         }
-        listing
+        Ok(listing)
     }
 }
 
@@ -183,7 +193,7 @@ impl Transport for FolderTransport {
     }
 
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
-        Ok(self.0.read(scope, known))
+        self.0.read(scope, known).map_err(folder_error)
     }
 
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
@@ -417,13 +427,13 @@ mod tests {
             "nothing staged is left"
         );
 
-        let listing = vault.read("app", std::slice::from_ref(&first));
+        let listing = vault.read("app", std::slice::from_ref(&first)).unwrap();
         assert_eq!(listing.files, vec![(second.clone(), "two".to_owned())]);
         assert_eq!(listing.present.len(), 2);
-        assert!(vault.read("p:x", &[]).present.is_empty());
+        assert!(vault.read("p:x", &[]).unwrap().present.is_empty());
 
         vault.remove("app", std::slice::from_ref(&first));
-        assert_eq!(vault.read("app", &[]).present, vec![second]);
+        assert_eq!(vault.read("app", &[]).unwrap().present, vec![second]);
         vault.delete_chain().unwrap();
         assert!(!vault.chain_exists());
         vault.delete_chain().unwrap();
@@ -449,7 +459,7 @@ mod tests {
             scope.join(format!("{}.nns", SyncKeys::new_file_id())),
         )
         .unwrap();
-        let listing = ours.read("app", &[]);
+        let listing = ours.read("app", &[]).unwrap();
         assert_eq!(listing.files, vec![(id.clone(), "ours".to_owned())]);
         assert_eq!(listing.damaged.len(), 1);
         assert_eq!(listing.damaged[0].0, moved);
@@ -466,7 +476,7 @@ mod tests {
         fs::create_dir_all(&scope).unwrap();
         let id = SyncKeys::new_file_id();
         fs::write(scope.join(format!(".{id}.nns.icloud")), "").unwrap();
-        let listing = vault.read("app", &[]);
+        let listing = vault.read("app", &[]).unwrap();
         assert_eq!(
             (listing.pending, listing.present),
             (vec![id.clone()], vec![id])

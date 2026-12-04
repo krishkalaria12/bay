@@ -519,8 +519,9 @@ impl Engine {
     /// Everything sync has accepted, on disk, before Bay quits; nothing more is written until `resume_after_quit`.
     pub fn prepare_quit(&mut self) -> Result<(), String> {
         self.quit_paused = true;
-        // Sync writes nothing while its metadata can't be read, so its files stay as they were and quitting goes on.
-        if !self.started || self.metadata_error.is_some() {
+        // Unopened or unreadable sync files stay untouched when quitting.
+        if !self.started || self.metadata_error.is_some() || self.doc.enabled && !self.state_loaded
+        {
             return Ok(());
         }
         let metadata = self.metadata_json();
@@ -545,19 +546,8 @@ impl Engine {
         } else {
             self.journal.entries().clone()
         };
-        // Locked sync hasn't opened its files: their bytes stay as they are.
-        let read = |name: &str| self.setup.dir.read(name).ok().flatten().unwrap_or_default();
-        let locked = self.doc.enabled && !self.state_loaded;
-        let mut sealed_state = if locked {
-            read(STATE_FILE)
-        } else {
-            String::new()
-        };
-        let mut sealed_journal = if locked {
-            read(JOURNAL_FILE)
-        } else {
-            String::new()
-        };
+        let mut sealed_state = String::new();
+        let mut sealed_journal = String::new();
         if !state.is_empty() {
             let keys = self
                 .keys

@@ -428,3 +428,55 @@ fn a_test_instance_cant_use_icloud_drive() {
     assert!(!icloud.exists());
     assert!(a.keys.0.lock().unwrap().is_empty());
 }
+
+#[test]
+fn quitting_locked_sync_preserves_unreadable_state_and_journal_paths() {
+    for broken in [STATE_FILE, JOURNAL_FILE] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut a, _, _) = pair(root.path());
+        let saved_state = a.file(STATE_FILE);
+        let saved_journal = a.file(JOURNAL_FILE);
+        let saved_metadata = a.file(SYNC_DOC);
+        let path = a.data.join(broken);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), "preserve").unwrap();
+        assert!(!a.restart(root.path()));
+        assert_eq!(a.ui().status, SyncStatus::Locked);
+
+        a.engine.prepare_quit().unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(path.join("keep")).unwrap(),
+            "preserve"
+        );
+        if broken != STATE_FILE {
+            assert_eq!(a.file(STATE_FILE), saved_state);
+        }
+        if broken != JOURNAL_FILE {
+            assert_eq!(a.file(JOURNAL_FILE), saved_journal);
+        }
+        assert_eq!(a.file(SYNC_DOC), saved_metadata);
+    }
+}
+
+#[test]
+fn a_phone_joins_by_comparing_digits_and_receives_the_same_chain_key() {
+    use bay_core::sync::pairing::{Poll, Waiting};
+    use futures::executor::block_on;
+    let root = tempfile::tempdir().unwrap();
+    let relay = Arc::new(StandInRelay::default());
+    let folder = root.path().join("Bay Sync").to_string_lossy().into_owned();
+    let mut device = Device::with_relay(root.path(), "A", Some(relay.clone()));
+    device.engine.turn_on(&folder).unwrap();
+    let phone = block_on(Waiting::start(relay.relay())).unwrap();
+
+    let joining = device.engine.find_phone(&phone.code).unwrap();
+    assert_eq!(joining.digits, phone.digits);
+    assert!(device.engine.let_phone_in(&joining));
+    assert!(device.ui().relay);
+    match block_on(phone.poll()).unwrap() {
+        Poll::Joined(entropy) => assert_eq!(Some(*entropy), device.engine.entropy()),
+        other => panic!("phone did not join: {other:?}"),
+    }
+}
