@@ -179,6 +179,8 @@ extern "C" char *bay_system_choose_folder(const char *prompt) {
 
 // The virtual key for a character in the current keyboard layout, without shift or option.
 extern "C" int bay_system_key_code(const char *key) {
+  NSEvent *event = NSApp.currentEvent;
+  if (event.type == NSEventTypeKeyDown) return event.keyCode;
   NSString *wanted = [@(key ?: "") lowercaseString];
   TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
   if (!source) return -1;
