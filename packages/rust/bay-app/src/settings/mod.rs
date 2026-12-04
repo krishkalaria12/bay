@@ -38,6 +38,7 @@ const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
     shell: Entity<Shell>,
+    focus: gpui::FocusHandle,
     pub nav: Nav,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
@@ -206,6 +207,8 @@ impl SettingsWindow {
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::follow_blocker(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let search = cx.new(|cx| TextInput::new("Search", cx));
         let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
         for field in [&search, &awake_field] {
@@ -232,6 +235,7 @@ impl SettingsWindow {
         });
         Self {
             shell,
+            focus,
             nav: Nav::default(),
             search,
             scroll: ScrollHandle::new(),
@@ -1007,6 +1011,7 @@ impl Render for SettingsWindow {
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .flex()
