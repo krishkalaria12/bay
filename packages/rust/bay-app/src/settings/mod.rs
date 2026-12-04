@@ -38,6 +38,7 @@ const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
     shell: Entity<Shell>,
+    focus: gpui::FocusHandle,
     pub nav: Nav,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
@@ -84,6 +85,10 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
                     view.nav.go(pane, space_id);
+                    view.scroll.set_offset(point(px(0.), px(0.)));
+                    view.scroll_to_mark = false;
+                    view.pane_state.recording = None;
+                    controls::set_mark(None);
                 }
                 window.activate_window();
                 cx.notify();
@@ -140,13 +145,25 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
         serde_json::json!({
             "pane": view.nav.pane,
             "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
-        "scrolling": view.scroll_to_mark,
+            "scrolling": view.scroll_to_mark,
+            "scrollY": f32::from(view.scroll.offset().y),
+            "sheet": view.data.sheet.is_some(),
         })
     })
 }
 
 /// Opens a searched setting through the same navigation and scroll path as the Settings search.
 pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+    if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
+        open(shell, Some("privacy"), None, cx);
+        if let Some(handle) = shell.read(cx).settings_window {
+            let _ = handle.update(cx, |view, _, cx| {
+                view.data.sheet = Some(panes::data::Sheet::WhatsSent);
+                cx.notify();
+            });
+        }
+        return;
+    }
     let entry = request
         .get("setting")
         .and_then(serde_json::Value::as_str)
@@ -190,6 +207,8 @@ impl SettingsWindow {
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::follow_blocker(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let search = cx.new(|cx| TextInput::new("Search", cx));
         let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
         for field in [&search, &awake_field] {
@@ -216,6 +235,7 @@ impl SettingsWindow {
         });
         Self {
             shell,
+            focus,
             nav: Nav::default(),
             search,
             scroll: ScrollHandle::new(),
@@ -991,6 +1011,7 @@ impl Render for SettingsWindow {
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .flex()

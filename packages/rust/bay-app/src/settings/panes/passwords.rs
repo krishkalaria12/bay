@@ -422,7 +422,29 @@ fn with_sheet(this: &mut SettingsWindow, change: impl FnOnce(&mut PasswordSheet)
     }
 }
 
-pub(super) fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn submit(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
+        return;
+    };
+    if sheet.editing.is_some() {
+        save(this, cx);
+    } else {
+        this.data.sheet = None;
+        cx.notify();
+    }
+}
+
+pub(super) fn escape(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut() else {
+        return;
+    };
+    if sheet.editing.take().is_none() {
+        this.data.sheet = None;
+    }
+    cx.notify();
+}
+
+fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
