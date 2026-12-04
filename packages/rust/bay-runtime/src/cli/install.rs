@@ -54,6 +54,13 @@ impl InstallResult {
     }
 }
 
+/// Whether this run installs only where BAY_CLI_HOME and BAY_CLI_BIN_DIR say (AppModule's isolatedInstance): a test
+/// instance (a data folder or a background run given to it) or a development build. A release build on the data
+/// folder it picks for itself installs the real command.
+pub fn is_isolated(data_dir_given: bool, background: bool, release: bool) -> bool {
+    data_dir_given || background || !release
+}
+
 impl Installer {
     fn variable(&self, name: &str) -> Option<&str> {
         self.environment.get(name).map(String::as_str)
@@ -231,6 +238,24 @@ pub struct InstallState {
 }
 
 impl InstallState {
+    /// The state at launch: the version in place, and the path the last install saved (INSTALL_DOC) while that
+    /// install is still there.
+    pub fn restore(installed_version: Option<String>, document: Option<&str>) -> Self {
+        let saved = document
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(|doc| doc["version"].as_u64() == Some(1));
+        let bin_path = saved
+            .as_ref()
+            .and_then(|doc| doc["binPath"].as_str())
+            .filter(|path| !path.is_empty() && installed_version.is_some())
+            .map(str::to_owned);
+        Self {
+            installed_version,
+            bin_path,
+            ..Self::default()
+        }
+    }
+
     /// Starts an install; false while one runs already, which the second asker shares.
     pub fn start(&mut self) -> bool {
         if self.installing {
@@ -309,6 +334,30 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+
+    #[test]
+    fn a_release_build_on_its_own_data_folder_is_not_a_test_instance() {
+        assert!(!is_isolated(false, false, true));
+        assert!(is_isolated(true, false, true));
+        assert!(is_isolated(false, true, true));
+        assert!(is_isolated(false, false, false));
+    }
+
+    #[test]
+    fn launch_keeps_the_saved_install_path_while_the_install_is_there() {
+        let doc = r#"{"version":1,"binPath":"/fixture/bin/bay","error":null}"#;
+        let restored = InstallState::restore(Some("1.2.3".into()), Some(doc));
+        assert_eq!(restored.describe(), "Installed at /fixture/bin/bay");
+        assert_eq!(InstallState::restore(None, Some(doc)).bin_path, None);
+        for doc in [
+            "broken",
+            r#"{"version":2,"binPath":"/old/bay"}"#,
+            r#"{"version":1,"binPath":42}"#,
+        ] {
+            let restored = InstallState::restore(Some("1.2.3".into()), Some(doc));
+            assert_eq!(restored.describe(), "Version 1.2.3 is installed.");
+        }
+    }
 
     const DIGEST_OF: &str = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
