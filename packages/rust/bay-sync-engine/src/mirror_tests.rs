@@ -137,3 +137,52 @@ fn a_disconnected_chain_does_not_delete_the_relays_copy() {
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn a_failed_folder_removal_keeps_mirror_state_until_it_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+
+    block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let keys = Arc::new(SyncKeys::new([15; 32]));
+        let relay = Arc::new(CountingRelay::default());
+        let transport = mirror(root.path(), keys.clone(), relay);
+        let id = transport.write("app", "compact me").await.unwrap();
+        transport
+            .relay
+            .remove("app", std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        let scope = root
+            .path()
+            .join(&keys.chain_tag)
+            .join(keys.scope_tag("app"));
+        std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = transport.read("app", &[]).await;
+        std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(matches!(result, Err(TransportError::Folder(_))));
+        assert_eq!(transport.state.lock().unwrap()["app"], vec![id.clone()]);
+        assert!(scope.join(format!("{id}.nns")).exists());
+        assert!(
+            transport
+                .relay
+                .read("app", &[])
+                .await
+                .unwrap()
+                .present
+                .is_empty()
+        );
+        assert!(transport.read("app", &[]).await.unwrap().present.is_empty());
+        assert!(
+            transport
+                .relay
+                .read("app", &[])
+                .await
+                .unwrap()
+                .present
+                .is_empty()
+        );
+    });
+}

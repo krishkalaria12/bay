@@ -78,15 +78,25 @@ impl Vault {
         })
     }
 
-    pub fn remove(&self, scope: &str, ids: &[String]) {
+    pub fn remove(&self, scope: &str, ids: &[String]) -> io::Result<()> {
         let directory = self.scope(scope);
         for id in ids.iter().filter(|id| is_tag(id)) {
             // One already gone is as good as removed.
-            let _ = files::deleting(&directory.join(format!("{id}{SUFFIX}")), |path| {
+            let removed = files::deleting(&directory.join(format!("{id}{SUFFIX}")), |path| {
                 fs::remove_file(path)
             });
-            let _ = fs::remove_file(directory.join(format!(".{id}{PLACEHOLDER}")));
+            for result in [
+                removed,
+                fs::remove_file(directory.join(format!(".{id}{PLACEHOLDER}"))),
+            ] {
+                if let Err(error) = result
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(error);
+                }
+            }
         }
+        Ok(())
     }
 
     pub fn read(&self, scope: &str, known: &[String]) -> io::Result<Listing> {
@@ -197,8 +207,7 @@ impl Transport for FolderTransport {
     }
 
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
-        self.0.remove(scope, ids);
-        Ok(())
+        self.0.remove(scope, ids).map_err(folder_error)
     }
 }
 
@@ -432,7 +441,7 @@ mod tests {
         assert_eq!(listing.present.len(), 2);
         assert!(vault.read("p:x", &[]).unwrap().present.is_empty());
 
-        vault.remove("app", std::slice::from_ref(&first));
+        vault.remove("app", std::slice::from_ref(&first)).unwrap();
         assert_eq!(vault.read("app", &[]).unwrap().present, vec![second]);
         vault.delete_chain().unwrap();
         assert!(!vault.chain_exists());
