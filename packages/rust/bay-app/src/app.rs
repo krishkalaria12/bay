@@ -1687,6 +1687,17 @@ impl Shell {
                         prompts_dev = command.get("dev").cloned();
                         Some(Ok(crate::prompts::describe(cx)))
                     }
+                    // The choice the next context menu takes (a background instance shows none): `{"app": "menuChoice",
+                    // "id": …}`. What the menu held is in the log.
+                    "menuChoice" => {
+                        bay_widgets::set_menu_choice(
+                            command
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned),
+                        );
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // The menu bar as AppKit holds it: titles, commands, states and submenus.
                     "menuBar" => Some(Ok(bay_widgets::describe_menu_bar())),
                     // The bookmark sheet, as Bookmarks' menus open it: `{"app": "editBookmark", "id": …}` edits, without

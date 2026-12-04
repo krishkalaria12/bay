@@ -4,6 +4,7 @@
 
 mod button;
 mod page;
+mod recent;
 mod sections;
 mod sidebar;
 
