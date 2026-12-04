@@ -9,3 +9,4 @@
 pub mod ffi;
 pub mod files;
 pub mod manifest;
+pub mod protocol;
