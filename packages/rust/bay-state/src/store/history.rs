@@ -52,6 +52,13 @@ pub fn without_visits_since(entry: &HistoryEntry, since: f64) -> Option<HistoryE
     })
 }
 
+/// The last visit of a full view's oldest address: visits at or before it may be missing from the view.
+fn floor_of(list: &[HistoryEntry]) -> Option<f64> {
+    list.last()
+        .filter(|_| list.len() >= MAX_HISTORY)
+        .map(|h| h.last_visit.0)
+}
+
 fn by_last_visit(list: &mut [HistoryEntry]) {
     list.sort_by(|a, b| b.last_visit.0.total_cmp(&a.last_visit.0));
 }
@@ -177,7 +184,12 @@ impl Browser {
         list.retain(|h| shown_in_history(&h.url));
         by_last_visit(&mut list);
         list.truncate(MAX_HISTORY);
+        let floor = floor_of(&list);
         for id in self.spaces_using(engine) {
+            match floor {
+                Some(floor) => self.history_floor.insert(id.clone(), floor),
+                None => self.history_floor.remove(&id),
+            };
             self.history.insert(id.clone(), list.clone());
             self.history_ready.insert(id);
         }
@@ -193,7 +205,13 @@ impl Browser {
             return true;
         };
         let next = apply_change(current, change);
+        let floor = floor_of(&next);
         for id in ids {
+            // Between reads it only rises.
+            if let Some(floor) = floor {
+                let was = self.history_floor.entry(id.clone()).or_insert(floor);
+                *was = was.max(floor);
+            }
             self.history.insert(id, next.clone());
         }
         true

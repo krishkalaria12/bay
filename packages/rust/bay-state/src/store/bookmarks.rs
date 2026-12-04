@@ -571,6 +571,49 @@ impl Browser {
     }
 }
 
+/// Whether an id is a UUID as Chrome writes one.
+pub fn is_bookmark_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+/// The UUID a bookmark saved before Chrome kept them gets, from its old id ("bm-…"), which stays its sync key: the same
+/// on every device, so a synced record keyed by the old id names one bookmark. A UUID stays as it is.
+pub fn bookmark_uuid_for(id: &str) -> String {
+    if is_bookmark_uuid(id) {
+        return id.to_owned();
+    }
+    const A: u32 = 597_399_067;
+    const B: u32 = 2_869_860_233;
+    const C: u32 = 951_274_213;
+    const D: u32 = 2_716_044_179;
+    let [mut h1, mut h2, mut h3, mut h4] = [
+        1_779_033_703u32,
+        3_144_134_277,
+        1_013_904_242,
+        2_773_480_762,
+    ];
+    for unit in format!("bay-bookmark:{id}").encode_utf16() {
+        let k = u32::from(unit);
+        h1 = h2 ^ (h1 ^ k).wrapping_mul(A);
+        h2 = h3 ^ (h2 ^ k).wrapping_mul(B);
+        h3 = h4 ^ (h3 ^ k).wrapping_mul(C);
+        h4 = h1 ^ (h4 ^ k).wrapping_mul(D);
+    }
+    h1 = (h3 ^ (h1 >> 18)).wrapping_mul(A);
+    h2 = (h4 ^ (h2 >> 22)).wrapping_mul(B);
+    h3 = (h1 ^ (h3 >> 17)).wrapping_mul(C);
+    h4 = (h2 ^ (h4 >> 19)).wrapping_mul(D);
+    h1 ^= h2 ^ h3 ^ h4;
+    h2 ^= h1;
+    h3 ^= h1;
+    h4 ^= h1;
+    uuid_from([h1, h2, h3, h4])
+}
+
 fn uuid_from(words: [u32; 4]) -> String {
     let hex: String = words.iter().map(|w| format!("{w:08x}")).collect();
     // Version 4, variant 10xx: what Chrome generates.

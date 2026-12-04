@@ -29,6 +29,7 @@ mod sidebar;
 mod sidebar_undo;
 mod spaces;
 mod splits;
+mod synced;
 mod tabs;
 mod window_ui;
 mod windows;
@@ -47,7 +48,8 @@ use crate::model::{
 use crate::session::Session;
 
 pub use bookmarks::{
-    BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots, root_ids_for,
+    BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots,
+    bookmark_uuid_for, is_bookmark_uuid, root_ids_for,
 };
 pub use engines::{
     CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, protected_video_site, registrable_domain,
@@ -84,6 +86,7 @@ pub use spaces::{
     theme_of_color, unused_space_color, unused_space_look,
 };
 pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
+pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
 pub use tabs::NewTab;
 pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
@@ -368,6 +371,8 @@ pub struct Browser {
     pub history: HashMap<String, Vec<HistoryEntry>>,
     /// Spaces whose history the engine has reported (until then it's empty, not "no history").
     pub history_ready: HashSet<String>,
+    /// Where a full view ends, by space: an address last visited at or before this may only be missing from it.
+    pub history_floor: HashMap<String, f64>,
     pub bookmarks: Bookmarks,
     pub bookmarks_ready: HashSet<String>,
     /// Recent bookmark removals Undo can put back, newest last. Not saved.
@@ -440,6 +445,7 @@ impl Browser {
             cleaned_tabs: Vec::new(),
             history: HashMap::new(),
             history_ready: HashSet::new(),
+            history_floor: HashMap::new(),
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),
             bookmark_undo: Vec::new(),
