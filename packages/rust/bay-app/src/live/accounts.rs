@@ -123,6 +123,7 @@ pub fn disconnect(source: &str, cx: &mut App) {
         }
         m.state.set_account(source, None);
     });
+    super::cancel_source_refreshes(source);
     http::cancel_source(source);
     super::change(cx, |_| ());
 }

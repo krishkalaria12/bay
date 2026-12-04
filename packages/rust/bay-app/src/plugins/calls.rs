@@ -66,6 +66,7 @@ async fn fetch_steps(
             "headers": init.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "body": init.body,
             "redirects": false,
+            "maxResponseBytes": MAX_FETCH_BODY,
         });
         let (to, answer) = oneshot::channel();
         let token = bay_engine::macos::shell::request_cancellable(&spec.to_string(), move |text| {
@@ -86,9 +87,15 @@ async fn fetch_steps(
                 live.requests.retain(|t| *t != token);
             }
         });
-        let answer = answer
-            .filter(|a| a.get("error").is_none())
-            .ok_or("The request failed")?;
+        let answer = answer.ok_or("The request failed")?;
+        if let Some(error) = answer.get("error").and_then(Value::as_str) {
+            return Err(if error == "answer too large" {
+                "The answer is bigger than 5 MB"
+            } else {
+                "The request failed"
+            }
+            .into());
+        }
         let status = answer.get("status").and_then(Value::as_u64).unwrap_or(0);
         if matches!(status, 301 | 302 | 303 | 307 | 308)
             && let Some(location) = answer

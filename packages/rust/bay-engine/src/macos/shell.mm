@@ -1143,14 +1143,45 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
               }] resume];
 }
 
-// Plugin redirects are checked in Rust before the next request may leave the host.
-@interface BayNoRedirects : NSObject <NSURLSessionTaskDelegate>
+// Collects a bounded response before creating its string or JSON; plugin redirects are checked in Rust.
+@interface BayRequestBody : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic) BOOL redirects;
+@property(nonatomic, strong) NSMutableData *body;
+@property(nonatomic, strong) NSURLResponse *response;
+@property(nonatomic, strong) NSError *failure;
+@property(nonatomic, copy) void (^done)(NSData *, NSURLResponse *, NSError *);
 @end
-@implementation BayNoRedirects
+@implementation BayRequestBody
+- (instancetype)init {
+  if ((self = [super init])) _body = [NSMutableData data];
+  return self;
+}
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
              completionHandler:(void (^)(NSURLRequest *))completion {
-  completion(nil);
+  completion(self.redirects ? request : nil);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
+  self.response = response;
+  if (self.limit && response.expectedContentLength > 0 && (uint64_t)response.expectedContentLength > self.limit) {
+    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+    completion(NSURLSessionResponseCancel);
+  } else completion(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.failure) return;
+  if (self.limit && (data.length > self.limit || self.body.length > self.limit - data.length)) {
+    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+    [self.body setLength:0];
+    [task cancel];
+  } else [self.body appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  if (self.done) self.done(self.body, self.response, self.failure ?: error);
+  self.done = nil;
+  [session finishTasksAndInvalidate];
 }
 @end
 
@@ -1164,7 +1195,6 @@ static NSMutableDictionary<NSNumber *, NSURLSessionDataTask *> *Requests() {
 // `done` gets {status, headers (names in lower case), url (where it answered from), body} on the main thread, or
 // {error} when it got no answer.
 extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *context, void (*done)(void *, const char *)) {
-  static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
   static uint64_t nextToken = 0;
   NSData *data = [Text(json) dataUsingEncoding:NSUTF8StringEncoding];
   id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -1198,15 +1228,12 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
         [request setValue:pair[1] forHTTPHeaderField:pair[0]];
     }
   }
-  static BayNoRedirects *noRedirects = [BayNoRedirects new];
-  static NSURLSession *singleStep = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
-                                                               delegate:noRedirects delegateQueue:nil];
-  NSURLSession *transport = [spec[@"redirects"] isEqual:@NO] ? singleStep : session;
-  NSURLSessionDataTask *task = [transport
-      dataTaskWithRequest:request
-        completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
+  const NSUInteger limit = [spec[@"maxResponseBytes"] isKindOfClass:NSNumber.class] ? [spec[@"maxResponseBytes"] unsignedLongLongValue] : 0;
+  const BOOL redirects = ![spec[@"redirects"] isEqual:@NO];
+  void (^completed)(NSData *, NSURLResponse *, NSError *) = ^(NSData *body, NSURLResponse *response, NSError *error) {
           if (error || ![response isKindOfClass:NSHTTPURLResponse.class])
-            return answer(@{@"error" : error.code == NSURLErrorCancelled ? @"cancelled" : @"no answer"});
+            return answer(@{@"error" : error.code == NSURLErrorDataLengthExceedsMaximum ? @"answer too large" :
+                error.code == NSURLErrorCancelled ? @"cancelled" : @"no answer"});
           NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
           NSMutableDictionary *headers = [NSMutableDictionary dictionary];
           [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *) {
@@ -1220,7 +1247,20 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
                             @"bodyBase64" : [body ?: [NSData data] base64EncodedStringWithOptions:0]});
           NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
           answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"url" : url, @"body" : text ?: @""});
-        }];
+        };
+  NSURLSessionDataTask *task;
+  if (limit || !redirects) {
+    BayRequestBody *collector = [BayRequestBody new];
+    collector.limit = limit;
+    collector.redirects = redirects;
+    collector.done = completed;
+    NSURLSession *transport = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                           delegate:collector delegateQueue:nil];
+    task = [transport dataTaskWithRequest:request];
+  } else {
+    static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    task = [session dataTaskWithRequest:request completionHandler:completed];
+  }
   Requests()[@(token)] = task;
   [task resume];
   return token;

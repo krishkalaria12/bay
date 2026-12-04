@@ -5,6 +5,8 @@
 
 pub mod add;
 mod calls;
+mod run;
+pub use run::run_in_plugin;
 pub mod panel;
 pub mod toolbar;
 
@@ -25,7 +27,6 @@ use bay_secrets::Secrets;
 use bay_widgets::MenuItem;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use futures::future::{Either, select};
 use gpui::{App, AsyncApp, Context, Entity};
 use serde_json::{Map, Value, json};
 
@@ -435,69 +436,6 @@ fn settings_changed(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Runs one of a plugin's handlers and answers what it returned (runInPlugin).
-pub async fn run_in_plugin(
-    id: &str,
-    kind: &str,
-    handler: &str,
-    args: Value,
-    timeout_ms: u64,
-    personal: bool,
-    cx: &mut AsyncApp,
-) -> Answer {
-    let not_running = || "The plugin isn't running".to_owned();
-    let (generation, wait) = MODEL
-        .with_borrow_mut(|m| {
-            let live = m.running.get_mut(id)?;
-            if live.ready {
-                return Some((live.generation, None));
-            }
-            let (tx, rx) = oneshot::channel();
-            live.waiting.push(tx);
-            Some((live.generation, Some(rx)))
-        })
-        .ok_or_else(not_running)?;
-    if let Some(wait) = wait
-        && wait.await != Ok(true)
-    {
-        return Err(not_running());
-    }
-    let (tx, rx) = oneshot::channel();
-    let n = MODEL
-        .with_borrow_mut(|m| {
-            let live = m
-                .running
-                .get_mut(id)
-                .filter(|p| p.generation == generation)?;
-            live.next += 1;
-            live.personal += usize::from(personal);
-            live.runs.insert(live.next, tx);
-            Some(live.next)
-        })
-        .ok_or_else(not_running)?;
-    post(
-        id,
-        &json!({ "t": "run", "n": n, "k": kind, "id": handler, "a": args }),
-    );
-    let timer = cx
-        .background_executor()
-        .timer(Duration::from_millis(timeout_ms));
-    let answer = match select(rx, timer).await {
-        Either::Left((answer, _)) => answer.unwrap_or_else(|_| Err("The plugin stopped".into())),
-        Either::Right(_) => Err(format!(
-            "The plugin didn't answer in {} seconds",
-            (timeout_ms as f64 / 1000.).round()
-        )),
-    };
-    MODEL.with_borrow_mut(|m| {
-        if let Some(live) = m.running.get_mut(id).filter(|p| p.generation == generation) {
-            live.runs.remove(&n);
-            live.personal = live.personal.saturating_sub(usize::from(personal));
-        }
-    });
-    answer
-}
-
 // MARK: What the windows read
 
 /// The plugins in the folder, as the pane lists them.
@@ -627,8 +565,8 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
     }
     let secret = secret.filter(|s| !s.is_empty());
     let stored = Secrets::for_process().set_account(&secret_account(id, key), secret);
-    if secret.is_some() && !stored {
-        return Err("Bay couldn't keep the secret".into());
+    if !stored {
+        return Err("Bay couldn't update the secret".into());
     }
     let saved = MODEL.with_borrow_mut(|m| {
         m.saved.mark_secret(id, key, secret.is_some());
