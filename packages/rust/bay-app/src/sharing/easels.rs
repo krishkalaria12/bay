@@ -12,7 +12,7 @@ use gpui::{App, Global};
 use serde_json::{Value, json};
 
 #[derive(Default)]
-struct Sharing(bool);
+struct Sharing(model::SharingRequests);
 impl Global for Sharing {}
 
 struct Request {
@@ -123,19 +123,19 @@ fn run(
     cx: &mut App,
     done: impl FnOnce(bool, &mut App) + 'static,
 ) {
-    if cx.default_global::<Sharing>().0 {
-        crate::toast::show(
-            cx,
-            &window,
-            crate::toast::Toast::plain("Sharing Is Busy")
-                .message("Wait for the current sharing request to finish."),
-        );
-        return done(false, cx);
-    }
     let Some(data) = data() else {
         return done(false, cx);
     };
-    cx.default_global::<Sharing>().0 = true;
+    let publishing = snapshot.is_some();
+    let exists = crate::library::state(cx).is_some_and(|s| s.data.easels.contains_key(&id));
+    if let Err(message) = cx.default_global::<Sharing>().0.begin(publishing, exists) {
+        crate::toast::show(
+            cx,
+            &window,
+            crate::toast::Toast::plain("Couldn't Share Easel").message(message),
+        );
+        return done(false, cx);
+    }
     let (main, mut requests) = unbounded::<Request>();
     cx.spawn(async move |_| {
         while let Some(request) = requests.next().await {
@@ -151,7 +151,6 @@ fn run(
         origin: origin(),
         main,
     };
-    let publishing = snapshot.is_some();
     let worker = cx.background_executor().spawn(async move {
         let mut host = host;
         let saved = host.data.read(model::RECORDS).map_err(|e| e.to_string())?;
@@ -164,7 +163,7 @@ fn run(
     cx.spawn(async move |cx| {
         let result: Result<Option<String>, String> = worker.await;
         cx.update(|cx| {
-            cx.default_global::<Sharing>().0 = false;
+            cx.default_global::<Sharing>().0.complete();
             if let Ok(Some(link)) = &result {
                 crate::site::copy_text(link, cx);
             }
@@ -202,6 +201,14 @@ pub fn before_delete(
     cx: &mut App,
     done: impl FnOnce(bool, &mut App) + 'static,
 ) {
+    if let Err(message) = cx.default_global::<Sharing>().0.before_delete() {
+        crate::toast::show(
+            cx,
+            window,
+            crate::toast::Toast::plain("Couldn't Delete Easel").message(message),
+        );
+        return done(false, cx);
+    }
     let saved = data().map(|d| d.read(model::RECORDS)).transpose();
     match saved {
         Ok(saved) => match model::parse_records(saved.flatten().as_deref()) {

@@ -15,6 +15,35 @@ const RECORDS_ERROR: &str =
     "Couldn't read Easel sharing records. Restore easel-shares.json before changing shared pages.";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+/// Serializes the host's UI requests before the worker has loaded or saved its publication records.
+#[derive(Default)]
+pub struct SharingRequests {
+    busy: bool,
+}
+
+impl SharingRequests {
+    pub fn before_delete(&self) -> Result<(), String> {
+        if self.busy {
+            Err("Wait for the current sharing request to finish.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn begin(&mut self, publishing: bool, easel_exists: bool) -> Result<(), String> {
+        self.before_delete()?;
+        if publishing && !easel_exists {
+            return Err("This Easel no longer exists. Nothing was published.".into());
+        }
+        self.busy = true;
+        Ok(())
+    }
+
+    pub fn complete(&mut self) {
+        self.busy = false;
+    }
+}
+
 /// What the app knows of a published Easel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,6 +285,25 @@ impl EaselShares {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_publication_blocks_deletion_before_its_record_is_written() {
+        let mut requests = SharingRequests::default();
+        requests.begin(true, true).unwrap();
+        assert!(parse_records(None).unwrap().is_empty());
+        assert!(requests.before_delete().is_err());
+        assert!(requests.begin(false, true).is_err());
+        requests.complete();
+        assert!(requests.before_delete().is_ok());
+    }
+
+    #[test]
+    fn a_confirmation_for_a_deleted_easel_cannot_start_a_publication() {
+        let mut requests = SharingRequests::default();
+        assert!(requests.begin(true, false).is_err());
+        assert!(requests.before_delete().is_ok());
+        assert!(requests.begin(true, true).is_ok());
+    }
 
     /// The Mac's side, as a test wants it: a keychain, the saved records and the requests sent.
     #[derive(Default)]

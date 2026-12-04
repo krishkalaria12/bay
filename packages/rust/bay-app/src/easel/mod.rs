@@ -635,25 +635,25 @@ impl EaselPage {
         }
     }
 
-    fn share_web(&self, window: &Window, cx: &mut Context<Self>) {
-        let doc = &self.editor.document;
-        let snapshot = files::embedded_png(doc, window).and_then(|png| {
-            bay_runtime::easel::export::share_snapshot(doc, &doc.title, png.as_ref())
-        });
-        let snapshot = match snapshot {
-            Ok(snapshot) => snapshot,
-            Err(message) => {
-                crate::toast::show(
-                    cx,
-                    &self.window_id,
-                    crate::toast::Toast::plain("Couldn't Share Easel").message(message),
-                );
-                return;
-            }
-        };
-        let (id, window) = (doc.id.clone(), self.window_id.clone());
+    fn share_web(&self, _window: &Window, cx: &mut Context<Self>) {
+        let (id, generation) = (
+            self.editor.document.id.clone(),
+            self.editor.document.created_at,
+        );
+        let (view, handle, window) = (cx.weak_entity(), self.handle, self.window_id.clone());
         crate::prompts::when_confirmed(crate::prompts::ConfirmOptions::new("Share Easel?", "Publish a snapshot anyone with the link can view. Local file paths and live sessions stay on this Mac.", "Publish and Copy Link").within(&window), cx, move |cx| {
-            crate::sharing::easels::publish(&id, snapshot, &window, cx);
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |page, cx| {
+                    let current = crate::library::state(cx).and_then(|s| s.data.easels.get(&id));
+                    if current.is_none_or(|d| d.created_at != generation) || page.editor.document.id != id { return }
+                    let doc = &page.editor.document;
+                    let snapshot = files::embedded_png(doc, window).and_then(|png| bay_runtime::easel::export::share_snapshot(doc, &doc.title, png.as_ref()));
+                    match snapshot {
+                        Ok(snapshot) => crate::sharing::easels::publish(&id, snapshot, &page.window_id, cx),
+                        Err(message) => crate::toast::show(cx, &page.window_id, crate::toast::Toast::plain("Couldn't Share Easel").message(message)),
+                    }
+                });
+            });
         });
     }
 
