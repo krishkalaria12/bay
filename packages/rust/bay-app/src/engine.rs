@@ -9,6 +9,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use bay_engine::api::{Call, Engine, Event, call, dispatch};
 use bay_engine::macos::NativeEngine;
+use bay_runtime::bookmark_move::{KEPT_MS, LEGACY_FILE};
 use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
 use bay_state::store::{Effect, HistoryChange, HistoryEntry};
 use bay_state::{Browser, DataDir, JsNumber};
@@ -35,6 +36,11 @@ pub enum Answer {
         answer: Value,
     },
     BookmarkApply {
+        profile: String,
+        answer: Value,
+    },
+    /// The old bookmarks.json's, added to Chrome.
+    BookmarkMove {
         profile: String,
         answer: Value,
     },
@@ -179,6 +185,16 @@ impl EngineLink {
                 .as_ref()
                 .and_then(|d| d.read(CACHE_FILE).ok().flatten());
             self.bookmarks.start(b, cache.as_deref());
+            let legacy = self
+                .data
+                .as_ref()
+                .and_then(|d| d.read(LEGACY_FILE).ok().flatten());
+            if let Some(legacy) = legacy {
+                self.bookmarks.move_in(b, &legacy);
+            }
+        }
+        if self.bookmarks.take_moved() {
+            self.remove_old_bookmarks();
         }
         for job in self.bookmarks.jobs(b) {
             self.run_bookmark_job(job);
@@ -186,6 +202,20 @@ impl EngineLink {
         let due = self.bookmarks.cache_due() && !self.cache_scheduled;
         self.cache_scheduled |= due;
         due
+    }
+
+    /// The old bookmarks.json goes once Chrome has had time to write its own: a launch that stops before then moves it
+    /// again.
+    fn remove_old_bookmarks(&self) {
+        let Some(path) = self.data.as_ref().and_then(|d| d.path(LEGACY_FILE).ok()) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(KEPT_MS));
+            if let Err(error) = std::fs::remove_file(&path) {
+                eprintln!("bay: the old {LEGACY_FILE} couldn't be removed: {error}");
+            }
+        });
     }
 
     /// Writes the trees Chrome confirmed, as the store shows them, when they changed.
@@ -206,6 +236,16 @@ impl EngineLink {
                 let owner = profile.clone();
                 self.send("nn_bookmarks_tree", &profile, json!({}), move |answer| {
                     let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkTree {
+                        profile: owner,
+                        answer,
+                    }));
+                });
+            }
+            Job::Move { profile, ops } => {
+                let owner = profile.clone();
+                let args = json!({ "ops": ops });
+                self.send("nn_bookmarks_apply", &profile, args, move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkMove {
                         profile: owner,
                         answer,
                     }));
@@ -323,6 +363,15 @@ impl EngineLink {
                 }
                 self.bookmarks
                     .apply_done(&profile, skipped == Some(0) && invalid == 0);
+            }
+            Answer::BookmarkMove { profile, answer } => {
+                let ok = answer.get("skipped").and_then(Value::as_u64) == Some(0);
+                if !ok {
+                    eprintln!(
+                        "bay: the old {LEGACY_FILE} couldn't move to {profile:?}, and stays: {answer}"
+                    );
+                }
+                self.bookmarks.move_done(ok);
             }
             Answer::Favicons {
                 profile,

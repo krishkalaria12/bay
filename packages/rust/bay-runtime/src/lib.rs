@@ -9,6 +9,7 @@
 
 pub mod ask_page;
 pub mod bookmark_dialog;
+pub mod bookmark_move;
 pub mod bookmark_sync;
 pub mod bookmarks_page;
 pub mod boosts_doc;
