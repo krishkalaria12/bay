@@ -122,6 +122,8 @@ const RUNS: &[&str] = &[
     "share",
     "clearCookiesAndCache",
     "autofill",
+    "reopenInEngine",
+    "alwaysOpenSiteIn",
 ];
 
 fn split(id: &str) -> (&str, Option<&str>) {
@@ -175,6 +177,19 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     if command == "cast" {
         return crate::media::toggle_cast(shell, None);
+    }
+    // Reopen in <the other engine>, and Always Open <site> in <engine> (pageEngines.ts).
+    if command == "reopenInEngine" || command == "alwaysOpenSiteIn" {
+        let tab = window_of(&shell.store).and_then(|w| shell.store.active_tab_id(&w, None));
+        if let Some(tab) = tab
+            && let Some(switch) = shell.store.engine_switch_for(&tab)
+        {
+            match command {
+                "reopenInEngine" => crate::page_engines::reopen_in(&tab, &switch.other),
+                _ => crate::page_engines::always_open_in(&tab, arg.unwrap_or(&switch.other)),
+            }
+        }
+        return;
     }
     if command == "autofill" {
         return crate::prompts::request_autofill(shell, arg);
@@ -747,6 +762,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
         .is_some_and(|w| w.is_small());
     // Join Meeting names the meeting it joins (shellBridge.ts).
     let joining = crate::calendar::meeting_to_join(b.now());
+    let switch = tab.and_then(|t| b.engine_switch_for(&t.id));
     crate::menu_bar::command_ids(b)
         .into_iter()
         .map(|id| {
@@ -772,6 +788,7 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     "openBookmark" => tab.is_some(),
                     "bookmarkAllTabs" => window.is_some(),
                     "joinMeeting" => joining.is_some(),
+                    "reopenInEngine" | "alwaysOpenSiteIn" => switch.is_some(),
                     _ => true,
                 };
             let checked = if command == "toggleKeepOnTop" {
@@ -785,6 +802,11 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     crate::calendar::preview::title_of(e)
                 ),
                 None => "Join Meeting".to_owned(),
+            });
+            // Reopen in names the engine it reopens in (shellBridge.ts).
+            let title = title.or_else(|| {
+                let switch = switch.as_ref().filter(|_| command == "reopenInEngine")?;
+                Some(crate::page_engines::reopen_title(&switch.other))
             });
             (
                 id,

@@ -116,7 +116,14 @@ impl EngineLink {
         self.send(name, profile, args, reply);
     }
 
-    fn send(&self, name: &str, profile: &str, args: Value, reply: impl FnOnce(Value) + 'static) {
+    /// One engine call, its answer to `reply`.
+    pub fn send(
+        &self,
+        name: &str,
+        profile: &str,
+        args: Value,
+        reply: impl FnOnce(Value) + 'static,
+    ) {
         call(
             &self.engine,
             Call {

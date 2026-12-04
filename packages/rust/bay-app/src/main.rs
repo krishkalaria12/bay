@@ -40,6 +40,8 @@ mod new_tab;
 #[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
+mod page_engines;
+#[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
 mod prompts;
