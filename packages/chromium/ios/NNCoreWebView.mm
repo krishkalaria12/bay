@@ -1942,9 +1942,38 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
 }
 
 - (void)clearSiteData:(void (^)(NSDictionary<NSString *, id> *))completion {
-  NSString *origin = OriginOf(_tab.url);
-  if (!origin) return completion(@{@"cookies" : @NO, @"storage" : @NO});
-  [NNCoreServices clearSiteData:_profile origin:origin completion:completion];
+  NNCoreTab *tab = _tab;
+  NSString *origin = OriginOf(tab.url);
+  NNCoreProfile *profile = tab.profile;
+  if (!origin || !profile || profile.destroyed) return completion(@{@"cookies" : @NO, @"storage" : @NO});
+  if (!profile.offTheRecord) return [NNCoreServices clearSiteData:_profile origin:origin completion:completion];
+  // Engine services resolve disk profiles. The page's DevTools connection keeps this in its private partition.
+  if (![tab respondsToSelector:@selector(devToolsCall:params:timeout:completion:)])
+    return completion(@{@"cookies" : @NO, @"storage" : @NO});
+  [tab devToolsCall:@"Storage.clearDataForOrigin" params:@{@"origin" : origin, @"storageTypes" : @"all"} timeout:3
+      completion:^(NSDictionary *result, NSString *error) {
+        BOOL cleared = result && !error;
+        completion(@{@"cookies" : cleared ? @0 : @NO, @"storage" : @(cleared)});
+      }];
+}
+
+- (void)clearSiteDataAndCache:(void (^)(NSDictionary<NSString *, id> *))completion {
+  NNCoreProfile *profile = _tab.profile;
+  if (!profile || profile.destroyed) return completion(@{@"cookies" : @NO, @"storage" : @NO, @"cache" : @NO});
+  [self clearSiteData:^(NSDictionary *result) {
+    if (![result[@"storage"] boolValue]) return completion(result);
+    if (profile.destroyed) {
+      NSMutableDictionary *answer = [result mutableCopy];
+      answer[@"cache"] = @NO;
+      return completion(answer);
+    }
+    // The tab's actual profile, including off-the-record, rather than the service bridge's regular-profile alias.
+    [profile clearBrowsingData:@[@"cache"] since:nil completion:^{
+      NSMutableDictionary *answer = [result mutableCopy];
+      answer[@"cache"] = @YES;
+      completion(answer);
+    }];
+  }];
 }
 
 - (void)resolvePasswordPrompt:(NSString *)action username:(NSString *)username password:(NSString *)password {

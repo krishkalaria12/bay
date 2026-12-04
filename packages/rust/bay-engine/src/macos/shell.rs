@@ -70,6 +70,12 @@ unsafe extern "C" {
         small_height: f64,
     );
     fn bay_shell_window_show(window: *mut c_void, focus: bool);
+    fn bay_shell_window_grow_picture(
+        window: *mut c_void,
+        from: *const f64,
+        bytes: *const u8,
+        length: usize,
+    ) -> bool;
     fn bay_shell_window_focus(window: *mut c_void);
     fn bay_shell_window_set_title(window: *mut c_void, title: *const c_char);
     fn bay_shell_window_set_profile(
@@ -136,6 +142,7 @@ unsafe extern "C" {
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_clear_site_data(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_page_clear_site_cache(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_capture_picture(
         page: *mut c_void,
         scale: f64,
@@ -271,6 +278,14 @@ mod stub {
     ) {
     }
     pub(super) unsafe fn bay_shell_window_show(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_window_grow_picture(
+        _: *mut c_void,
+        _: *const f64,
+        _: *const u8,
+        _: usize,
+    ) -> bool {
+        false
+    }
     pub(super) unsafe fn bay_shell_window_focus(_: *mut c_void) {}
     pub(super) unsafe fn bay_shell_window_set_title(_: *mut c_void, _: *const c_char) {}
     pub(super) unsafe fn bay_shell_window_set_profile(
@@ -378,6 +393,14 @@ mod stub {
         unsafe { done(context, std::ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_page_clear_site_data(
+        _: *mut c_void,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_page_clear_site_cache(
         _: *mut c_void,
         context: *mut c_void,
         done: super::Done,
@@ -833,6 +856,14 @@ impl ChromeWindow {
         unsafe { bay_shell_window_show(self.0.as_ptr(), focus) }
     }
 
+    /// Grows a temporary picture over this window, then reveals it at its unchanged frame.
+    pub fn grow_picture(&self, from: [f64; 4], png: &[u8]) -> bool {
+        // SAFETY: the bridge copies the image and frame before returning; this window is live on the main thread.
+        unsafe {
+            bay_shell_window_grow_picture(self.0.as_ptr(), from.as_ptr(), png.as_ptr(), png.len())
+        }
+    }
+
     /// Development: a two-finger swipe replayed in the window at `x`, `y` (from its content's top-left); `steps` is a
     /// JSON array of {phase, dx, dy}.
     pub fn simulate_swipe(&self, x: f64, y: f64, steps: &str) {
@@ -1137,6 +1168,13 @@ impl PageView {
         let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_clear_site_data(self.0.as_ptr(), context, reply) }
+    }
+
+    /// Clears site data and the actual page profile's cache, including in a private window.
+    pub fn clear_site_data_and_cache(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_clear_site_cache(self.0.as_ptr(), context, reply) }
     }
 
     /// The page's back and forward list, as JSON.

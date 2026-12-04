@@ -4,6 +4,7 @@
 #define BAY_ENGINE_MAC_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -88,6 +89,8 @@ void *bay_shell_window_root(void *window);
 void bay_shell_window_place(void *window, bool has_frame, double x, double y, double width, double height, bool small,
                             double small_width, double small_height);
 void bay_shell_window_show(void *window, bool focus);
+// Grows a transient picture over a fully laid out window; `from`: bottom-left screen points, bytes copied before return.
+bool bay_shell_window_grow_picture(void *window, const double *from, const uint8_t *bytes, size_t length);
 void bay_shell_window_focus(void *window);
 void bay_shell_window_set_title(void *window, const char *title);
 void bay_shell_window_set_profile(void *window, const char *profile, const char *const *neighbours, int count);
@@ -117,6 +120,7 @@ void bay_shell_page_command(void *page, const char *command);
 void bay_shell_page_zoom(void *page, int direction);
 void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next);
 void bay_shell_page_stop_finding(void *page, bool clear_selection);
+void bay_shell_page_clear_site_cache(void *page, void *context, void (*done)(void *, const char *));
 void bay_shell_page_go_to_offset(void *page, int offset);
 void bay_shell_page_run_command(void *page, const char *name);
 void bay_shell_page_dev_tools(void *page, const char *panel);

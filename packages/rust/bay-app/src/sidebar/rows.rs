@@ -286,6 +286,8 @@ impl RowContext {
             tab_id.to_owned(),
         );
         let selection = self.selection.clone();
+        let picture_shell = self.shell.clone();
+        let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(title.to_owned()),
             color(&self.theme.panel),
@@ -319,7 +321,8 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&s3, &w2, &t3, cx);
         })
-        .on_drag(drag, move |_, _, _, cx| {
+        .on_drag(drag, move |_, _, window, cx| {
+            crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
             cx.new(|_| DragGhost {
                 title: ghost.0.clone(),
                 fill: ghost.1,
@@ -727,6 +730,8 @@ impl RowContext {
             .join(" | ");
         let first = tabs.first().cloned().unwrap_or_default();
         let (shell, w) = (self.shell.clone(), self.window_id.clone());
+        let picture_shell = self.shell.clone();
+        let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(title.clone()),
             color(&theme.panel),
@@ -762,7 +767,8 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&menu_shell, &menu_w, &menu_tab, cx);
         })
-        .on_drag(drag, move |_, _, _, cx| {
+        .on_drag(drag, move |_, _, window, cx| {
+            crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
             cx.new(|_| DragGhost {
                 title: ghost.0.clone(),
                 fill: ghost.1,
@@ -813,6 +819,8 @@ impl RowContext {
         let (w1, w2) = (self.window_id.clone(), self.window_id.clone());
         let rename_view = self.view.clone();
         let key = r.key.clone();
+        let picture_shell = self.shell.clone();
+        let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
             color(&theme.panel),
@@ -918,7 +926,8 @@ impl RowContext {
                     menus::group_menu(&menu, &w, &g3, cx);
                 }
             })
-            .on_drag(drag, move |_, _, _, cx| {
+            .on_drag(drag, move |_, _, window, cx| {
+                crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
                 cx.new(|_| DragGhost {
                     title: ghost.0.clone(),
                     fill: ghost.1,
@@ -956,6 +965,8 @@ impl RowContext {
         let w1 = self.window_id.clone();
         let rename_view = self.view.clone();
         let key = r.key.clone();
+        let picture_shell = self.shell.clone();
+        let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
             color(&theme.panel),
@@ -1016,7 +1027,8 @@ impl RowContext {
                     menus::folder_menu(&menu, &w, &f2, cx);
                 }
             })
-            .on_drag(drag, move |_, _, _, cx| {
+            .on_drag(drag, move |_, _, window, cx| {
+                crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
                 cx.new(|_| DragGhost {
                     title: ghost.0.clone(),
                     fill: ghost.1,
