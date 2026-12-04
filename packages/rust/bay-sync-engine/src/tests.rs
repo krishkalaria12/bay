@@ -1,0 +1,430 @@
+//! Sync between devices through one folder (sync/engine.test.mjs, lifecycle.test.mjs, shutdown.test.mjs): each device
+//! a store, a data folder and a key store of its own, the folder shared.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use bay_core::sync::stand_in::StandInRelay;
+use bay_state::{Browser, DataDir};
+use serde_json::{Value, json};
+
+use crate::adapters::SavedLogin;
+use crate::doc::{JOURNAL_FILE, STATE_FILE, SYNC_DOC, SyncDoc};
+use crate::engine::{Engine, KeyStore, LOCKED, PhraseOutcome, RESET, Setup, SyncStatus, SyncUi};
+use crate::folder::Folders;
+use crate::host::{Host, StoreWork};
+
+struct TestHost {
+    store: Mutex<Browser>,
+    name: String,
+    engine_calls: Mutex<Vec<(String, Value)>>,
+}
+
+impl TestHost {
+    fn new(name: &str) -> Arc<Self> {
+        let mut store = Browser::new(bay_state::store::resolve_typed);
+        // Chrome's tree has been read.
+        store.bookmarks_ready.insert("default".into());
+        Arc::new(Self {
+            store: Mutex::new(store),
+            name: name.into(),
+            engine_calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn with<T>(&self, work: impl FnOnce(&mut Browser) -> T) -> T {
+        work(&mut self.store.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Host for TestHost {
+    fn on_store(&self, work: StoreWork) {
+        self.with(work);
+    }
+
+    fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
+        self.engine_calls
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), args));
+        json!({})
+    }
+
+    fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
+        Some(Vec::new())
+    }
+
+    fn device_name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn changed(&self) {}
+}
+
+#[derive(Default)]
+struct MemoryKeys(Mutex<HashMap<String, Vec<u8>>>);
+
+impl KeyStore for MemoryKeys {
+    fn load(&self, account: &str) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().get(account).cloned()
+    }
+
+    fn save(&self, account: &str, secret: &[u8]) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(account.into(), secret.to_vec());
+        true
+    }
+
+    fn delete(&self, account: &str) {
+        self.0.lock().unwrap().remove(account);
+    }
+}
+
+struct Device {
+    host: Arc<TestHost>,
+    data: PathBuf,
+    keys: Arc<MemoryKeys>,
+    engine: Engine,
+    ui: Arc<Mutex<SyncUi>>,
+}
+
+fn setup(
+    root: &Path,
+    data: &Path,
+    keys: Arc<MemoryKeys>,
+    relay: Option<Arc<StandInRelay>>,
+) -> Setup {
+    Setup {
+        dir: DataDir::new(data),
+        folders: Folders::new(root, Some(data), None, true),
+        keys,
+        relay: relay.map(|relay| relay.relay()),
+    }
+}
+
+impl Device {
+    fn new(root: &Path, name: &str) -> Self {
+        Self::with_relay(root, name, None)
+    }
+
+    fn with_relay(root: &Path, name: &str, relay: Option<Arc<StandInRelay>>) -> Self {
+        let data = root.join(name);
+        std::fs::create_dir_all(&data).unwrap();
+        let host = TestHost::new(name);
+        let keys = Arc::new(MemoryKeys::default());
+        let ui = Arc::new(Mutex::new(SyncUi::default()));
+        let engine = Engine::new(
+            host.clone(),
+            setup(root, &data, keys.clone(), relay),
+            ui.clone(),
+        );
+        let mut device = Self {
+            host,
+            data,
+            keys,
+            engine,
+            ui,
+        };
+        device.engine.start();
+        device
+    }
+
+    /// The same device after a restart: its store, data folder and key store, a new engine.
+    fn restart(&mut self, root: &Path) -> bool {
+        self.ui = Arc::new(Mutex::new(SyncUi::default()));
+        self.engine = Engine::new(
+            self.host.clone(),
+            setup(root, &self.data, self.keys.clone(), None),
+            self.ui.clone(),
+        );
+        self.engine.start()
+    }
+
+    fn ui(&self) -> SyncUi {
+        self.ui.lock().unwrap().clone()
+    }
+
+    fn cycle(&mut self) {
+        self.engine.cycle(false).unwrap();
+    }
+
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.data.join(name)).unwrap_or_default()
+    }
+
+    fn words(&self) -> String {
+        self.engine.recovery_words().unwrap().join(" ")
+    }
+}
+
+fn bookmarks(host: &TestHost) -> Vec<(String, String)> {
+    host.with(|b| {
+        b.bookmarks
+            .nodes
+            .values()
+            .filter_map(|n| match n {
+                bay_state::store::BookmarkNode::Url { url, title, .. } => {
+                    Some((url.clone(), title.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Two devices on one chain: A set it up, B joined with the phrase. Both cycled until each has the other's.
+fn pair(root: &Path) -> (Device, Device, String) {
+    let folder = root.join("Bay Sync").to_string_lossy().into_owned();
+    let mut a = Device::new(root, "A");
+    a.engine.turn_on(&folder).unwrap();
+    a.cycle();
+    a.cycle();
+    let mut b = Device::new(root, "B");
+    assert_eq!(
+        b.engine.enter_phrase(&folder, &a.words()),
+        PhraseOutcome::Ok
+    );
+    b.cycle();
+    a.cycle();
+    b.cycle();
+    (a, b, folder)
+}
+
+#[test]
+fn a_device_that_joins_takes_the_chains_settings_and_both_see_each_other() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Bay Sync").to_string_lossy().into_owned();
+    let mut a = Device::new(root.path(), "A");
+    a.host
+        .with(|b| b.update_settings([("searchEngine".to_owned(), json!("duckduckgo"))]));
+    a.host.with(|b| {
+        b.add_bookmark("default", "https://a.example/", "A's", None, None, None);
+    });
+    assert_eq!(a.ui().status, SyncStatus::Off);
+    a.engine.turn_on(&folder).unwrap();
+    assert_eq!(a.ui().status, SyncStatus::Starting);
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    // What waits for the chain (settings, spaces) goes out once the scope has joined: the next cycle.
+    a.cycle();
+
+    let mut b = Device::new(root.path(), "B");
+    b.host
+        .with(|b| b.update_settings([("searchEngine".to_owned(), json!("bing"))]));
+    assert_eq!(
+        b.engine.enter_phrase(&folder, &a.words()),
+        PhraseOutcome::Ok
+    );
+    b.cycle();
+    // Joining adopts the chain's settings rather than publishing its own over them.
+    assert_eq!(
+        b.host.with(|b| b.settings.value("searchEngine").cloned()),
+        Some(json!("duckduckgo"))
+    );
+    assert!(bookmarks(&b.host).contains(&("https://a.example/".into(), "A's".into())));
+    a.cycle();
+    let names: Vec<String> = a.ui().devices.iter().map(|d| d.name.clone()).collect();
+    assert_eq!(names, ["A", "B"]);
+    assert!(a.ui().devices[0].current);
+
+    // An edit on B reaches A.
+    b.host.with(|b| {
+        b.add_bookmark("default", "https://b.example/", "B's", None, None, None);
+    });
+    b.cycle();
+    a.cycle();
+    assert!(bookmarks(&a.host).contains(&("https://b.example/".into(), "B's".into())));
+}
+
+#[test]
+fn the_wrong_phrase_or_an_empty_folder_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let (a, _, folder) = pair(root.path());
+    let mut c = Device::new(root.path(), "C");
+    let words = a.words();
+    let empty = root.path().join("empty").to_string_lossy().into_owned();
+    assert_eq!(c.engine.enter_phrase(&empty, &words), PhraseOutcome::NoData);
+    assert_eq!(
+        c.engine.enter_phrase(&folder, "one two"),
+        PhraseOutcome::WordCount(2)
+    );
+    let other = Device::new(root.path(), "D");
+    let mut other = other;
+    let elsewhere = root.path().join("other").to_string_lossy().into_owned();
+    other.engine.turn_on(&elsewhere).unwrap();
+    assert_eq!(
+        c.engine.enter_phrase(&folder, &other.words()),
+        PhraseOutcome::Mismatch
+    );
+    assert!(!c.ui().enabled);
+}
+
+#[test]
+fn the_state_survives_a_restart_and_the_journal_is_emptied_once_saved() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    let saved = SyncDoc::parse(Some(&a.file(SYNC_DOC))).unwrap();
+    assert!(saved.enabled && saved.seqs.as_ref().is_some_and(|s| s["app"] > 0));
+    assert!(!a.file(STATE_FILE).is_empty());
+    assert_eq!(a.file(JOURNAL_FILE), "");
+    assert!(a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Starting);
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    assert_eq!(a.ui().devices.len(), 2);
+}
+
+#[test]
+fn without_its_key_a_device_is_locked_until_the_phrase_is_entered() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, folder) = pair(root.path());
+    let words = a.words();
+    a.keys.0.lock().unwrap().clear();
+    assert!(!a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Locked);
+    assert_eq!(a.ui().error.as_deref(), Some(LOCKED));
+    // Locked, the sealed state is left as it was.
+    let sealed = a.file(STATE_FILE);
+    a.engine.save();
+    assert_eq!(a.file(STATE_FILE), sealed);
+    assert_eq!(a.engine.enter_phrase(&folder, &words), PhraseOutcome::Ok);
+    assert_eq!(a.ui().status, SyncStatus::Starting);
+    a.cycle();
+    assert_eq!(a.ui().devices.len(), 2);
+}
+
+#[test]
+fn a_broken_sync_json_locks_sync_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("A");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join(SYNC_DOC), "{broken").unwrap();
+    let a = Device::new(root.path(), "A");
+    assert_eq!(a.ui().status, SyncStatus::Locked);
+    assert!(
+        a.ui()
+            .error
+            .unwrap()
+            .starts_with("Couldn't read the saved sync metadata")
+    );
+    assert_eq!(a.file(SYNC_DOC), "{broken");
+}
+
+#[test]
+fn leaving_and_deleting_the_data_resets_the_other_device() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, mut b, folder) = pair(root.path());
+    b.engine.stop(true, true);
+    assert_eq!(b.ui().status, SyncStatus::Off);
+    assert!(!b.ui().enabled);
+    // Leaving keeps the folder and what syncs.
+    assert_eq!(b.ui().folder.as_deref(), Some(folder.as_str()));
+    assert!(b.keys.0.lock().unwrap().is_empty());
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Reset);
+    assert_eq!(a.ui().error.as_deref(), Some(RESET));
+    assert!(!a.ui().enabled);
+}
+
+#[test]
+fn leaving_takes_this_devices_records_away() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, mut b, _) = pair(root.path());
+    assert_eq!(a.ui().devices.len(), 2);
+    b.engine.stop(false, true);
+    a.cycle();
+    let names: Vec<String> = a.ui().devices.iter().map(|d| d.name.clone()).collect();
+    assert_eq!(names, ["A"]);
+}
+
+#[test]
+fn quitting_saves_everything_and_writes_nothing_more_until_resumed() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    a.host.with(|b| {
+        b.add_bookmark("default", "https://late.example/", "Late", None, None, None);
+    });
+    a.engine.prepare_quit().unwrap();
+    let doc = a.file(SYNC_DOC);
+    // A cycle while quitting does nothing.
+    a.cycle();
+    assert_eq!(a.file(SYNC_DOC), doc);
+    a.engine.resume_after_quit();
+    a.cycle();
+    assert_ne!(a.file(SYNC_DOC), doc);
+}
+
+#[test]
+fn a_space_from_another_device_can_be_added_here() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, mut b, _) = pair(root.path());
+    a.host
+        .with(|b| b.create_space("Work", Some("blue"), None, Some("💼"), None));
+    // The new space is linked after the app scope's records went out: they carry it next time.
+    a.cycle();
+    a.cycle();
+    b.cycle();
+    let remote = b.ui().remote_profiles;
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote[0].name, "Work");
+    let id = b.engine.add_remote_profile(&remote[0].sync_id).unwrap();
+    assert_eq!(b.host.with(|s| s.spaces[&id].name.clone()), "Work");
+    assert!(b.ui().remote_profiles.is_empty());
+    b.cycle();
+    assert!(b.ui().profiles[&id].enabled);
+}
+
+#[test]
+fn turning_a_space_off_retires_it_and_turning_it_on_links_it_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    a.engine.set_profile("default", false);
+    assert_eq!(a.ui().profiles["default"].retire, Some(true));
+    a.cycle();
+    assert_eq!(a.ui().profiles["default"].retire, None);
+    assert!(!a.ui().profiles["default"].enabled);
+    a.engine.set_profile("default", true);
+    assert!(a.ui().profiles["default"].enabled);
+}
+
+#[test]
+fn with_the_relay_on_the_chain_is_mirrored_and_a_phone_code_is_looked_up() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = Arc::new(StandInRelay::default());
+    let folder = root.path().join("Bay Sync").to_string_lossy().into_owned();
+    let mut a = Device::with_relay(root.path(), "A", Some(relay.clone()));
+    assert!(a.ui().relay_available);
+    a.engine.turn_on(&folder).unwrap();
+    a.engine.set_relay(true);
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    let mirrored = SyncDoc::parse(Some(&a.file(SYNC_DOC)))
+        .unwrap()
+        .mirror
+        .unwrap();
+    assert!(mirrored.values().any(|files| !files.is_empty()));
+    assert_eq!(
+        a.engine.find_phone("ABCD-EFGH-JKLM").err(),
+        Some(crate::Found::NotFound)
+    );
+    *relay.offline.lock().unwrap() = true;
+    assert_eq!(
+        a.engine.find_phone("ABCD-EFGH-JKLM").err(),
+        Some(crate::Found::Offline)
+    );
+}
+
+#[test]
+fn a_test_instance_cant_use_icloud_drive() {
+    let root = tempfile::tempdir().unwrap();
+    let mut a = Device::new(root.path(), "A");
+    let icloud = root
+        .path()
+        .join("Library/Mobile Documents/com~apple~CloudDocs/Bay Sync");
+    assert!(a.engine.turn_on(&icloud.to_string_lossy()).is_err());
+    assert!(!icloud.exists());
+    assert!(a.keys.0.lock().unwrap().is_empty());
+}
