@@ -37,6 +37,7 @@ pub mod meetings;
 pub mod menu_lists;
 pub mod motion;
 pub mod new_tab;
+pub mod new_tab_cards;
 pub mod notifications;
 pub mod onboarding;
 pub mod open;

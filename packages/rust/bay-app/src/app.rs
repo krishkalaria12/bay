@@ -157,6 +157,8 @@ fn launch() {
         let shell = cx.new(|_| Shell::new(sender.clone()));
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
+        crate::library::start(cx);
+        crate::new_tab::start(cx);
         crate::live::start(&shell, cx);
         crate::extensions::start(&shell, cx);
         crate::site::start(&shell, cx);
