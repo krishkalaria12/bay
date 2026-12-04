@@ -77,16 +77,6 @@ pub fn relay_url() -> Option<String> {
     chosen.filter(|url| bay_sync_engine::is_local_relay(url))
 }
 
-/// The engine profile's folder (SyncModule.profileDirectory), in a test instance's data folder only.
-fn profile_dir(profile: &str) -> Option<PathBuf> {
-    let name = if profile.is_empty() {
-        "Default".to_owned()
-    } else {
-        format!("Profile {profile}")
-    };
-    Some(data_dir()?.join("Chromium").join(name))
-}
-
 struct AppHost {
     main: UnboundedSender<MainWork>,
     name: OnceLock<String>,
@@ -133,9 +123,33 @@ impl Host for AppHost {
     }
 
     fn logins(&self, profile: &str) -> Option<Vec<SavedLogin>> {
-        // A test instance's Chrome keeps its passwords under a known secret; the installed app's is the Keychain's
-        // Safe Storage, which this build never reads.
-        bay_sync_engine::read_logins(&profile_dir(profile)?, b"mock_password")
+        let (tx, rx) = channel();
+        let profile = profile.to_owned();
+        if !self.on_main(move |_, _| {
+            bay_engine::macos::swift::call(
+                "sync.readPasswords",
+                &json!({"profile": profile}),
+                move |v| {
+                    let _ = tx.send(v);
+                },
+            );
+        }) {
+            return None;
+        }
+        let answer = wait_for(&rx)?;
+        let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        Some(
+            answer
+                .as_array()?
+                .iter()
+                .map(|v| SavedLogin {
+                    origin: text(v, "origin"),
+                    username: text(v, "username"),
+                    password: text(v, "password"),
+                    created: v["created"].as_f64().unwrap_or(0.) as i64,
+                })
+                .collect(),
+        )
     }
 
     fn device_name(&self) -> String {

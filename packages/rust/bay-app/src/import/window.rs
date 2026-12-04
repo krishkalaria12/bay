@@ -32,11 +32,18 @@ impl ImportWindow {
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let shell = flow.read(cx).shell().clone();
         cx.observe(&shell, |_, _, cx| cx.notify()).detach();
-        window.on_window_should_close(cx, |_, cx| {
+        let close_flow = flow.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            close_flow.update(cx, |f, _| f.cancel());
             super::closed(cx);
             true
         });
-        let password = cx.new(|cx| bay_widgets::text_input::TextInput::new("Primary password", cx));
+        let password = cx.new(|cx| {
+            let mut field = bay_widgets::text_input::TextInput::new("Primary password", cx);
+            field.set_masked(true, cx);
+            field
+        });
+        cx.observe(&password, |_, _, cx| cx.notify()).detach();
         Self {
             flow,
             password,
@@ -99,6 +106,16 @@ impl Render for ImportWindow {
         let error = self.flow.read(cx).error.clone();
         div()
             .size_full()
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter"
+                    && this.flow.read(cx).step == Step::PrimaryPassword
+                {
+                    let text = this.password.read(cx).text().to_owned();
+                    this.flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
+                    this.password.update(cx, |p, cx| p.set_text("", cx));
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
@@ -432,6 +449,9 @@ impl ImportWindow {
                 ],
                 "Open Full Disk Access Settings",
             ),
+            button("safari-check", "Check Again", false, theme)
+                .on_click(self.act(|f, cx| f.safari(None, cx)))
+                .into_any_element(),
             div()
                 .mb(px(8.))
                 .text_size(px(12.))
@@ -455,7 +475,7 @@ impl ImportWindow {
                     .map(|(i, t)| secondary(theme, &format!("{}. {t}", i + 1))),
                 )
                 .into_any_element(),
-            file_drop(theme),
+            file_drop(theme, self.flow.clone()),
         ];
         let footer = vec![
             button("back", "Back", false, theme)
@@ -495,6 +515,9 @@ impl ImportWindow {
                 ],
                 "Open Full Disk Access Settings",
             ),
+            button("safari-check", "Check Again", false, theme)
+                .on_click(self.act(|f, cx| f.safari(None, cx)))
+                .into_any_element(),
         ];
         let footer = vec![
             button("back", "Back", false, theme)
@@ -515,9 +538,7 @@ impl ImportWindow {
                 .flex()
                 .child(
                     button("dia-again", "Try Again", false, theme).on_click(self.act(|f, cx| {
-                        f.error =
-                            Some("Asking Dia for its tabs isn't in this build of Bay yet.".into());
-                        cx.notify();
+                        f.dia(cx);
                     })),
                 )
                 .into_any_element(),
@@ -633,7 +654,26 @@ impl ImportWindow {
             button("skip", "Skip Passwords", false, theme)
                 .on_click(self.act(|f, cx| f.set_step(Step::Done, cx)))
                 .into_any_element(),
-            primary(theme, "import", "Import Passwords", true).into_any_element(),
+            primary(
+                theme,
+                "import",
+                if flow.unlocking {
+                    "Importing…"
+                } else {
+                    "Import Passwords"
+                },
+                flow.unlocking,
+            )
+            .on_click({
+                let flow = self.flow.clone();
+                let password = self.password.clone();
+                move |_, _, cx| {
+                    let text = password.read(cx).text().to_owned();
+                    flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
+                    password.update(cx, |p, cx| p.set_text("", cx));
+                }
+            })
+            .into_any_element(),
         ];
         (content, Some(footer))
     }
@@ -1163,7 +1203,7 @@ fn success_mark() -> AnyElement {
 }
 
 /// Numbered steps toward a System Settings pane, with its button and Check Again (SettingsSteps). Opening System
-/// Settings and the check aren't in this build.
+/// Settings buttons use the guarded native import adapter.
 fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement {
     div()
         .flex()
@@ -1200,14 +1240,22 @@ fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(button("open-settings", open_title, true, theme).opacity(0.5))
+                .child(
+                    button("open-settings", open_title, true, theme).on_click(|_, _, _| {
+                        bay_engine::macos::swift::call(
+                            "import.settings",
+                            &serde_json::json!({}),
+                            |_| {},
+                        );
+                    }),
+                )
                 .child(button("check-again", "Check Again", false, theme).opacity(0.5)),
         )
         .into_any_element()
 }
 
-/// Where Safari's export goes (FileDrop). Safari's export isn't read in this build.
-fn file_drop(theme: &Theme) -> AnyElement {
+/// Where Safari's export goes (FileDrop).
+fn file_drop(theme: &Theme, flow: Entity<ImportFlow>) -> AnyElement {
     div()
         .h(px(130.))
         .rounded(px(12.))
@@ -1229,7 +1277,11 @@ fn file_drop(theme: &Theme) -> AnyElement {
                 .color(color(&theme.text_secondary)),
         )
         .child(secondary(theme, "Choose .zip file or drag it here").text_size(px(13.)))
-        .child(button("choose-zip", "Choose .zip file", false, theme).opacity(0.5))
+        .child(
+            button("choose-zip", "Choose .zip file", false, theme).on_click(move |_, _, cx| {
+                flow.update(cx, |f, cx| f.choose_safari(cx));
+            }),
+        )
         .w(relative(1.))
         .into_any_element()
 }
