@@ -1212,6 +1212,17 @@ extern "C" void bay_shell_page_clear_site_data(void *page, void *context, void (
   }];
 }
 
+// Site data plus the actual page profile's cache; WebKit's website records include its cache already.
+extern "C" void bay_shell_page_clear_site_cache(void *page, void *context, void (*done)(void *, const char *)) {
+  void (^answer)(NSDictionary *) = ^(NSDictionary *result) {
+    NSString *json = Json(result);
+    dispatch_async(dispatch_get_main_queue(), ^{ done(context, json.UTF8String); });
+  };
+  NSView<BayPage> *view = Page(page);
+  if ([view isKindOfClass:NNCoreWebView.class]) [(NNCoreWebView *)view clearSiteDataAndCache:answer];
+  else [view clearSiteData:answer];
+}
+
 // The page's back and forward list: JSON [{url, title, offset}], to `done` on the main thread, once.
 extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *)) {
   [Page(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {

@@ -350,7 +350,9 @@ pub fn certificate_rows(security: &SecurityInfo) -> Vec<(&'static str, String)> 
 
 /// What Clear Cookies and Data says it did, from the engine's answer (`cookies`: a count, or false).
 pub fn cleared_text(answer: &Value) -> String {
-    if answer.get("error").is_some() {
+    if answer.get("error").is_some()
+        || answer.get("storage").and_then(Value::as_bool) == Some(false)
+    {
         return "Couldn't clear site data".into();
     }
     match answer
@@ -387,7 +389,9 @@ pub fn clear_cache_question(host: &str) -> (String, &'static str) {
 
 /// What Clear Cookies and Cache did: whether it worked, and its toast's title and message.
 pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, String) {
-    if answer.get("storage").and_then(Value::as_bool) != Some(true) {
+    if answer.get("storage").and_then(Value::as_bool) != Some(true)
+        || answer.get("cache").and_then(Value::as_bool) == Some(false)
+    {
         return (
             false,
             "Couldn't Clear Site Data",
@@ -526,6 +530,24 @@ pub fn arrow_left(width: f32, arrow: f32) -> f32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failed_profile_cache_is_not_reported_as_cleared() {
+        assert!(
+            !clear_cache_toast(
+                "example.test",
+                &json!({"storage":true,"cookies":0,"cache":false})
+            )
+            .0
+        );
+        assert!(
+            clear_cache_toast(
+                "example.test",
+                &json!({"storage":true,"cookies":0,"cache":true})
+            )
+            .0
+        );
+    }
 
     #[test]
     fn choices_read_as_react_has_them() {
@@ -672,6 +694,10 @@ mod tests {
             "Cleared site data"
         );
         assert_eq!(cleared_text(&json!({"cookies": 0})), "Cleared site data");
+        assert_eq!(
+            cleared_text(&json!({"cookies": false, "storage": false})),
+            "Couldn't clear site data"
+        );
         assert_eq!(
             cleared_text(&json!({"error": "no engine data for a private profile"})),
             "Couldn't clear site data"

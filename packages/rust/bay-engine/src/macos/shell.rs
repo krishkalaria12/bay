@@ -142,6 +142,7 @@ unsafe extern "C" {
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_clear_site_data(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_page_clear_site_cache(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_capture_picture(
         page: *mut c_void,
         scale: f64,
@@ -390,6 +391,14 @@ mod stub {
         unsafe { done(context, std::ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_page_clear_site_data(
+        _: *mut c_void,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_page_clear_site_cache(
         _: *mut c_void,
         context: *mut c_void,
         done: super::Done,
@@ -1147,6 +1156,13 @@ impl PageView {
         let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_clear_site_data(self.0.as_ptr(), context, reply) }
+    }
+
+    /// Clears site data and the actual page profile's cache, including in a private window.
+    pub fn clear_site_data_and_cache(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_clear_site_cache(self.0.as_ptr(), context, reply) }
     }
 
     /// The page's back and forward list, as JSON.

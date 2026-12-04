@@ -120,6 +120,7 @@ void bay_shell_page_command(void *page, const char *command);
 void bay_shell_page_zoom(void *page, int direction);
 void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next);
 void bay_shell_page_stop_finding(void *page, bool clear_selection);
+void bay_shell_page_clear_site_cache(void *page, void *context, void (*done)(void *, const char *));
 void bay_shell_page_go_to_offset(void *page, int offset);
 void bay_shell_page_run_command(void *page, const char *name);
 void bay_shell_page_dev_tools(void *page, const char *panel);

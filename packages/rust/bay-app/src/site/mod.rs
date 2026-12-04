@@ -394,7 +394,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
         return when_confirmed(options, cx, move |cx| clear_data(&shell, &id, true, cx));
     }
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
-    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT || profile.starts_with("incognito") {
         let (to, answer) = futures::channel::oneshot::channel();
         if let Some(live) = s.live(tab_id) {
             live.page().clear_site_data(move |a| {
@@ -426,7 +426,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
 }
 
 /// Clear Cookies and Cache (clearSiteData.ts): asked first unless `confirmed`, then the site's cookies and storage go,
-/// and the whole space's cache (Chromium clears it only whole); a private window's goes when it closes.
+/// and the whole space's cache (Chromium clears it only whole), including a private window's in-memory profile.
 fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut App) {
     let s = shell.read(cx);
     let Some(tab) = s.store.tabs.get(tab_id) else {
@@ -446,11 +446,11 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
             clear_cookies_and_cache(&shell, &id, true, cx)
         });
     }
-    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT || private {
         let (to, answer) = futures::channel::oneshot::channel();
         let (shell, id) = (shell.clone(), tab_id.to_owned());
         if let Some(live) = s.live(tab_id) {
-            live.page().clear_site_data(move |a| {
+            live.page().clear_site_data_and_cache(move |a| {
                 let _ = to.send(
                     a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
                         .unwrap_or(Value::Null),
@@ -479,13 +479,9 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         return;
     }
     let (cleared, cache) = futures::channel::oneshot::channel::<()>();
-    if private {
+    bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move || {
         let _ = cleared.send(());
-    } else {
-        bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move || {
-            let _ = cleared.send(());
-        });
-    }
+    });
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
     let args = json!({ "origin": origin });
     ask(
