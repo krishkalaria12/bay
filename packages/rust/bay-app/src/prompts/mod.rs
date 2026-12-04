@@ -8,6 +8,8 @@
 
 mod dev;
 mod dialog;
+mod space;
+pub use space::delete_space;
 pub mod view;
 
 use std::collections::{HashMap, HashSet};

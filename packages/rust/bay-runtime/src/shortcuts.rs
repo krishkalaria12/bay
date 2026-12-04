@@ -106,10 +106,16 @@ pub fn command_of(id: &str) -> &str {
 }
 
 /// The menu bar's actions, as Menus.swift shortcutList walks it: `bar` is the bar's menus as JSON (MenuItem's
-/// serialization). Hidden items, separators, disabled headers and the store's own lists are left out; each action
-/// once, at its first place.
+/// serialization). Hidden-only actions follow visible ones; alternates don't duplicate an action. Separators,
+/// disabled headers and the store's own lists are left out.
 pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
-    fn walk(items: &Value, path: &[String], seen: &mut Vec<String>, out: &mut Vec<MenuShortcut>) {
+    fn walk(
+        items: &Value,
+        path: &[String],
+        seen: &mut Vec<String>,
+        out: &mut Vec<MenuShortcut>,
+        hidden: bool,
+    ) {
         for item in items.as_array().into_iter().flatten() {
             if flag(item, "separator") {
                 continue;
@@ -118,13 +124,13 @@ pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
             if let Some(children) = item.get("children") {
                 let mut inner = path.to_vec();
                 inner.push(title.to_owned());
-                walk(children, &inner, seen, out);
+                walk(children, &inner, seen, out, hidden);
                 continue;
             }
             let command = item.get("id").and_then(Value::as_str);
             let selector = item.get("selector").and_then(Value::as_str);
             let standard = command.is_none() && selector.is_some();
-            if flag(item, "hidden")
+            if flag(item, "hidden") != hidden
                 || (flag(item, "alternate") && command.is_none())
                 || title.is_empty()
                 || title == "Empty"
@@ -153,7 +159,7 @@ pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
                     default_modifiers: modifiers,
                     remappable: true,
                 });
-            } else if standard && !key.is_empty() {
+            } else if standard && !hidden && !key.is_empty() {
                 let mut full = path.to_vec();
                 full.push(title.to_owned());
                 let id = format!("std:{}", full.join(" > "));
@@ -173,7 +179,9 @@ pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
         }
     }
     let mut out = Vec::new();
-    walk(bar, &[], &mut Vec::new(), &mut out);
+    let mut seen = Vec::new();
+    walk(bar, &[], &mut seen, &mut out, false);
+    walk(bar, &[], &mut seen, &mut out, true);
     out
 }
 
@@ -727,6 +735,36 @@ mod tests {
         assert_eq!(
             overrides_value(&overrides),
             json!({"newTab": ["y", "control"]})
+        );
+    }
+}
+
+#[cfg(test)]
+mod hidden_action_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hidden_only_actions_can_be_remapped_without_listing_duplicate_alternates() {
+        let list = shortcut_list(&json!([{"title": "Tabs", "children": [
+            {"id": "newTab", "title": "New Tab", "key": "t", "modifiers": ["command"]},
+            {"id": "newTab", "title": "New Tab Alternate", "hidden": true, "key": "t", "modifiers": ["control"]},
+            {"id": "selectTab|1", "title": "Tab 1", "hidden": true, "key": "1", "modifiers": ["command"]},
+            {"id": "siteControls", "title": "Site Controls", "hidden": true},
+        ]} ]));
+        assert_eq!(
+            list.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["newTab", "selectTab|1", "siteControls"]
+        );
+        assert!(list.iter().all(|item| item.remappable));
+        let overrides = with_shortcut(
+            &Overrides::new(),
+            "siteControls",
+            Some(&Combo::new("s", &["option", "command"])),
+        );
+        assert_eq!(
+            effective(&list[2], &overrides),
+            Combo::new("s", &["option", "command"])
         );
     }
 }

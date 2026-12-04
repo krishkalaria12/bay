@@ -422,10 +422,13 @@ fn with_sheet(this: &mut SettingsWindow, change: impl FnOnce(&mut PasswordSheet)
     }
 }
 
-fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
+    if sheet.password.is_none() {
+        return;
+    }
     let Some((username, password)) = sheet.editing.as_ref() else {
         return;
     };

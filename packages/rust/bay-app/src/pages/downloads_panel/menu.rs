@@ -52,7 +52,9 @@ pub struct PaletteMenu {
     title: SharedString,
     actions: Vec<PaletteAction>,
     selected: usize,
-    field: Entity<TextInput>,
+    pub(super) field: Entity<TextInput>,
+    pub(super) error: Option<String>,
+    pub(super) busy: bool,
 }
 
 const ROW: f32 = 34.;
@@ -85,6 +87,8 @@ impl DownloadsPanel {
             actions,
             selected: 0,
             field,
+            error: None,
+            busy: false,
         });
         cx.notify();
     }
@@ -121,6 +125,12 @@ impl DownloadsPanel {
         let Some(kind) = self.menu.as_ref().map(|m| m.kind) else {
             return;
         };
+        if self.menu.as_ref().is_some_and(|menu| menu.busy) {
+            return;
+        }
+        if kind == MenuKind::Actions && !self.run_action(&action.id, window, cx) {
+            return;
+        }
         self.close_menu(window, cx);
         match kind {
             MenuKind::Filter => {
@@ -131,7 +141,7 @@ impl DownloadsPanel {
                     self.selected = 0;
                 }
             }
-            MenuKind::Actions => self.run_action(&action.id, cx),
+            MenuKind::Actions => {}
         }
     }
 
@@ -166,7 +176,7 @@ impl DownloadsPanel {
         let filter = kind == MenuKind::Filter;
         let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);
         let max_height = palette_height - 16. - if filter { FIELD } else { 0. };
-        let list_height = (max_height - 84.).max(36.);
+        let list_height = (max_height - 84. - if menu.error.is_some() { 48. } else { 0. }).max(36.);
         let shown = self.shown_actions(cx);
         let selected = menu.selected.min(shown.len().saturating_sub(1));
         let rows = shown.iter().enumerate().map(|(index, action)| {
@@ -267,9 +277,20 @@ impl DownloadsPanel {
                         .overflow_y_scroll()
                         .px(px(6.))
                         .pb(px(5.))
+                        .opacity(if menu.busy { 0.6 } else { 1. })
                         .children(rows)
                         .children(empty),
                 )
+                .when_some(menu.error.as_ref(), |d, error| {
+                    d.child(
+                        div()
+                            .px(px(15.))
+                            .py(px(7.))
+                            .text_size(px(12.))
+                            .text_color(color(&theme.text_secondary))
+                            .child(SharedString::from(error.clone())),
+                    )
+                })
                 .child(
                     div()
                         .min_h(px(42.))
@@ -316,7 +337,9 @@ impl DownloadsPanel {
                 Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_out_quint()),
                 move |d, t| {
                     let shift = (1. - t) * 4.;
-                    d.opacity(t).mt(px(if filter { -shift } else { shift }))
+                    d.opacity(t)
+                        .scale(0.96 + 0.04 * t)
+                        .mt(px(if filter { -shift } else { shift }))
                 },
             );
         // A click elsewhere in the palette closes it.

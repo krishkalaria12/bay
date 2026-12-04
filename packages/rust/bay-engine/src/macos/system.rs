@@ -8,6 +8,7 @@ type Granted = unsafe extern "C" fn(*mut c_void, bool);
 
 #[cfg(not(bay_engine_stub))]
 unsafe extern "C" {
+    fn bay_system_key_code(key: *const c_char) -> i32;
     fn bay_system_calendar_status() -> i32;
     fn bay_system_calendars() -> *mut c_char;
     fn bay_system_calendar_request(context: *mut c_void, done: Granted);
@@ -30,6 +31,9 @@ mod stub {
     use std::ffi::{c_char, c_void};
     use std::ptr;
 
+    pub(super) unsafe fn bay_system_key_code(_: *const c_char) -> i32 {
+        -1
+    }
     pub(super) unsafe fn bay_system_calendar_status() -> i32 {
         0
     }
@@ -175,4 +179,11 @@ pub fn choose_folder(prompt: &str, message: &str) -> Option<String> {
     let (prompt, message) = (c(prompt), c(message));
     // SAFETY: main thread; a strdup'd path or null comes back.
     owned_text(unsafe { bay_system_choose_folder(prompt.as_ptr(), message.as_ptr()) })
+}
+
+/// A character's virtual key in the current keyboard layout, for a global shortcut.
+pub fn key_code(key: &str) -> Option<u16> {
+    let key = CString::new(key).ok()?;
+    // SAFETY: a live nul-terminated string, read synchronously on the main thread.
+    u16::try_from(unsafe { bay_system_key_code(key.as_ptr()) }).ok()
 }

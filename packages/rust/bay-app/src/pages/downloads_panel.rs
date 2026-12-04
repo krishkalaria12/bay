@@ -324,14 +324,27 @@ impl DownloadsPanel {
     }
 
     /// An action of ⌘K's menu, on the download it was opened for.
-    fn run_action(&mut self, choice: &str, cx: &mut Context<Self>) {
+    fn run_action(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let d = self.current(cx);
         let (path, url, id) = d
             .as_ref()
             .map(|d| (d.path.clone(), d.url.clone(), d.id.clone()))
             .unwrap_or_default();
         match choice {
-            "pause" | "resume" | "cancel" => self.command(choice, &id, cx),
+            "pause" | "resume" | "cancel" => {
+                let profile = d
+                    .as_ref()
+                    .and_then(|download| download.profile.clone())
+                    .unwrap_or_default();
+                return self.engine_action(
+                    &format!("nn_downloads_{choice}"),
+                    &profile,
+                    json!({"id": id}),
+                    window,
+                    cx,
+                    |_| (),
+                );
+            }
             "whenDone" => self.shell.update(cx, |shell, _| {
                 if !shell.engine.open_when_done.remove(&id) {
                     shell.engine.open_when_done.insert(id.clone());
@@ -344,40 +357,41 @@ impl DownloadsPanel {
                     crate::tidy::downloads::rename_by_hand(&self.shell, d, &t, &self.window_id, cx);
                 }
             }
-            "open" => {
-                file_action(FileAction::Open, &path);
-            }
-            "reveal" => {
-                file_action(FileAction::Reveal, &path);
-            }
-            "copyFile" => {
-                file_action(FileAction::Copy, &path);
+            "open" | "reveal" | "copyFile" => {
+                let (action, message) = match choice {
+                    "open" => (FileAction::Open, "The file couldn't be opened."),
+                    "reveal" => (FileAction::Reveal, "The file couldn't be shown in Finder."),
+                    _ => (FileAction::Copy, "The file couldn't be copied."),
+                };
+                if !file_action(action, &path) {
+                    return self.action_failed(message, cx);
+                }
             }
             "copyPath" => bay_widgets::copy_text(&path, cx),
             "copy" => bay_widgets::copy_text(&url, cx),
             "trash" => {
-                if file_action(FileAction::Trash, &path) {
-                    update_store(&self.shell, cx, |b| b.remove_download(&id));
+                if !file_action(FileAction::Trash, &path) {
+                    return self.action_failed("The file couldn't be moved to Trash.", cx);
                 }
+                update_store(&self.shell, cx, |b| b.remove_download(&id));
             }
             "remove" => update_store(&self.shell, cx, |b| b.remove_download(&id)),
             "folder" => {
-                if let Some(folder) = downloads_folder() {
-                    file_action(FileAction::Open, &folder);
+                if !downloads_folder().is_some_and(|folder| file_action(FileAction::Open, &folder))
+                {
+                    return self.action_failed("The Downloads folder couldn't be opened.", cx);
                 }
             }
             "ask" => {
                 let next = !self.ask_where.unwrap_or(false);
-                let profile = self.profile(cx);
-                self.shell.update(cx, |shell, _| {
-                    shell.engine.call(
-                        "nn_prefs_set",
-                        &profile,
-                        json!({ "name": ASK_PREF, "value": next }),
-                        |_| {},
-                    );
-                });
-                self.ask_where = Some(next);
+                return self.engine_action(
+                    "nn_prefs_set",
+                    &self.profile(cx),
+                    json!({"name": ASK_PREF, "value": next}),
+                    window,
+                    cx,
+                    move |this| this.ask_where = Some(next),
+                );
             }
             "clear" => {
                 let w = self.window_id.clone();
@@ -386,6 +400,81 @@ impl DownloadsPanel {
             _ => {}
         }
         cx.notify();
+        true
+    }
+
+    /// Keeps the menu open until an engine action answers; a late reply never closes a different menu.
+    fn engine_action(
+        &mut self,
+        name: &str,
+        profile: &str,
+        args: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        applied: impl FnOnce(&mut Self) + 'static,
+    ) -> bool {
+        let Some(menu) = self.menu.as_mut() else {
+            return false;
+        };
+        let field = menu.field.clone();
+        menu.busy = true;
+        menu.error = None;
+        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+        self.shell.update(cx, |shell, _| {
+            shell.engine.call(name, profile, args, move |answer| {
+                let _ = tx.send(answer);
+            });
+        });
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let answer = rx.await.unwrap_or(Value::Null);
+            let failed = answer.is_null()
+                || answer.get("error").is_some()
+                || answer.get("ok") == Some(&Value::Bool(false));
+            let focus = this
+                .update(cx, |this, cx| {
+                    let current = this.menu.as_ref().is_some_and(|menu| menu.field == field);
+                    if failed {
+                        if current && let Some(menu) = this.menu.as_mut() {
+                            menu.busy = false;
+                            menu.error = Some(
+                                answer
+                                    .get("error")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("That action couldn't be completed. Try again.")
+                                    .to_owned(),
+                            );
+                            cx.notify();
+                        }
+                        return None;
+                    }
+                    applied(this);
+                    cx.notify();
+                    if current {
+                        this.menu = None;
+                        Some(this.field.focus_handle(cx))
+                    } else {
+                        None
+                    }
+                })
+                .ok()
+                .flatten();
+            if let Some(focus) = focus {
+                let _ = cx.update_window(handle, |_, window, cx| window.focus(&focus, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+        false
+    }
+
+    fn action_failed(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.busy = false;
+            menu.error = Some(message.to_owned());
+        }
+        cx.notify();
+        false
     }
 }
 

@@ -24,6 +24,7 @@ fn browser() -> (Browser, String) {
 struct Chrome {
     tree: Flat,
     sent: Vec<Job>,
+    refuses_moves: bool,
 }
 
 impl Chrome {
@@ -33,6 +34,7 @@ impl Chrome {
         Self {
             tree: flat_from_store(&empty, profile),
             sent: Vec::new(),
+            refuses_moves: false,
         }
     }
 
@@ -77,6 +79,13 @@ impl Chrome {
                 let (tree, ok) = apply_ops_counted(&self.tree, &ops, profile);
                 self.tree = tree;
                 sync.apply_done(profile, ok);
+            }
+            Job::Move { ops, .. } => {
+                let (tree, ok) = apply_ops_counted(&self.tree, &ops, profile);
+                if !self.refuses_moves {
+                    self.tree = tree;
+                }
+                sync.move_done(ok && !self.refuses_moves);
             }
         }
     }
@@ -281,4 +290,68 @@ fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
         "A and B are still in Chrome"
     );
     same(&chrome, &b, &profile);
+}
+
+/// The bookmarks.json an older Bay left, for `space`.
+fn old_file(space: &str) -> String {
+    json!({"version": 2, "bookmarks": {
+        "roots": {space: {"bar": "bm-bar", "other": "bm-other"}},
+        "nodes": {
+            "bm-bar": {"id": "bm-bar", "parentId": null, "kind": "folder", "title": "Bookmarks Bar", "children": ["bm-f", "bm-bad"], "addedAt": 1},
+            "bm-other": {"id": "bm-other", "parentId": null, "kind": "folder", "title": "Other Bookmarks", "children": [], "addedAt": 1},
+            "bm-f": {"id": "bm-f", "parentId": "bm-bar", "kind": "folder", "title": "F", "children": ["bm-a"], "addedAt": 2},
+            "bm-a": {"id": "bm-a", "parentId": "bm-f", "kind": "url", "title": "A", "url": "https://a.example/", "favicon": null, "addedAt": 3},
+            "bm-bad": {"id": "bm-bad", "parentId": "bm-bar", "kind": "url", "title": "Bad", "url": "nowhere", "favicon": null, "addedAt": 4},
+        },
+    }})
+    .to_string()
+}
+
+#[test]
+fn the_old_bookmarks_file_moves_into_chrome_before_anything_is_read() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let (mut chrome, mut sync) = (Chrome::new(&profile), BookmarkSync::default());
+    sync.start(&mut b, None);
+    sync.move_in(&mut b, &old_file(&space));
+    assert!(
+        b.bookmarks.nodes.values().any(
+            |n| matches!(n, bay_state::store::BookmarkNode::Url { title, .. } if title == "A")
+        ),
+        "the old file shows at once"
+    );
+    assert!(!b.bookmarks_ready.contains(&space) && !sync.take_moved());
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(
+        matches!(chrome.sent[0], Job::Move { .. }) && matches!(chrome.sent[1], Job::Read { .. })
+    );
+    let id = bay_state::store::bookmark_uuid_for("bm-a");
+    assert_eq!(chrome.tree.nodes[&id].key.as_deref(), Some("bm-a"));
+    assert_eq!(
+        shape(&chrome.tree, &root_ids_for(&profile).bar),
+        json!({"Bookmarks Bar": [{"F": ["A=https://a.example/"]}]})
+    );
+    same(&chrome, &b, &profile);
+    assert!(b.bookmarks_ready.contains(&space));
+    assert!(
+        sync.take_moved() && !sync.take_moved(),
+        "the file goes once"
+    );
+}
+
+#[test]
+fn a_move_chrome_refuses_keeps_the_file_and_sync_waits() {
+    for file in [None, Some("{broken")] {
+        let (mut b, space) = browser();
+        let profile = b.engine_profile(&space);
+        let (mut chrome, mut sync) = (Chrome::new(&profile), BookmarkSync::default());
+        chrome.refuses_moves = true;
+        sync.start(&mut b, None);
+        sync.move_in(
+            &mut b,
+            &file.map_or_else(|| old_file(&space), str::to_owned),
+        );
+        chrome.run(&mut sync, &mut b, &profile);
+        assert!(!sync.take_moved() && !b.bookmarks_ready.contains(&space));
+    }
 }

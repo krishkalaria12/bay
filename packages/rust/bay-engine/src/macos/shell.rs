@@ -1204,16 +1204,16 @@ pub fn cancel_request(token: RequestToken) {
 }
 
 /// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time), in
-/// both engines; `done` runs once they're done. Main thread in and out.
+/// both engines; `done` runs once they're done, false when Chromium couldn't clear its own. Main thread in and out.
 pub fn clear_browsing_data(
     profile: &str,
     types: &[&str],
     since: Option<f64>,
-    done: impl FnOnce() + 'static,
+    done: impl FnOnce(bool) + 'static,
 ) {
     let (owner, kinds) = (profile.to_owned(), serde_json::json!(types));
-    clear_chromium_data(profile, types, since, move || {
-        super::webkit::clear_browsing_data(&owner, kinds, since, done)
+    clear_chromium_data(profile, types, since, move |cleared| {
+        super::webkit::clear_browsing_data(&owner, kinds, since, move || done(cleared))
     });
 }
 
@@ -1221,13 +1221,13 @@ fn clear_chromium_data(
     profile: &str,
     types: &[&str],
     since: Option<f64>,
-    done: impl FnOnce() + 'static,
+    done: impl FnOnce(bool) + 'static,
 ) {
     let (profile, types) = (
         c(profile),
         c(&serde_json::to_string(types).unwrap_or_default()),
     );
-    let done: Reply = Box::new(move |_| done());
+    let done: Reply = Box::new(move |answer| done(answer.is_some()));
     let context = Box::into_raw(Box::new(done)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe {

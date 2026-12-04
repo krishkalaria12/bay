@@ -105,6 +105,19 @@ impl SidebarLayout {
         self.height += room;
     }
 
+    /// A tab's top in the list, including its wrapped row inside the Essentials grid.
+    pub fn tab_top(&self, tab_id: &str) -> Option<f64> {
+        let row = self.row_of_tab(tab_id)?;
+        let offset = match &row.kind {
+            RowKind::Tiles { ids, columns, .. } => {
+                let index = ids.iter().position(|id| id == tab_id)?;
+                (index / (*columns).max(1)) as f64 * (PINNED_HEIGHT + TILE_GAP)
+            }
+            _ => 0.,
+        };
+        Some(row.y + offset)
+    }
+
     /// The row holding the tab (its own, or the collapsed group or folder showing it).
     pub fn row_of_tab(&self, tab_id: &str) -> Option<&Row> {
         self.rows.iter().find(|r| match &r.kind {

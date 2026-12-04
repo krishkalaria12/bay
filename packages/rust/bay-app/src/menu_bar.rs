@@ -203,7 +203,31 @@ fn collect(items: &[MenuItem], out: &mut Vec<String>) {
     }
 }
 
+const EXTRA_ACTIONS: &[(&str, &str)] = &[
+    ("siteControls", "Site Controls"),
+    ("copyScreenshot", "Copy Screenshot"),
+    ("toggleDeveloperMode", "Toggle Developer Mode"),
+    ("tidyTabs", "Tidy Tabs"),
+    ("undoPinnedFolderMove", "Undo Sidebar Change"),
+    ("showOnboarding", "Set up Bay"),
+    ("clearCookiesAndCache", "Clear Cookies and Cache"),
+    ("alwaysOpenSiteIn|chromium", "Always Open Site in Chromium"),
+    ("alwaysOpenSiteIn|webkit", "Always Open Site in WebKit"),
+];
+
 fn bar(d: &Dynamic) -> Vec<MenuItem> {
+    let mut items = main_bar(d);
+    if let Some(children) = items.first_mut().and_then(|item| item.children.as_mut()) {
+        children.extend(
+            EXTRA_ACTIONS
+                .iter()
+                .map(|(id, title)| cmd(title, id).hidden()),
+        );
+    }
+    items
+}
+
+fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
     let app = "Bay";
     let select_tab: Vec<MenuItem> = (1..=8)
         .map(|i| {
@@ -758,10 +782,25 @@ fn with_shortcuts(
     mut items: Vec<MenuItem>,
     overrides: &bay_runtime::shortcuts::Overrides,
 ) -> Vec<MenuItem> {
-    fn apply(items: &mut [MenuItem], overrides: &bay_runtime::shortcuts::Overrides) {
+    fn visible(items: &[MenuItem], out: &mut std::collections::HashSet<String>) {
+        for item in items {
+            if let Some(children) = item.children.as_ref() {
+                visible(children, out);
+            } else if !item.hidden
+                && let Some(id) = item.id.as_ref()
+            {
+                out.insert(id.clone());
+            }
+        }
+    }
+    fn apply(
+        items: &mut [MenuItem],
+        overrides: &bay_runtime::shortcuts::Overrides,
+        visible: &std::collections::HashSet<String>,
+    ) {
         for item in items {
             if let Some(children) = item.children.as_mut() {
-                apply(children, overrides);
+                apply(children, overrides, visible);
             } else if let Some(id) = item.id.as_deref()
                 && item.selector.is_none()
             {
@@ -769,14 +808,21 @@ fn with_shortcuts(
                     key: item.key.clone(),
                     modifiers: item.modifiers.clone(),
                 };
-                let keys = bay_runtime::shortcuts::bar_keys(id, item.hidden, &own, overrides);
+                let keys = bay_runtime::shortcuts::bar_keys(
+                    id,
+                    item.hidden && visible.contains(id),
+                    &own,
+                    overrides,
+                );
                 item.key = keys.key;
                 item.modifiers = keys.modifiers;
             }
         }
     }
     if !overrides.is_empty() {
-        apply(&mut items, overrides);
+        let mut shown = std::collections::HashSet::new();
+        visible(&items, &mut shown);
+        apply(&mut items, overrides, &shown);
     }
     items
 }

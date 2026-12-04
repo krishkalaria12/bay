@@ -12,13 +12,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 11] = [
+const SYSTEM_FRAMEWORKS: [&str; 12] = [
     "AppKit",
     "AuthenticationServices",
     "Carbon",
     "EventKit",
     "Foundation",
     "IOKit",
+    "ImageIO",
     "QuartzCore",
     "Security",
     "ServiceManagement",
