@@ -32,6 +32,21 @@ pub use tooltip::{Tooltip, tooltip};
 #[cfg(target_os = "macos")]
 pub use virtual_list::{VirtualList, virtual_list};
 
+/// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs (never the real clipboard then).
+#[cfg(target_os = "macos")]
+pub fn copy_text(text: &str, cx: &mut gpui::App) {
+    if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
+        use std::io::Write;
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| writeln!(f, "text\t{text}"));
+        return;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
 /// A theme colour ("#RRGGBBAA", "rgba(…)") as GPUI's; transparent for text that isn't a colour.
 #[cfg(target_os = "macos")]
 pub fn color(text: &str) -> gpui::Rgba {
