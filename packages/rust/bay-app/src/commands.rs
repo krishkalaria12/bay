@@ -77,6 +77,7 @@ const RUNS: &[&str] = &[
     "closeOtherTabs",
     "closeAllTabs",
     "cleanUpTabs",
+    "tidyTabs",
     "keepTab",
     "newTabInGroup",
     "newGroupWithTabs",
@@ -581,6 +582,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         "cleanUpTabs" => {
             b.clean_up_tabs(&window_id, None, None);
         }
+        "tidyTabs" => crate::tidy::tidy_tabs(&window_id, cx),
         "keepTab" => {
             if let Some(t) = tab.as_ref().filter(|t| !t.pinned_page()) {
                 let kept = t.kept != Some(true);

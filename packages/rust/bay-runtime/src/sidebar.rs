@@ -91,6 +91,18 @@ impl SidebarLayout {
         self.rows.iter().find(|r| r.key == key)
     }
 
+    /// Gives the row more room at its foot (the divider's, under Tidy and Clear): what's below it moves down.
+    pub fn add_room_under(&mut self, key: &str, room: f64) {
+        let Some(at) = self.rows.iter().position(|r| r.key == key) else {
+            return;
+        };
+        self.rows[at].height += room;
+        for row in &mut self.rows[at + 1..] {
+            row.y += room;
+        }
+        self.height += room;
+    }
+
     /// The row holding the tab (its own, or the collapsed group or folder showing it).
     pub fn row_of_tab(&self, tab_id: &str) -> Option<&Row> {
         self.rows.iter().find(|r| match &r.kind {

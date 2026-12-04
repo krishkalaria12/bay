@@ -3,6 +3,7 @@
 //! the one shown, and waits its own time.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use bay_theme::Theme;
@@ -13,6 +14,25 @@ use gpui::{
 };
 
 use crate::window::BrowserWindow;
+
+/// A toast's own button: its title and what it runs.
+#[derive(Clone)]
+pub struct ToastAction {
+    title: &'static str,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+impl std::fmt::Debug for ToastAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.title)
+    }
+}
+
+impl PartialEq for ToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title && Rc::ptr_eq(&self.run, &other.run)
+    }
+}
 
 /// A toast to show.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +45,11 @@ pub struct Toast {
     pub reveal: Option<String>,
     /// The tab whose selection its Copy Quote Link copies a link to.
     pub quote_link: Option<String>,
+    pub action: Option<ToastAction>,
+    /// A toast that changes in place: one with the same key keeps its entrance, and can be taken away by it.
+    pub key: Option<String>,
+    /// How long it stays, when not the usual time.
+    pub stays: Option<Duration>,
 }
 
 impl Toast {
@@ -36,6 +61,9 @@ impl Toast {
             sticky: false,
             reveal: None,
             quote_link: None,
+            action: None,
+            key: None,
+            stays: None,
         }
     }
 
@@ -59,8 +87,30 @@ impl Toast {
         self
     }
 
+    /// A button that runs `run` and takes the toast away.
+    pub fn action(mut self, title: &'static str, run: impl Fn(&mut App) + 'static) -> Self {
+        self.action = Some(ToastAction {
+            title,
+            run: Rc::new(run),
+        });
+        self
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn stays_ms(mut self, ms: u64) -> Self {
+        self.stays = Some(Duration::from_millis(ms));
+        self
+    }
+
     fn duration(&self) -> Duration {
-        let acts = self.reveal.is_some() || self.quote_link.is_some();
+        if let Some(stays) = self.stays {
+            return stays;
+        }
+        let acts = self.reveal.is_some() || self.quote_link.is_some() || self.action.is_some();
         Duration::from_millis(if acts { 4000 } else { 2600 })
     }
 }
@@ -79,7 +129,11 @@ impl Toasts {
             .map(|(w, (_, t))| {
                 (
                     w.clone(),
-                    serde_json::json!({ "title": t.title, "message": t.message }),
+                    serde_json::json!({
+                        "title": t.title,
+                        "message": t.message,
+                        "action": t.action.as_ref().map(|a| a.title),
+                    }),
                 )
             })
             .collect::<serde_json::Map<_, _>>()
@@ -102,12 +156,23 @@ fn hide(cx: &mut App, window_id: &str, id: u64) {
 /// Shows `toast` in the window (showToast), in place of the one shown.
 pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
     let toasts = &mut super::state(cx).toasts;
-    toasts.seq += 1;
-    let id = toasts.seq;
+    let before = toasts
+        .shown
+        .get(window_id)
+        .filter(|(_, t)| t.key.is_some() && t.key == toast.key)
+        .map(|(id, t)| (*id, t.sticky));
+    let id = before.map_or_else(
+        || {
+            toasts.seq += 1;
+            toasts.seq
+        },
+        |(id, _)| id,
+    );
     let (sticky, duration) = (toast.sticky, toast.duration());
     toasts.shown.insert(window_id.to_owned(), (id, toast));
     cx.refresh_windows();
-    if sticky {
+    // One already going away keeps its time.
+    if sticky || before.is_some_and(|(_, sticky)| !sticky) {
         return;
     }
     let window = window_id.to_owned();
@@ -116,6 +181,17 @@ pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
         cx.update(|cx| hide(cx, &window, id));
     })
     .detach();
+}
+
+/// Presses the button of the window's toast, as a click on it does; whether it has one.
+pub fn press_action(cx: &mut App, window_id: &str) -> bool {
+    let shown = super::state(cx).toasts.shown.get(window_id).cloned();
+    let Some((id, action)) = shown.and_then(|(id, t)| Some((id, t.action?))) else {
+        return false;
+    };
+    hide(cx, window_id, id);
+    (action.run)(cx);
+    true
 }
 
 /// The window's toast, at its foot.
@@ -149,7 +225,11 @@ pub fn toast_layer(
             .text_color(color(&theme.text_primary))
             .child(label)
     };
-    let action = if let Some(path) = toast.reveal.clone() {
+    let action = if let Some(action) = toast.action.clone() {
+        Some(button(action.title).on_click(move |_, _, cx| {
+            press_action(cx, &window_id);
+        }))
+    } else if let Some(path) = toast.reveal.clone() {
         Some(button("Show in Finder").on_click(move |_, _, cx| {
             use bay_engine::macos::shell::{FileAction, file_action};
             file_action(FileAction::Reveal, &path);

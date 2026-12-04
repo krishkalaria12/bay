@@ -156,6 +156,7 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::tidy::start(&shell);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -1746,6 +1747,13 @@ impl Shell {
                             }
                         });
                         Some(Ok(crate::site::dev_state(command, cx)))
+                    }
+                    // Tidy Tabs, Tidy Downloads and Ask on Page (tidy::dev), run once this poll is done: `{"app": "tidy",
+                    // "do": …}`.
+                    "tidy" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::tidy::dev(&request, cx));
+                        Some(Ok(crate::tidy::describe(cx)))
                     }
                     other => Some(Err(format!("no app command called {other}"))),
                 }

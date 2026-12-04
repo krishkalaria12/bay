@@ -51,6 +51,16 @@ fn mark_probe() -> AnyElement {
 
 /// A section's title over its group, with what it's for under it (SectionHeader).
 pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> AnyElement {
+    let text = description.map(|text| SharedString::from(text.to_owned()).into_any_element());
+    section_header_with(theme, title, text)
+}
+
+/// A section's title over a description that's more than plain text.
+pub fn section_header_with(
+    theme: &Theme,
+    title: &str,
+    description: Option<AnyElement>,
+) -> AnyElement {
     let mark = marked(title);
     div()
         .relative()
@@ -78,7 +88,7 @@ pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> 
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(text.to_owned())),
+                    .child(text),
             )
         })
         .into_any_element()

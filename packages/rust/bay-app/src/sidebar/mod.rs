@@ -141,14 +141,18 @@ pub fn sidebar_layout(
     field_shown: bool,
 ) -> SidebarLayout {
     let live = crate::live::sidebar_blocks(b, window_id, space_id);
-    bay_runtime::sidebar::sidebar_layout_with(
+    let mut layout = bay_runtime::sidebar::sidebar_layout_with(
         b,
         window_id,
         space_id,
         inner_width,
         field_shown,
         &live,
-    )
+    );
+    if crate::tidy::divider::has_buttons(b, window_id, space_id) {
+        layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
+    }
+    layout
 }
 
 pub fn inner_width(width: f32) -> f32 {

@@ -828,6 +828,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         item("newTab", "New Tab", "plus").shortcut("t", &["command"]),
         MenuItem::separator(),
         item("clean", "Clean Up Tabs", "wand.and.stars").shortcut("k", &["option", "command"]),
+        item("tidy", "Tidy Tabs", "rectangle.stack"),
         item(
             "mute",
             if muted {
@@ -855,6 +856,9 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
     if choice == "newTab" {
         let w = window_id.to_owned();
         return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));
+    }
+    if choice == "tidy" {
+        return crate::tidy::tidy_tabs(window_id, cx);
     }
     edit(shell, window_id, cx, |b, w| match choice.as_str() {
         "clean" => {
