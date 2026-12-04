@@ -1692,6 +1692,19 @@ impl Shell {
                             });
                         Some(Ok(serde_json::Value::Null))
                     }
+                    // A Swift service (bay_engine::macos::swift): `{"app": "swift", "name": "tidyNames.available",
+                    // "args": {…}}`; its answer goes to the log.
+                    "swift" => {
+                        let name = command.get("name").and_then(|v| v.as_str())?.to_owned();
+                        let args = command
+                            .get("args")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        bay_engine::macos::swift::call(&name.clone(), &args, move |answer| {
+                            eprintln!("bay-dev swift {name}: {answer}")
+                        });
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
                     // import::dev), answering where they are.
                     kind @ ("onboarding" | "import") => {

@@ -391,6 +391,7 @@ pub mod media;
 pub mod prompts;
 pub mod shell;
 pub mod site;
+pub mod swift;
 pub mod system;
 
 /// What the app hears of itself.

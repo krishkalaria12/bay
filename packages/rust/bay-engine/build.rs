@@ -9,6 +9,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
 const SYSTEM_FRAMEWORKS: [&str; 10] = [
@@ -23,6 +24,10 @@ const SYSTEM_FRAMEWORKS: [&str; 10] = [
     "UniformTypeIdentifiers",
     "WebKit",
 ];
+
+/// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
+/// import Expo. Their services are registered in swift/Registry.swift.
+const SHARED_SWIFT: [&str; 1] = ["desktop/ios/TidyNames.swift"];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -68,11 +73,14 @@ fn main() {
         println!("cargo:rerun-if-changed={}", file.display());
     }
 
+    swift(&manifest, &repo.join("packages"), &glue);
+
     let mut build = cc::Build::new();
     build
         .cpp(true)
         .files(&sources)
         .include(manifest.join("include"))
+        .include(env::var("OUT_DIR").expect("cargo sets OUT_DIR"))
         .include(&glue)
         .include(repo.join("engine/nncore/src/bay/core/public"))
         .include(repo.join("packages/adblock/include"))
@@ -109,4 +117,67 @@ fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
         .unwrap_or_default();
     files.sort();
     files
+}
+
+/// Compiles the Swift library (swift/ and SHARED_SWIFT) and links it. The glue can call its `@objc` classes through
+/// "BayMac-Swift.h".
+fn swift(manifest: &Path, packages: &Path, glue: &Path) {
+    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let bridging = manifest.join("swift/BayMac-Bridging.h");
+    let mut sources = files(&manifest.join("swift"), "swift");
+    sources.extend(SHARED_SWIFT.iter().map(|path| packages.join(path)));
+    for file in sources.iter().chain([&bridging]) {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("swift").display()
+    );
+
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86_64") => "x86_64",
+        _ => "arm64",
+    };
+    let mut compile = Command::new("xcrun");
+    compile
+        .args(["swiftc", "-emit-library", "-static", "-parse-as-library"])
+        .args(["-whole-module-optimization", "-swift-version", "5"])
+        .args(["-module-name", "BayMac", "-suppress-warnings"])
+        .args(["-target", &format!("{arch}-apple-macos14.0")])
+        .arg("-import-objc-header")
+        .arg(&bridging)
+        .arg("-I")
+        .arg(glue)
+        .arg("-emit-objc-header-path")
+        .arg(out.join("BayMac-Swift.h"))
+        .arg("-o")
+        .arg(out.join("libbay_mac_swift.a"));
+    match env::var("PROFILE").as_deref() {
+        Ok("debug") => compile.args(["-Onone", "-D", "DEBUG"]),
+        _ => compile.arg("-O"),
+    };
+    let status = compile.args(&sources).status().expect("xcrun swiftc runs");
+    assert!(status.success(), "the Swift library didn't compile");
+
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=bay_mac_swift");
+    // Where the linker finds the Swift runtime the objects ask for: macOS's own, and the toolchain's back-deployment
+    // archives.
+    for (args, tail) in [
+        (["--show-sdk-path"].as_slice(), "usr/lib/swift"),
+        (["--find", "swiftc"].as_slice(), "../lib/swift/macosx"),
+    ] {
+        let found = Command::new("xcrun")
+            .args(args)
+            .output()
+            .expect("xcrun runs");
+        let mut path = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim());
+        if path.is_file() {
+            path.pop();
+        }
+        println!(
+            "cargo:rustc-link-search=native={}",
+            path.join(tail).display()
+        );
+    }
 }
