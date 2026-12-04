@@ -151,7 +151,7 @@ pub fn render(
     Some((room, element))
 }
 
-fn header_button(
+pub(crate) fn header_button(
     id: &'static str,
     symbol: &str,
     size: f32,

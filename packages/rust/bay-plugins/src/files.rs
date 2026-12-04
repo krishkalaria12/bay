@@ -54,6 +54,20 @@ pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
 
 /// Every plugin in `root`, as JSON: `{"plugins":[manifest…],"problems":[{"folder","error"}]}`.
 pub fn list(root: &Path) -> Value {
+    let (plugins, problems) = manifests(root);
+    let plugins: Vec<Value> = plugins
+        .into_iter()
+        .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+        .collect();
+    let problems: Vec<Value> = problems
+        .into_iter()
+        .map(|(folder, error)| json!({ "folder": folder, "error": error }))
+        .collect();
+    json!({ "plugins": plugins, "problems": problems })
+}
+
+/// Every plugin in `root`, checked, and the folders there that aren't plugins Bay reads, with why.
+pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
     let mut plugins = Vec::new();
     let mut problems = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(root)
@@ -79,12 +93,12 @@ pub fn list(root: &Path) -> Value {
             }
         });
         match checked {
-            Ok(m) => plugins.push(serde_json::to_value(m).unwrap_or(Value::Null)),
-            Err(error) => problems.push(json!({ "folder": name, "error": error.0 })),
+            Ok(m) => plugins.push(m),
+            Err(error) => problems.push((name, error.0)),
         }
     }
 
-    json!({ "plugins": plugins, "problems": problems })
+    (plugins, problems)
 }
 
 /// The files to copy from `source`: relative paths, checked against the limits.

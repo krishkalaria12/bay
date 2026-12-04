@@ -165,6 +165,8 @@ fn launch() {
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
+        crate::kill_switches::start(&shell, cx);
+        crate::plugins::start(&shell, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
         cx.spawn({
@@ -1455,11 +1457,15 @@ impl Shell {
                 for url in &urls {
                     crate::sharing::catch_link(url, None, cx);
                 }
-                bay_runtime::little_bay::open_external(
-                    &mut self.store,
-                    &urls,
-                    source_app.as_deref(),
-                );
+                if crate::plugins::decides_links() {
+                    crate::plugins::open_links(urls, source_app, cx);
+                } else {
+                    bay_runtime::little_bay::open_external(
+                        &mut self.store,
+                        &urls,
+                        source_app.as_deref(),
+                    );
+                }
             }
             Inbound::App(AppEvent::LittleBay) => {
                 bay_runtime::little_bay::open_new(&mut self.store);
@@ -1810,6 +1816,17 @@ impl Shell {
                     "extensions" => {
                         extensions = command.get("do").map(|_| command.clone());
                         Some(Ok(crate::extensions::describe(cx)))
+                    }
+                    // Bay's kill switches and plugins: each reads, and `"do": …` acts.
+                    "switches" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::kill_switches::dev(&request, cx));
+                        Some(Ok(crate::kill_switches::describe()))
+                    }
+                    "plugins" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::plugins::dev(&request, cx));
+                        Some(Ok(crate::plugins::describe()))
                     }
                     "sync" => {
                         let request = command.clone();

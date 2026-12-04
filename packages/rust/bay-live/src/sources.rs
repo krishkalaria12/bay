@@ -1,6 +1,8 @@
 //! The live sources (activity/sources.ts): each built-in service's fetch, and what became of the items that left.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use futures::future::join_all;
 use serde_json::{Value, json};
@@ -27,50 +29,50 @@ use crate::types::{
 pub const DETAILS_PAGE: usize = 10;
 
 /// A source's name, the kind of folder it fills, and the site its icon comes from (LiveSource).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceInfo {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
     pub kind: FolderKind,
-    pub site: &'static str,
+    pub site: Cow<'static, str>,
 }
 
-pub const SOURCES: [SourceInfo; 6] = [
+pub static SOURCES: [SourceInfo; 6] = [
     SourceInfo {
-        id: "github",
-        name: "GitHub",
+        id: Cow::Borrowed("github"),
+        name: Cow::Borrowed("GitHub"),
         kind: FolderKind::PullRequests,
-        site: "https://github.com",
+        site: Cow::Borrowed("https://github.com"),
     },
     SourceInfo {
-        id: "gitlab",
-        name: "GitLab",
+        id: Cow::Borrowed("gitlab"),
+        name: Cow::Borrowed("GitLab"),
         kind: FolderKind::PullRequests,
-        site: "https://gitlab.com",
+        site: Cow::Borrowed("https://gitlab.com"),
     },
     SourceInfo {
-        id: "bitbucket",
-        name: "Bitbucket",
+        id: Cow::Borrowed("bitbucket"),
+        name: Cow::Borrowed("Bitbucket"),
         kind: FolderKind::PullRequests,
-        site: "https://bitbucket.org",
+        site: Cow::Borrowed("https://bitbucket.org"),
     },
     SourceInfo {
-        id: "notion",
-        name: "Notion",
+        id: Cow::Borrowed("notion"),
+        name: Cow::Borrowed("Notion"),
         kind: FolderKind::Documents,
-        site: "https://www.notion.so",
+        site: Cow::Borrowed("https://www.notion.so"),
     },
     SourceInfo {
-        id: "confluence",
-        name: "Confluence",
+        id: Cow::Borrowed("confluence"),
+        name: Cow::Borrowed("Confluence"),
         kind: FolderKind::Documents,
-        site: "https://www.atlassian.com",
+        site: Cow::Borrowed("https://www.atlassian.com"),
     },
     SourceInfo {
-        id: "gdrive",
-        name: "Google Drive",
+        id: Cow::Borrowed("gdrive"),
+        name: Cow::Borrowed("Google Drive"),
         kind: FolderKind::Documents,
-        site: "https://drive.google.com",
+        site: Cow::Borrowed("https://drive.google.com"),
     },
 ];
 
@@ -82,17 +84,27 @@ pub fn sources_for(kind: FolderKind) -> [&'static str; 3] {
     }
 }
 
-/// A source by id; a plugin's (`plugin:…`) shows as "A plugin" until plugins' live sources come.
+/// What knows the plugins' live sources: a source by its id, None for one no plugin has.
+type PluginSources = fn(&str) -> Option<SourceInfo>;
+static PLUGIN_SOURCES: OnceLock<PluginSources> = OnceLock::new();
+
+/// Names the plugins' live sources (the app's plugin service, once at its start).
+pub fn set_plugin_sources(find: PluginSources) {
+    let _ = PLUGIN_SOURCES.set(find);
+}
+
+/// A source by id: one of Bay's own, or a plugin's (`plugin:…`), "A plugin" when it's gone (liveSource).
 pub fn source_info(id: &str) -> SourceInfo {
     SOURCES
         .iter()
         .find(|s| s.id == id)
-        .copied()
+        .cloned()
+        .or_else(|| PLUGIN_SOURCES.get().and_then(|find| find(id)))
         .unwrap_or(SourceInfo {
-            id: "plugin",
-            name: "A plugin",
+            id: Cow::Borrowed("plugin"),
+            name: Cow::Borrowed("A plugin"),
             kind: FolderKind::Documents,
-            site: "",
+            site: Cow::Borrowed(""),
         })
 }
 
@@ -125,7 +137,7 @@ impl SourceEnv<'_> {
     }
 }
 
-/// A source's items for the folder.
+/// One of Bay's own sources' items for the folder; a plugin's come from its plugin.
 pub async fn fetch(
     source: &str,
     folder: &LiveFolder,

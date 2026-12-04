@@ -1143,22 +1143,75 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
               }] resume];
 }
 
-// A live folder's request to a service (bay_live::net::Request as JSON: url, method, headers, body), with no cookies
-// or cache kept: `done` gets {status, headers (names in lower case), body} on the main thread, or {error} when it got
-// no answer.
-extern "C" void bay_shell_request(const char *json, void *context, void (*done)(void *, const char *)) {
-  static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+// Collects a bounded response before creating its string or JSON; plugin redirects are checked in Rust.
+@interface BayRequestBody : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic) BOOL redirects;
+@property(nonatomic, strong) NSMutableData *body;
+@property(nonatomic, strong) NSURLResponse *response;
+@property(nonatomic, strong) NSError *failure;
+@property(nonatomic, copy) void (^done)(NSData *, NSURLResponse *, NSError *);
+@end
+@implementation BayRequestBody
+- (instancetype)init {
+  if ((self = [super init])) _body = [NSMutableData data];
+  return self;
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completion {
+  completion(self.redirects ? request : nil);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
+  self.response = response;
+  if (self.limit && response.expectedContentLength > 0 && (uint64_t)response.expectedContentLength > self.limit) {
+    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+    completion(NSURLSessionResponseCancel);
+  } else completion(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.failure) return;
+  if (self.limit && (data.length > self.limit || self.body.length > self.limit - data.length)) {
+    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+    [self.body setLength:0];
+    [task cancel];
+  } else [self.body appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  if (self.done) self.done(self.body, self.response, self.failure ?: error);
+  self.done = nil;
+  [session finishTasksAndInvalidate];
+}
+@end
+
+// The requests that may still be cancelled, by their token.
+static NSMutableDictionary<NSNumber *, NSURLSessionDataTask *> *Requests() {
+  static NSMutableDictionary *tasks = [NSMutableDictionary dictionary];
+  return tasks;
+}
+
+// A request to a service (bay_live::net::Request as JSON: url, method, headers, body), with no cookies or cache kept:
+// `done` gets {status, headers (names in lower case), url (where it answered from), body} on the main thread, or
+// {error} when it got no answer.
+extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *context, void (*done)(void *, const char *)) {
+  static uint64_t nextToken = 0;
   NSData *data = [Text(json) dataUsingEncoding:NSUTF8StringEncoding];
   id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
   NSDictionary *spec = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
   NSURL *target = [spec[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:spec[@"url"]] : nil;
+  const uint64_t token = ++nextToken;
   void (^answer)(NSDictionary *) = ^(NSDictionary *value) {
     NSString *text = Json(value);
     dispatch_async(dispatch_get_main_queue(), ^{
+      [Requests() removeObjectForKey:@(token)];
       done(context, text.UTF8String);
     });
   };
-  if (!target) return answer(@{@"error" : @"bad address"});
+  if (!target) {
+    answer(@{@"error" : @"bad address"});
+    return token;
+  }
   NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:target];
   request.timeoutInterval = 30;
   request.HTTPShouldHandleCookies = NO;
@@ -1175,21 +1228,50 @@ extern "C" void bay_shell_request(const char *json, void *context, void (*done)(
         [request setValue:pair[1] forHTTPHeaderField:pair[0]];
     }
   }
-  [[session dataTaskWithRequest:request
-              completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
-                if (error || ![response isKindOfClass:NSHTTPURLResponse.class]) return answer(@{@"error" : @"no answer"});
-                NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
-                NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-                [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *) {
-                  if ([key isKindOfClass:NSString.class] && [value isKindOfClass:NSString.class])
-                    headers[[key lowercaseString]] = value;
-                }];
-                if (binary)
-                  return answer(@{@"status" : @(http.statusCode), @"headers" : headers,
-                                  @"bodyBase64" : [body ?: [NSData data] base64EncodedStringWithOptions:0]});
-                NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
-                answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"body" : text ?: @""});
-              }] resume];
+  const NSUInteger limit = [spec[@"maxResponseBytes"] isKindOfClass:NSNumber.class] ? [spec[@"maxResponseBytes"] unsignedLongLongValue] : 0;
+  const BOOL redirects = ![spec[@"redirects"] isEqual:@NO];
+  void (^completed)(NSData *, NSURLResponse *, NSError *) = ^(NSData *body, NSURLResponse *response, NSError *error) {
+          if (error || ![response isKindOfClass:NSHTTPURLResponse.class])
+            return answer(@{@"error" : error.code == NSURLErrorDataLengthExceedsMaximum ? @"answer too large" :
+                error.code == NSURLErrorCancelled ? @"cancelled" : @"no answer"});
+          NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+          NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+          [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *) {
+            if ([key isKindOfClass:NSString.class] && [value isKindOfClass:NSString.class])
+              headers[[key lowercaseString]] = value;
+          }];
+          // The address it answered from, after any redirect.
+          NSString *url = http.URL.absoluteString ?: @"";
+          if (binary)
+            return answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"url" : url,
+                            @"bodyBase64" : [body ?: [NSData data] base64EncodedStringWithOptions:0]});
+          NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
+          answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"url" : url, @"body" : text ?: @""});
+        };
+  NSURLSessionDataTask *task;
+  if (limit || !redirects) {
+    BayRequestBody *collector = [BayRequestBody new];
+    collector.limit = limit;
+    collector.redirects = redirects;
+    collector.done = completed;
+    NSURLSession *transport = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                           delegate:collector delegateQueue:nil];
+    task = [transport dataTaskWithRequest:request];
+  } else {
+    static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    task = [session dataTaskWithRequest:request completionHandler:completed];
+  }
+  Requests()[@(token)] = task;
+  [task resume];
+  return token;
+}
+
+extern "C" void bay_shell_request(const char *json, void *context, void (*done)(void *, const char *)) {
+  bay_shell_request_cancellable(json, context, done);
+}
+
+extern "C" void bay_shell_cancel_request(uint64_t token) {
+  [Requests()[@(token)] cancel];
 }
 
 // Visit Anyway on a page the content blocker stopped: for this run, or kept (remember). `done` gets an error or NULL.

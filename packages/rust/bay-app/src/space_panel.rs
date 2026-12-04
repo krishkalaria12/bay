@@ -818,6 +818,12 @@ impl SpacePanel {
                     colors.iter().map(|c| (*c).to_owned()).collect(),
                 )
             }))
+            .chain(
+                crate::plugins::active()
+                    .into_iter()
+                    .flat_map(|p| p.contributes.themes)
+                    .map(|t| (t.name, None, t.colors)),
+            )
             .collect();
         let pages = all.len().div_ceil(per_page);
         let page = self.page.min(pages.saturating_sub(1));

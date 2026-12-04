@@ -167,11 +167,12 @@ extern "C" bool bay_system_open_url(const char *address) {
 }
 
 // A folder the person picks (strdup'd path), or NULL when they cancel.
-extern "C" char *bay_system_choose_folder(const char *prompt) {
+extern "C" char *bay_system_choose_folder(const char *prompt, const char *message) {
   NSOpenPanel *panel = [NSOpenPanel openPanel];
   panel.canChooseFiles = NO;
   panel.canChooseDirectories = YES;
   panel.allowsMultipleSelection = NO;
   panel.prompt = @(prompt);
+  panel.message = @(message);
   return [panel runModal] == NSModalResponseOK && panel.URL ? strdup(panel.URL.path.UTF8String) : nullptr;
 }

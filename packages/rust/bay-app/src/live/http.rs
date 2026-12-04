@@ -1,13 +1,84 @@
-//! The live folders' requests over the engine's network (bay_shell_request): no cookies or cache kept.
+//! The live folders' requests over the engine's network (bay_shell_request): no cookies or cache kept. Each says whose
+//! it is, so it's cancelled when its folder or account goes.
 
+use std::cell::RefCell;
+
+use bay_engine::macos::shell::{RequestToken, cancel_request, request_cancellable};
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
 
 use bay_live::net::{Http, Request, Response};
 
-/// Requests through the engine shell, answered on the main thread.
-pub struct EngineHttp;
+struct Sent {
+    token: RequestToken,
+    source: String,
+    folder: Option<String>,
+}
+
+thread_local! {
+    static SENT: RefCell<Vec<Sent>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Requests through the engine shell, answered on the main thread: a source's, for a folder's refresh or a sign-in.
+pub struct EngineHttp {
+    source: String,
+    folder: Option<String>,
+}
+
+impl EngineHttp {
+    /// A folder's refresh asking one of its sources.
+    pub fn folder(folder: &str, source: &str) -> Self {
+        Self {
+            source: source.to_owned(),
+            folder: Some(folder.to_owned()),
+        }
+    }
+
+    /// An account being connected.
+    pub fn account(source: &str) -> Self {
+        Self {
+            source: source.to_owned(),
+            folder: None,
+        }
+    }
+}
+
+fn cancel(which: impl Fn(&Sent) -> bool) {
+    let tokens: Vec<RequestToken> =
+        SENT.with_borrow(|sent| sent.iter().filter(|s| which(s)).map(|s| s.token).collect());
+    tokens.into_iter().for_each(cancel_request);
+}
+
+/// Cancels what a folder's refresh still asks: the folder is gone.
+pub fn cancel_folder(folder: &str) {
+    cancel(|s| s.folder.as_deref() == Some(folder));
+}
+
+/// Cancels everything asked of a source: its account is disconnected.
+pub fn cancel_source(source: &str) {
+    cancel(|s| s.source == source);
+}
+
+/// Cancels a source's sign-in, not the folders' refreshes.
+pub fn cancel_sign_in(source: &str) {
+    cancel(|s| s.source == source && s.folder.is_none());
+}
+
+/// How many requests are out, for the harness.
+pub fn running() -> usize {
+    SENT.with_borrow(Vec::len)
+}
+
+/// A request in `SENT` while its answer is awaited; dropped before, it's cancelled.
+struct Waiting(RequestToken);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        SENT.with_borrow_mut(|sent| sent.retain(|s| s.token != self.0));
+        cancel_request(self.0);
+    }
+}
 
 impl Http for EngineHttp {
     fn send(&self, request: Request) -> LocalBoxFuture<'_, Result<Response, ()>> {
@@ -18,12 +89,21 @@ impl Http for EngineHttp {
             "body": request.body,
         });
         let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-        bay_engine::macos::shell::request(&spec.to_string(), move |answer| {
+        let token = request_cancellable(&spec.to_string(), move |answer| {
             let _ = tx.send(answer);
         });
+        SENT.with_borrow_mut(|sent| {
+            sent.push(Sent {
+                token,
+                source: self.source.clone(),
+                folder: self.folder.clone(),
+            })
+        });
+        let waiting = Waiting(token);
         async move {
-            let answer: Value =
-                serde_json::from_str(&rx.await.ok().flatten().ok_or(())?).map_err(|_| ())?;
+            let answer = rx.await.ok().flatten();
+            drop(waiting);
+            let answer: Value = serde_json::from_str(&answer.ok_or(())?).map_err(|_| ())?;
             if answer.get("error").is_some() {
                 return Err(());
             }

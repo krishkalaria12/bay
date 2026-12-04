@@ -290,10 +290,21 @@ impl CommandBar {
             .unwrap_or(true);
         let private = b.windows.get(&self.window_id).is_some_and(|w| w.incognito);
         let result = build_suggestions(&self.typed, &source, &options);
-        let (lead, after) = shown_actions(
-            &query,
-            &bar_actions(b, &self.window_id, false, crate::commands::runs),
-        );
+        let has_page = b
+            .active_tab_id(&self.window_id, None)
+            .and_then(|id| b.tabs.get(&id))
+            .is_some_and(|tab| !tab.url.is_empty());
+        let mut actions = bar_actions(b, &self.window_id, false, crate::commands::runs);
+        actions.extend(crate::plugins::bar_commands(has_page).into_iter().map(
+            |(id, title, icon, keywords)| BarAction {
+                id,
+                title,
+                icon,
+                hint: None,
+                keywords,
+            },
+        ));
+        let (lead, after) = shown_actions(&query, &actions);
         self.items = with_actions(result.items, lead.as_ref(), &after);
         self.actions = lead.into_iter().chain(after).collect();
         self.completion = if self.suppress_completion {
@@ -769,6 +780,17 @@ impl CommandBar {
         });
         let shell = self.shell.clone();
         cx.defer(move |cx| {
+            if id.starts_with("plugin:") {
+                let tab = shell.read(cx).store.active_tab_id(&w, None);
+                crate::plugins::run_choice(
+                    &w,
+                    &id,
+                    crate::plugins::Source::CommandBar,
+                    tab.as_deref(),
+                    cx,
+                );
+                return;
+            }
             shell.update(cx, |shell, cx| {
                 crate::commands::run(shell, &id, cx);
                 shell.changed(cx);

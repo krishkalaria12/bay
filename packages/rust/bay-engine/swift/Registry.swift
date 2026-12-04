@@ -9,4 +9,5 @@ func registerMacServices() {
   registerSyncServices()
   registerProfileServices()
   registerSharingServices()
+  registerPluginServices()
 }

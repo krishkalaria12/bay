@@ -70,10 +70,11 @@ fn model_status() -> String {
 
 /// Whether the tab's page can be asked about now (canAskPage, with a web page in front).
 pub fn can_ask(b: &Browser, tab_id: &str) -> bool {
-    b.tabs.get(tab_id).is_some_and(|t| {
-        let internal = bay_state::model::internal_page_of(t.destination()).is_some();
-        ask_page::can_ask(&t.url, internal, &model_status())
-    })
+    !crate::kill_switches::off("askPage")
+        && b.tabs.get(tab_id).is_some_and(|t| {
+            let internal = bay_state::model::internal_page_of(t.destination()).is_some();
+            ask_page::can_ask(&t.url, internal, &model_status())
+        })
 }
 
 /// The askPage command: opens the card on the window's page, its field taking the keyboard.
