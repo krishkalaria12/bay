@@ -7,6 +7,7 @@ use clap::{Args, Parser, Subcommand};
 use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
 use bay_cli::output::{complain, fail, say};
+use bay_cli::scripts_cli;
 use bay_cli::skills;
 use bay_cli::version::VERSION;
 
@@ -52,6 +53,86 @@ enum Command {
     /// install the bay agent skill
     #[command(long_about = SKILLS_LONG)]
     Skills(SkillsArgs),
+    /// write, test and install userscripts
+    #[command(long_about = scripts_cli::SCRIPTS_DESCRIPTION)]
+    Scripts(ScriptsArgs),
+}
+
+#[derive(Args)]
+struct ScriptsArgs {
+    #[command(subcommand)]
+    command: ScriptsCommand,
+}
+
+#[derive(Subcommand)]
+enum ScriptsCommand {
+    /// scaffold NAME.user.ts in the current directory
+    New {
+        /// the script's name
+        name: Option<String>,
+        /// a page pattern it runs on (repeatable)
+        #[arg(long = "match")]
+        patterns: Vec<String>,
+    },
+    /// run it once in a background tab of its own and report what it did
+    #[command(long_about = scripts_cli::TEST_DESCRIPTION)]
+    Test {
+        /// the script to test
+        file: Option<String>,
+        /// the page to open (else the first concrete @match)
+        #[arg(long)]
+        url: Option<String>,
+        /// a JavaScript expression that must turn truthy
+        #[arg(long)]
+        expect: Option<String>,
+        /// listen this many seconds after the page loaded
+        #[arg(long, default_value_t = 2.0, value_parser = seconds)]
+        wait: f64,
+        /// save a PNG of the page here
+        #[arg(long)]
+        screenshot: Option<String>,
+        /// leave the test tab open
+        #[arg(long)]
+        keep: bool,
+        /// print the report as JSON
+        #[arg(long)]
+        json: bool,
+        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+        #[arg(long = "data-dir")]
+        data_dir: Option<String>,
+        /// a plain DevTools server's port on 127.0.0.1
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
+        port: Option<i64>,
+        /// a ws://host:port/devtools/browser/<id> URL
+        #[arg(long)]
+        ws: Option<String>,
+    },
+    /// build it and have Bay run it (needs "Let the bay command control Bay" on)
+    #[command(long_about = scripts_cli::INSTALL_DESCRIPTION)]
+    Install {
+        /// the script to install
+        file: Option<String>,
+        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+        #[arg(long = "data-dir")]
+        data_dir: Option<String>,
+    },
+    /// remove an installed script by @name or id
+    Uninstall {
+        /// the script's @name or id
+        name: Option<String>,
+        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+        #[arg(long = "data-dir")]
+        data_dir: Option<String>,
+    },
+    /// the installed scripts
+    List {
+        /// print the scripts as JSON
+        #[arg(long)]
+        json: bool,
+        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+        #[arg(long = "data-dir")]
+        data_dir: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -132,10 +213,60 @@ fn run(args: &[String]) -> i32 {
                 skills::install(&targets, project)
             }
         },
+        Command::Scripts(args) => run_scripts(args.command),
     };
 
     lease.release();
     status
+}
+
+fn run_scripts(command: ScriptsCommand) -> i32 {
+    match command {
+        ScriptsCommand::New { name, patterns } => scripts_cli::new(name, patterns),
+        ScriptsCommand::Test {
+            file,
+            url,
+            expect,
+            wait,
+            screenshot,
+            keep,
+            json,
+            data_dir,
+            port,
+            ws,
+        } => block_on(scripts_cli::test(scripts_cli::TestRequest {
+            file,
+            url,
+            expect,
+            wait,
+            screenshot,
+            keep,
+            json,
+            choice: EndpointChoice {
+                ws,
+                port,
+                data_dir: data_dir.clone(),
+            },
+            data_dir,
+        })),
+        ScriptsCommand::Install { file, data_dir } => {
+            block_on(scripts_cli::install(file, data_dir))
+        }
+        ScriptsCommand::Uninstall { name, data_dir } => {
+            block_on(scripts_cli::uninstall(name, data_dir))
+        }
+        ScriptsCommand::List { json, data_dir } => block_on(scripts_cli::list(json, data_dir)),
+    }
+}
+
+fn block_on<F: std::future::Future<Output = i32>>(future: F) -> i32 {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(future),
+        Err(error) => fail(1, &format!("bay: {error}")).status,
+    }
 }
 
 fn clap_failure(error: &clap::Error, args: &[String]) -> i32 {

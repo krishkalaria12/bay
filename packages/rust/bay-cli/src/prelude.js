@@ -7,8 +7,9 @@
 //   __bayNextEvent()    -> one CDP event, as JSON
 //   __bayLog(level, text)
 // Globals: __bayEndpoint, __bayRoot, __bayFilename, __bayHome.
+/* oxlint-disable anti-slop/no-runtime-typeof -- QuickJS prelude inspects untyped user JS values and CDP JSON payloads */
 
-const NOT_REACHABLE = "Bay isn't running, or \"Let the bay command control Bay\" is off in Settings.";
+const NOT_REACHABLE = 'Bay isn\'t running, or "Let the bay command control Bay" is off in Settings.';
 const NO_PAGE_TAB = "the user isn't on a web page (New Tab or another Bay view); open one with new_tab(url) or pick one from tabs";
 const NO_VISIBLE_TAB = "no web page is visible (New Tab, another Bay view, or a hidden window); open one with new_tab(url) or pick one from tabs";
 
@@ -20,16 +21,28 @@ class BayError extends Error {
 }
 
 class NoPageTab extends BayError {}
+
 class ElementNotFound extends BayError {}
+
 class WaitElementTimeout extends BayError {}
+
 class WaitTimeout extends BayError {}
+
 class PageLoadTimeout extends BayError {}
+
 class NavigationError extends BayError {}
+
 class ScriptEvaluationError extends BayError {}
+
 class CdpError extends BayError {}
+
 class ConnectionLost extends BayError {}
+
 class EndpointError extends BayError {}
+
 class BrowsingDataError extends BayError {}
+
+// oxlint-disable-next-line no-unused-vars -- exposed to user snippets evaluated after the prelude
 class ForbiddenCommand extends BayError {}
 
 const messageOf = (error) => (error instanceof Error ? error.message || error.name : String(error));
@@ -56,15 +69,21 @@ async function call(op, arg) {
 
 function inspect(value, depth = 0, seen = []) {
   if (value === null) return "null";
+
   if (value === undefined) return "undefined";
 
   const type = typeof value;
 
   if (type === "string") return depth === 0 ? value : JSON.stringify(value);
+
   if (type === "number" || type === "boolean" || type === "bigint") return String(value);
+
   if (type === "symbol") return value.toString();
+
   if (type === "function") return value.name ? `[Function: ${value.name}]` : "[Function (anonymous)]";
+
   if (seen.includes(value)) return "[Circular]";
+
   if (depth > 4) return Array.isArray(value) ? "[Array]" : "[Object]";
 
   seen = seen.concat([value]);
@@ -73,16 +92,19 @@ function inspect(value, depth = 0, seen = []) {
 
   if (Array.isArray(value)) {
     const items = value.slice(0, 100).map((item) => inspect(item, depth + 1, seen));
+
     return `[ ${items.join(", ")}${value.length > 100 ? `, … ${value.length - 100} more` : ""} ]`;
   }
 
   if (value instanceof Map) {
     const items = [...value.entries()].slice(0, 50).map(([k, v]) => `${inspect(k, depth + 1, seen)} => ${inspect(v, depth + 1, seen)}`);
+
     return `Map(${value.size}) { ${items.join(", ")} }`;
   }
 
   if (value instanceof Set) {
     const items = [...value].slice(0, 100).map((item) => inspect(item, depth + 1, seen));
+
     return `Set(${value.size}) { ${items.join(", ")} }`;
   }
 
@@ -94,13 +116,16 @@ function inspect(value, depth = 0, seen = []) {
   return `${name ? `${name} ` : ""}{ ${body} }`;
 }
 
+// oxlint-disable-next-line no-unused-vars -- called from engine.rs after running the snippet
 function bayText(value) {
   if (value === undefined || value === null) return null;
+
   if (typeof value === "string") return value;
 
   return inspect(value, 0);
 }
 
+// oxlint-disable-next-line no-unused-vars -- called from engine.rs after running the snippet
 function bayJson(value) {
   try {
     const text = JSON.stringify(value, (_, nested) => (typeof nested === "bigint" ? nested.toString() : nested), 2);
@@ -117,6 +142,7 @@ function logLine(args) {
   return args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, 0))).join(" ");
 }
 
+// oxlint-disable-next-line no-unused-vars -- shadows global console for bay exec snippets
 const console = {
   log: (...args) => __bayLog("log", logLine(args)),
   info: (...args) => __bayLog("info", logLine(args)),
@@ -247,6 +273,7 @@ class Cdp {
     const params = message.params && typeof message.params === "object" ? message.params : {};
     const sessionId = typeof message.sessionId === "string" ? message.sessionId : undefined;
 
+    // oxlint-disable-next-line unicorn/no-useless-spread -- snapshot subscribers so changes during delivery affect the next event
     for (const listener of [...this.listeners]) {
       try {
         listener(method, params, sessionId);
@@ -487,6 +514,7 @@ class Tab {
       const description = exception ? exception.description : undefined;
       const exceptionValue = exception ? exception.value : undefined;
       const detailText = details.text;
+
       const text =
         (typeof description === "string" && description) ||
         (typeof exceptionValue === "string" && exceptionValue) ||
@@ -569,6 +597,7 @@ class Tab {
       if (session !== sessionId) return;
 
       if (method === "Page.frameStartedLoading" || method === "Page.frameNavigated") started = true;
+
       if (method === "Page.loadEventFired") loaded = true;
     });
 
@@ -578,6 +607,7 @@ class Tab {
 
       while (Date.now() < deadline) {
         if (loaded && started) return;
+
         if (loaded) return;
 
         await sleep(100);
@@ -664,12 +694,14 @@ class Tab {
 
     for (;;) {
       if (await exists(this, selector, 0)) return new Element(this, selector, 0);
+
       if (Date.now() >= deadline) break;
 
       await sleep(ELEMENT_POLL);
     }
 
     if (!raise) return null;
+
     if (timeout > 0) throw new WaitElementTimeout(`no element matched ${selector} in ${timeout / 1000}s`);
 
     throw new ElementNotFound(`no element matched ${selector}`);
@@ -683,12 +715,14 @@ class Tab {
       const count = await countOf(this, selector);
 
       if (count > 0) return Array.from({ length: count }, (_, index) => new Element(this, selector, index));
+
       if (Date.now() >= deadline) break;
 
       await sleep(ELEMENT_POLL);
     }
 
     if (options.raiseExc === false) return [];
+
     if (timeout > 0) throw new WaitElementTimeout(`no element matched ${selector} in ${timeout / 1000}s`);
 
     throw new ElementNotFound(`no element matched ${selector}`);
@@ -850,6 +884,7 @@ class Element {
     await this.focus();
 
     if (body) await this.tab.send("Input.insertText", { text: body });
+
     if (submit) await this.tab.pressKey("Enter");
   }
 
@@ -947,6 +982,7 @@ function selectorFor(options) {
   let selector = tag;
 
   if (className) selector += `.${cssEscape(className)}`;
+
   if (name) selector += `[name=${JSON.stringify(name)}]`;
 
   for (const [key, value] of Object.entries(attributes)) {
@@ -966,6 +1002,7 @@ function cssEscape(value) {
 
 function xpathLiteral(value) {
   if (!value.includes("'")) return `'${value}'`;
+
   if (!value.includes('"')) return `"${value}"`;
 
   return `concat(${value
@@ -982,6 +1019,7 @@ function splitEnter(text) {
 
 function expandPath(path) {
   if (path === "~") return __bayHome;
+
   if (path.startsWith("~/")) return `${__bayHome}/${path.slice(2)}`;
 
   return path;
@@ -1085,8 +1123,11 @@ function createNoTab(message = NO_PAGE_TAB) {
     {
       get(_, prop) {
         if (prop === Symbol.toPrimitive) return () => false;
+
         if (prop === "toString") return () => "<no web page tab>";
+
         if (prop === "valueOf") return () => false;
+
         if (prop === "then") return undefined;
 
         throw new NoPageTab(message);
@@ -1097,6 +1138,7 @@ function createNoTab(message = NO_PAGE_TAB) {
 
 function buildNamespace(session, filename, root, current, pageTabs) {
   const tabs = [...pageTabs];
+
   const newTab = async (url = "about:blank", background = true) => {
     const tab = await session.newTab(url, background);
     tabs.push(tab);

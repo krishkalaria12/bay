@@ -676,6 +676,7 @@ dependencies = [
  "chrono",
  "clap",
  "futures-util",
+ "idna",
  "libc",
  "oxc_allocator",
  "oxc_ast",

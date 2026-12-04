@@ -103,7 +103,7 @@ fn unparenthesize<'a>(expression: &'a Expression<'a>) -> &'a Expression<'a> {
     }
 }
 
-fn source_type_for(filename: &str) -> SourceType {
+pub fn source_type_for(filename: &str) -> SourceType {
     let lower = filename.to_ascii_lowercase();
 
     if lower.ends_with(".tsx") || lower.ends_with(".jsx") {

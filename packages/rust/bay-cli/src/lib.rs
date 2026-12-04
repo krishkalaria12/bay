@@ -5,6 +5,7 @@
 //! to coding agents, and `bay on` runs a program when something happens in Bay.
 
 pub mod browsing;
+pub mod bundle;
 pub mod cdp;
 pub mod control_file_security;
 pub mod endpoint;
@@ -14,7 +15,12 @@ pub mod http;
 pub mod lease;
 pub mod output;
 pub mod redact;
+pub mod scripts_cli;
+pub mod scripts_store;
+pub mod scripts_test;
 pub mod skills;
 pub mod transform;
+pub mod urlmatch;
+pub mod userscript;
 pub mod util;
 pub mod version;

@@ -223,6 +223,32 @@ impl Cdp {
         }
     }
 
+    /// Sends one command and gives back its `result`, with the server's `error` turned into a failure.
+    pub async fn call(
+        &self,
+        method: &str,
+        params: &Value,
+        session: Option<&str>,
+        timeout_ms: u64,
+    ) -> Result<Value, CdpFailure> {
+        let reply = self.send(method, params, session, timeout_ms).await?;
+
+        if let Some(error) = reply.get("error") {
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the command failed");
+
+            return Err(CdpFailure::Cdp(message.to_owned()));
+        }
+
+        Ok(reply
+            .get("result")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({})))
+    }
+
     /// The next event, as one JSON line for the prelude's event loop.
     pub async fn next_event(&self) -> Value {
         self.events
