@@ -214,6 +214,7 @@ impl RowContext {
             window_id: self.window_id.clone(),
             theme: self.theme.clone(),
             row_y: r.y as f32,
+            keyboard_row: self.keyboard_row.clone(),
             rename_field: (self.renaming.as_deref() == Some(r.key.as_str()))
                 .then(|| self.rename_field.clone()),
             strays,

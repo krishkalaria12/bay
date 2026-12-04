@@ -1612,6 +1612,7 @@ impl Shell {
         let media_state = &self.media;
         let page_facts = &self.pages;
         let settings_window = self.settings_window;
+        let live_windows = &self.open;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -1825,7 +1826,16 @@ impl Shell {
                     // Live folders (crate::live::dev): `{"app": "live", "get": "state"}` reads, `"run": …` acts.
                     "live" => {
                         live = command.get("run").map(|_| command.clone());
-                        Some(Ok(crate::live::dev_read(command)))
+                        if command.get("get").and_then(serde_json::Value::as_str) == Some("keyboard") {
+                            let windows = live_windows.iter().filter_map(|(id, open)| {
+                                let view = open.handle.entity(cx).ok()?;
+                                let view = view.read(cx);
+                                Some((id.clone(), serde_json::json!({"state": {"selected": view.sidebar.keyboard_row, "iconPicker": view.live_icon.is_some()}})))
+                            }).collect::<serde_json::Map<String, serde_json::Value>>();
+                            Some(Ok(serde_json::json!(windows)))
+                        } else {
+                            Some(Ok(crate::live::dev_read(command)))
+                        }
                     }
                     // Extensions (crate::extensions::dev): `{"app": "extensions"}` reads, `"do": …` acts.
                     "extensions" => {

@@ -888,6 +888,9 @@ fn keyboard_rows(
                 Some(*collapsed),
             )),
             RowKind::File(file) => out.extend(file.keyboard()),
+            RowKind::Live(folder) => {
+                out.extend(crate::live::keyboard::entries(b, window_id, folder))
+            }
             _ => {}
         }
     }
@@ -1010,7 +1013,11 @@ impl BrowserWindow {
             .or_else(|| {
                 active.and_then(|a| {
                     rows.iter()
-                        .find(|(k, _, _)| *k == format!("t:{a}"))
+                        .find(|(k, _, _)| {
+                            *k == format!("t:{a}")
+                                || crate::live::keyboard::tab_id(b, &self.id, k).as_ref()
+                                    == Some(&a)
+                        })
                         .map(|r| r.0.clone())
                 })
             })
@@ -1053,6 +1060,24 @@ impl BrowserWindow {
             inner_width(width) as f64,
             field_shown(b, &self.id),
         );
+        if let Some((block, y, height)) = crate::live::keyboard::bounds(b, &self.id, &key)
+            && let Some(row) = layout.rows.iter().find(|row| row.key == block)
+        {
+            let offset = self.sidebar.scroll.offset();
+            let top = row.y + y + f64::from(f32::from(offset.y));
+            let viewport = f64::from(f32::from(self.sidebar.scroll.bounds().size.height));
+            let shift = if top < 0. {
+                -top
+            } else if top + height > viewport {
+                viewport - top - height
+            } else {
+                0.
+            };
+            self.sidebar
+                .scroll
+                .set_offset(gpui::point(offset.x, offset.y + px(shift as f32)));
+            return;
+        }
         if let Some(i) = layout.rows.iter().position(|r| r.key == key || matches!(&r.kind, RowKind::Tiles { ids, .. } if ids.iter().any(|id| format!("t:{id}") == key))) {
             self.sidebar.scroll.scroll_to_item(i);
         }
@@ -1098,7 +1123,9 @@ impl BrowserWindow {
     }
 
     fn fold(&mut self, key: &str, collapsed: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.file_key(key, crate::mac::files::Key::Fold(collapsed), window, cx) {
+        if crate::live::keyboard::fold(key, collapsed, cx)
+            || self.file_key(key, crate::mac::files::Key::Fold(collapsed), window, cx)
+        {
             return;
         }
         let (kind, id) = key
@@ -1155,6 +1182,21 @@ impl BrowserWindow {
         if self.file_key(&key, crate::mac::files::Key::Enter, window, cx) {
             return;
         }
+        if let Some(opened) = crate::live::keyboard::open(&self.shell, &self.id, &key, cx) {
+            match opened {
+                crate::live::keyboard::Opened::Page => {
+                    self.sidebar.keyboard_row = None;
+                    window.focus(&self.focus_handle_for_page(cx), cx);
+                }
+                crate::live::keyboard::Opened::Rows(row) => {
+                    self.sidebar.keyboard_row = Some(row);
+                    self.reveal_row(cx);
+                    window.focus(&self.sidebar_focus, cx);
+                    cx.notify();
+                }
+            }
+            return;
+        }
         let tab = self.row_tab(&key, cx);
         if let Some(tab) = tab {
             let (shell, w) = (self.shell.clone(), self.id.clone());
@@ -1170,6 +1212,9 @@ impl BrowserWindow {
         match key.split_once(':') {
             Some(("t", id)) => Some(id.to_owned()),
             Some(("s", id)) => b.splits.get(id).and_then(|s| s.tab_ids.first().cloned()),
+            Some(("li" | "lx", id)) => id
+                .split_once('|')
+                .and_then(|(folder, item)| crate::live::item_tab(b, &self.id, folder, item)),
             _ => None,
         }
     }
@@ -1223,6 +1268,11 @@ impl BrowserWindow {
                     b.close_tabs(&tabs);
                 }
                 Some(("g", id)) => b.close_group(id),
+                Some(("li" | "lx", _)) => {
+                    if let Some(tab) = crate::live::keyboard::tab_id(b, &w, &key) {
+                        b.close_tab(&tab);
+                    }
+                }
                 _ => {}
             })
         });
@@ -1239,10 +1289,15 @@ impl BrowserWindow {
     /// ⌘Z on the sidebar or the window (not in a page or a field): the window's last sidebar edit undone.
     pub fn undo_edit(&mut self, _: &UndoEdit, _: &mut Window, cx: &mut Context<Self>) {
         let (shell, w) = (self.shell.clone(), self.id.clone());
-        update_store(&shell, cx, |b| {
-            if b.undo_sidebar_edit(&w).is_none() {
+        let mut action = None;
+        update_store(&shell, cx, |b| match b.undo_sidebar_edit(&w) {
+            None => {
                 b.undo_pinned_folder_move();
             }
+            Some(next) => action = next,
         });
+        if let Some((kind, data)) = action {
+            crate::live::undo(&kind, &data, cx);
+        }
     }
 }

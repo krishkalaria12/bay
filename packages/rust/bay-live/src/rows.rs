@@ -2,6 +2,7 @@
 //! items, stacks of pull requests, Show More, the note when it has nothing, its tabs whose items left, and the
 //! completed footer, with each row's place in the block.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use crate::store::LiveState;
@@ -227,16 +228,36 @@ pub fn block_layout(state: &LiveState, folder_id: &str, view: &BlockView) -> Blo
         return BlockLayout::default();
     };
     let show_all = |key: &str| state.show_all.get(key).copied().unwrap_or(false);
-    let rows = folder_rows(
-        folder_id,
-        folder.kind,
-        state.items_of(folder_id),
-        &show_all,
-        LIVE_PAGE_SIZE,
-    );
+    let finishing: HashSet<&str> = state
+        .completed
+        .get(folder_id)
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            state
+                .completing
+                .get(folder_id)
+                .is_some_and(|ids| ids.contains(&c.item.id))
+                && view.now.saturating_sub(c.at) >= crate::refresh::COMPLETION_MS as i64 - 420
+        })
+        .map(|c| c.item.id.as_str())
+        .collect();
+    let items: Cow<'_, [LiveItem]> = if finishing.is_empty() {
+        Cow::Borrowed(state.items_of(folder_id))
+    } else {
+        Cow::Owned(
+            state
+                .items_of(folder_id)
+                .iter()
+                .filter(|item| !finishing.contains(item.id.as_str()))
+                .cloned()
+                .collect(),
+        )
+    };
+    let rows = folder_rows(folder_id, folder.kind, &items, &show_all, LIVE_PAGE_SIZE);
     // Each entry: its key and its rows (a stack's items, the completed footer's, go with it).
     let mut entries: Vec<(String, Vec<(BlockRow, f64)>)> = Vec::new();
-    if rows.is_empty() {
+    if rows.is_empty() && finishing.is_empty() {
         entries.push(("note".into(), vec![(BlockRow::Note, NOTE_HEIGHT)]));
     }
     for row in &rows {
@@ -421,6 +442,52 @@ mod tests {
             folder_rows("f", FolderKind::PullRequests, &items, &all, LIVE_PAGE_SIZE).len(),
             11
         );
+    }
+
+    #[test]
+    fn completed_rows_start_folding_before_the_completion_record_is_removed() {
+        let mut state = LiveState::default();
+        let id = state.create_folder("f".into(), "sp", FolderKind::PullRequests, None, 0);
+        let page = item("a", Section::Authored, None);
+        state.items.insert(id.clone(), vec![page.clone()]);
+        state.completing.insert(id.clone(), vec![page.id.clone()]);
+        state.completed.insert(
+            id.clone(),
+            vec![CompletedItem {
+                item: page,
+                state: crate::CompletionState::Merged,
+                at: 1000,
+            }],
+        );
+        let before = block_layout(
+            &state,
+            &id,
+            &BlockView {
+                now: 3000,
+                ..Default::default()
+            },
+        );
+        assert!(
+            before
+                .rows
+                .iter()
+                .any(|r| matches!(r.row, BlockRow::Item { .. }))
+        );
+        let folding = block_layout(
+            &state,
+            &id,
+            &BlockView {
+                now: 3200,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !folding
+                .rows
+                .iter()
+                .any(|r| matches!(r.row, BlockRow::Item { .. } | BlockRow::Note))
+        );
+        assert!(state.completing.contains_key(&id));
     }
 
     #[test]

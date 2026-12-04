@@ -123,6 +123,7 @@ pub struct BlockContext {
     pub theme: Theme,
     /// The block's top in the list, for the hover card's place.
     pub row_y: f32,
+    pub keyboard_row: Option<String>,
     /// Its header's field while it's renamed.
     pub rename_field: Option<Entity<bay_widgets::text_input::TextInput>>,
     /// The rows of its stray tabs, drawn as tab rows.
@@ -234,6 +235,17 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
                 .left(px(PAD as f32))
                 .right(px(PAD as f32))
                 .h(px(placed.height as f32))
+                .overflow_hidden()
+                .opacity(super::motion::opacity(
+                    &ctx.window_id,
+                    folder_id,
+                    &placed.row,
+                ))
+                .when(
+                    ctx.keyboard_row.is_some()
+                        && ctx.keyboard_row == super::keyboard::row_key(folder_id, &placed.row),
+                    |row| row.rounded(px(8.)).bg(color(&ctx.theme.tab_hover)),
+                )
                 .child(body)
                 .into_any_element()
         })
@@ -247,6 +259,7 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
         .bg(t.fill)
         .border(px(BORDER as f32))
         .border_color(t.stroke)
+        .overflow_hidden()
         .children(rows)
         .into_any_element()
 }
@@ -360,6 +373,7 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
             .tooltip(bay_widgets::tooltip(tip))
             .child(
                 Icon::new("arrow.clockwise")
+                    .spinning()
                     .size(10.)
                     .weight(600)
                     .color(color(&theme.text_secondary)),

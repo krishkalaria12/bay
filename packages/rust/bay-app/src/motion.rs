@@ -58,6 +58,7 @@ fn space_index(b: &bay_state::Browser, window_id: &str) -> Option<(usize, usize)
 impl crate::window::BrowserWindow {
     /// Anything in the window still moving: it keeps asking for frames until it lands.
     pub fn animating(&mut self, cx: &mut gpui::App) -> bool {
+        crate::live::motion::reduce_motion(cx.reduce_motion());
         let now = now();
         if self.motion.pager.moving() && !self.motion.pager.tracking() {
             self.motion.pager.frame(now);
@@ -74,6 +75,7 @@ impl crate::window::BrowserWindow {
         let shell = self.shell.read(cx);
         self.motion.pager.moving()
             || self.motion.flight.is_some()
+            || crate::live::motion::moving(&self.id)
             || crate::tidy::divider::waving(&shell.store, &self.id)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
