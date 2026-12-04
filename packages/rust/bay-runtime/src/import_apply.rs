@@ -3,11 +3,13 @@
 //! Zen's spaces with their pins and folders. Bookmarks reach Chrome through the store's bookmark sync, history through
 //! its ImportHistory effect.
 
+use std::collections::HashSet;
+
 use bay_state::Browser;
 use bay_state::store::{BookmarkDraft, HistoryRow, NewTab};
 use serde_json::{Value, json};
 
-use crate::import_flow::{Counts, profile_color_for};
+use crate::import_flow::{Counts, DiaProfile, profile_color_for};
 
 /// An over-long title is cut to this (IMPORT_TITLE_CHARS).
 pub const TITLE_CHARS: usize = 4096;
@@ -411,69 +413,165 @@ pub fn tabs_of(value: Option<&Value>, pinned: Option<bool>) -> Vec<TabDraft> {
         .collect()
 }
 
-/// One profile's result into the space (applyResult): bookmarks, history, its open tabs (unless it brings spaces),
-/// and its favorites as pinned tabs.
-pub fn apply_result(b: &mut Browser, space_id: &str, result: &Value, browser_name: &str) -> Counts {
-    let mut counts = Counts::default();
-    if let Some(root) = result.get("bookmarks") {
-        counts.bookmarks += import_bookmarks(b, space_id, root, browser_name);
+/// A profile's bookmarks and history into the space (applyResult's first half).
+pub fn apply_records(b: &mut Browser, space_id: &str, result: &Value, browser: &str) -> Counts {
+    let entries = result.get("history").and_then(Value::as_array);
+    Counts {
+        bookmarks: result
+            .get("bookmarks")
+            .map_or(0, |root| import_bookmarks(b, space_id, root, browser)),
+        history: entries.map_or(0, |entries| import_history(b, space_id, entries)),
+        ..Default::default()
     }
-    if let Some(entries) = result.get("history").and_then(Value::as_array) {
-        counts.history += import_history(b, space_id, entries);
-    }
+}
+
+/// Its open tabs (unless it brings spaces) and its favorites as pinned tabs, once its sign-ins are in, so they load
+/// signed in; how many.
+pub fn apply_tabs(b: &mut Browser, space_id: &str, result: &Value) -> usize {
     let has_spaces = result
         .get("spaces")
         .and_then(Value::as_array)
         .is_some_and(|s| !s.is_empty());
-    if !has_spaces {
-        counts.tabs += import_tabs(
-            b,
-            space_id,
-            &tabs_of(result.get("tabs"), None),
-            Some("Imported"),
-        );
-    }
-    counts.tabs += import_tabs(
-        b,
-        space_id,
-        &tabs_of(result.get("favorites"), Some(true)),
-        None,
-    );
-    counts
+    let open = if has_spaces {
+        0
+    } else {
+        let tabs = tabs_of(result.get("tabs"), None);
+        import_tabs(b, space_id, &tabs, Some("Imported"))
+    };
+    open + import_favorites(b, space_id, result)
 }
 
-/// A space's result into the space made for it (applySpacedProfile's per destination): the profile's shared data, the
-/// space's pins and tabs, and its own favorites (Zen's essentials).
-pub fn apply_space(
+/// A profile's or a space's favorites as pinned tabs.
+fn import_favorites(b: &mut Browser, space_id: &str, from: &Value) -> usize {
+    let tabs = tabs_of(from.get("favorites"), Some(true));
+    import_tabs(b, space_id, &tabs, None)
+}
+
+/// What an Arc or Zen space adds to its profile's data (applySpacedProfile): its pins and tabs, and its own favorites
+/// (Zen's essentials); how many tabs.
+pub fn apply_space(b: &mut Browser, space_id: &str, space: &Value) -> usize {
+    import_arc_space(b, space_id, space) + import_favorites(b, space_id, space)
+}
+
+/// Safari's bookmarks and its first profile's history (applySafari).
+pub fn apply_safari(b: &mut Browser, space_id: &str, data: &Value) -> Counts {
+    let profiles = data["profiles"].as_array().map_or(&[][..], Vec::as_slice);
+    let history = profiles
+        .iter()
+        .find(|p| text(p, "name").is_empty())
+        .or(profiles.first())
+        .map_or(Value::Null, |p| p["history"].clone());
+    apply_records(
+        b,
+        space_id,
+        &json!({ "bookmarks": data["bookmarks"], "history": history }),
+        "Safari",
+    )
+}
+
+/// The same page, whatever the host's case and the root path's slash.
+fn page_key(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(at);
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    format!(
+        "{}://{}{slash}{path}",
+        scheme.to_lowercase(),
+        host.to_lowercase()
+    )
+}
+
+/// A Dia profile's pinned and open pages the space doesn't have (importDiaProfile); how many tabs.
+pub fn import_dia_profile(
     b: &mut Browser,
     space_id: &str,
-    result: &Value,
-    space: &Value,
-    browser_name: &str,
-) -> Counts {
-    let mut counts = apply_result(b, space_id, result, browser_name);
-    counts.tabs += import_arc_space(b, space_id, space);
-    counts.tabs += import_tabs(
-        b,
-        space_id,
-        &tabs_of(space.get("favorites"), Some(true)),
-        None,
-    );
-    counts
+    profile: &DiaProfile,
+    pinned: bool,
+    open: bool,
+) -> usize {
+    let mut have: HashSet<String> = b
+        .tabs
+        .values()
+        .filter(|t| t.space_id == space_id)
+        .flat_map(|t| [Some(&t.url), t.pinned_url.as_ref()])
+        .flatten()
+        .map(|url| page_key(url))
+        .collect();
+    let mut fresh = |tabs: &[Value], pinned: bool| -> Vec<TabDraft> {
+        tabs.iter()
+            .map(TabDraft::of)
+            .filter(|t| have.insert(page_key(&t.url)))
+            .map(|t| TabDraft { pinned, ..t })
+            .collect()
+    };
+    let pins = if pinned {
+        fresh(&profile.pinned, true)
+    } else {
+        Vec::new()
+    };
+    let tabs = if open {
+        fresh(&profile.tabs, false)
+    } else {
+        Vec::new()
+    };
+    let mut count = 0;
+    if pinned {
+        count += import_tabs(b, space_id, &pins, None);
+    }
+    if open {
+        count += import_tabs(b, space_id, &tabs, Some("Imported"));
+    }
+    count
 }
 
-/// Where a profile's or space's data goes: the first into `target`, each other into a new space named for it, its
-/// colour the nearest space colour and its emoji its icon.
-pub fn destination(
-    b: &mut Browser,
-    index: usize,
-    target: &str,
-    name: &str,
-    color: Option<&str>,
-    emoji: Option<&str>,
-) -> String {
-    if index == 0 && b.spaces.contains_key(target) {
-        return target.to_owned();
-    }
+/// The passwords to save: site, name, password. One without a web address or a password is left out (importPasswords).
+pub fn password_rows(credentials: &Value) -> Vec<(String, String, String)> {
+    let origin = |url: &str| {
+        let (scheme, rest) = url.split_once("://")?;
+        let plain = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+        let host = rest.split(['/', '?', '#']).next()?;
+        (plain && !host.is_empty()).then(|| format!("{scheme}://{host}"))
+    };
+    credentials
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let realm = text(c, "realm");
+            let site = origin(if realm.starts_with("http") {
+                realm
+            } else {
+                text(c, "url")
+            })?;
+            let password = text(c, "password");
+            (!password.is_empty())
+                .then(|| (site, text(c, "username").to_owned(), password.to_owned()))
+        })
+        .collect()
+}
+
+/// The space a profile's or space's data would share a name with, if the import hasn't used it: "Import as new Space?"
+/// asks which it becomes.
+pub fn clash(b: &Browser, name: &str, used: &[String]) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    b.space_order
+        .iter()
+        .find(|id| {
+            !used.contains(id)
+                && b.spaces
+                    .get(*id)
+                    .is_some_and(|s| s.name.trim().to_lowercase() == name)
+        })
+        .cloned()
+}
+
+/// A new space named for a profile or space, its colour the nearest space colour and its emoji its icon.
+pub fn new_space(b: &mut Browser, name: &str, color: Option<&str>, emoji: Option<&str>) -> String {
     b.create_space(name, profile_color_for(color), None, emoji, None)
 }

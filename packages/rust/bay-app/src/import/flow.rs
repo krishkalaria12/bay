@@ -7,18 +7,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod run;
+
 use bay_runtime::import_apply;
 use bay_runtime::import_flow::{
-    self as logic, BrowserSource, Counts, DONE_DELAY_MS, Failure, Status, Step, WRITABLE,
+    self as logic, BrowserSource, Counts, DONE_DELAY_MS, DiaTabs, Failure, Locked, Status, Step,
 };
-use futures::StreamExt;
 use gpui::{Context, Entity};
 use serde_json::Value;
 
 use crate::app::Shell;
-
-/// What the profile's read gave: its result, or why it failed.
-type Read = Result<Value, bay_import::Failure>;
 
 pub struct ImportFlow {
     shell: Entity<Shell>,
@@ -43,6 +41,9 @@ pub struct ImportFlow {
     cancel: Arc<AtomicBool>,
     /// The browser chosen last: an answer about an earlier choice isn't shown for this one.
     choice: u64,
+    job: String,
+    locked: Vec<Locked>,
+    dia: DiaTabs,
 }
 
 impl ImportFlow {
@@ -67,6 +68,14 @@ impl ImportFlow {
             requested,
             cancel: Arc::new(AtomicBool::new(false)),
             choice: 0,
+            job: format!(
+                "import-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos())
+            ),
+            locked: Vec::new(),
+            dia: DiaTabs::default(),
         };
         let places = super::places();
         cx.spawn(async move |this, cx| {
@@ -104,6 +113,7 @@ impl ImportFlow {
         let Some(b) = self.browsers.iter().find(|b| b.id == id).cloned() else {
             return;
         };
+        self.cancel();
         self.choice += 1;
         self.source_profiles = logic::default_profiles(&b);
         self.spaces = b.all_spaces().into_iter().map(|(s, _)| s.id).collect();
@@ -157,13 +167,46 @@ impl ImportFlow {
         self.run(kinds, cx);
     }
 
-    /// The unlock step's Continue: macOS's keychain item isn't asked for in this build.
+    /// Unlock only after the person chooses Continue; test copies use an injected secret.
     pub fn unlock(&mut self, cx: &mut Context<Self>) {
-        let name = self.source.as_ref().map_or("", |s| s.name.as_str());
-        self.error = Some(format!(
-            "This build of Bay can't open {name}'s keychain item yet. Skip the encrypted data to bring the rest."
-        ));
-        cx.notify();
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        self.unlocking = true;
+        let choice = self.choice;
+        let job = self.job.clone();
+        cx.spawn(async move |this, cx| {
+            let result = run::service(
+                "import.unlock",
+                serde_json::json!({"browser": source.id, "job": job}),
+            )
+            .await;
+            let _ = this.update(cx, |flow, cx| {
+                if flow.choice != choice {
+                    return;
+                }
+                flow.unlocking = false;
+                if result["unlocked"] == true {
+                    flow.run(flow.kinds.clone(), cx);
+                } else {
+                    flow.error = Some(logic::unlock_failed(&source.name));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn unlock_primary(&mut self, password: &str, cx: &mut Context<Self>) {
+        run::unlock_primary(self, password, cx);
+    }
+
+    pub fn safari(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        run::safari(self, path, cx);
+    }
+
+    pub fn dia(&mut self, cx: &mut Context<Self>) {
+        run::dia(self, cx);
     }
 
     /// Without the sealed kinds (addresses need no key).
@@ -180,10 +223,10 @@ impl ImportFlow {
         };
         self.error = None;
         if source.is_safari() {
-            self.error = Some(
-                "Couldn't read Safari's data. Try the export file in the import window.".into(),
-            );
-            return cx.notify();
+            return self.safari(None, cx);
+        }
+        if source.is_dia_tabs() {
+            return self.dia(cx);
         }
         if logic::needs_unlock(&source, &self.kinds) {
             return self.unlock(cx);
@@ -193,178 +236,7 @@ impl ImportFlow {
     }
 
     fn run(&mut self, kinds: BTreeSet<String>, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else {
-            return;
-        };
-        let Some(places) = super::places() else {
-            self.error = Some("Couldn't read that browser's data. Try again.".into());
-            return cx.notify();
-        };
-        let selected: Vec<(String, String)> =
-            logic::selected_profiles(&source, &self.source_profiles, &self.spaces)
-                .into_iter()
-                .map(|p| (p.id.clone(), p.name.clone()))
-                .collect();
-        let order: Vec<&'static str> = logic::requested_kinds(&source, &kinds)
-            .into_iter()
-            .filter(|k| WRITABLE.contains(k))
-            .collect();
-        self.status = order
-            .iter()
-            .map(|k| ((*k).to_owned(), Status::Pending))
-            .collect();
-        self.preparing = if source.is_arc() {
-            self.spaces.len().max(1)
-        } else {
-            selected.len()
-        };
-        self.failures.clear();
-        self.error = None;
-        self.counts = Counts::default();
-        self.notes = logic::unwritable_note(&kinds).into_iter().collect();
-        self.step = Step::Progress;
-        cx.notify();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = cancel.clone();
-        let spaces = source.is_arc().then(|| self.spaces.clone());
-        let (to, mut heard) = futures::channel::mpsc::unbounded::<(String, bool)>();
-        cx.spawn(async move |this, cx| {
-            while let Some((kind, start)) = heard.next().await {
-                let _ = this.update(cx, |flow, cx| {
-                    if let Some((_, status)) = flow.status.iter_mut().find(|(k, _)| *k == kind)
-                        && *status != Status::Failed
-                    {
-                        *status = if start { Status::Active } else { Status::Done };
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        let browser = source.id.clone();
-        cx.spawn(async move |this, cx| {
-            let reads = cx
-                .background_executor()
-                .spawn(async move {
-                    selected
-                        .into_iter()
-                        .map(|(id, name)| {
-                            let read = places.import(
-                                &browser,
-                                &id,
-                                &order,
-                                spaces.as_deref(),
-                                &cancel,
-                                &mut |kind, start| {
-                                    let _ = to.unbounded_send((kind.to_owned(), start));
-                                },
-                            );
-                            (name, read)
-                        })
-                        .collect::<Vec<(String, Read)>>()
-                })
-                .await;
-            let _ = this.update(cx, |flow, cx| flow.land(reads, cx));
-        })
-        .detach();
-    }
-
-    /// The reads into the store, the first profile (or space) into the target and the others into new spaces.
-    fn land(&mut self, reads: Vec<(String, Read)>, cx: &mut Context<Self>) {
-        if reads
-            .iter()
-            .any(|(_, r)| r.as_ref().is_err_and(|f| f.code == "cancelled"))
-        {
-            return;
-        }
-        let Some(source) = self.source.clone() else {
-            return;
-        };
-        let many = reads.len() > 1;
-        let mut failed: Vec<(String, Vec<String>)> = Vec::new();
-        let mut fail = |kind: &str, profile: &str| match failed.iter_mut().find(|(k, _)| k == kind)
-        {
-            Some((_, names)) if !names.iter().any(|n| n == profile) => names.push(profile.into()),
-            Some(_) => {}
-            None => failed.push((kind.to_owned(), vec![profile.to_owned()])),
-        };
-        let mut counts = Counts::default();
-        let mut notes = Vec::new();
-        let target = self.target.clone();
-        let order: Vec<String> = self.status.iter().map(|(k, _)| k.clone()).collect();
-        self.shell.update(cx, |shell, cx| {
-            let b = &mut shell.store;
-            let mut index = 0;
-            for (name, read) in &reads {
-                let result = match read {
-                    Ok(result) => result,
-                    Err(_) => {
-                        order.iter().for_each(|k| fail(k, name));
-                        continue;
-                    }
-                };
-                for kind in result["failed"].as_array().into_iter().flatten() {
-                    fail(kind.as_str().unwrap_or(""), name);
-                }
-                notes.extend(warning_notes(result));
-                let spaces = result["spaces"].as_array().cloned().unwrap_or_default();
-                if spaces.is_empty() {
-                    let profile = &result["profile"];
-                    let dest = import_apply::destination(
-                        b,
-                        index,
-                        &target,
-                        profile["name"].as_str().unwrap_or(name),
-                        profile["color"].as_str(),
-                        None,
-                    );
-                    index += 1;
-                    counts.add(&import_apply::apply_result(b, &dest, result, &source.name));
-                } else {
-                    for space in &spaces {
-                        let title = space["name"]
-                            .as_str()
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or("Space");
-                        let dest = import_apply::destination(
-                            b,
-                            index,
-                            &target,
-                            title,
-                            space["color"].as_str(),
-                            space["emoji"].as_str(),
-                        );
-                        index += 1;
-                        counts.add(&import_apply::apply_space(
-                            b,
-                            &dest,
-                            result,
-                            space,
-                            &source.name,
-                        ));
-                    }
-                }
-            }
-            shell.changed(cx);
-        });
-        self.failures = failed
-            .into_iter()
-            .map(|(kind, profiles)| Failure {
-                kind,
-                profiles: if many { profiles } else { Vec::new() },
-            })
-            .collect();
-        for (kind, status) in &mut self.status {
-            *status = if self.failures.iter().any(|f| f.kind == *kind) {
-                Status::Failed
-            } else {
-                Status::Done
-            };
-        }
-        self.counts = counts;
-        self.notes.extend(notes);
-        cx.notify();
-        self.finish(cx);
+        run::start(self, kinds, cx);
     }
 
     /// The finished list stays a moment before the summary.
@@ -379,6 +251,25 @@ impl ImportFlow {
                     cx.notify();
                 }
             });
+        })
+        .detach();
+    }
+
+    pub fn choose_safari(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(path) = paths.first()
+            {
+                let _ = this.update(cx, |f, cx| {
+                    f.safari(Some(path.to_string_lossy().into_owned()), cx)
+                });
+            }
         })
         .detach();
     }
@@ -429,6 +320,11 @@ impl ImportFlow {
     /// Stops an import that's running: what landed stays.
     pub fn cancel(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        bay_engine::macos::swift::call(
+            "import.cancel",
+            &serde_json::json!({"job": self.job}),
+            |_| {},
+        );
     }
 
     pub fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {
@@ -451,6 +347,10 @@ impl ImportFlow {
             "next" => self.next(cx),
             "unlock" => self.unlock(cx),
             "skipEncrypted" => self.skip_encrypted(cx),
+            "primaryPassword" => self.unlock_primary(arg("password"), cx),
+            "safari" => self.safari(command["path"].as_str().map(str::to_owned), cx),
+            "dia" => self.dia(cx),
+            "cancel" => self.cancel(),
             "step" => {
                 let step = match arg("step") {
                     "choose" => Step::Choose,
@@ -498,36 +398,6 @@ fn toggle(list: &mut Vec<String>, id: &str) {
     }
 }
 
-/// The warnings worth showing at the end: what didn't decrypt, was skipped or stayed locked (importWarningNotes).
-fn warning_notes(result: &Value) -> Vec<String> {
-    let failed: Vec<&str> = result["failed"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    result["warnings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|w| {
-            let code = w["code"].as_str().unwrap_or("");
-            let kind = w["kind"].as_str();
-            [
-                "undecryptable",
-                "skipped",
-                "locked",
-                "passwordExportRequired",
-                "appBound",
-            ]
-            .contains(&code)
-                && kind.is_none_or(|k| !failed.contains(&k))
-        })
-        .filter_map(|w| w["message"].as_str().map(|m| format!("{m}.")))
-        .collect()
-}
-
-/// The focused window's space (not a private one's), else the default space.
 fn default_target(b: &bay_state::Browser) -> String {
     b.ui.focused_window_id
         .as_ref()
@@ -537,4 +407,10 @@ fn default_target(b: &bay_state::Browser) -> String {
             || b.settings.default_space_id().to_owned(),
             |w| w.space_id.clone(),
         )
+}
+
+impl Drop for ImportFlow {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }

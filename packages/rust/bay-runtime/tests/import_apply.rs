@@ -144,10 +144,62 @@ fn arcs_pins_keep_their_folders() {
 fn later_profiles_get_spaces_of_their_own() {
     let mut b = store();
     let s = space(&b);
-    assert_eq!(destination(&mut b, 0, &s, "Work", None, None), s);
-    let made = destination(&mut b, 1, &s, "Work", Some("#3366CC"), Some("💼"));
+    b.spaces.get_mut(&s).unwrap().name = " Work".into();
+    assert_eq!(clash(&b, "work ", &[]), Some(s.clone()));
+    assert_eq!(clash(&b, "work", std::slice::from_ref(&s)), None);
+    assert_eq!(clash(&b, "Home", &[]), None);
+    let made = new_space(&mut b, "Work", Some("#3366CC"), Some("💼"));
     assert_ne!(made, s);
     assert_eq!(b.spaces[&made].name, "Work");
     assert_eq!(b.spaces[&made].color, "blue");
     assert_eq!(b.spaces[&made].icon.as_deref(), Some("💼"));
+}
+
+#[test]
+fn dias_pages_come_once() {
+    let mut b = store();
+    let s = space(&b);
+    let dia: bay_runtime::import_flow::DiaProfile = serde_json::from_value(json!({
+        "id": "1", "name": "Personal",
+        "pinned": [{"url": "https://mail.example.com/", "title": "Inbox", "pinned": true}],
+        "tabs": [{"url": "https://news.example.com/a", "title": "A"}, {"url": "https://NEWS.example.com/b", "title": "B"}, {"url": "https://news.example.com/a", "title": "Again"}],
+    }))
+    .unwrap();
+    assert_eq!(import_dia_profile(&mut b, &s, &dia, true, false), 1);
+    assert_eq!(import_dia_profile(&mut b, &s, &dia, true, true), 2);
+    assert_eq!(import_dia_profile(&mut b, &s, &dia, true, true), 0);
+    assert!(b.groups.values().any(|g| g.name == "Imported"));
+}
+
+#[test]
+fn safari_brings_its_first_profiles_history() {
+    let mut b = store();
+    let s = space(&b);
+    let data = json!({"bookmarks": tree(), "profiles": [
+        {"name": "Work", "history": [{"url": "https://work.example/", "title": "W", "visits": 1, "lastVisit": 5.0}]},
+        {"history": [{"url": "https://a.example/", "title": "A", "visits": 1, "lastVisit": 5.0},
+                     {"url": "https://b.example/", "title": "B", "visits": 1, "lastVisit": 6.0}]},
+    ]});
+    let counts = apply_safari(&mut b, &s, &data);
+    assert_eq!((counts.bookmarks, counts.history), (3, 2));
+}
+
+#[test]
+fn passwords_go_by_the_site_they_sign_in_to() {
+    let rows = password_rows(&json!([
+        {"url": "https://a.example/login?x", "username": "me", "password": "one"},
+        {"url": "https://b.example/", "realm": "https://sso.b.example/app", "username": "", "password": "two"},
+        {"url": "android://hash@app/", "realm": "android://hash@app/", "username": "me", "password": "three"},
+        {"url": "https://c.example/", "username": "me", "password": ""},
+        {"url": "nowhere", "username": "me", "password": "four"},
+    ]));
+    let sites: Vec<&str> = rows.iter().map(|(site, ..)| site.as_str()).collect();
+    assert_eq!(
+        sites,
+        [
+            "https://a.example",
+            "https://sso.b.example",
+            "android://hash@app"
+        ]
+    );
 }

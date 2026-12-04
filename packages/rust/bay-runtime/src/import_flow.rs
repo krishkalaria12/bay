@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 /// A space in an Arc profile (SpaceSummary).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -47,6 +48,7 @@ pub struct BrowserSource {
     pub name: String,
     pub family: String,
     pub app_path: Option<String>,
+    pub icon_path: Option<String>,
     #[serde(default)]
     pub requires_export: bool,
     #[serde(default)]
@@ -110,20 +112,14 @@ pub const KINDS: [(&str, &str, &str); 10] = [
 /// The kinds a Chromium-family browser seals with its keychain key ("<Browser> Safe Storage").
 pub const ENCRYPTED: [&str; 3] = ["passwords", "cookies", "autofill"];
 
-/// The kinds this build can bring into Bay: the rest need the engine's password, cookie, card and extension stores.
-pub const WRITABLE: [&str; 6] = [
-    "bookmarks",
-    "history",
-    "tabs",
-    "spaces",
-    "pinnedTabs",
-    "favorites",
-];
-
 pub const DIA_NOT_SHARED: &str = "Custom tab names, colours, spaces and folders stay in Dia: its AppleScript doesn't share them.";
 
 /// How long the finished progress list stays before the summary.
 pub const DONE_DELAY_MS: u64 = 700;
+
+/// Dia launched from here gets this long to open a window before an empty read counts.
+pub const DIA_LAUNCH_MS: u64 = 15_000;
+pub const DIA_POLL_MS: u64 = 1500;
 
 pub fn kind_title(kind: &str) -> &str {
     KINDS
@@ -423,20 +419,6 @@ pub fn selected_profiles<'a>(
         .collect()
 }
 
-/// What the chosen kinds leave behind in this build: a note for the summary, or None.
-pub fn unwritable_note(kinds: &BTreeSet<String>) -> Option<String> {
-    let left: Vec<String> = KINDS
-        .iter()
-        .filter(|(k, ..)| kinds.contains(*k) && !WRITABLE.contains(k))
-        .map(|(_, title, _)| title.to_lowercase())
-        .collect();
-    (!left.is_empty()).then(|| {
-        let mut text = listed(&left);
-        text[..1].make_ascii_uppercase();
-        format!("{text} can't come into this build of Bay yet.")
-    })
-}
-
 /// The done step's lines for what failed (DoneStep).
 pub fn failure_lines(failures: &[Failure]) -> Vec<String> {
     failures
@@ -631,16 +613,211 @@ pub fn handoff_colors(id: &str) -> [&'static str; 2] {
 }
 
 /// Where the passwords of profiles with a primary password come in, when the flow didn't ask for it (lockedNote).
-pub fn locked_note(browser: &str, names: &[String]) -> String {
+pub fn locked_note(browser: &str, locked: &[Locked]) -> String {
     format!(
         "{} {} passwords behind {browser}'s primary password. Import them from Bay › Import from Another Browser.",
-        names.join(", "),
-        if names.len() == 1 {
+        names(locked),
+        if locked.len() == 1 {
             "keeps its"
         } else {
             "keep their"
         }
     )
+}
+
+/// What the keychain's refusal says (unlock).
+pub fn unlock_failed(browser: &str) -> String {
+    format!(
+        "macOS didn't allow access to {browser}'s keychain item. Try again, or skip the encrypted data."
+    )
+}
+
+/// A Firefox or Zen profile whose passwords wait for its primary password, with the spaces its other data went to
+/// (LockedProfile).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Locked {
+    pub id: String,
+    pub name: String,
+    pub spaces: Vec<String>,
+}
+
+fn names(locked: &[Locked]) -> String {
+    let names: Vec<&str> = locked.iter().map(|p| p.name.as_str()).collect();
+    names.join(", ")
+}
+
+/// Whether the profile's primary password kept its logins shut.
+pub fn kept_locked(source: &BrowserSource, result: &Value) -> bool {
+    let listed = |key: &str| result[key].as_array().into_iter().flatten();
+    source.family == "firefox"
+        && listed("failed").any(|k| k == "passwords")
+        && listed("warnings").any(|w| w["kind"] == "passwords" && w["code"] == "locked")
+}
+
+/// The failures once a primary password opened every locked profile but `still`.
+pub fn failures_after_unlock(
+    failures: &[Failure],
+    locked: &[Locked],
+    still: &[Locked],
+) -> Vec<Failure> {
+    let opened = |name: &String| {
+        locked.iter().any(|p| p.name == *name) && !still.iter().any(|p| p.name == *name)
+    };
+    failures
+        .iter()
+        .filter_map(|f| {
+            if f.kind != "passwords" {
+                return Some(f.clone());
+            }
+            // One profile's failure names none.
+            if f.profiles.is_empty() {
+                return (!still.is_empty()).then(|| f.clone());
+            }
+            let left: Vec<String> = f.profiles.iter().filter(|n| !opened(n)).cloned().collect();
+            (!left.is_empty()).then_some(Failure {
+                kind: f.kind.clone(),
+                profiles: left,
+            })
+        })
+        .collect()
+}
+
+/// What the primary password left shut, or None when it opened them all.
+pub fn still_locked_text(locked: &[Locked], still: &[Locked]) -> Option<String> {
+    if still.is_empty() {
+        return None;
+    }
+    let opened: Vec<Locked> = locked
+        .iter()
+        .filter(|p| !still.contains(p))
+        .cloned()
+        .collect();
+    Some(if opened.is_empty() {
+        "That password didn't open them. Check it and try again.".into()
+    } else {
+        format!(
+            "That opened {}. Enter the primary password of {}.",
+            names(&opened),
+            names(still)
+        )
+    })
+}
+
+/// The primary password step's subtitle.
+pub fn primary_password_subtitle(browser: &str, locked: &[Locked]) -> String {
+    format!(
+        "Everything else from {} is in Bay. Its saved passwords are locked with the primary password you set in {browser}.",
+        names(locked)
+    )
+}
+
+/// The warnings worth showing at the end: what didn't decrypt, was skipped or stayed locked (importWarningNotes).
+pub fn warning_notes(result: &Value) -> Vec<String> {
+    let listed = |key: &str| result[key].as_array().into_iter().flatten();
+    listed("warnings")
+        .filter(|w| {
+            matches!(
+                w["code"].as_str(),
+                Some(
+                    "undecryptable" | "skipped" | "locked" | "passwordExportRequired" | "appBound"
+                )
+            ) && (w["kind"].is_null() || !listed("failed").any(|k| *k == w["kind"]))
+        })
+        .filter_map(|w| w["message"].as_str().map(|m| format!("{m}.")))
+        .collect()
+}
+
+/// An extension that didn't come, and where it was going (ExtensionFailure).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionFailure {
+    pub space: String,
+    pub name: String,
+    pub store_url: Option<String>,
+    pub message: String,
+}
+
+/// Whether Bay may ask Dia for its tabs (DiaAutomationStatus), and the asking itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiaStatus {
+    #[default]
+    Checking,
+    Reading,
+    Granted,
+    Denied,
+    NotDetermined,
+    NotRunning,
+    NotInstalled,
+}
+
+impl DiaStatus {
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "granted" => Self::Granted,
+            "notDetermined" => Self::NotDetermined,
+            "notRunning" => Self::NotRunning,
+            "notInstalled" => Self::NotInstalled,
+            _ => Self::Denied,
+        }
+    }
+}
+
+/// A Dia profile's pinned and open pages (DiaTabsProfile).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct DiaProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub pinned: Vec<Value>,
+    #[serde(default)]
+    pub tabs: Vec<Value>,
+}
+
+/// What Dia answered (DiaTabsResult).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiaTabs {
+    #[serde(default)]
+    pub profiles: Vec<DiaProfile>,
+    #[serde(default)]
+    pub window_count: usize,
+}
+
+impl DiaTabs {
+    /// Its profiles as the profiles step shows them.
+    pub fn browser_profiles(&self) -> Vec<BrowserProfile> {
+        self.profiles
+            .iter()
+            .enumerate()
+            .map(|(i, p)| BrowserProfile {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                is_default: i == 0,
+                available: ["tabs", "pinnedTabs"].map(str::to_owned).into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    /// "2 pinned tabs · 1 open tab", under a profile.
+    pub fn summary(&self, id: &str) -> Option<String> {
+        let p = self.profiles.iter().find(|p| p.id == id)?;
+        Some(format!(
+            "{} · {}",
+            plural(p.pinned.len(), "pinned tab"),
+            plural(p.tabs.len(), "open tab")
+        ))
+    }
+
+    /// Why there's nothing to choose from, if there isn't.
+    pub fn empty_text(&self) -> Option<&'static str> {
+        self.profiles
+            .is_empty()
+            .then_some(if self.window_count > 0 {
+                "Dia has no open or pinned web pages to import."
+            } else {
+                "Dia has no open windows. Open one, then try again."
+            })
+    }
 }
 
 /// The welcome's subtitle after the handoff's import (Welcome).
@@ -799,10 +976,75 @@ mod tests {
             welcome_subtitle(&Counts::default(), &[]),
             "There was nothing new to bring over."
         );
+    }
+
+    fn locked(name: &str) -> Locked {
+        Locked {
+            id: name.into(),
+            name: name.into(),
+            spaces: vec!["space".into()],
+        }
+    }
+
+    #[test]
+    fn a_primary_password_opens_the_profiles_it_fits() {
+        let firefox = BrowserSource {
+            id: "firefox".into(),
+            family: "firefox".into(),
+            ..Default::default()
+        };
+        let result = serde_json::json!({"failed": ["passwords"], "warnings": [
+            {"kind": "passwords", "code": "locked", "message": "Locked"},
+            {"kind": "cookies", "code": "skipped", "message": "2 cookies from containers weren't imported"},
+        ]});
+        assert!(kept_locked(&firefox, &result));
+        assert!(!kept_locked(&chrome(), &result));
         assert_eq!(
-            unwritable_note(&set(&["bookmarks", "passwords", "cookies"])).unwrap(),
-            "Passwords and cookies (stay signed in) can't come into this build of Bay yet."
+            warning_notes(&result),
+            ["2 cookies from containers weren't imported."]
         );
+        let both = [locked("Work"), locked("Home")];
+        let failures = [
+            Failure {
+                kind: "history".into(),
+                profiles: vec!["Work".into()],
+            },
+            Failure {
+                kind: "passwords".into(),
+                profiles: vec!["Work".into(), "Home".into()],
+            },
+        ];
+        let left = failures_after_unlock(&failures, &both, &both[1..]);
+        assert_eq!(left[0], failures[0]);
+        assert_eq!(left[1].profiles, ["Home"]);
+        assert_eq!(failures_after_unlock(&failures, &both, &[]).len(), 1);
+        assert_eq!(
+            still_locked_text(&both, &both[1..]).unwrap(),
+            "That opened Work. Enter the primary password of Home."
+        );
+        assert_eq!(
+            still_locked_text(&both, &both).unwrap(),
+            "That password didn't open them. Check it and try again."
+        );
+        assert_eq!(still_locked_text(&both, &[]), None);
+    }
+
+    #[test]
+    fn dias_answer_is_chosen_by_profile() {
+        let dia: DiaTabs = serde_json::from_value(serde_json::json!({
+            "windowCount": 2, "skipped": 1, "duplicates": 0,
+            "profiles": [{"id": "1", "name": "Personal", "index": 1, "pinned": [{}, {}], "tabs": [{}]}],
+        }))
+        .unwrap();
+        assert_eq!(dia.summary("1").unwrap(), "2 pinned tabs · 1 open tab");
+        assert!(dia.browser_profiles()[0].is_default);
+        assert_eq!(dia.empty_text(), None);
+        assert_eq!(
+            DiaTabs::default().empty_text(),
+            Some("Dia has no open windows. Open one, then try again.")
+        );
+        assert_eq!(DiaStatus::parse("notRunning"), DiaStatus::NotRunning);
+        assert_eq!(DiaStatus::parse("?"), DiaStatus::Denied);
     }
 
     #[test]
@@ -846,7 +1088,7 @@ mod tests {
         assert_eq!(short_name("Google Chrome"), "Chrome");
         assert_eq!(handoff_colors("nope"), ["#7A78F0", "#2B2A63"]);
         assert_eq!(
-            locked_note("Firefox", &["Work".into()]),
+            locked_note("Firefox", &[locked("Work")]),
             "Work keeps its passwords behind Firefox's primary password. Import them from Bay › Import from Another Browser."
         );
     }

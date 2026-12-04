@@ -15,6 +15,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use base64::Engine as _;
 use bay_core::sync::http::{
     DEFAULT_RELAY, HttpClient, HttpError, HttpRequest, HttpResponse, Relay,
 };
@@ -26,6 +27,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, Entity};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::app::{Shell, update_store};
 
@@ -77,14 +79,21 @@ pub fn relay_url() -> Option<String> {
     chosen.filter(|url| bay_sync_engine::is_local_relay(url))
 }
 
-/// The engine profile's folder (SyncModule.profileDirectory), in a test instance's data folder only.
+/// The engine profile's folder (SyncModule.profileDirectory), under the host's data root.
 fn profile_dir(profile: &str) -> Option<PathBuf> {
     let name = if profile.is_empty() {
         "Default".to_owned()
     } else {
         format!("Profile {profile}")
     };
-    Some(data_dir()?.join("Chromium").join(name))
+    let root = data_dir().or_else(|| {
+        if test_instance() {
+            return None;
+        }
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Application Support/in.krishkalaria.bay"))
+    })?;
+    Some(root.join("Chromium").join(name))
 }
 
 struct AppHost {
@@ -133,9 +142,21 @@ impl Host for AppHost {
     }
 
     fn logins(&self, profile: &str) -> Option<Vec<SavedLogin>> {
-        // A test instance's Chrome keeps its passwords under a known secret; the installed app's is the Keychain's
-        // Safe Storage, which this build never reads.
-        bay_sync_engine::read_logins(&profile_dir(profile)?, b"mock_password")
+        let (tx, rx) = channel();
+        if !self.on_main(move |_, _| {
+            bay_engine::macos::swift::call("sync.passwordSecret", &json!({}), move |v| {
+                let _ = tx.send(v);
+            });
+        }) {
+            return None;
+        }
+        let encoded = wait_for(&rx)?;
+        let secret = Zeroizing::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded.as_str()?)
+                .ok()?,
+        );
+        bay_sync_engine::read_logins(&profile_dir(profile)?, &secret)
     }
 
     fn device_name(&self) -> String {

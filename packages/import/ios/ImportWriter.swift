@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(BayNNCore)
 import BayNNCore
+#endif
 
 // What an import read that must not reach JS (cookie values, card numbers), kept in memory until the app writes it
 // into a profile or drops it. Entries go after ten minutes; dropping the last reference wipes the secrets (SecretBytes).
