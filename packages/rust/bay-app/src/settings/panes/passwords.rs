@@ -7,7 +7,7 @@ use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
@@ -520,17 +520,17 @@ pub(super) fn sheet(
                 .child(text(&login.username, false))
                 .child(
                     kit::icon_button("copy-username", "doc.on.doc", "Copy Username", theme)
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(u.clone()))
-                        }),
+                        .on_click(move |_, _, cx| bay_widgets::copy_text(&u, cx)),
                 )
                 .into_any_element()
         }
     };
-    // The GPUI field doesn't hide what's typed: the password is edited once shown.
-    let password_control = match (&editing, revealed) {
-        (Some((_, field)), true) => kit::field(field, Some(220.), theme),
-        _ => {
+    let password_control = match &editing {
+        Some((_, field)) => {
+            field.update(cx, |field, cx| field.set_masked(!revealed, cx));
+            kit::field(field, Some(220.), theme)
+        }
+        None => {
             let shown = match &password {
                 None => "…".to_owned(),
                 Some(p) if revealed => p.clone(),
@@ -548,7 +548,7 @@ pub(super) fn sheet(
                         kit::icon_button("copy-password", "doc.on.doc", "Copy Password", theme)
                             .on_click(move |_, _, cx| {
                                 if !copy.is_empty() {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                                    bay_widgets::copy_text(&copy, cx)
                                 }
                             }),
                     )
