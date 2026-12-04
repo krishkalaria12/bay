@@ -52,8 +52,9 @@ pub struct PaletteMenu {
     title: SharedString,
     actions: Vec<PaletteAction>,
     selected: usize,
-    field: Entity<TextInput>,
+    pub(super) field: Entity<TextInput>,
     pub(super) error: Option<String>,
+    pub(super) busy: bool,
 }
 
 const ROW: f32 = 34.;
@@ -87,6 +88,7 @@ impl DownloadsPanel {
             selected: 0,
             field,
             error: None,
+            busy: false,
         });
         cx.notify();
     }
@@ -123,7 +125,10 @@ impl DownloadsPanel {
         let Some(kind) = self.menu.as_ref().map(|m| m.kind) else {
             return;
         };
-        if kind == MenuKind::Actions && !self.run_action(&action.id, cx) {
+        if self.menu.as_ref().is_some_and(|menu| menu.busy) {
+            return;
+        }
+        if kind == MenuKind::Actions && !self.run_action(&action.id, window, cx) {
             return;
         }
         self.close_menu(window, cx);
@@ -171,7 +176,7 @@ impl DownloadsPanel {
         let filter = kind == MenuKind::Filter;
         let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);
         let max_height = palette_height - 16. - if filter { FIELD } else { 0. };
-        let list_height = (max_height - 84.).max(36.);
+        let list_height = (max_height - 84. - if menu.error.is_some() { 48. } else { 0. }).max(36.);
         let shown = self.shown_actions(cx);
         let selected = menu.selected.min(shown.len().saturating_sub(1));
         let rows = shown.iter().enumerate().map(|(index, action)| {
@@ -272,6 +277,7 @@ impl DownloadsPanel {
                         .overflow_y_scroll()
                         .px(px(6.))
                         .pb(px(5.))
+                        .opacity(if menu.busy { 0.6 } else { 1. })
                         .children(rows)
                         .children(empty),
                 )
