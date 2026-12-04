@@ -5,7 +5,9 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 
 mod run;
 
@@ -34,6 +36,7 @@ pub struct ImportFlow {
     pub preparing: usize,
     pub error: Option<String>,
     pub unlocking: bool,
+    pub ask_primary_password: bool,
     /// What was left behind, shown at the end.
     pub notes: Vec<String>,
     /// The browser asked for when the window opened (onboarding's "Where are you coming from?").
@@ -42,6 +45,7 @@ pub struct ImportFlow {
     /// The browser chosen last: an answer about an earlier choice isn't shown for this one.
     choice: u64,
     job: String,
+    ready_job: Option<String>,
     locked: Vec<Locked>,
     dia: DiaTabs,
 }
@@ -64,16 +68,13 @@ impl ImportFlow {
             preparing: 1,
             error: None,
             unlocking: false,
+            ask_primary_password: true,
             notes: Vec::new(),
             requested,
             cancel: Arc::new(AtomicBool::new(false)),
             choice: 0,
-            job: format!(
-                "import-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos())
-            ),
+            job: String::new(),
+            ready_job: None,
             locked: Vec::new(),
             dia: DiaTabs::default(),
         };
@@ -125,6 +126,14 @@ impl ImportFlow {
     }
 
     pub fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.step != step
+            && matches!(
+                self.step,
+                Step::Progress | Step::PrimaryPassword | Step::Unlock
+            )
+        {
+            self.cancel();
+        }
         self.step = step;
         self.error = None;
         cx.notify();
@@ -169,10 +178,15 @@ impl ImportFlow {
 
     /// Unlock only after the person chooses Continue; test copies use an injected secret.
     pub fn unlock(&mut self, cx: &mut Context<Self>) {
+        if self.unlocking {
+            return;
+        }
         let Some(source) = self.source.clone() else {
             return;
         };
+        self.prepare_job();
         self.unlocking = true;
+        let cancel = self.cancel.clone();
         let choice = self.choice;
         let job = self.job.clone();
         cx.spawn(async move |this, cx| {
@@ -182,11 +196,12 @@ impl ImportFlow {
             )
             .await;
             let _ = this.update(cx, |flow, cx| {
-                if flow.choice != choice {
+                if flow.choice != choice || flow.job != job || cancel.load(Ordering::Relaxed) {
                     return;
                 }
                 flow.unlocking = false;
                 if result["unlocked"] == true {
+                    flow.ready_job = Some(job.clone());
                     flow.run(flow.kinds.clone(), cx);
                 } else {
                     flow.error = Some(logic::unlock_failed(&source.name));
@@ -241,12 +256,15 @@ impl ImportFlow {
 
     /// The finished list stays a moment before the summary.
     fn finish(&mut self, cx: &mut Context<Self>) {
+        let job = self.job.clone();
+        let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(DONE_DELAY_MS))
                 .await;
             let _ = this.update(cx, |flow, cx| {
-                if flow.step == Step::Progress {
+                if flow.step == Step::Progress && flow.job == job && !cancel.load(Ordering::Relaxed)
+                {
                     flow.step = Step::Done;
                     cx.notify();
                 }
@@ -320,11 +338,20 @@ impl ImportFlow {
     /// Stops an import that's running: what landed stays.
     pub fn cancel(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.unlocking = false;
+        self.ready_job = None;
         bay_engine::macos::swift::call(
-            "import.cancel",
+            "import.forget",
             &serde_json::json!({"job": self.job}),
             |_| {},
         );
+    }
+
+    fn prepare_job(&mut self) {
+        self.cancel();
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.job = format!("gpui-import-{}", NEXT_JOB.fetch_add(1, Ordering::Relaxed));
+        bay_engine::macos::swift::ask("import.begin", &serde_json::json!({"job": self.job}));
     }
 
     pub fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {
@@ -386,6 +413,8 @@ impl ImportFlow {
             "failures": logic::failure_lines(&self.failures),
             "notes": self.notes,
             "error": self.error,
+            "unlocking": self.unlocking,
+            "job": self.job,
         })
     }
 }

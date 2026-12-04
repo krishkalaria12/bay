@@ -15,7 +15,6 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use base64::Engine as _;
 use bay_core::sync::http::{
     DEFAULT_RELAY, HttpClient, HttpError, HttpRequest, HttpResponse, Relay,
 };
@@ -27,7 +26,6 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, Entity};
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 use crate::app::{Shell, update_store};
 
@@ -79,23 +77,6 @@ pub fn relay_url() -> Option<String> {
     chosen.filter(|url| bay_sync_engine::is_local_relay(url))
 }
 
-/// The engine profile's folder (SyncModule.profileDirectory), under the host's data root.
-fn profile_dir(profile: &str) -> Option<PathBuf> {
-    let name = if profile.is_empty() {
-        "Default".to_owned()
-    } else {
-        format!("Profile {profile}")
-    };
-    let root = data_dir().or_else(|| {
-        if test_instance() {
-            return None;
-        }
-        std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join("Library/Application Support/in.krishkalaria.bay"))
-    })?;
-    Some(root.join("Chromium").join(name))
-}
-
 struct AppHost {
     main: UnboundedSender<MainWork>,
     name: OnceLock<String>,
@@ -143,20 +124,32 @@ impl Host for AppHost {
 
     fn logins(&self, profile: &str) -> Option<Vec<SavedLogin>> {
         let (tx, rx) = channel();
+        let profile = profile.to_owned();
         if !self.on_main(move |_, _| {
-            bay_engine::macos::swift::call("sync.passwordSecret", &json!({}), move |v| {
-                let _ = tx.send(v);
-            });
+            bay_engine::macos::swift::call(
+                "sync.readPasswords",
+                &json!({"profile": profile}),
+                move |v| {
+                    let _ = tx.send(v);
+                },
+            );
         }) {
             return None;
         }
-        let encoded = wait_for(&rx)?;
-        let secret = Zeroizing::new(
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded.as_str()?)
-                .ok()?,
-        );
-        bay_sync_engine::read_logins(&profile_dir(profile)?, &secret)
+        let answer = wait_for(&rx)?;
+        let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        Some(
+            answer
+                .as_array()?
+                .iter()
+                .map(|v| SavedLogin {
+                    origin: text(v, "origin"),
+                    username: text(v, "username"),
+                    password: text(v, "password"),
+                    created: v["created"].as_f64().unwrap_or(0.) as i64,
+                })
+                .collect(),
+        )
     }
 
     fn device_name(&self) -> String {

@@ -12,9 +12,19 @@ pub(super) async fn service(name: &str, args: Value) -> Value {
     rx.await.unwrap_or(Value::Null)
 }
 
+fn active(
+    this: &WeakEntity<ImportFlow>,
+    cx: &mut AsyncApp,
+    job: &str,
+    cancel: &AtomicBool,
+) -> bool {
+    !cancel.load(Ordering::Relaxed) && this.update(cx, |f, _| f.job == job).unwrap_or(false)
+}
+
 fn begin(flow: &mut ImportFlow, kinds: &BTreeSet<String>, cx: &mut Context<ImportFlow>) {
-    flow.cancel();
-    flow.cancel = Arc::new(AtomicBool::new(false));
+    if flow.ready_job.take().is_none() {
+        flow.prepare_job();
+    }
     flow.status = logic::KINDS
         .iter()
         .filter(|(k, ..)| kinds.contains(*k))
@@ -55,18 +65,18 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         let mut index = 0;
         let mut used = Vec::new();
         for (id, name) in profiles {
-            if cancel.load(Ordering::Relaxed) { break }
+            if !active(&this, cx, &job, &cancel) { break }
             let result = service("import.read", json!({"job": job, "browser": source.id, "profile": id, "kinds": kinds, "spaces": source.is_arc().then_some(&spaces)})).await;
-            if cancel.load(Ordering::Relaxed) || result["code"] == "cancelled" { break }
+            if !active(&this, cx, &job, &cancel) || result["code"] == "cancelled" { break }
             if result.get("error").is_some() || result.is_null() {
                 let _ = this.update(cx, |f, _| { for kind in &kinds { failure(f, kind, &name); } });
                 continue;
             }
-            let destinations = destinations(&this, cx, &result, &name, &mut index, &mut used).await;
+            let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut index, &mut used).await;
             let mut token = result["vaultToken"].as_str().map(str::to_owned);
             let mut landed = Vec::new();
             for (space, data) in destinations {
-                if cancel.load(Ordering::Relaxed) { break }
+                if !active(&this, cx, &job, &cancel) { break }
                 let profile = this.update(cx, |f, cx| f.shell.read(cx).store.engine_profile(&space)).unwrap_or_default();
                 let counts = this.update(cx, |f, cx| f.shell.update(cx, |s, cx| {
                     let counts = import_apply::apply_records(&mut s.store, &space, &result, &source.name);
@@ -76,6 +86,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 let _ = this.update(cx, |f, _| f.counts.add(&counts));
                 if let Some(t) = token.take() {
                     let write = service("import.write", json!({"job": job, "token": t, "profile": profile, "kinds": kinds})).await;
+                    if !active(&this, cx, &job, &cancel) { break }
                     token = write["token"].as_str().map(str::to_owned);
                     let _ = this.update(cx, |f, _| {
                         f.counts.cookies += number(&write, "cookies");
@@ -86,14 +97,16 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                         }
                     });
                 }
-                let saved = passwords(&this, cx, &profile, &result["credentials"], &cancel).await;
+                let saved = passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
+                if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, _| {
                     f.counts.passwords += saved;
                     if saved < import_apply::password_rows(&result["credentials"]).len() { failure(f, "passwords", &name); }
                 });
                 for ext in result["extensions"].as_array().into_iter().flatten() {
-                    if cancel.load(Ordering::Relaxed) { break }
+                    if !active(&this, cx, &job, &cancel) { break }
                     let reply = service("import.extension", json!({"job": job, "browser": source.id, "source": id, "id": ext["id"], "profile": profile})).await;
+                    if !active(&this, cx, &job, &cancel) { break }
                     let _ = this.update(cx, |f, _| {
                         if reply.get("error").is_some() || reply.is_null() { failure(f, "extensions", &name); }
                         else {
@@ -102,7 +115,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                         }
                     });
                 }
-                if cancel.load(Ordering::Relaxed) { break }
+                if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, cx| f.shell.update(cx, |s, cx| {
                     f.counts.tabs += import_apply::apply_tabs(&mut s.store, &space, &result);
                     if let Some(data) = data { f.counts.tabs += import_apply::apply_space(&mut s.store, &space, &data); }
@@ -111,7 +124,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 landed.push(space);
             }
             let _ = this.update(cx, |f, cx| {
-                if f.choice != choice { return }
+                if f.choice != choice || f.job != job || cancel.load(Ordering::Relaxed) { return }
                 for kind in result["failed"].as_array().into_iter().flatten().filter_map(Value::as_str) { failure(f, kind, &name); }
                 if logic::kept_locked(&source, &result) { f.locked.push(Locked { id: id.clone(), name: name.clone(), spaces: landed }); }
                 f.notes.extend(logic::warning_notes(&result));
@@ -120,9 +133,12 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         }
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
-            if cancel.load(Ordering::Relaxed) || f.choice != choice { return }
+            if cancel.load(Ordering::Relaxed) || f.choice != choice || f.job != job { return }
             for (kind, status) in &mut f.status { *status = if f.failures.iter().any(|e| e.kind == *kind) { Status::Failed } else { Status::Done }; }
-            if f.locked.is_empty() { f.finish(cx); } else { f.step = Step::PrimaryPassword; }
+            if f.locked.is_empty() || !f.ask_primary_password {
+                if !f.locked.is_empty() { f.notes.push(logic::locked_note(&source.name, &f.locked)); }
+                f.finish(cx);
+            } else { f.step = Step::PrimaryPassword; }
             cx.notify();
         });
     }).detach();
@@ -148,13 +164,14 @@ fn failure(flow: &mut ImportFlow, kind: &str, name: &str) {
 async fn passwords(
     this: &WeakEntity<ImportFlow>,
     cx: &mut AsyncApp,
+    job: &str,
     profile: &str,
     rows: &Value,
     cancel: &AtomicBool,
 ) -> usize {
     let mut saved = 0;
     for (origin, username, password) in import_apply::password_rows(rows) {
-        if cancel.load(Ordering::Relaxed) {
+        if !active(this, cx, job, cancel) {
             break;
         }
         let (tx, rx) = futures::channel::oneshot::channel();
@@ -186,21 +203,20 @@ async fn passwords(
 async fn destinations(
     this: &WeakEntity<ImportFlow>,
     cx: &mut AsyncApp,
+    run: (&str, &AtomicBool),
     result: &Value,
     name: &str,
     index: &mut usize,
     used: &mut Vec<String>,
 ) -> Vec<(String, Option<Value>)> {
+    let (job, cancel) = run;
     let spaces: Vec<Option<Value>> = match result["spaces"].as_array().filter(|s| !s.is_empty()) {
         Some(spaces) => spaces.iter().cloned().map(Some).collect(),
         None => vec![None],
     };
     let mut out = Vec::new();
     for data in spaces {
-        if this
-            .update(cx, |f, _| f.cancel.load(Ordering::Relaxed))
-            .unwrap_or(true)
-        {
+        if !active(this, cx, job, cancel) {
             break;
         }
         let info = data.as_ref().unwrap_or(&result["profile"]);
@@ -227,10 +243,7 @@ async fn destinations(
                 crate::prompts::confirm(options, cx, move |new, _, _| { let _ = tx.send(!new); });
             });
             reuse = rx.await.unwrap_or(false);
-            if this
-                .update(cx, |f, _| f.cancel.load(Ordering::Relaxed))
-                .unwrap_or(true)
-            {
+            if !active(this, cx, job, cancel) {
                 break;
             }
         }
@@ -265,7 +278,9 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
     let Some(source) = flow.source.clone() else {
         return;
     };
+    flow.prepare_job();
     flow.unlocking = true;
+    let choice = flow.choice;
     let job = flow.job.clone();
     let (password, locked, cancel) = (
         password.to_owned(),
@@ -279,27 +294,31 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
         )
         .await;
         let mut still = Vec::new();
+        let mut writes = Vec::new();
         if opened["unlocked"] == true {
             for p in &locked {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
+                if !active(&this, cx, &job, &cancel) { break }
                 let result = service(
                     "import.read",
                     json!({"job": job, "browser": source.id, "profile": p.id, "kinds": ["passwords"]}),
                 )
                 .await;
-                if result.get("error").is_some() || logic::kept_locked(&source, &result) {
+                if !active(&this, cx, &job, &cancel) { break }
+                if result.is_null() || result.get("error").is_some() || logic::kept_locked(&source, &result) {
                     still.push(p.clone());
                     continue;
                 }
                 for space in &p.spaces {
+                    if !active(&this, cx, &job, &cancel) { break }
                     let profile = this
                         .update(cx, |f, cx| f.shell.read(cx).store.engine_profile(space))
                         .unwrap_or_default();
                     let count =
-                        passwords(&this, cx, &profile, &result["credentials"], &cancel).await;
-                    let _ = this.update(cx, |f, _| f.counts.passwords += count);
+                        passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
+                    writes.push((p.id.clone(), import_apply::password_rows(&result["credentials"]).len(), count));
+                    let _ = this.update(cx, |f, _| {
+                        if f.job == job && f.choice == choice && !cancel.load(Ordering::Relaxed) { f.counts.passwords += count; }
+                    });
                 }
             }
         } else {
@@ -307,10 +326,15 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
         }
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
+            if f.job != job || f.choice != choice || cancel.load(Ordering::Relaxed) { return }
             f.unlocking = false;
-            f.failures = logic::failures_after_unlock(&f.failures, &locked, &still);
-            f.error = logic::still_locked_text(&locked, &still);
-            f.locked = still;
+            let outcome = logic::password_retry_outcome(&f.failures, &locked, &still, &writes);
+            f.failures = outcome.failures;
+            f.error = outcome.error;
+            f.locked = outcome.remaining;
+            for (kind, state) in &mut f.status {
+                *state = if f.failures.iter().any(|e| e.kind == *kind) { Status::Failed } else { Status::Done };
+            }
             if f.locked.is_empty() {
                 f.step = Step::Done;
             }
@@ -331,7 +355,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
     let (job, cancel) = (flow.job.clone(), flow.cancel.clone());
     cx.spawn(async move |this, cx| {
         let data = service("import.safari", json!({"job": job, "path": path})).await;
-        if cancel.load(Ordering::Relaxed) {
+        if !active(&this, cx, &job, &cancel) {
             return;
         }
         let _ = this.update(cx, |f, cx| {
@@ -348,6 +372,10 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 s.changed(cx);
             });
         });
+        if data.get("error").is_some() || data.is_null() {
+            service("import.forget", json!({"job": job})).await;
+            return;
+        }
         let profile = this
             .update(cx, |f, cx| f.shell.read(cx).store.engine_profile(&f.target))
             .unwrap_or_default();
@@ -357,6 +385,9 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 json!({"job": job, "token": token, "profile": profile, "kinds": kinds}),
             )
             .await;
+            if !active(&this, cx, &job, &cancel) {
+                return;
+            }
             let _ = this.update(cx, |f, _| {
                 f.counts.cookies += number(&write, "cookies");
                 f.counts.cards += number(&write, "cards");
@@ -365,15 +396,26 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 }
             });
         }
-        let saved = passwords(&this, cx, &profile, &data["credentials"], &cancel).await;
+        let saved = passwords(&this, cx, &job, &profile, &data["credentials"], &cancel).await;
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if data.get("error").is_some() {
                 return;
             }
+            if f.job != job || cancel.load(Ordering::Relaxed) {
+                return;
+            }
             f.counts.passwords += saved;
-            for (_, state) in &mut f.status {
-                *state = Status::Done;
+            if saved < import_apply::password_rows(&data["credentials"]).len() {
+                failure(f, "passwords", "Safari");
+            }
+            f.notes.extend(logic::warning_notes(&data));
+            for (kind, state) in &mut f.status {
+                *state = if f.failures.iter().any(|e| e.kind == *kind) {
+                    Status::Failed
+                } else {
+                    Status::Done
+                };
             }
             f.finish(cx);
         });
@@ -382,17 +424,23 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
 }
 
 pub(super) fn dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
+    flow.prepare_job();
+    let job = flow.job.clone();
+    let cancel = flow.cancel.clone();
     let choice = flow.choice;
     flow.unlocking = true;
     cx.spawn(async move |this, cx| {
         let status = service("import.diaStatus", json!({"ask": true})).await;
+        if !active(&this, cx, &job, &cancel) {
+            return;
+        }
         let result = if status == "granted" {
             service("import.diaTabs", json!({})).await
         } else {
             json!({"error": "Allow Bay to read Dia's tabs in System Settings, then try again."})
         };
         let _ = this.update(cx, |f, cx| {
-            if f.choice != choice {
+            if f.choice != choice || f.job != job || cancel.load(Ordering::Relaxed) {
                 return;
             }
             f.unlocking = false;
@@ -417,23 +465,61 @@ pub(super) fn dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
 }
 
 fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
-    let profiles = flow.dia.profiles.clone();
-    flow.counts = Counts::default();
-    flow.shell.update(cx, |s, cx| {
-        for p in profiles
-            .iter()
-            .filter(|p| flow.source_profiles.contains(&p.id))
-        {
-            flow.counts.tabs += import_apply::import_dia_profile(
-                &mut s.store,
-                &flow.target,
-                p,
-                flow.kinds.contains("pinnedTabs"),
-                flow.kinds.contains("tabs"),
-            );
+    let profiles: Vec<_> = flow
+        .dia
+        .profiles
+        .iter()
+        .filter(|p| flow.source_profiles.contains(&p.id))
+        .cloned()
+        .collect();
+    let kinds = flow.kinds.clone();
+    begin(flow, &kinds, cx);
+    let (job, cancel) = (flow.job.clone(), flow.cancel.clone());
+    cx.spawn(async move |this, cx| {
+        let mut index = 0;
+        let mut used = Vec::new();
+        for profile in profiles {
+            if !active(&this, cx, &job, &cancel) {
+                break;
+            }
+            let result = json!({"profile": {"name": profile.name}});
+            let targets = destinations(
+                &this,
+                cx,
+                (&job, &cancel),
+                &result,
+                &profile.name,
+                &mut index,
+                &mut used,
+            )
+            .await;
+            for (target, _) in targets {
+                if !active(&this, cx, &job, &cancel) {
+                    break;
+                }
+                let _ = this.update(cx, |f, cx| {
+                    f.shell.update(cx, |s, cx| {
+                        f.counts.tabs += import_apply::import_dia_profile(
+                            &mut s.store,
+                            &target,
+                            &profile,
+                            kinds.contains("pinnedTabs"),
+                            kinds.contains("tabs"),
+                        );
+                        s.changed(cx);
+                    })
+                });
+            }
         }
-        s.changed(cx);
-    });
-    flow.step = Step::Done;
-    cx.notify();
+        service("import.forget", json!({"job": job})).await;
+        let _ = this.update(cx, |f, cx| {
+            if f.job == job && !cancel.load(Ordering::Relaxed) {
+                for (_, state) in &mut f.status {
+                    *state = Status::Done;
+                }
+                f.finish(cx);
+            }
+        });
+    })
+    .detach();
 }

@@ -38,7 +38,12 @@ impl ImportWindow {
             super::closed(cx);
             true
         });
-        let password = cx.new(|cx| bay_widgets::text_input::TextInput::new("Primary password", cx));
+        let password = cx.new(|cx| {
+            let mut field = bay_widgets::text_input::TextInput::new("Primary password", cx);
+            field.set_masked(true, cx);
+            field
+        });
+        cx.observe(&password, |_, _, cx| cx.notify()).detach();
         Self {
             flow,
             password,
@@ -101,6 +106,16 @@ impl Render for ImportWindow {
         let error = self.flow.read(cx).error.clone();
         div()
             .size_full()
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter"
+                    && this.flow.read(cx).step == Step::PrimaryPassword
+                {
+                    let text = this.password.read(cx).text().to_owned();
+                    this.flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
+                    this.password.update(cx, |p, cx| p.set_text("", cx));
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))

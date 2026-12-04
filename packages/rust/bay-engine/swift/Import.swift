@@ -1,46 +1,14 @@
 import AppKit
 
-/// The importer's OS adapters, shared with the React app. Test copies use fixture roots and never ask the Keychain
-/// or send Apple events. Cookie values and card numbers stay in ImportVault.
+/// OS adapters shared with the React app. Background checks only read fixture roots and never ask the Keychain or
+/// send Apple events. Cookie values and card numbers stay in the native vault.
 private enum ImportServices {
   static let env = ProcessInfo.processInfo.environment
-  static let testing = env["BAY_BACKGROUND"] != nil
-  private static let lock = NSLock()
-  private static var importers: [String: Importer] = [:]
-  private static var vaults: [String: ImportVault] = [:]
-
-  static func importer(_ args: [String: Any]) -> Importer? {
-    let id = args["job"] as? String ?? ""
-    return lock.withLock {
-      if let found = importers[id] { return found }
-      guard let support = env["BAY_IMPORT_ROOT"].map({ URL(fileURLWithPath: $0, isDirectory: true) })
-        ?? (testing ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
-      else { return nil }
-      let result = Importer(discovery: BrowserDiscovery(applicationSupport: support))
-      importers[id] = result
-      return result
-    }
-  }
-
-  static func vault(_ args: [String: Any]) -> ImportVault {
-    let id = args["job"] as? String ?? ""
-    return lock.withLock {
-      if let found = vaults[id] { return found }
-      let result = ImportVault()
-      vaults[id] = result
-      return result
-    }
-  }
-
-  static func forget(_ args: [String: Any]) {
-    let id = args["job"] as? String ?? ""
-    lock.withLock {
-      importers.removeValue(forKey: id)?.forgetKeys()
-      vaults.removeValue(forKey: id)?.discardAll()
-    }
-  }
-  static var jobs: [String: Cancellation] = [:] // main thread
+  static let testing = env["BAY_BACKGROUND"] == "1"
+  static var sessions: [String: ImportSession] = [:] // main thread only; workers capture an existing session
   static let work = DispatchQueue(label: "bay.gpui.import", qos: .userInitiated)
+
+  static func session(_ args: [String: Any]) -> ImportSession? { sessions[args["job"] as? String ?? ""] }
 
   static var safariHome: URL? {
     if let home = env["BAY_IMPORT_SAFARI_HOME"] { return URL(fileURLWithPath: home, isDirectory: true) }
@@ -61,20 +29,25 @@ private enum ImportServices {
       catch { reply(["error": error.localizedDescription, "code": "unreadable"]) }
     }
   }
-
-  static func token(_ args: [String: Any]) -> Cancellation {
-    let id = args["job"] as? String ?? ""
-    if let job = jobs[id] { return job }
-    let job = Cancellation()
-    jobs[id] = job
-    return job
-  }
 }
 
 func registerImportServices() {
+  MacServices.on("import.begin") { args, reply in
+    guard let id = args["job"] as? String, !id.isEmpty, ImportServices.sessions[id] == nil else { return reply(false) }
+    let root = ImportServices.env["BAY_IMPORT_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? (ImportServices.testing ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+    let importer = root.map { Importer(discovery: BrowserDiscovery(applicationSupport: $0)) }
+    ImportServices.sessions[id] = ImportSession(importer: importer)
+    reply(true)
+  }
   MacServices.on("import.unlock") { args, reply in
+    guard let session = ImportServices.session(args), let importer = session.importer else { return reply(["error": "Import ended", "code": "cancelled"]) }
     ImportServices.run(reply) {
-      guard let importer = ImportServices.importer(args) else { throw ImportError.notFound("No import source") }
+      try session.cancellation.check()
+      if ImportServices.testing, let ms = ImportServices.env["BAY_IMPORT_TEST_UNLOCK_DELAY_MS"].flatMap(Double.init) {
+        Thread.sleep(forTimeInterval: min(5, max(0, ms / 1000)))
+      }
+      try session.cancellation.check()
       let secret: Importer.SecretProvider = { service, account in
         if let fixed = ImportServices.env["BAY_IMPORT_TEST_SECRET"] { return Data(fixed.utf8) }
         guard !ImportServices.testing else { throw ImportError.locked("No fixture keychain secret") }
@@ -82,72 +55,71 @@ func registerImportServices() {
       }
       try importer.unlock(browserId: args["browser"] as? String ?? "",
                           primaryPassword: args["password"] as? String ?? "", secret: secret)
+      try session.cancellation.check()
       return ["unlocked": true]
     }
   }
   MacServices.on("import.read") { args, reply in
-    let cancel = ImportServices.token(args)
+    guard let session = ImportServices.session(args), let importer = session.importer else { return reply(["error": "Import ended", "code": "cancelled"]) }
     ImportServices.run(reply) {
-      guard let importer = ImportServices.importer(args) else { throw ImportError.notFound("No import source") }
+      try session.cancellation.check()
       let kinds = (args["kinds"] as? [String] ?? []).compactMap(ImportKind.init(rawValue:))
       var result = try importer.importData(browserId: args["browser"] as? String ?? "",
                                            profileId: args["profile"] as? String ?? "", kinds: kinds,
                                            options: .init(spaceIds: (args["spaces"] as? [String]).map(Set.init)),
-                                           cancellation: cancel)
-      try cancel.check()
-      result.vaultToken = ImportServices.vault(args).keep(cookies: result.cookies, addresses: result.addresses, cards: result.cards)
+                                           cancellation: session.cancellation)
+      result.vaultToken = try session.keep(cookies: result.cookies, addresses: result.addresses, cards: result.cards)
       return try ImportServices.json(result)
     }
   }
   MacServices.on("import.write") { args, reply in
-    guard let entry = ImportServices.vault(args).take(args["token"] as? String ?? "") else {
-      return reply(["error": "Nothing to write; import again"])
+    guard let session = ImportServices.session(args), let entry = session.take(args["token"] as? String ?? "") else {
+      return reply(["error": "Import ended", "code": "cancelled"])
     }
-    // One profile's data can seed several spaces. Keep the next token until the run ends or the vault expires.
-    let next = ImportServices.vault(args).keep(cookies: entry.cookies, addresses: entry.addresses, cards: entry.cards)
-    Task { @MainActor in
-      let text = await ImportWriter.write(entry, profile: args["profile"] as? String ?? "",
-                                          kinds: Set(args["kinds"] as? [String] ?? []))
-      var result = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
-      result["token"] = next
-      reply(result)
-    }
-  }
-  MacServices.on("import.cancel") { args, reply in
-    ImportServices.jobs.removeValue(forKey: args["job"] as? String ?? "")?.cancel()
-    reply(true)
-  }
-  MacServices.on("import.extension") { args, reply in
-    guard let importer = ImportServices.importer(args) else { return reply(["error": "No import source"]) }
     Task { @MainActor in
       do {
+        try session.cancellation.check()
+        let text = await ImportWriter.write(entry, profile: args["profile"] as? String ?? "",
+                                            kinds: Set(args["kinds"] as? [String] ?? []), cancellation: session.cancellation)
+        var result = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        result["token"] = try session.keep(cookies: entry.cookies, addresses: entry.addresses, cards: entry.cards)
+        reply(result)
+      } catch { reply(["error": "Import ended", "code": "cancelled"]) }
+    }
+  }
+  MacServices.on("import.extension") { args, reply in
+    guard let session = ImportServices.session(args), let importer = session.importer else { return reply(["error": "Import ended", "code": "cancelled"]) }
+    Task { @MainActor in
+      do {
+        try session.cancellation.check()
         let result = try await ExtensionImportWriter.write(importer: importer,
           browserId: args["browser"] as? String ?? "", sourceProfile: args["source"] as? String ?? "",
           id: args["id"] as? String ?? "", profile: args["profile"] as? String ?? "")
+        try session.cancellation.check()
         reply(try ImportServices.json(result))
-      } catch { reply(["error": error.localizedDescription]) }
+      } catch let error as ImportError { reply(["error": error.description, "code": error.code]) }
+      catch { reply(["error": error.localizedDescription]) }
     }
   }
   MacServices.on("import.forget") { args, reply in
-    ImportServices.jobs.removeValue(forKey: args["job"] as? String ?? "")?.cancel()
-    ImportServices.forget(args)
+    ImportServices.sessions.removeValue(forKey: args["job"] as? String ?? "")?.end()
     reply(true)
   }
   MacServices.on("import.safariAccess") { _, reply in
     reply(ImportServices.safariHome.map { SafariDirect.hasAccess(home: $0) } ?? false)
   }
   MacServices.on("import.safari") { args, reply in
-    let cancel = ImportServices.token(args)
+    guard let session = ImportServices.session(args) else { return reply(["error": "Import ended", "code": "cancelled"]) }
     ImportServices.run(reply) {
+      try session.cancellation.check()
       guard let home = ImportServices.safariHome else { throw ImportError.notFound("No Safari fixture home") }
       var result: SafariExport
       if let path = args["path"] as? String, !path.isEmpty {
-        result = try SafariExport.load(URL(fileURLWithPath: path), cancellation: cancel)
+        result = try SafariExport.load(URL(fileURLWithPath: path), cancellation: session.cancellation)
       } else {
-        result = try SafariDirect.load(home: home, cancellation: cancel)
+        result = try SafariDirect.load(home: home, cancellation: session.cancellation)
       }
-      try cancel.check()
-      result.vaultToken = ImportServices.vault(args).keep(cookies: result.cookies, addresses: [], cards: result.cards)
+      result.vaultToken = try session.keep(cookies: result.cookies, addresses: [], cards: result.cards)
       return try ImportServices.json(result)
     }
   }
@@ -172,10 +144,26 @@ func registerImportServices() {
     let pane = args["pane"] as? String == "automation" ? "Privacy_Automation" : "Privacy_AllFiles"
     reply(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)").map { NSWorkspace.shared.open($0) } ?? false)
   }
-  MacServices.on("sync.passwordSecret") { _, reply in
+  MacServices.on("import.debug") { _, reply in
+    guard ImportServices.testing else { return reply(nil) }
+    reply(["jobs": ImportServices.sessions.keys.sorted()])
+  }
+  MacServices.on("sync.readPasswords") { args, reply in
+    let profile = args["profile"] as? String ?? ""
+    guard profile.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return reply(nil) }
+    let root = NNCoreHost.dataDirectory
+    let mock = NNCoreHost.usesMockKeychain
+    guard !root.isEmpty else { return reply(nil) }
     ImportServices.run(reply) {
-      if ImportServices.testing || ImportServices.env["BAY_DATA_DIR"] != nil { return Data("mock_password".utf8).base64EncodedString() }
-      return try SafeStorageKeychain.secret(service: "Bay Safe Storage", account: "Bay").base64EncodedString()
+      do {
+        let secret = mock ? Data("mock_password".utf8) : try SafeStorageKeychain.secret(service: "Bay Safe Storage", account: "Bay")
+        let directory = URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent(profile.isEmpty ? "Default" : "Profile \(profile)", isDirectory: true)
+        let result = try ChromiumSecrets.logins(profile: directory, key: ChromiumCrypto.deriveKey(secret: secret))
+        guard result.undecryptable == 0 else { return nil }
+        return result.items.map { c in
+          ["origin": c.realm ?? c.url, "username": c.username, "password": c.password, "created": c.created ?? 0] as [String: Any]
+        }
+      } catch ImportError.notFound(_) { return [] }
     }
   }
 }

@@ -682,6 +682,46 @@ pub fn failures_after_unlock(
         .collect()
 }
 
+/// A primary-password retry keeps both profiles that stayed locked and profiles whose native writes failed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PasswordRetry {
+    pub failures: Vec<Failure>,
+    pub remaining: Vec<Locked>,
+    pub error: Option<String>,
+}
+
+/// `writes` names each profile and how many credentials were expected and saved in each destination space.
+pub fn password_retry_outcome(
+    failures: &[Failure],
+    locked: &[Locked],
+    still: &[Locked],
+    writes: &[(String, usize, usize)],
+) -> PasswordRetry {
+    let failed_write = |id: &str| {
+        writes
+            .iter()
+            .any(|(p, expected, saved)| p == id && saved < expected)
+    };
+    let remaining: Vec<Locked> = locked
+        .iter()
+        .filter(|p| still.iter().any(|s| s.id == p.id) || failed_write(&p.id))
+        .cloned()
+        .collect();
+    let error = if remaining.iter().any(|p| failed_write(&p.id)) {
+        Some(
+            "Some passwords couldn't be saved. Try again, or skip passwords and import them later."
+                .into(),
+        )
+    } else {
+        still_locked_text(locked, still)
+    };
+    PasswordRetry {
+        failures: failures_after_unlock(failures, locked, &remaining),
+        remaining,
+        error,
+    }
+}
+
 /// What the primary password left shut, or None when it opened them all.
 pub fn still_locked_text(locked: &[Locked], still: &[Locked]) -> Option<String> {
     if still.is_empty() {
@@ -1027,6 +1067,35 @@ mod tests {
             "That password didn't open them. Check it and try again."
         );
         assert_eq!(still_locked_text(&both, &[]), None);
+    }
+
+    #[test]
+    fn a_retry_only_clears_failures_after_every_password_write_succeeds() {
+        let locked = [locked("Work"), locked("Home")];
+        let failures = [Failure {
+            kind: "passwords".into(),
+            profiles: vec!["Work".into(), "Home".into()],
+        }];
+        for saved in [0, 1] {
+            let result = password_retry_outcome(
+                &failures,
+                &locked,
+                &[],
+                &[("Work".into(), 2, saved), ("Home".into(), 1, 1)],
+            );
+            assert_eq!(result.remaining, [locked[0].clone()]);
+            assert_eq!(result.failures[0].profiles, ["Work"]);
+            assert!(result.error.unwrap().contains("couldn't be saved"));
+        }
+        let result = password_retry_outcome(
+            &failures,
+            &locked,
+            &[],
+            &[("Work".into(), 2, 2), ("Home".into(), 1, 1)],
+        );
+        assert!(result.remaining.is_empty());
+        assert!(result.failures.is_empty());
+        assert_eq!(result.error, None);
     }
 
     #[test]
