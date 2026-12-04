@@ -72,6 +72,7 @@ const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(30
 
 pub enum Inbound {
     Window(WindowEvent),
+    TabStrip(serde_json::Value),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
@@ -162,9 +163,12 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::chrome_tabs::start(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
+        crate::kill_switches::start(&shell, cx);
+        crate::plugins::start(&shell, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
         cx.spawn({
@@ -350,6 +354,7 @@ impl Shell {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        crate::telemetry::start();
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
@@ -521,7 +526,8 @@ impl Shell {
         cx: &mut App,
         close: impl FnOnce(&mut Browser) + 'static,
     ) {
-        let count = self.closing_tabs(window_id).len();
+        let closing = self.closing_tabs(window_id);
+        let count = closing.len();
         let b = &mut self.store;
         if b.settings.value(setting).and_then(|v| v.as_bool()) != Some(true) || count < 2 {
             return close(b);
@@ -529,14 +535,10 @@ impl Shell {
         if crate::prompts::is_asking(window_id, cx) {
             return;
         }
-        let space = b
-            .windows
-            .get(window_id)
-            .and_then(|w| b.spaces.get(&w.space_id))
-            .map_or("Incognito".to_owned(), |s| s.name.clone());
+        let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
         let mut options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
-            &format!("This window has {count} tabs open in your {space} space."),
+            &message,
             "Close All Tabs",
         )
         .within(window_id);
@@ -1332,6 +1334,7 @@ impl Shell {
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
+            Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
             Inbound::Page { token, name, json } => {
                 if crate::extensions::page_event(token, &name, &json, cx) {
                     return;
@@ -1455,11 +1458,15 @@ impl Shell {
                 for url in &urls {
                     crate::sharing::catch_link(url, None, cx);
                 }
-                bay_runtime::little_bay::open_external(
-                    &mut self.store,
-                    &urls,
-                    source_app.as_deref(),
-                );
+                if crate::plugins::decides_links() {
+                    crate::plugins::open_links(urls, source_app, cx);
+                } else {
+                    bay_runtime::little_bay::open_external(
+                        &mut self.store,
+                        &urls,
+                        source_app.as_deref(),
+                    );
+                }
             }
             Inbound::App(AppEvent::LittleBay) => {
                 bay_runtime::little_bay::open_new(&mut self.store);
@@ -1538,6 +1545,7 @@ impl Shell {
         self.quitting = true;
         crate::live::flush();
         crate::sync::prepare_quit();
+        crate::telemetry::prepare_quit();
         self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
@@ -1549,6 +1557,7 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        crate::telemetry::tick(&self.store);
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
         if now >= self.next_sweep && !self.quitting {
@@ -1597,6 +1606,7 @@ impl Shell {
         let queue = self.queue();
         let media_state = &self.media;
         let page_facts = &self.pages;
+        let settings_window = self.settings_window;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -1693,6 +1703,17 @@ impl Shell {
                     "prompts" => {
                         prompts_dev = command.get("dev").cloned();
                         Some(Ok(crate::prompts::describe(cx)))
+                    }
+                    // The choice the next context menu takes (a background instance shows none): `{"app": "menuChoice",
+                    // "id": …}`. What the menu held is in the log.
+                    "menuChoice" => {
+                        bay_widgets::set_menu_choice(
+                            command
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned),
+                        );
+                        Some(Ok(serde_json::Value::Null))
                     }
                     // The menu bar as AppKit holds it: titles, commands, states and submenus.
                     "menuBar" => Some(Ok(bay_widgets::describe_menu_bar())),
@@ -1800,6 +1821,17 @@ impl Shell {
                         extensions = command.get("do").map(|_| command.clone());
                         Some(Ok(crate::extensions::describe(cx)))
                     }
+                    // Bay's kill switches and plugins: each reads, and `"do": …` acts.
+                    "switches" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::kill_switches::dev(&request, cx));
+                        Some(Ok(crate::kill_switches::describe()))
+                    }
+                    "plugins" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::plugins::dev(&request, cx));
+                        Some(Ok(crate::plugins::describe()))
+                    }
                     "sync" => {
                         let request = command.clone();
                         let entity = cx.entity();
@@ -1856,6 +1888,18 @@ impl Shell {
                         Some(Ok(crate::site::dev_state(command, cx)))
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
+                    "settings" => {
+                        if command.get("setting").is_some() {
+                            let (entity, request) = (cx.entity(), command.clone());
+                            cx.defer(move |cx| crate::settings::dev(&request, &entity, cx));
+                        }
+                        Some(Ok(crate::settings::describe(settings_window, cx)))
+                    }
+                    "telemetry" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::telemetry::dev(&request, cx));
+                        Some(Ok(crate::telemetry::describe()))
+                    }
                     "cli" => {
                         if command.get("do").is_some() {
                             let request = command.clone();

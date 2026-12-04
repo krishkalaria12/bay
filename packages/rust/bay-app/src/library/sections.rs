@@ -26,10 +26,8 @@ use crate::app::{Shell, update_store};
 pub type Action = Rc<dyn Fn(&mut App)>;
 /// Archived Tabs' Little Bay filter turned on or off.
 pub type SetFlag = Rc<dyn Fn(bool, &mut App)>;
-/// What went wrong with a media action, or None.
-pub type Report = Rc<dyn Fn(Option<String>, &mut App)>;
 
-/// What a section draws with, and what it reports back to its page or sidebar.
+/// What a section draws with.
 #[derive(Clone)]
 pub struct Body {
     pub shell: Entity<Shell>,
@@ -42,8 +40,6 @@ pub struct Body {
     /// Archived Tabs shows only Little Bay's pages.
     pub only_small: bool,
     pub set_only_small: SetFlag,
-    /// A media action went wrong: what to say.
-    pub report: Report,
 }
 
 impl Body {
@@ -324,16 +320,8 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
         .map(|m| {
             let available = Path::new(&m.path).exists();
             let menu: Action = {
-                let (shell, w, id, report) = (
-                    b.shell.clone(),
-                    b.window_id.clone(),
-                    m.id.clone(),
-                    b.report.clone(),
-                );
-                Rc::new(move |cx| {
-                    let error = super::media_menu(&shell, &w, &id, cx);
-                    report(error, cx);
-                })
+                let (shell, w, id) = (b.shell.clone(), b.window_id.clone(), m.id.clone());
+                Rc::new(move |cx| super::media_menu(&shell, &w, &id, cx))
             };
             let tertiary = color(&theme.text_tertiary);
             let unavailable = move || {
@@ -368,19 +356,14 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
                     }
                 })
                 .when(available, |d| {
-                    let path = m.path.clone();
-                    d.on_click(move |_, _, _| {
-                        bay_engine::macos::shell::file_action(
-                            bay_engine::macos::shell::FileAction::Open,
-                            &path,
-                        );
-                    })
-                    .child(
-                        img(PathBuf::from(&m.path))
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .with_fallback(unavailable),
-                    )
+                    let (path, w) = (m.path.clone(), b.window_id.clone());
+                    d.on_click(move |_, _, cx| super::open_media_file(&path, &w, cx))
+                        .child(
+                            img(PathBuf::from(&m.path))
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .with_fallback(unavailable),
+                        )
                 })
                 .when(!available, |d| d.child(unavailable()));
             div()

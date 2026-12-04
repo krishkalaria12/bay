@@ -853,6 +853,12 @@ impl Render for TextInput {
             })
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.is_composing() && matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))

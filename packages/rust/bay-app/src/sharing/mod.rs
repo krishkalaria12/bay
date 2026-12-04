@@ -1,8 +1,10 @@
 //! Sharing (lib/sharedLinkEncoding.ts): Share Folder…, Share Split View… and Share Items… copy a snapshot link once
 //! the person agrees, and an opened `bay://share/#…` link asks before its collection is added as a folder. The
-//! decisions are bay-runtime's sharing; folders kept in a shared folder of link files are `folders`.
+//! decisions are bay-runtime's sharing; folders kept in a shared folder of link files are `folders`, the share sheet
+//! is `sheet`.
 
 pub mod folders;
+pub mod sheet;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -10,13 +12,17 @@ use std::collections::HashSet;
 use bay_runtime::sharing::collections::{
     CollectionSource, finish_import, is_shared_collection_url, prepare_import, prepare_share,
 };
-use gpui::{App, ClipboardItem, Context, Entity};
+use gpui::{App, Context, Entity};
 
 use crate::app::Shell;
 use crate::prompts::{ConfirmOptions, confirm, when_confirmed};
+use crate::toast::{Toast, show};
 
-/// Says what went wrong, with only an OK (the toast React shows).
-fn tell(title: &str, message: &str, cx: &mut App) {
+/// Says what went wrong: a toast in the window, else an alert with only an OK (importCollectionUrl).
+fn tell(title: &str, message: &str, window_id: Option<&str>, cx: &mut App) {
+    if let Some(window) = window_id {
+        return show(cx, window, Toast::plain(title).message(message));
+    }
     let mut options = ConfirmOptions::new(title, message, "OK");
     options.cancel_title = Some("Close".to_owned());
     when_confirmed(options, cx, |_| {});
@@ -34,11 +40,17 @@ pub fn share_collection(
         Ok(plan) => {
             let options = ConfirmOptions::new(&plan.title, &plan.message, "Copy Share Link")
                 .within(window_id);
-            when_confirmed(options, cx, |cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(plan.url));
+            let window = window_id.to_owned();
+            when_confirmed(options, cx, move |cx| {
+                crate::site::copy_text(&plan.url, cx);
+                show(
+                    cx,
+                    &window,
+                    Toast::new("link", "Share Link Copied").message(plan.copied),
+                );
             });
         }
-        Err(message) => tell("Cannot Share Collection", &message, cx),
+        Err(message) => tell("Cannot Share Collection", &message, Some(window_id), cx),
     }
 }
 
@@ -75,7 +87,12 @@ pub fn import_url(shell: &Entity<Shell>, url: &str, window_id: Option<&str>, cx:
         Ok(plan) => plan,
         Err(message) => {
             PENDING.with(|p| p.borrow_mut().remove(url));
-            return tell("Cannot Add Shared Folder", &message, cx);
+            return tell(
+                "Cannot Add Shared Folder",
+                &message,
+                plan_window(shell, window_id, cx).as_deref(),
+                cx,
+            );
         }
     };
     let mut options = ConfirmOptions::new(&plan.title, &plan.message, "Add Folder");
@@ -86,16 +103,32 @@ pub fn import_url(shell: &Entity<Shell>, url: &str, window_id: Option<&str>, cx:
         if !confirmed {
             return;
         }
-        let mut failed = None;
-        crate::app::update_store(&shell, cx, |b| {
-            if let Err(e) = finish_import(b, &plan) {
-                failed = Some(e);
-            }
-        });
-        if let Some(message) = failed {
-            tell("Cannot Add Shared Folder", &message, cx);
+        let mut done = Err(String::new());
+        crate::app::update_store(&shell, cx, |b| done = finish_import(b, &plan));
+        match done {
+            Ok((window, _)) => show(
+                cx,
+                &window,
+                Toast::new("folder", "Folder Added").message(plan.collection_title.clone()),
+            ),
+            Err(message) => tell(
+                "Cannot Add Shared Folder",
+                &message,
+                plan.window_id.as_deref(),
+                cx,
+            ),
         }
     });
+}
+
+/// The window an import asks in (importWindow): a regular one, the asked-for one first.
+fn plan_window(shell: &Entity<Shell>, window_id: Option<&str>, cx: &App) -> Option<String> {
+    let b = &shell.read(cx).store;
+    b.resolve_window_id(window_id).filter(|w| {
+        b.windows
+            .get(w)
+            .is_some_and(|w| !w.incognito && !w.is_small())
+    })
 }
 
 thread_local! {
@@ -105,7 +138,7 @@ thread_local! {
 
 /// The dev harness's sharing commands, for what the questions and the clipboard can't show in a check: `"do"` is
 /// "share" (`source`: folder, split or selection, `id` or `ids`, `window`: the link and question, nothing copied),
-/// "import" (`url`, `window`: added as if the person agreed), "bind" (`folder`, `path`), "sync", "unbind",
+/// "import" (`url`, `window`: added as if the person agreed), "bind" (`folder`, `path`), "sync", "invite", "unbind",
 /// "folders" or "result" (the last command's answer). They run once the harness's update is over.
 pub fn dev(
     command: &serde_json::Value,
@@ -191,6 +224,10 @@ fn run_dev(shell: &Entity<Shell>, command: &serde_json::Value, cx: &mut App) -> 
         }
         "sync" => {
             folders::sync(shell, &text("folder"), cx);
+            folders::describe(cx)
+        }
+        "invite" => {
+            folders::invite(shell, &text("folder"), cx);
             folders::describe(cx)
         }
         "unbind" => {

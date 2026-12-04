@@ -45,6 +45,7 @@ pub struct Resize {
     pub from: f32,
     pub start: f32,
     pub width: f32,
+    settle: Option<(bay_runtime::motion::SpringRun, f64)>,
 }
 
 struct ResizeDrag;
@@ -109,7 +110,23 @@ pub fn render(
         window.request_animation_frame();
     }
     let resize = state(cx)?.resize.get(&view.id).copied();
-    let width = resize.map_or_else(|| saved_width(view, cx), |r| r.width);
+    let saved = saved_width(view, cx);
+    let width = resize.map_or(saved, |r| {
+        if let Some((spring, at)) = r.settle {
+            let elapsed = crate::motion::now() - at;
+            if spring.done(elapsed) {
+                with(cx, |s| {
+                    s.resize.remove(&view.id);
+                });
+                spring.to as f32
+            } else {
+                window.request_animation_frame();
+                spring.value(elapsed) as f32
+            }
+        } else {
+            r.width
+        }
+    });
     let room = side_panel_room(width, appear, layout::CARD_INSET);
     let native = super::page_view(
         &key,
@@ -151,7 +168,7 @@ pub fn render(
     Some((room, element))
 }
 
-fn header_button(
+pub(crate) fn header_button(
     id: &'static str,
     symbol: &str,
     size: f32,
@@ -273,6 +290,7 @@ fn resize_handle(width: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
                     from: f32::from(event.position.x),
                     start: width,
                     width,
+                    settle: None,
                 };
                 with(cx, |s| s.resize.insert(this.id.clone(), resize));
             }),
@@ -299,11 +317,36 @@ fn resize_handle(width: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
 
 /// The edge let go: the width it has, back in its range, is the one kept.
 fn let_go(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
-    let Some(resize) = with(cx, |s| s.resize.remove(&view.id)).flatten() else {
+    let Some(resize) = state(cx)
+        .and_then(|s| s.resize.get(&view.id))
+        .copied()
+        .filter(|r| r.settle.is_none())
+    else {
         return;
     };
+    with(cx, |s| {
+        s.resize.remove(&view.id);
+    });
     if resize.width != resize.start {
-        save_width(view, settled_width(resize.width), cx);
+        let target = settled_width(resize.width);
+        save_width(view, target, cx);
+        if target != resize.width {
+            let spring = bay_runtime::motion::SpringRun::new(
+                bay_runtime::motion::Spring::response(0.3, 0.8),
+                f64::from(resize.width),
+                f64::from(target),
+                0.,
+            );
+            with(cx, |s| {
+                s.resize.insert(
+                    view.id.clone(),
+                    Resize {
+                        settle: Some((spring, crate::motion::now())),
+                        ..resize
+                    },
+                )
+            });
+        }
     }
     cx.notify();
 }

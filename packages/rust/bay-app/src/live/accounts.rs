@@ -9,7 +9,8 @@ use bay_live::{LiveConfig, LiveError};
 use gpui::{App, ClipboardItem, Entity};
 use serde_json::{Value, json};
 
-use super::{http::EngineHttp, now, with};
+use super::http::{self, EngineHttp};
+use super::{now, with};
 use crate::app::{Shell, update_store};
 
 /// The sign-in an account is having: GitHub's code to type in, or Google's tab.
@@ -83,7 +84,7 @@ pub fn connect(
     };
     let source = source.to_owned();
     cx.spawn(async move |cx| {
-        let http = EngineHttp;
+        let http = EngineHttp::account(&source);
         let f = |i: usize| fields.get(i).map_or("", String::as_str);
         let at = now();
         let result: Result<Connected, LiveError> = match source.as_str() {
@@ -122,6 +123,8 @@ pub fn disconnect(source: &str, cx: &mut App) {
         }
         m.state.set_account(source, None);
     });
+    super::cancel_source_refreshes(source);
+    http::cancel_source(source);
     super::change(cx, |_| ());
 }
 
@@ -132,6 +135,7 @@ pub fn cancel_flow(shell: &Entity<Shell>, source: &str, cx: &mut App) {
         flow.tab
     })
     .flatten();
+    http::cancel_sign_in(source);
     if let Some(tab) = tab {
         update_store(shell, cx, |b| b.close_tab(&tab));
     }
@@ -196,7 +200,7 @@ pub fn start_device_flow(shell: &Entity<Shell>, client_id: &str, cx: &mut App, d
     super::change(cx, |_| ());
     let shell = shell.clone();
     cx.spawn(async move |cx| {
-        let http = EngineHttp;
+        let http = EngineHttp::account("github");
         let code = match connect::device_code(&http, &endpoints, &client_id).await {
             Ok(code) => code,
             Err(error) => {
@@ -315,7 +319,7 @@ pub fn sign_in_with_google(
         let outcome = match code {
             Err(error) => Err(error),
             Ok(code) => {
-                let http = EngineHttp;
+                let http = EngineHttp::account("gdrive");
                 match connect::connect_google(
                     &http,
                     &endpoints,

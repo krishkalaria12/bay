@@ -9,7 +9,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::site_icon;
+use super::engine_icons::render as site_icon;
 use crate::app::update_store;
 use crate::pages::button;
 use crate::settings::SettingsWindow;

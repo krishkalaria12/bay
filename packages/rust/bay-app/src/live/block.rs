@@ -320,7 +320,7 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
         (folder.sources.len() > 1 && folder.kind == bay_live::FolderKind::Documents)
             .then(|| "symbol:doc.text".to_owned())
     });
-    let leading = site_icon(&ctx.shell, site, icon.as_deref(), theme, 16., cx);
+    let leading = site_icon(&ctx.shell, &site, icon.as_deref(), theme, 16., cx);
     let error = status.and_then(|s| s.error);
     let (toggle_id, collapsed) = (folder_id.to_owned(), folder.collapsed);
     let (menu_shell, menu_window, menu_folder) = (
@@ -502,7 +502,9 @@ fn item_icon(
             .into_any_element();
     }
     let site = if item.source == "confluence" && item.icon.is_none() {
-        bay_live::sources::source_info("confluence").site.to_owned()
+        bay_live::sources::source_info("confluence")
+            .site
+            .into_owned()
     } else {
         item.url.clone()
     };

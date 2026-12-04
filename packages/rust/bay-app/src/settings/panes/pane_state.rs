@@ -47,8 +47,8 @@ pub struct PaneState {
     pub rule_sheet: Option<RuleSheet>,
     /// A service's Connect sheet in Live Folders.
     pub live_sheet: Option<super::live_folders::LiveSheet>,
-    /// The plugin whose details show (PluginSheet), by id.
-    pub plugin_sheet: Option<String>,
+    /// The plugin whose details show (PluginSheet).
+    pub plugin_sheet: Option<super::plugins::PluginSheet>,
     /// Spelling's switch, as the engine's first profile has it (None until it answers).
     pub spell_check: Option<bool>,
     pub asked_spelling: bool,

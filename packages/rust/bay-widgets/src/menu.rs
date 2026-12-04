@@ -224,10 +224,34 @@ mod native {
     }
 }
 
+thread_local! {
+    /// What a check chooses from the next menu.
+    static DEV_CHOICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The dev harness's answer to the next menu (`{"app": "menuChoice", "id": …}`).
+pub fn set_menu_choice(id: Option<String>) {
+    DEV_CHOICE.set(id);
+}
+
+/// Whether the items have `id` to choose.
+fn offers(items: &[MenuItem], id: &str) -> bool {
+    items.iter().any(|item| {
+        item.enabled
+            && (item.id.as_deref() == Some(id)
+                || item.children.as_ref().is_some_and(|c| offers(c, id)))
+    })
+}
+
 /// Shows the menu at the pointer; the chosen item's id, or None when it's dismissed. Main thread only: it returns once
-/// the menu closes.
+/// the menu closes. A background instance (`BAY_BACKGROUND`) never shows one, as nobody could answer it: it notes the
+/// menu in its log and takes the harness's choice.
 pub fn show_menu(items: &[MenuItem]) -> Option<String> {
     let json = serde_json::to_string(items).ok()?;
+    if std::env::var_os("BAY_BACKGROUND").is_some() {
+        eprintln!("bay-dev menu: {json}");
+        return DEV_CHOICE.take().filter(|id| offers(items, id));
+    }
     #[cfg(target_os = "macos")]
     return native::show(&json);
     #[cfg(not(target_os = "macos"))]

@@ -728,15 +728,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]
 name = "bay-runtime"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bay-core",
+ "bay-plugins",
  "bay-state",
+ "bay-switches",
  "chrono",
+ "ed25519-dalek",
  "indexmap 2.14.2",
  "libc",
  "regex",

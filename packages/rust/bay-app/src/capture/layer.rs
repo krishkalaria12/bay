@@ -32,7 +32,7 @@ struct BarButton {
     run: fn(&Entity<Shell>, &str, &mut App),
 }
 
-const BUTTONS: [BarButton; 6] = [
+const BUTTONS: [BarButton; 7] = [
     BarButton {
         id: "capture-copy",
         icon: "doc.on.doc",
@@ -60,6 +60,13 @@ const BUTTONS: [BarButton; 6] = [
         title: "Save",
         tooltip: "Save to Downloads",
         run: |shell, tab, cx| shell.update(cx, |s, cx| super::save(s, tab, cx)),
+    },
+    BarButton {
+        id: "capture-share",
+        icon: "square.and.arrow.up",
+        title: "Share",
+        tooltip: "Share",
+        run: |shell, tab, cx| super::share(shell, tab, cx),
     },
     BarButton {
         id: "capture-markup",

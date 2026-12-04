@@ -135,7 +135,13 @@ pub fn open_sheet(
 ) {
     let fields: Vec<Entity<TextInput>> = field_specs(source)
         .into_iter()
-        .map(|(_, placeholder, value)| parts::text_field(placeholder, &value, cx))
+        .map(|(label, placeholder, value)| {
+            let field = parts::text_field(placeholder, &value, cx);
+            let secret = label.to_ascii_lowercase().contains("token")
+                || label.to_ascii_lowercase().contains("secret");
+            field.update(cx, |field, cx| field.set_masked(secret, cx));
+            field
+        })
         .collect();
     if let Some(first) = fields.first() {
         window.focus(&gpui::Focusable::focus_handle(first.read(cx), cx), cx);
@@ -260,7 +266,7 @@ pub(super) fn connect_sheet(
     let fields = sheet.fields.clone();
     let specs = field_specs(&source);
     let form = bay_theme::form::form_colors(theme.dark);
-    let icon = super::site_icon(&view.shell, info.site, theme, cx);
+    let icon = super::site_icon(&view.shell, &info.site, theme, cx);
     let mut body = vec![
         div()
             .mb(px(4.))
@@ -458,8 +464,8 @@ fn source_row(
             },
         )
     };
-    let icon = super::site_icon(&view.shell, info.site, theme, cx);
-    icon_row(theme, icon, info.name, Some(&text), Some(control))
+    let icon = super::site_icon(&view.shell, &info.site, theme, cx);
+    icon_row(theme, icon, &info.name, Some(&text), Some(control))
 }
 
 /// Settings › Live Folders (LiveFoldersPane).
@@ -498,10 +504,10 @@ pub(super) fn pane(
                     .spaces
                     .get(&f.space_id)
                     .map_or_else(|| "Space".to_owned(), |s| s.name.clone());
-                let sources: Vec<&str> = f
+                let sources: Vec<String> = f
                     .sources
                     .iter()
-                    .map(|s| bay_live::sources::source_info(s).name)
+                    .map(|s| bay_live::sources::source_info(s).name.into_owned())
                     .collect();
                 let text = format!("{space} · {} · {status}", sources.join(", "));
                 let (refresh_id, delete_id, delete_shell) =

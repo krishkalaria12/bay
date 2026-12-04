@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 13] = [
+const SYSTEM_FRAMEWORKS: [&str; 14] = [
     "AppKit",
     "AVFoundation",
     "MetalKit",
@@ -21,6 +21,7 @@ const SYSTEM_FRAMEWORKS: [&str; 13] = [
     "EventKit",
     "Foundation",
     "IOKit",
+    "ImageIO",
     "QuartzCore",
     "Security",
     "ServiceManagement",
@@ -30,7 +31,7 @@ const SYSTEM_FRAMEWORKS: [&str; 13] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 18] = [
+const SHARED_SWIFT: [&str; 19] = [
     "desktop/ios/AskPage.swift",
     "desktop/ios/DockTile.swift",
     "desktop/ios/IntroMusic.swift",
@@ -43,6 +44,7 @@ const SHARED_SWIFT: [&str; 18] = [
     "desktop/ios/Scripting.swift",
     "desktop/ios/TidyNames.swift",
     "desktop/ios/TidyTabs.swift",
+    "chromium/ios/PluginPage.swift",
     "chromium/ios/WebKitContentRules.swift",
     "chromium/ios/WebKitHub.swift",
     "chromium/ios/WebKitPageScript.swift",
@@ -87,6 +89,7 @@ fn main() {
     sources.push(manifest.join("src/macos/system.mm"));
     sources.push(manifest.join("src/macos/little_bay.mm"));
     sources.push(manifest.join("src/macos/capture.mm"));
+    sources.push(manifest.join("src/macos/boosts.mm"));
     sources.push(manifest.join("src/macos/extensions.mm"));
     sources.push(manifest.join("src/macos/media.mm"));
     sources.push(manifest.join("src/macos/site.mm"));

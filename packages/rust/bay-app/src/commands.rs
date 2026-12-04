@@ -116,6 +116,7 @@ const RUNS: &[&str] = &[
     "capture",
     "captureFullPage",
     "capturePortrait",
+    "copyScreenshot",
     "openExtension",
     "addExtension",
     "manageExtensions",
@@ -125,6 +126,8 @@ const RUNS: &[&str] = &[
     "clearCookiesAndCache",
     "siteControls",
     "toolTour",
+    "sendFeedback",
+    "toggleDeveloperMode",
     "autofill",
     "reopenInEngine",
     "alwaysOpenSiteIn",
@@ -529,7 +532,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 );
             }
         }
-        "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" => {
+        "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" | "toggleDeveloperMode" => {
             if let Some(t) = &page {
                 crate::site::command(command, &t.id, cx);
             }
@@ -692,6 +695,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 .is_some_and(|ui| ui.downloads_open);
             b.set_downloads_open(&window_id, !open);
         }
+        "sendFeedback" => crate::feedback::open(shell, &window_id, cx),
         "openLibrary" => crate::library::open_library_in(b, &window_id, arg, cx),
         "undoPinnedFolderMove" => {
             let _ = b.undo_sidebar_edit(&window_id);
@@ -710,10 +714,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "moveTabToSpace" => {
             if let (Some(t), Some(space)) = (&tab, arg.filter(|a| *a != "new")) {
-                b.move_tab_to_space(&t.id, space, Some(&window_id));
+                crate::prompts::move_tab_to_space(&t.id, space, &window_id, cx);
             }
         }
-        "capture" | "captureFullPage" | "capturePortrait" => {
+        "capture" | "captureFullPage" | "capturePortrait" | "copyScreenshot" => {
             if let Some(t) = &page {
                 crate::capture::command(shell, command, &t.id, cx);
             }
@@ -784,7 +788,8 @@ pub fn states(b: &Browser, app: &AppFacts) -> BTreeMap<String, MenuState> {
                     "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
                     "stop" => live.is_some_and(|l| l.is_loading),
                     "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
-                    | "viewSource" | "capture" | "captureFullPage" | "capturePortrait" => page,
+                    | "viewSource" | "capture" | "captureFullPage" | "capturePortrait"
+                    | "copyScreenshot" => page,
                     "closeTab" | "togglePin" | "togglePinRow" | "duplicateTab" | "moveTabDown"
                     | "moveTabUp" | "moveTabToWindow" => tab.is_some(),
                     "moveTabToSpace" => tab.is_some() && main,

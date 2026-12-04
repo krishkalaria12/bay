@@ -9,9 +9,6 @@ use super::rows::RowContext;
 use super::{field_shown, inner_width, sidebar_layout};
 use crate::window::BrowserWindow;
 
-/// The most rows a neighbour's page draws: the rest are below the sidebar anyway.
-const NEIGHBOUR_ROWS: usize = 40;
-
 /// `list` (the shown space's rows) in its page, with the pages either side while the pager is off its space.
 pub fn paged(
     view: &BrowserWindow,
@@ -89,10 +86,11 @@ fn neighbour_rows(
             field_shown(b, &view.id),
         )
     };
-    let ctx = RowContext::new(view, theme, width, cx).in_space(space);
+    let ctx = RowContext::new(view, theme, width, cx).in_space(space, cx);
     let rows = &layout.rows;
+    let height = f64::from(f32::from(window.viewport_size().height));
     rows.iter()
-        .take(NEIGHBOUR_ROWS)
+        .take_while(|row| row.y < height)
         .enumerate()
         .map(|(i, r)| {
             let next = rows.get(i + 1).map_or(r.y + r.height, |n| n.y);

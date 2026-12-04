@@ -9,6 +9,8 @@ description = "What the desktop app's store asks of the engine and the windows, 
 [dependencies]
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-state = { path = "../bay-state" }
+bay-switches.workspace = true
+bay-plugins.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 regex.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -21,4 +23,6 @@ url = "2"
 libc = "0.2"
 
 [dev-dependencies]
+base64 = "0.22"
+ed25519-dalek = "2"
 tempfile.workspace = true

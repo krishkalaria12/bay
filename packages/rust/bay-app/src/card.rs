@@ -285,8 +285,8 @@ pub fn render(
     {
         root = root.child(peek_layer(view, theme, &peek, *rect, cx));
     }
-    // The window's toast (capture/toast.rs), at the card's foot.
-    root = root.children(crate::capture::toast_layer(view, theme, cx));
+    // The window's toast (toast.rs), at the card's foot.
+    root = root.children(crate::toast::toast_layer(view, theme, cx));
     root.into_any_element()
 }
 
@@ -360,6 +360,7 @@ fn pane(
     };
     let geometry = card.geometry(rect);
     let toolbar = geometry.toolbar && !fullscreen;
+    let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
     let facts = shell.page_facts(tab_id);
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
@@ -390,7 +391,7 @@ fn pane(
         body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {
         let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
-        let top = if toolbar || share_bar.is_some() {
+        let top = if toolbar || developer || share_bar.is_some() {
             0.
         } else {
             radius
@@ -518,6 +519,9 @@ fn pane(
                 view, theme, &geometry, &tab, in_split, focused, cx,
             ))
         })
+        .when(developer && !toolbar, |p| {
+            p.child(crate::site::developer::bar(view, theme, tab_id, cx))
+        })
         .children(share_bar)
         .child(body)
         .into_any_element()
@@ -586,10 +590,20 @@ fn toolbar_bar(
     focused: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let developer = crate::site::developer::enabled(view.shell.read(cx), &tab.id);
     let site_buttons = crate::site::toolbar_accessories(view, theme, &tab.id, cx);
     let (url_start, url_end) = crate::site::toolbar_padding(view, &tab.id, cx);
     let address = if tab.url.is_empty() {
         "Search or enter address".into_any_element()
+    } else if developer {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .font_family("Menlo")
+            .text_size(px(12.))
+            .child(crate::site::developer::label(tab.url.clone()))
+            .into_any_element()
     } else {
         crate::site::label(view, theme, tab, cx)
     };
@@ -624,7 +638,8 @@ fn toolbar_bar(
     let marks = crate::media::toolbar_marks(&view.shell, &view.id, &tab.id, theme, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + end
-        + crate::extensions::toolbar::width(view, cx);
+        + crate::extensions::toolbar::width(view, cx)
+        + if developer { 112. } else { 0. };
     let extensions = crate::extensions::toolbar::render(
         view,
         theme,
@@ -776,6 +791,15 @@ fn toolbar_bar(
                         }),
                 )
                 .children(extensions)
+                .when(developer, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(TOOLBAR_BUTTON_MID - 13.))
+                            .right(px(right - 112.))
+                            .child(crate::site::developer::buttons(view, theme, &tab.id, cx)),
+                    )
+                })
                 .when(in_split, |d| {
                     d.child(
                         div()

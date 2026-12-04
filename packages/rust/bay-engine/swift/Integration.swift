@@ -10,6 +10,25 @@ public final class BayScripting: NSObject {
 }
 
 func registerIntegrationServices() {
+  MacServices.on("integration.feedbackDraft") { args, reply in
+    let bundle = Bundle.main
+    let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Bay"
+    let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+    let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+    let report = "\(name) \(version) (\(build))\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString)\nBundle: \(bundle.bundleIdentifier ?? ""), locale \(Locale.current.identifier)\n\(args["summary"] as? String ?? "")"
+    let body = "What happened?\n\n\nWhat did you expect?\n\n\n---\n\(report)"
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+    let encoded = body.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    let page = bundle.object(forInfoDictionaryKey: "NNFeedbackURL") as? String ?? ""
+    if let scheme = URL(string: page)?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+      return reply(["body": body, "url": page.replacingOccurrences(of: "%s", with: encoded)])
+    }
+    let address = bundle.object(forInfoDictionaryKey: "NNFeedbackEmail") as? String ?? ""
+    let validAddress = address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil && !address.contains("?") && !address.contains("&")
+    let subject = "\(name) Feedback".addingPercentEncoding(withAllowedCharacters: allowed) ?? "Feedback"
+    reply(["body": body, "url": "mailto:\(validAddress ? address : "")?subject=\(subject)&body=\(encoded)"])
+  }
+
   MacServices.on("integration.start") { _, reply in
     ShellScripting.send = { MacServices.emit("integration.command", $0) }
     reply(true)

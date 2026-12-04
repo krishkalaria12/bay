@@ -7,6 +7,8 @@ mod backdrop;
 mod glass;
 #[cfg(target_os = "macos")]
 mod icon;
+#[cfg(target_os = "macos")]
+mod lifted;
 mod list_layout;
 mod menu;
 #[cfg(target_os = "macos")]
@@ -22,9 +24,12 @@ pub use backdrop::{WindowBackdrop, grain_hash, grain_tile};
 pub use glass::{GlassPanel, glass_tint};
 #[cfg(target_os = "macos")]
 pub use icon::{Icon, SymbolPixels, draw_symbol};
+#[cfg(target_os = "macos")]
+pub use lifted::{Lifted, lifted};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
 pub use menu::{
-    MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, show_menu, update_menu_bar,
+    MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, set_menu_choice,
+    show_menu, update_menu_bar,
 };
 #[cfg(target_os = "macos")]
 pub use tooltip::{Tooltip, tooltip};

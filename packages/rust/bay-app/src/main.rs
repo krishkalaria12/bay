@@ -12,6 +12,8 @@ mod capture;
 #[cfg(target_os = "macos")]
 mod card;
 #[cfg(target_os = "macos")]
+mod chrome_tabs;
+#[cfg(target_os = "macos")]
 mod cli;
 #[cfg(target_os = "macos")]
 mod command_bar;
@@ -24,9 +26,13 @@ mod engine;
 #[cfg(target_os = "macos")]
 mod extensions;
 #[cfg(target_os = "macos")]
+mod feedback;
+#[cfg(target_os = "macos")]
 mod icon_grid;
 #[cfg(target_os = "macos")]
 mod import;
+#[cfg(target_os = "macos")]
+mod kill_switches;
 #[cfg(target_os = "macos")]
 mod library;
 #[cfg(target_os = "macos")]
@@ -49,6 +55,8 @@ mod onboarding;
 mod page_engines;
 #[cfg(target_os = "macos")]
 mod pages;
+#[cfg(target_os = "macos")]
+mod plugins;
 #[cfg(target_os = "macos")]
 mod profile_cleanup;
 #[cfg(target_os = "macos")]
@@ -74,7 +82,11 @@ mod sync;
 #[cfg(target_os = "macos")]
 mod tab_strip;
 #[cfg(target_os = "macos")]
+mod telemetry;
+#[cfg(target_os = "macos")]
 mod tidy;
+#[cfg(target_os = "macos")]
+mod toast;
 #[cfg(target_os = "macos")]
 mod tokens;
 #[cfg(target_os = "macos")]

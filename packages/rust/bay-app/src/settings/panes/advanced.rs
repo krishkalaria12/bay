@@ -1,5 +1,6 @@
 //! Settings › Advanced (components/settings/panes/Advanced.tsx).
 
+use bay_runtime::kill_switches::switch_title;
 use bay_theme::Theme;
 use bay_widgets::color;
 use gpui::{
@@ -12,6 +13,26 @@ use crate::app::update_store;
 use crate::pages::button;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+
+/// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
+fn turned_off(theme: &Theme) -> Vec<AnyElement> {
+    let active = crate::kill_switches::active();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let rows = active
+        .iter()
+        .map(|s| row(theme, switch_title(&s.feature), Some(&s.reason), None))
+        .collect();
+    vec![
+        section_header(
+            theme,
+            "Turned Off by Bay",
+            Some("Until a fix ships, these are off in this version. They come back by themselves."),
+        ),
+        group(theme, rows),
+    ]
+}
 
 /// Settings › Advanced (AdvancedPane): browsing preferences, and the way to History and Downloads.
 pub(super) fn advanced(
@@ -33,7 +54,8 @@ pub(super) fn advanced(
             })
             .into_any_element()
     };
-    let mut out = vec![
+    let mut out = turned_off(theme);
+    out.extend([
         section_header(theme, "Browsing", None),
         group(
             theme,
@@ -76,7 +98,7 @@ pub(super) fn advanced(
                 ),
             ],
         ),
-    ];
+    ]);
     out.extend(super::advanced_rows::websites(view, theme));
     out.extend([
         section_header(theme, "Data", None),

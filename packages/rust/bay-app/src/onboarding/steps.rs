@@ -46,7 +46,6 @@ pub struct StepState {
 
 impl StepState {
     pub fn new(b: &Browser, state: &logic::Onboarding) -> Self {
-        let telemetry = super::data_dir().and_then(|d| d.read(logic::TELEMETRY_DOC).ok().flatten());
         let system = if state.step == Step::DefaultBrowser {
             bay_engine::macos::swift::ask("onboarding.system", &serde_json::json!({}))
         } else {
@@ -68,7 +67,7 @@ impl StepState {
                 .unwrap_or("website")
                 .to_owned(),
             sites: logic::preselected_sites(&logic::history_of(b, &state.window_id)),
-            share: logic::sharing(telemetry.as_deref()),
+            share: crate::telemetry::sharing(),
             is_default: state.step == Step::DefaultBrowser
                 && bay_engine::macos::shell::is_default_browser(),
             set_default: true,
@@ -137,16 +136,10 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             logic::pinned_titles(s.sites.len()).1
         }
         Step::Privacy => {
-            if let Some(dir) = super::data_dir() {
-                let saved = dir.read(logic::TELEMETRY_DOC).ok().flatten();
-                let doc =
-                    logic::sharing_doc(saved.as_deref(), s.share, super::now(), &install_id());
-                if let Err(error) = dir.write(logic::TELEMETRY_DOC, &doc) {
-                    eprintln!("bay: couldn't save {}: {error}", logic::TELEMETRY_DOC);
-                }
-            }
+            crate::telemetry::set_sharing(s.share, cx);
+            crate::telemetry::dismiss_ask(cx);
             if s.share {
-                vec!["Sharing crash reports".to_owned()]
+                vec!["Sharing anonymous usage stats".to_owned()]
             } else {
                 Vec::new()
             }
@@ -186,29 +179,6 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
         Step::Outro => return view.finish(cx),
     };
     view.advance(Some(picked), cx);
-}
-
-/// A random install id, shaped as a version 4 UUID.
-fn install_id() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut bytes = [0u8; 16];
-    for (i, chunk) in bytes.chunks_mut(8).enumerate() {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_usize(i);
-        h.write_u128(super::now() as u128);
-        chunk.copy_from_slice(&h.finish().to_le_bytes());
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
 }
 
 /// The dev harness's choices on a step: `{"pick": "color", "value": "green"}` and the like.
@@ -970,7 +940,11 @@ fn pinned(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
 fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
     let on = view.steps.share;
     let content = vec![
-        step_title(colors, logic::SHARING_TITLE, Some(logic::SHARING_SUBTITLE)),
+        step_title(
+            colors,
+            logic::SHARING_TITLE,
+            Some("Choose whether to share anonymous usage counts."),
+        ),
         div()
             .flex()
             .flex_col()
@@ -980,8 +954,8 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
                     colors,
                     "share",
                     Some("stethoscope"),
-                    logic::SHARING_TOGGLE,
-                    logic::SHARING_ROW,
+                    crate::telemetry::SHARING_TITLE,
+                    crate::telemetry::SHARING_SUMMARY,
                     on,
                     false,
                 )
@@ -1010,10 +984,10 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
 }
 
 const SENT: [&str; 4] = [
-    "Crash reports",
-    "Error types",
-    "Feature counts",
-    "Speed and memory",
+    "App launches",
+    "Session length",
+    "Tab, window, space counts",
+    "Settings sections",
 ];
 const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your name"];
 

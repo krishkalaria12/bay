@@ -4,7 +4,7 @@
 use gpui::{Context, KeyDownEvent};
 
 use super::data::Sheet;
-use super::{autofill, links, live_folders, privacy};
+use super::{autofill, links, live_folders, passwords, privacy};
 use crate::settings::SettingsWindow;
 
 /// A key the focused field left: ↩ or Escape for the sheet in front.
@@ -40,6 +40,14 @@ fn submit(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
         }
         Some(Sheet::Address(_)) => {
             autofill::save_address(view, cx);
+            return true;
+        }
+        Some(Sheet::Card(_)) => {
+            autofill::save_card(view, cx);
+            return true;
+        }
+        Some(Sheet::Password(_)) => {
+            passwords::save(view, cx);
             return true;
         }
         Some(_) => return false,

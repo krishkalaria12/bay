@@ -16,7 +16,9 @@ fn failed(cx: &mut App, window: &str, message: &str) {
     show(
         cx,
         window,
-        Toast::new("quote.bubble", "Couldn't Share Quote").message(message),
+        Toast::new("quote.bubble", "Couldn't Share Quote")
+            .message(message)
+            .key("share-quote"),
     );
 }
 
@@ -101,8 +103,10 @@ pub(super) fn selection_read(
             return false;
         }
     };
-    let copied =
-        render(&card).is_some_and(|image| super::copy_to_clipboard(&image.path, Some(&card.url)));
+    let image = render(&card);
+    let copied = image
+        .as_ref()
+        .is_some_and(|image| super::copy_to_clipboard(&image.path, Some(&card.url)));
     if !copied {
         failed(
             cx,
@@ -111,11 +115,30 @@ pub(super) fn selection_read(
         );
         return false;
     }
+    let at = window.clone();
     show(
         cx,
         &window,
         Toast::new("quote.bubble.fill", "Copied Quote")
-            .message("Paste the card or its link into another app."),
+            .message("Paste the card or its link into another app.")
+            .key("share-quote")
+            .action("Share…", move |cx| {
+                let shared = image.as_ref().is_some_and(|image| {
+                    crate::sharing::sheet::share_file(
+                        &image.path,
+                        &card.title,
+                        Some(&card.url),
+                        &at,
+                    )
+                });
+                if !shared {
+                    failed(
+                        cx,
+                        &at,
+                        "The share menu couldn't be opened. You can still paste the quote.",
+                    );
+                }
+            }),
     );
     true
 }

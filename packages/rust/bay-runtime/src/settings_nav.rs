@@ -273,8 +273,17 @@ pub struct SettingEntry {
 pub fn settings() -> &'static [SettingEntry] {
     static SETTINGS: std::sync::OnceLock<Vec<SettingEntry>> = std::sync::OnceLock::new();
     SETTINGS.get_or_init(|| {
-        serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
-            .unwrap_or_default()
+        let mut settings =
+            serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
+                .unwrap_or_default();
+        // This host sends usage only until crash collection is ported.
+        if let Some(entry) = settings
+            .iter_mut()
+            .find(|entry| entry.id == "privacy.diagnostics")
+        {
+            entry.title = "Usage reports".to_owned();
+        }
+        settings
     })
 }
 

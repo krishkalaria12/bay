@@ -8,6 +8,7 @@ mod autofill;
 mod calendar;
 mod coding_agents;
 pub(super) mod data;
+mod engine_icons;
 mod engines;
 mod extensions;
 mod general;

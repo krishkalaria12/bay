@@ -176,8 +176,13 @@ pub fn put_away_choices(hours: Option<f64>) -> (String, Vec<(String, String)>) {
 }
 
 /// The Little Bay shortcut a recording makes, or None when it has no ⌘, ⌥ or ⌃ (a bare key would take typing from
-/// every app). The function modifier is dropped; the key code is the US keyboard's.
+/// every app). The function modifier is dropped. Uses the US mapping when no host layout is available.
 pub fn little_bay_shortcut(combo: &Combo) -> Option<Value> {
+    little_bay_shortcut_with_code(combo, crate::shortcuts::mac_key_code(&combo.key))
+}
+
+/// A recorded shortcut with the key code the host resolved from its current keyboard layout.
+pub fn little_bay_shortcut_with_code(combo: &Combo, code: Option<u16>) -> Option<Value> {
     let modifiers: Vec<&str> = combo
         .modifiers
         .iter()
@@ -187,7 +192,7 @@ pub fn little_bay_shortcut(combo: &Combo) -> Option<Value> {
     if !modifiers.iter().any(|m| *m != "shift") {
         return None;
     }
-    let code = crate::shortcuts::mac_key_code(&combo.key)?;
+    let code = code?;
     Some(json!({ "key": combo.key, "keyCode": code, "modifiers": modifiers }))
 }
 

@@ -62,21 +62,8 @@ fn folder(
                 title,
                 children: items,
             });
-        } else if let Some(split) = entry.strip_prefix("s:") {
-            // A split row in the folder shares each of its panes.
-            for tab in b
-                .splits
-                .get(split)
-                .map(|s| s.tab_ids.clone())
-                .unwrap_or_default()
-            {
-                if b.tabs
-                    .get(&tab)
-                    .is_some_and(|t| t.folder_id.as_deref() == Some(id))
-                {
-                    children.push(link(b, &tab)?);
-                }
-            }
+        } else if entry.starts_with("s:") {
+            return Err("One of these tabs is no longer available.".into());
         } else {
             children.push(link(b, entry.get(2..).unwrap_or_default())?);
         }
@@ -442,6 +429,23 @@ mod tests {
             urls(&snapshot),
             ["https://second.example/", "https://first.example/"]
         );
+    }
+
+    #[test]
+    fn a_folder_containing_a_split_is_refused_without_flattening_its_panes() {
+        let (mut b, w, a, second) = setup();
+        let folder = b
+            .new_pinned_folder(
+                &w,
+                &[a.clone(), second.clone()],
+                "Research",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        b.create_split(&[a, second], "vertical").unwrap();
+        assert!(collection_snapshot(&b, &CollectionSource::Folder(folder)).is_err());
     }
 
     #[test]

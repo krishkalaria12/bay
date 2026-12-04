@@ -5,9 +5,9 @@ use bay_runtime::meetings::{self, CalendarEvent, Participant};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, HighlightStyle, InteractiveElement, InteractiveText, IntoElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledText, div,
-    prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, Context, HighlightStyle, InteractiveElement,
+    InteractiveText, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, div, prelude::FluentBuilder, px,
 };
 
 use super::Access;
@@ -130,8 +130,8 @@ pub fn card(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let now = view.shell.read(cx).store.now();
-    let (access, last_fetch, events) =
-        super::with(|cal| (cal.access, cal.last_fetch, cal.events.clone()));
+    let (access, last_fetch, loading, events) =
+        super::with(|cal| (cal.access, cal.last_fetch, cal.loading, cal.events.clone()));
     let connected = access.connected();
     let agenda = meetings::agenda(&events, now);
     let refresh = connected.then(|| {
@@ -155,6 +155,7 @@ pub fn card(
             })
             .child(
                 Icon::new("arrow.clockwise")
+                    .map(|icon| if loading { icon.spinning() } else { icon })
                     .size(10.)
                     .weight(600)
                     .color(color(&theme.icon)),
@@ -191,7 +192,7 @@ pub fn card(
     };
     let body = if !connected {
         sign_in(access, theme)
-    } else if last_fetch.is_none() {
+    } else if loading || last_fetch.is_none() {
         empty("Loading events")
     } else if agenda.today == 0 {
         empty("No events today")
@@ -407,6 +408,7 @@ fn event_row(
 
 /// The countdown badge under a calendar favorite (NextMeetingBadge): red with "Now" while a meeting is on.
 pub fn badge(text: String, theme: &Theme) -> AnyElement {
+    let animation = SharedString::from(format!("calendar-badge-{text}"));
     let live = text == "Now";
     let (fill, glyph) = match (live, theme.dark) {
         (true, _) => (now_color(theme), "#FFFFFF"),
@@ -442,6 +444,20 @@ pub fn badge(text: String, theme: &Theme) -> AnyElement {
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(color(glyph))
                 .child(SharedString::from(text)),
+        )
+        .with_animation(
+            animation,
+            Animation::new(std::time::Duration::from_millis(650)),
+            |badge, t| {
+                let spring = bay_runtime::motion::SpringRun::new(
+                    bay_runtime::motion::Spring::bouncy(16., 10.),
+                    0.,
+                    1.,
+                    0.,
+                );
+                let shown = spring.value(f64::from(t) * 0.65) as f32;
+                badge.opacity(shown.clamp(0., 1.)).scale(0.5 + shown * 0.5)
+            },
         )
         .into_any_element()
 }

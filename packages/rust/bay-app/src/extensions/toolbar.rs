@@ -24,7 +24,12 @@ fn buttons(view: &BrowserWindow, cx: &App) -> (Vec<Extension>, bool) {
 /// The room the buttons take beside the address (useToolbarExtensionsWidth, the extensions' part).
 pub fn width(view: &BrowserWindow, cx: &App) -> f32 {
     let (pinned, overflow) = buttons(view, cx);
-    model::toolbar_width(pinned.len() + usize::from(overflow))
+    model::toolbar_width(
+        pinned.len()
+            + usize::from(overflow)
+            + crate::plugins::toolbar::count()
+            + usize::from(crate::media::has_cast(&view.shell, &view.id, cx)),
+    )
 }
 
 /// Records a button's frame in its window as it's painted: a popup opens under it.
@@ -47,7 +52,7 @@ pub fn anchor_probe(key: String) -> impl IntoElement {
     .size_full()
 }
 
-fn button(id: SharedString, theme: &Theme, open: bool) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn button(id: SharedString, theme: &Theme, open: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .relative()
@@ -72,9 +77,15 @@ pub fn render(
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let (pinned, overflow) = buttons(view, cx);
-    if pinned.is_empty() && !overflow {
+    let plugins = crate::plugins::toolbar::render(&view.id, theme);
+    if pinned.is_empty()
+        && !overflow
+        && plugins.is_empty()
+        && !crate::media::has_cast(&view.shell, &view.id, cx)
+    {
         return None;
     }
+    let cast = crate::media::cast_button(&view.shell, &view.id, theme, cx);
     let s = state(cx)?;
     let browser_id = view.shell.read(cx).page_facts(tab_id).browser_id;
     let fetched = (browser_id != 0)
@@ -91,7 +102,9 @@ pub fn render(
         .top(px(top))
         .right(px(right))
         .flex()
-        .flex_row();
+        .flex_row()
+        .children(cast)
+        .children(plugins);
     for ext in &pinned {
         let key = (view.id.clone(), ext.id.clone());
         let state = model::shown_state(fetched, s.held.get(&key), &ext.id).cloned();

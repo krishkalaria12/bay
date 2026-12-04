@@ -1081,7 +1081,7 @@ fn bookmark_row(
                 .child(row);
             div()
                 .h(px(ROW))
-                .child(gpui::deferred(lifted).with_priority(1))
+                .child(bay_widgets::lifted(lifted))
                 .into_any_element()
         }
         None => row.into_any_element(),

@@ -18,14 +18,18 @@ use bay_live::refresh::{self, Before};
 use bay_live::rows::{BlockLayout, BlockView, block_layout};
 use bay_live::sources::{self, SourceEnv};
 use bay_live::store::{FolderPatch, LIVE_DOC};
-use bay_live::{FolderKind, LiveItem, LiveState};
+use bay_live::{FolderKind, LiveError, LiveErrorKind, LiveItem, LiveState};
 use bay_secrets::Secrets;
 use bay_state::Browser;
+use futures::StreamExt;
+use futures::future::{AbortHandle, Abortable};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
 
+/// How many of a folder's sources are asked at once.
+const SOURCE_CONCURRENCY: usize = 4;
 /// How soon a change is written (the store's debounce).
 const SAVE_AFTER: Duration = Duration::from_millis(800);
 /// How often the app looks at the store for what changes the folders: tabs left, spaces gone.
@@ -38,6 +42,7 @@ pub struct Model {
     secrets: Secrets,
     /// The folders refreshing now: a second ask while one runs is the same refresh.
     running: HashSet<String>,
+    refreshes: HashMap<String, AbortHandle>,
     /// The sources each folder heard from last, so an item that arrives quietly is not shown as new.
     fetched_sources: HashMap<String, HashSet<String>>,
     /// Each account's generation: a disconnect moves it, so a late answer cannot bring the account back.
@@ -147,6 +152,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             endpoints: Endpoints::with_mock(mock.as_deref()),
             secrets: Secrets::for_process(),
             running: HashSet::new(),
+            refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
             account_gens: HashMap::new(),
             dirty_since: None,
@@ -240,6 +246,7 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
                 s.remove_folder(id);
             }
         });
+        gone_spaces.iter().for_each(|id| cancel_refresh(id));
     }
     // The tab a window showed before, when it was an item's: its folder refreshes a moment later.
     let mut nudge = Vec::new();
@@ -335,6 +342,63 @@ async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> 
     }
 }
 
+/// A plugin's live source's items (pluginSource): its plugin answers, through its sandbox.
+async fn plugin_items(source: &str, cx: &mut AsyncApp) -> Result<Vec<LiveItem>, LiveError> {
+    let off = || LiveError::new(LiveErrorKind::NotConfigured, "The plugin is off");
+    let (plugin, name) = crate::plugins::parse_source_id(source).ok_or_else(off)?;
+    if !crate::plugins::enabled(plugin) {
+        return Err(off());
+    }
+    let items = crate::plugins::source_items(plugin, name, cx)
+        .await
+        .map_err(LiveError::other)?;
+    Ok(items
+        .into_iter()
+        .map(|item| LiveItem {
+            id: format!("{source}:{}", item.id),
+            source: source.to_owned(),
+            url: item.url,
+            title: item.title,
+            subtitle: item.subtitle.unwrap_or_default(),
+            icon: item.icon,
+            updated_at: item.updated_at.map_or_else(now, |at| at as i64),
+            section: None,
+            pr: None,
+            doc: None,
+        })
+        .collect())
+}
+
+/// Cancels the whole refresh, including queued sources and the missing-item pass.
+pub fn cancel_refresh(folder: &str) {
+    let abort = with(|m| {
+        m.running.remove(folder);
+        if let Some(status) = m.state.status.get_mut(folder) {
+            status.state = bay_live::FolderState::Idle;
+        }
+        m.refreshes.remove(folder)
+    })
+    .flatten();
+    if let Some(abort) = abort {
+        abort.abort();
+    }
+    http::cancel_folder(folder);
+}
+
+/// Disconnecting a source cancels the refreshes that still hold its old account snapshot.
+pub fn cancel_source_refreshes(source: &str) {
+    let folders = read(|s| {
+        s.folders
+            .values()
+            .filter(|f| f.sources.iter().any(|id| id == source))
+            .map(|f| f.id.clone())
+            .collect::<Vec<_>>()
+    });
+    for folder in folders {
+        cancel_refresh(&folder);
+    }
+}
+
 /// Refreshes a folder (refreshFolder): the sources are asked, and the answers land in the state. One already
 /// refreshing is left to finish.
 pub fn refresh_folder(folder_id: &str, cx: &mut App) {
@@ -344,92 +408,160 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
             return None;
         }
         let before = Before::begin(&mut m.state, &id);
-        Some((before, m.state.folders[&id].clone()))
+        let (abort, registration) = AbortHandle::new_pair();
+        m.refreshes.insert(id.clone(), abort);
+        Some((before, m.state.folders[&id].clone(), registration))
     })
     .flatten();
-    let Some((before, folder)) = begun else {
+    let Some((before, folder, registration)) = begun else {
         return;
     };
     cx.refresh_windows();
     cx.spawn(async move |cx| {
-        let http = http::EngineHttp;
-        let (endpoints, accounts, config) = with(|m| {
-            (
-                m.endpoints.clone(),
-                m.state.accounts.clone(),
-                m.state.config.clone(),
-            )
-        })
-        .unwrap_or_default();
-        let asks = folder.sources.iter().map(|source| {
-            let (http, endpoints, accounts, config, folder) =
-                (&http, &endpoints, &accounts, &config, &folder);
-            let cx = cx.clone();
-            async move {
-                let secret = source_secret(source, http, &cx).await;
-                let env = SourceEnv {
-                    http,
-                    endpoints,
-                    secret,
-                    accounts,
-                    config,
-                };
-                (source.clone(), sources::fetch(source, folder, &env).await)
-            }
-        });
-        let results = futures::future::join_all(asks).await;
-        let fetched = refresh::collect(&before, results);
-        let missing = refresh::missing(&before, &fetched);
-        let mut gone = BTreeMap::new();
-        for (source, items) in missing {
-            let secret = source_secret(&source, &http, cx).await;
-            let env = SourceEnv {
-                http: &http,
-                endpoints: &endpoints,
-                secret,
-                accounts: &accounts,
-                config: &config,
-            };
-            if let Ok(resolved) = sources::resolve_gone(&source, &items, &env).await {
-                gone.extend(resolved);
-            }
-        }
-        let leaving = cx
-            .update(|cx| {
-                let settled = with(|m| {
-                    m.running.remove(&id);
-                    let last = m.fetched_sources.get(&id).cloned();
-                    let settled = refresh::settle(
-                        &mut m.state,
-                        &id,
-                        &before,
-                        fetched,
-                        &gone,
-                        last.as_ref(),
-                        now(),
-                    )?;
-                    if let Some(answered) = settled.answered.clone() {
-                        m.fetched_sources.insert(id.clone(), answered);
-                    }
-                    m.dirty_since.get_or_insert_with(Instant::now);
-                    Some(settled.leaving)
+        let _ = Abortable::new(
+            async {
+                let (endpoints, accounts, config) = with(|m| {
+                    (
+                        m.endpoints.clone(),
+                        m.state.accounts.clone(),
+                        m.state.config.clone(),
+                    )
                 })
-                .flatten();
-                cx.refresh_windows();
-                settled
-            })
-            .unwrap_or_default();
-        // The items that left show it for a moment, then they're gone.
-        if !leaving.is_empty() {
-            cx.background_executor()
-                .timer(Duration::from_millis(refresh::COMPLETION_MS))
-                .await;
-            cx.update(|cx| {
-                change(cx, |s| s.finish_completing(&id, &leaving));
-            });
-        }
+                .unwrap_or_default();
+                let generations = with(|m| m.account_gens.clone()).unwrap_or_default();
+                let asks = folder.sources.iter().map(|source| {
+                    let (endpoints, accounts, config, folder) =
+                        (&endpoints, &accounts, &config, &folder);
+                    let generation = generations.get(source).copied().unwrap_or(0);
+                    let mut cx = cx.clone();
+                    async move {
+                        if with(|m| m.account_gen(source)) != Some(generation)
+                            || !read(|s| {
+                                s.folders
+                                    .get(&folder.id)
+                                    .is_some_and(|f| f.sources.contains(source))
+                            })
+                        {
+                            return (
+                                source.clone(),
+                                Err(LiveError::other("The folder was removed")),
+                            );
+                        }
+                        if source.starts_with("plugin:") {
+                            return (source.clone(), plugin_items(source, &mut cx).await);
+                        }
+                        let http = http::EngineHttp::folder(&folder.id, source);
+                        let secret = source_secret(source, &http, &cx).await;
+                        if with(|m| m.account_gen(source)) != Some(generation) {
+                            return (
+                                source.clone(),
+                                Err(LiveError::other("The account was disconnected")),
+                            );
+                        }
+                        let env = SourceEnv {
+                            http: &http,
+                            endpoints,
+                            secret,
+                            accounts,
+                            config,
+                        };
+                        let items = sources::fetch(source, folder, &env).await;
+                        // Disconnected meanwhile: its requests were cancelled.
+                        let gone = with(|m| m.account_gen(source)) != Some(generation);
+                        let items = if gone {
+                            Err(LiveError::new(
+                                LiveErrorKind::NotConfigured,
+                                "Not signed in",
+                            ))
+                        } else {
+                            items
+                        };
+                        (source.clone(), items)
+                    }
+                });
+                let results: Vec<_> = futures::stream::iter(asks)
+                    .buffered(SOURCE_CONCURRENCY)
+                    .collect()
+                    .await;
+                let fetched = refresh::collect(&before, results);
+                let missing = refresh::missing(&before, &fetched);
+                let mut gone = BTreeMap::new();
+                for (source, items) in missing {
+                    if !read(|s| s.folders.contains_key(&id)) {
+                        return;
+                    }
+                    let http = http::EngineHttp::folder(&id, &source);
+                    let secret = source_secret(&source, &http, cx).await;
+                    let env = SourceEnv {
+                        http: &http,
+                        endpoints: &endpoints,
+                        secret,
+                        accounts: &accounts,
+                        config: &config,
+                    };
+                    if let Ok(resolved) = sources::resolve_gone(&source, &items, &env).await {
+                        gone.extend(resolved);
+                    }
+                }
+                let leaving = cx
+                    .update(|cx| {
+                        let settled = with(|m| {
+                            m.running.remove(&id);
+                            m.refreshes.remove(&id);
+                            let last = m.fetched_sources.get(&id).cloned();
+                            let settled = refresh::settle(
+                                &mut m.state,
+                                &id,
+                                &before,
+                                fetched,
+                                &gone,
+                                last.as_ref(),
+                                now(),
+                            )?;
+                            if let Some(answered) = settled.answered.clone() {
+                                m.fetched_sources.insert(id.clone(), answered);
+                            }
+                            m.dirty_since.get_or_insert_with(Instant::now);
+                            Some(settled.leaving)
+                        })
+                        .flatten();
+                        cx.refresh_windows();
+                        settled
+                    })
+                    .unwrap_or_default();
+                // The items that left show it for a moment, then they're gone.
+                if !leaving.is_empty() {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(refresh::COMPLETION_MS))
+                        .await;
+                    cx.update(|cx| {
+                        change(cx, |s| s.finish_completing(&id, &leaving));
+                    });
+                }
+            },
+            registration,
+        )
+        .await;
     })
     .detach();
+}
+
+/// Refreshes the folders that have a source (refreshSource): a plugin said it has news.
+pub fn refresh_source(source: &str, cx: &mut App) {
+    let folders: Vec<String> = read(|s| {
+        s.folder_order
+            .iter()
+            .filter(|id| {
+                s.folders
+                    .get(*id)
+                    .is_some_and(|f| f.sources.iter().any(|x| x == source))
+            })
+            .cloned()
+            .collect()
+    });
+    for id in folders {
+        refresh_folder(&id, cx);
+    }
 }
 
 // MARK: Folder actions
@@ -470,9 +602,19 @@ pub fn delete_folder(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
         }
     });
     change(cx, |s| s.remove_folder(folder_id));
+    cancel_refresh(folder_id);
 }
 
 pub fn update_folder(folder_id: &str, patch: FolderPatch, cx: &mut App) {
+    if patch.sources.as_ref().is_some_and(|sources| {
+        read(|s| {
+            s.folders
+                .get(folder_id)
+                .is_some_and(|f| &f.sources != sources)
+        })
+    }) {
+        cancel_refresh(folder_id);
+    }
     change(cx, |s| s.update_folder(folder_id, patch));
 }
 
@@ -661,6 +803,7 @@ pub fn dev_read(command: &Value) -> Value {
         saved["completing"] = serde_json::to_value(&m.state.completing).unwrap_or_default();
         saved["showAll"] = serde_json::to_value(&m.state.show_all).unwrap_or_default();
         saved["running"] = json!(m.running.iter().collect::<Vec<_>>());
+        saved["requests"] = json!(http::running());
         saved["flow"] = m
             .flow
             .as_ref()

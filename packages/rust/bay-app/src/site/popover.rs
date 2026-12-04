@@ -4,7 +4,8 @@
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Rgba, Role, SharedString, Stateful, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Rgba, Role, SharedString,
+    Stateful, div, prelude::*, px,
 };
 
 /// The popovers' fill: what React's tint over a menu's material comes to.
@@ -13,13 +14,14 @@ pub fn fill(theme: &Theme) -> &'static str {
 }
 
 /// The popover's card: its fill, a hairline and a shadow.
-pub fn surface(theme: &Theme, width: f32) -> Div {
-    div()
+pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
+    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+        .blending(gpui::VisualEffectBlending::WithinWindow)
+        .state(gpui::VisualEffectState::Active)
         .w(px(width))
         .flex()
         .flex_col()
         .rounded(px(12.))
-        .bg(color(fill(theme)))
         .border(px(0.5))
         .border_color(color(if theme.dark {
             "rgba(255,255,255,0.14)"
@@ -187,15 +189,26 @@ pub fn toggle(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Statef
         .p(px(1.5))
         .rounded(px(9.))
         .bg(color(if on { "#3478F6" } else { off }))
-        .flex()
-        .when(on, |d| d.justify_end())
+        .relative()
         .role(Role::Switch)
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {
             gpui::Toggled::False
         })
-        .child(div().size(px(14.)).rounded(px(7.)).bg(gpui::white()))
+        .child(
+            div()
+                .absolute()
+                .top(px(1.5))
+                .size(px(14.))
+                .rounded(px(7.))
+                .bg(gpui::white())
+                .with_animation(
+                    if on { "switch-on" } else { "switch-off" },
+                    Animation::new(std::time::Duration::from_millis(120)),
+                    move |thumb, t| thumb.left(px(1.5 + 13. * if on { t } else { 1. - t })),
+                ),
+        )
 }
 
 /// A permission's value with its pop-up chevrons (ValueButton).

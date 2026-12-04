@@ -1,11 +1,14 @@
 //! Folders that stay shared (lib/sharedFolderService.ts, ios/SharedFoldersModule.swift): a pinned folder bound to a
 //! directory of link files the person picked. The bindings and what both sides held after the last sync are
-//! shared-folders.json (this Mac's own). Every two seconds a folder whose directory or tabs changed syncs: the plan
-//! is bay-runtime's (sharing::folders), the files are read and written here, a removed one goes to the Trash.
+//! shared-folders.json (this Mac's own). The directories are watched (swift/Sharing.swift): a folder whose directory or
+//! tabs changed syncs once things settle. The plan is bay-runtime's (sharing::folders), the files are read and written
+//! here, a removed one goes to the Trash.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+
+use bay_engine::macos::swift;
 
 use bay_runtime::sharing::folders::{
     BINDINGS, Binding, DirectoryLink, FolderStatus, LinkFormat, bindings_json, folder_tabs,
@@ -20,6 +23,8 @@ use crate::app::Shell;
 
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_ENTRIES: usize = 2000;
+/// How long a folder waits for its changes to settle before it syncs (SETTLE_MS).
+const SETTLE: Duration = Duration::from_millis(800);
 
 #[derive(Default)]
 struct SharedFolders {
@@ -28,6 +33,8 @@ struct SharedFolders {
     status: HashMap<String, FolderStatus>,
     /// Each folder's tabs and its directory's modification time when it last synced.
     seen: HashMap<String, (String, Option<SystemTime>)>,
+    /// The sync each folder waits to run, replaced by a later change.
+    soon: HashMap<String, gpui::Task<()>>,
 }
 
 impl Global for SharedFolders {}
@@ -44,7 +51,8 @@ fn save(bindings: &BTreeMap<String, Binding>) {
     }
 }
 
-/// Reads the bindings and keeps the bound folders in step while the app runs (startSharedFolders).
+/// Reads the bindings and keeps the bound folders in step while the app runs (startSharedFolders): their
+/// directories watched, their tabs followed.
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     if cx.try_global::<SharedFolders>().is_some_and(|s| s.started) {
         return;
@@ -53,22 +61,85 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let state = cx.default_global::<SharedFolders>();
     state.started = true;
     state.bindings = parse_bindings(text.as_deref());
-    let shell = shell.clone();
+    let ids: Vec<String> = state.bindings.keys().cloned().collect();
+    watch(cx);
+    for id in ids {
+        cx.global_mut::<SharedFolders>()
+            .status
+            .insert(id.clone(), FolderStatus::Syncing);
+        sync(shell, &id, cx);
+    }
+    let (to, mut changed) = futures::channel::mpsc::unbounded::<String>();
+    swift::subscribe("sharing", move |name, payload| {
+        if let Some(path) = payload.get("path").and_then(|p| p.as_str())
+            && name == "sharing.folderChanged"
+        {
+            let _ = to.unbounded_send(path.to_owned());
+        }
+    });
+    let watched = shell.clone();
     cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            cx.update(|cx| tick(&shell, cx));
+        use futures::StreamExt;
+        while let Some(path) = changed.next().await {
+            cx.update(|cx| directory_changed(&watched, &path, cx));
         }
     })
     .detach();
+    cx.observe(shell, |shell, cx| tabs_changed(&shell, cx))
+        .detach();
 }
 
 fn modified(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Syncs each folder whose directory or tabs changed since its last sync; drops the bindings of folders gone.
-fn tick(shell: &Entity<Shell>, cx: &mut App) {
+/// Watches the bound folders' directories, and only those.
+fn watch(cx: &App) {
+    let paths: Vec<String> = cx
+        .try_global::<SharedFolders>()
+        .map(|s| s.bindings.values().map(|b| b.path.clone()).collect())
+        .unwrap_or_default();
+    swift::call(
+        "sharing.watch",
+        &serde_json::json!({ "paths": paths }),
+        |_| (),
+    );
+}
+
+/// Syncs the folder once its changes settle; a later change waits again.
+fn soon(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
+    let (shell, id) = (shell.clone(), folder_id.to_owned());
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(|cx| {
+            cx.global_mut::<SharedFolders>().soon.remove(&id);
+            sync(&shell, &id, cx);
+        });
+    });
+    cx.global_mut::<SharedFolders>()
+        .soon
+        .insert(folder_id.to_owned(), task);
+}
+
+/// A watched directory changed: its folders sync soon.
+fn directory_changed(shell: &Entity<Shell>, path: &str, cx: &mut App) {
+    let ids: Vec<String> = cx
+        .try_global::<SharedFolders>()
+        .map(|s| {
+            s.bindings
+                .iter()
+                .filter(|(_, b)| b.path == path)
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        soon(shell, &id, cx);
+    }
+}
+
+/// The store changed: a folder gone is unbound, one whose tabs changed since its last sync syncs soon.
+fn tabs_changed(shell: &Entity<Shell>, cx: &mut App) {
     let ids: Vec<String> = cx
         .try_global::<SharedFolders>()
         .map(|s| s.bindings.keys().cloned().collect())
@@ -86,12 +157,8 @@ fn tick(shell: &Entity<Shell>, cx: &mut App) {
             continue;
         }
         let state = cx.global::<SharedFolders>();
-        let Some(binding) = state.bindings.get(&id) else {
-            continue;
-        };
-        let now = (tabs, modified(&binding.path));
-        if state.seen.get(&id) != Some(&now) {
-            sync(shell, &id, cx);
+        if state.seen.get(&id).map(|(t, _)| t) != Some(&tabs) && !state.soon.contains_key(&id) {
+            soon(shell, &id, cx);
         }
     }
 }
@@ -137,6 +204,17 @@ fn read_dir(path: &str) -> Result<Vec<DirectoryLink>, FolderStatus> {
     Ok(links)
 }
 
+/// Syncs every bound folder now, or pauses them while Bay's kill switch has them off.
+pub fn sync_all(shell: &Entity<Shell>, cx: &mut App) {
+    let ids: Vec<String> = cx
+        .try_global::<SharedFolders>()
+        .map(|s| s.bindings.keys().cloned().collect())
+        .unwrap_or_default();
+    for id in ids {
+        sync(shell, &id, cx);
+    }
+}
+
 /// Syncs one folder now (syncFolder).
 pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
     let Some(binding) = cx
@@ -150,6 +228,9 @@ pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
             .status
             .insert(folder_id.to_owned(), status);
     };
+    if crate::kill_switches::off("sharedFolders") {
+        return set_status(FolderStatus::Paused, cx);
+    }
     let files = match read_dir(&binding.path) {
         Ok(files) => files,
         Err(status) => return set_status(status, cx),
@@ -234,6 +315,7 @@ pub fn bind(shell: &Entity<Shell>, folder_id: &str, path: &str, cx: &mut App) {
         .status
         .insert(folder_id.to_owned(), FolderStatus::Syncing);
     save(&state.bindings);
+    watch(cx);
     sync(shell, folder_id, cx);
 }
 
@@ -249,7 +331,9 @@ pub fn unbind(folder_id: &str, cx: &mut App) {
     state.bindings.remove(folder_id);
     state.status.remove(folder_id);
     state.seen.remove(folder_id);
+    state.soon.remove(folder_id);
     save(&state.bindings);
+    watch(cx);
 }
 
 /// The folder menu's items for it (sharedFolderItems).
@@ -270,6 +354,9 @@ pub fn menu_items(folder_id: &str, cx: &App) -> Vec<MenuItem> {
             vec![
                 MenuItem::action("shared:show", "Show in Finder")
                     .symbol("folder")
+                    .enabled(!missing),
+                MenuItem::action("shared:invite", "Invite People…")
+                    .symbol("person.crop.circle.badge.plus")
                     .enabled(!missing),
                 MenuItem::action("shared:sync", "Sync Now").symbol("arrow.triangle.2.circlepath"),
                 MenuItem::separator(),
@@ -304,9 +391,25 @@ pub fn run_menu(shell: &Entity<Shell>, folder_id: &str, choice: &str, cx: &mut A
                 );
             }
         }
+        "shared:invite" => invite(shell, folder_id, cx),
         "shared:sync" => sync(shell, folder_id, cx),
         "shared:stop" => unbind(folder_id, cx),
         _ => {}
+    }
+}
+
+/// Invite People…: the folder in the share sheet, where iCloud Drive's Collaborate invites people to it
+/// (inviteToSharedFolder).
+pub fn invite(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
+    let Some(path) = cx
+        .try_global::<SharedFolders>()
+        .and_then(|s| s.bindings.get(folder_id))
+        .map(|b| b.path.clone())
+    else {
+        return;
+    };
+    if let Some(window) = shell.read(cx).store.resolve_window_id(None) {
+        super::sheet::share_folder(&path, &window);
     }
 }
 
