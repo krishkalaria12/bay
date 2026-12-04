@@ -144,6 +144,8 @@ unsafe extern "C" {
     );
     fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done);
     fn bay_shell_request(json: *const c_char, context: *mut c_void, done: Done);
+    fn bay_shell_request_cancellable(json: *const c_char, context: *mut c_void, done: Done) -> u64;
+    fn bay_shell_cancel_request(token: u64);
     fn bay_shell_allow_blocked_page(
         host: *const c_char,
         allowed: bool,
@@ -407,6 +409,16 @@ mod stub {
         // SAFETY: as evaluate.
         unsafe { done(context, std::ptr::null()) }
     }
+    pub(super) unsafe fn bay_shell_request_cancellable(
+        _: *const c_char,
+        context: *mut c_void,
+        done: super::Done,
+    ) -> u64 {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) };
+        0
+    }
+    pub(super) unsafe fn bay_shell_cancel_request(_: u64) {}
     pub(super) unsafe fn bay_shell_allow_blocked_page(
         _: *const c_char,
         _: bool,
@@ -1168,6 +1180,27 @@ pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
     let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_request(json.as_ptr(), context, reply) }
+}
+
+/// A request `request_cancellable` sent, to cancel while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RequestToken(u64);
+
+/// [`request`] that can be cancelled: a cancelled one answers `{"error": "cancelled"}`. Main thread in and out.
+pub fn request_cancellable(
+    json: &str,
+    done: impl FnOnce(Option<String>) + 'static,
+) -> RequestToken {
+    let json = c(json);
+    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    // SAFETY: main thread; `reply` takes the context back once, a cancelled request included.
+    RequestToken(unsafe { bay_shell_request_cancellable(json.as_ptr(), context, reply) })
+}
+
+/// Cancels a request that may still run; one that finished is left alone. Main thread.
+pub fn cancel_request(token: RequestToken) {
+    // SAFETY: main thread; the glue ignores a token it no longer has.
+    unsafe { bay_shell_cancel_request(token.0) }
 }
 
 /// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time), in
