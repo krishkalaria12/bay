@@ -1,4 +1,6 @@
+#if canImport(ExpoModulesCore)
 import ExpoModulesCore
+#endif
 import MetalKit
 
 final class WindowBackdropView: MetalSurface {
@@ -159,7 +161,7 @@ final class WindowTreatmentView: NSView {
     blur.blendingMode = .behindWindow
     blur.isEmphasized = true
     updateState()
-    NotificationCenter.default.addObserver(self, selector: #selector(updateState), name: WindowActivity.changed, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(updateState), name: ShaderWindowActivity.changed, object: nil)
     overlay.wantsLayer = true
     overlay.layer?.addSublayer(baseTint)
     overlay.layer?.addSublayer(gradient)
@@ -204,7 +206,7 @@ final class WindowTreatmentView: NSView {
   }
 
   @objc private func updateState() {
-    blur.state = WindowActivity.override == true ? .active : .followsWindowActiveState
+    blur.state = ShaderWindowActivity.override == true ? .active : .followsWindowActiveState
   }
 
   private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }

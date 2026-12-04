@@ -124,6 +124,7 @@ const RUNS: &[&str] = &[
     "share",
     "clearCookiesAndCache",
     "siteControls",
+    "toolTour",
     "autofill",
     "reopenInEngine",
     "alwaysOpenSiteIn",
@@ -152,6 +153,9 @@ fn window_of(b: &Browser) -> Option<String> {
 
 pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     let (command, arg) = split(id);
+    if command == "toolTour" {
+        return crate::onboarding::start_tour(shell, cx);
+    }
     if command == "quit" {
         return shell.quit_asking();
     }

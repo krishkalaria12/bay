@@ -39,11 +39,22 @@ pub struct StepState {
     set_default: bool,
     trial: bool,
     login: bool,
+    login_was_on: bool,
+    dock: bool,
+    in_dock: bool,
 }
 
 impl StepState {
     pub fn new(b: &Browser, state: &logic::Onboarding) -> Self {
         let telemetry = super::data_dir().and_then(|d| d.read(logic::TELEMETRY_DOC).ok().flatten());
+        let system = if state.step == Step::DefaultBrowser {
+            bay_engine::macos::swift::ask("onboarding.system", &serde_json::json!({}))
+        } else {
+            Value::Null
+        };
+        let login = state.step == Step::DefaultBrowser
+            && crate::import::may_focus()
+            && bay_engine::macos::shell::login_item() == bay_engine::macos::shell::LoginItem::On;
         Self {
             look: logic::look_of(b, &state.window_id),
             engine: b
@@ -62,7 +73,10 @@ impl StepState {
                 && bay_engine::macos::shell::is_default_browser(),
             set_default: true,
             trial: false,
-            login: false,
+            login,
+            login_was_on: login,
+            dock: true,
+            in_dock: system["inDock"] == true,
         }
     }
 }
@@ -149,7 +163,25 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                     }
                 });
             }
-            logic::system_picked(s.set_default, s.trial, s.is_default, false, true, s.login)
+            if crate::import::may_focus() {
+                if s.login != s.login_was_on {
+                    bay_engine::macos::shell::set_login_item(s.login);
+                }
+                if s.dock && !s.in_dock {
+                    bay_engine::macos::swift::ask(
+                        "onboarding.system",
+                        &serde_json::json!({"addDock": true}),
+                    );
+                }
+            }
+            logic::system_picked(
+                s.set_default,
+                s.trial,
+                s.is_default,
+                s.dock,
+                s.in_dock,
+                s.login,
+            )
         }
         Step::Outro => return view.finish(cx),
     };
@@ -199,6 +231,7 @@ pub fn dev(view: &mut OnboardingView, command: &Value, cx: &mut Cx) {
         "setDefault" => view.steps.set_default = !view.steps.set_default,
         "trial" => view.steps.trial = !view.steps.trial,
         "login" => view.steps.login = !view.steps.login,
+        "dock" => view.steps.dock = !view.steps.dock,
         other => eprintln!("bay: no onboarding pick called {other}"),
     }
     cx.notify();
@@ -984,7 +1017,7 @@ const SENT: [&str; 4] = [
 ];
 const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your name"];
 
-/// The receipt of what's sent and what never is (Receipt). It's drawn straight, where the React Native app tilts it.
+/// The receipt of what's sent and what never is (Receipt).
 fn receipt(colors: &Colors, on: bool) -> AnyElement {
     let mono = |size: f32| div().font_family("Menlo").text_size(px(size));
     let line = |label: &str, mark: &str, dim: bool| {
@@ -1014,6 +1047,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
     };
     let stamp = if on { color("#2F9E5B") } else { colors.steps };
     div()
+        .rotate(gpui::radians(-0.035))
         .w(px(250.))
         .px(px(18.))
         .py(px(16.))
@@ -1132,6 +1166,24 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
             .into_any_element(),
         );
     }
+    if !s.in_dock {
+        rows.push(
+            check_row(
+                colors,
+                "dock",
+                Some("dock.rectangle"),
+                "Add Bay to Dock",
+                "Quick access to Bay whenever you need it",
+                s.dock,
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.steps.dock = !this.steps.dock;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
     rows.push(
         check_row(
             colors,
@@ -1197,6 +1249,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
                 .items_center()
                 .gap(px(8.))
                 .child(chip(default_on, "globe", "Default browser"))
+                .child(chip(s.dock || s.in_dock, "dock.rectangle", "In your Dock"))
                 .child(chip(s.login, "power", "Opens at login")),
         )
         .into_any_element();
@@ -1257,7 +1310,10 @@ fn outro(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement 
     );
     actions.push(
         secondary_button(colors, "tour", "Take the Tour", false)
-            .on_click(cx.listener(|this, _, _, cx| this.finish(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.state.tour_after = true;
+                this.finish(cx);
+            }))
             .into_any_element(),
     );
     step_layout(
@@ -1269,7 +1325,7 @@ fn outro(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement 
     )
 }
 
-/// The postcard of what you picked (Postcard). It's drawn straight, where the React Native app tilts it.
+/// The postcard of what you picked (Postcard).
 fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
     let message = if lines.is_empty() {
         div()
@@ -1312,6 +1368,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
             }))
     };
     div()
+        .rotate(gpui::radians(0.035))
         .relative()
         .w(px(320.))
         .min_h(px(200.))

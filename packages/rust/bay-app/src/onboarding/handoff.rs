@@ -63,11 +63,19 @@ pub struct Handoff {
     dropping: Option<(f32, f32, u64)>,
     /// The import carries on behind the later steps (Keep Setting Up).
     pub background: bool,
+    folding: bool,
+    nudge: usize,
+    gulp: usize,
+    travel: u64,
 }
 
 impl Handoff {
     pub fn new(shell: Entity<Shell>, cx: &mut Cx) -> Self {
-        let flow = cx.new(|cx| ImportFlow::new(shell, None, cx));
+        let flow = cx.new(|cx| {
+            let mut flow = ImportFlow::new(shell, None, cx);
+            flow.ask_primary_password = false;
+            flow
+        });
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let found = crate::import::places()
             .map(|p| p.installed())
@@ -89,6 +97,10 @@ impl Handoff {
             near: false,
             dropping: None,
             background: false,
+            folding: false,
+            nudge: 0,
+            gulp: 0,
+            travel: 520,
         }
     }
 
@@ -185,6 +197,17 @@ impl Handoff {
         let Some(source) = self.flow.read(cx).source.clone() else {
             return;
         };
+        self.folding = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                v.handoff.folding = false;
+                cx.notify();
+            });
+        })
+        .detach();
         if logic::needs_window(&source) {
             crate::import::open(Some(source.id.clone()), cx);
             self.handed_off = true;
@@ -206,6 +229,8 @@ impl Handoff {
             (f32::from(b.x - a.x), f32::from(b.y - a.y))
         });
         let travel = if from_drag { 220 } else { 520 };
+        self.gulp += 1;
+        self.travel = travel;
         self.dropping = Some((dx, dy, travel));
         self.drag = None;
         cx.notify();
@@ -483,7 +508,13 @@ pub fn render(
     let lifted = h.drag.is_some();
     let open = phase == Phase::Handoff;
     let dropping = h.dropping;
+    let (folding, nudge, gulp, travel) = (h.folding, h.nudge, h.gulp, h.travel);
     let colors = Colors::of(true);
+    let breathe_animation = if phase == Phase::Moving {
+        gpui::Animation::new(Duration::from_millis(1800)).repeat()
+    } else {
+        gpui::Animation::new(Duration::from_millis(1))
+    };
 
     let mut root = div()
         .id("handoff")
@@ -514,6 +545,11 @@ pub fn render(
                 if h.near {
                     h.drop(true, cx);
                 } else {
+                    if h.drag.is_some_and(|(a, b)| {
+                        f32::from((b.x - a.x).abs()) < 4. && f32::from((b.y - a.y).abs()) < 4.
+                    }) {
+                        h.nudge += 1;
+                    }
                     h.drag = None;
                     h.near = false;
                     cx.notify();
@@ -522,7 +558,9 @@ pub fn render(
         );
 
     // The browser you're leaving.
-    if open && let Some(l) = &leaving {
+    if (open || folding)
+        && let Some(l) = &leaving
+    {
         let [top_right, bottom_left] = handoff_colors(&l.id);
         let flow = h.flow.read(cx);
         let picked = (
@@ -589,9 +627,10 @@ pub fn render(
                 )
                 .children(switcher)
                 .with_animation(
-                    "handoff-tear",
-                    gpui::Animation::new(Duration::from_millis(620)).with_easing(gpui::ease_in_out),
-                    move |d, t| d.w(px(half * t)),
+                    gpui::ElementId::Name(format!("handoff-fold-{folding}").into()),
+                    gpui::Animation::new(Duration::from_millis(if folding { 500 } else { 620 }))
+                        .with_easing(gpui::ease_in_out),
+                    move |d, t| d.w(px(half * if folding { 1. - t } else { t })),
                 ),
         );
     }
@@ -626,29 +665,60 @@ pub fn render(
                     .justify_center()
                     .child(
                         div()
-                            .relative()
-                            .size(px(ICON))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(near, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-12.))
-                                        .left(px(-12.))
-                                        .size(px(ICON + 24.))
-                                        .rounded(px(30.))
-                                        .border(px(1.5))
-                                        .border_dashed()
-                                        .border_color(color("rgba(255,255,255,0.7)")),
-                                )
-                            })
-                            .child(img(crate::import::app_icon()).size(px(if near {
-                                ICON * 1.1
-                            } else {
-                                ICON
-                            }))),
+                            .child(
+                                div()
+                                    .relative()
+                                    .size(px(ICON))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(near, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(-12.))
+                                                .left(px(-12.))
+                                                .size(px(ICON + 24.))
+                                                .rounded(px(30.))
+                                                .border(px(1.5))
+                                                .border_dashed()
+                                                .border_color(color("rgba(255,255,255,0.7)")),
+                                        )
+                                    })
+                                    .child(img(crate::import::app_icon()).size(px(if near {
+                                        ICON * 1.1
+                                    } else {
+                                        ICON
+                                    })))
+                                    .with_animation(
+                                        gpui::ElementId::Name(format!("bay-gulp-{gulp}").into()),
+                                        gpui::Animation::new(Duration::from_millis(travel + 700)),
+                                        move |d, t| {
+                                            let at = f64::from(t) * (travel + 700) as f64 / 1000.
+                                                - (travel as f64 / 1000. - 0.04);
+                                            let pulse = if gulp == 0 || at < 0. {
+                                                0.
+                                            } else if at < 0.11 {
+                                                at / 0.11
+                                            } else {
+                                                bay_runtime::motion::Spring {
+                                                    stiffness: 519.8,
+                                                    damping: 25.,
+                                                    mass: 1.,
+                                                }
+                                                .displacement(1., 0., at - 0.11)
+                                            };
+                                            d.scale(1. + 0.14 * pulse as f32)
+                                        },
+                                    ),
+                            )
+                            .with_animation("bay-breathe", breathe_animation, move |d, t| {
+                                d.scale(if phase == Phase::Moving {
+                                    1. + 0.04 * (t * std::f32::consts::PI).sin().powi(2)
+                                } else {
+                                    1.
+                                })
+                            }),
                     ),
             )
             .child(
@@ -784,8 +854,19 @@ pub fn render(
                 )
                 .into_any_element(),
             None => icon
-                .left(px(left + dx))
                 .top(px(icon_top + dy))
+                .with_animation(
+                    gpui::ElementId::Name(format!("handoff-nudge-{nudge}").into()),
+                    gpui::Animation::new(Duration::from_millis(700)),
+                    move |d, t| {
+                        let bump = if nudge == 0 {
+                            0.
+                        } else {
+                            32. * (t * std::f32::consts::PI).sin() * (1. - t)
+                        };
+                        d.left(px(left + dx + bump))
+                    },
+                )
                 .into_any_element(),
         });
     }

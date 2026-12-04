@@ -3,6 +3,7 @@
 // packages/desktop/ios/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
 // view the React Native app's BayCEF component is, with its events sent on as JSON.
 #import <AppKit/AppKit.h>
+#import <MetalKit/MetalKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
