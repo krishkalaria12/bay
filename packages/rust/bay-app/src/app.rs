@@ -516,7 +516,8 @@ impl Shell {
         cx: &mut App,
         close: impl FnOnce(&mut Browser) + 'static,
     ) {
-        let count = self.closing_tabs(window_id).len();
+        let closing = self.closing_tabs(window_id);
+        let count = closing.len();
         let b = &mut self.store;
         if b.settings.value(setting).and_then(|v| v.as_bool()) != Some(true) || count < 2 {
             return close(b);
@@ -524,14 +525,10 @@ impl Shell {
         if crate::prompts::is_asking(window_id, cx) {
             return;
         }
-        let space = b
-            .windows
-            .get(window_id)
-            .and_then(|w| b.spaces.get(&w.space_id))
-            .map_or("Incognito".to_owned(), |s| s.name.clone());
+        let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
         let mut options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
-            &format!("This window has {count} tabs open in your {space} space."),
+            &message,
             "Close All Tabs",
         )
         .within(window_id);

@@ -22,9 +22,29 @@ use crate::app::{Shell, update_store};
 use crate::capture::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-/// The bar's width as it draws: Search, and Share Quote on a web page.
-fn bar_width(quote: bool) -> f64 {
-    if quote { 6. + 82. + 112. } else { 6. + 82. }
+/// The buttons' shaped text and fixed insets, matching `button` below.
+fn bar_width(quote: bool, cx: &App) -> f64 {
+    let mut font = gpui::font(".AppleSystemUIFont");
+    font.weight = FontWeight::MEDIUM;
+    let width = |text: &str| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f64::from(f32::from(
+            gpui::WindowTextSystem::new(cx.text_system().clone())
+                .shape_line(SharedString::from(text.to_owned()), px(13.), &[run], None)
+                .width,
+        )) + 7.
+            + 9.
+            + 16.
+            + 5.
+    };
+    6. + width("Search") + if quote { width("Share Quote") } else { 0. }
 }
 
 /// Searches the default engine for the words, in a new tab where the keys say (searchSelection); empty `text` takes
@@ -155,6 +175,7 @@ fn button(
         .child(
             div()
                 .text_size(px(13.))
+                .font_family(".AppleSystemUIFont")
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(&theme.text_primary))
                 .child(title),
@@ -175,7 +196,7 @@ pub fn bar(
     let b = &view.shell.read(cx).store;
     let quote = quote_available(&b.tabs.get(tab_id)?.url);
     let engine = b.settings.search_engine().name;
-    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(quote), area)?;
+    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(quote, cx), area)?;
     let (s1, s2) = (view.shell.clone(), view.shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
     let (text, quoting) = (selection.text.clone(), site.quoting);

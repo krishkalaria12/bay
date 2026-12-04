@@ -22,6 +22,7 @@ unsafe extern "C" {
         done: Done,
     );
     fn bay_extensions_inspect(path: *const c_char) -> *mut c_char;
+    fn bay_extensions_choose_folder() -> *mut c_char;
     fn bay_extensions_resolve_prompt(request_id: *const c_char, accepted: bool);
     fn bay_extensions_action_states(browser_id: i32, ids: *const c_char) -> *mut c_char;
     fn bay_extensions_side_panel_url(browser_id: i32, extension_id: *const c_char) -> *mut c_char;
@@ -68,6 +69,9 @@ mod stub {
         _: *mut c_void,
         _: *const c_char,
     ) -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_extensions_choose_folder() -> *mut c_char {
         ptr::null_mut()
     }
     pub(super) unsafe fn free(_: *mut c_void) {}
@@ -152,6 +156,12 @@ pub fn call(
             reply,
         )
     }
+}
+
+/// The extension folder selected in the native picker.
+pub fn choose_folder() -> Option<String> {
+    // SAFETY: the picker returns an owned string, on the main thread.
+    owned(unsafe { bay_extensions_choose_folder() })
 }
 
 /// An unpacked extension's folder read as the install dialog shows it, as JSON.

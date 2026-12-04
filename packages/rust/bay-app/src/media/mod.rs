@@ -526,6 +526,9 @@ pub fn toggle_mute(shell: &mut Shell, tab_id: &str) {
 pub fn go_to_tab(shell: &mut Shell, tab_id: &str) {
     shell.media.state.session_list = None;
     shell.store.activate(tab_id, None);
+    if let Some(live) = shell.live(tab_id) {
+        live.page().command("focus");
+    }
 }
 
 /// Asks the shown session's artwork of its page once; it shows when it comes back.

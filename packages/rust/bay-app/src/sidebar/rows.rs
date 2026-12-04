@@ -85,7 +85,12 @@ impl RowContext {
     }
 
     /// The rows of `space_id` instead of the window's space.
-    pub fn in_space(mut self, space_id: &str) -> Self {
+    pub fn in_space(mut self, space_id: &str, cx: &gpui::App) -> Self {
+        self.active = self
+            .shell
+            .read(cx)
+            .store
+            .active_tab_id(&self.window_id, Some(space_id));
         self.space_id = Some(space_id.to_owned());
         self
     }

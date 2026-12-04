@@ -162,7 +162,11 @@ pub fn popover(
         .with_animation(
             SharedString::from(format!("in:{key}")),
             Animation::new(Duration::from_millis(170)).with_easing(|t| 1. - (1. - t).powi(3)),
-            move |p, t| p.opacity(t).top(px(top - 4. * (1. - t))),
+            move |p, t| {
+                p.opacity(t)
+                    .scale(0.96 + 0.04 * t)
+                    .top(px(top - 4. * (1. - t)))
+            },
         )
         .into_any_element()
 }

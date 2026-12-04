@@ -39,7 +39,7 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
 
 /// Load Unpacked: a folder chosen (or given, by a check), read, and the install dialog shown in the window.
 pub fn load_unpacked(window_id: &str, profile: &str, path: Option<String>, cx: &mut App) {
-    let Some(path) = path.or_else(bay_engine::macos::shell::choose_folder) else {
+    let Some(path) = path.or_else(bay_engine::macos::extensions::choose_folder) else {
         return;
     };
     let pkg: Value = engine::inspect(&path)

@@ -706,7 +706,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "moveTabToSpace" => {
             if let (Some(t), Some(space)) = (&tab, arg.filter(|a| *a != "new")) {
-                b.move_tab_to_space(&t.id, space, Some(&window_id));
+                crate::prompts::move_tab_to_space(&t.id, space, &window_id, cx);
             }
         }
         "capture" | "captureFullPage" | "capturePortrait" => {
