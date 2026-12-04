@@ -927,6 +927,21 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spaces = &self.shell.read(cx).store.spaces;
+        self.data
+            .space
+            .retain(|_, space| spaces.contains_key(space));
+        if self
+            .nav
+            .space_id
+            .as_ref()
+            .is_some_and(|space| !spaces.contains_key(space))
+        {
+            let pane = self.nav.pane.clone();
+            self.nav.go(&pane, None);
+            self.space_name = None;
+            self.clear = None;
+        }
         crate::telemetry::settings(&self.nav.pane);
         let theme = self.theme(window, cx);
         let title = {

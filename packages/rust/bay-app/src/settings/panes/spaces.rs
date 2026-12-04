@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::app::update_store;
 use crate::pages::button;
-use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
+use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 
@@ -28,75 +28,6 @@ fn edit_space_in_window(
             shell.edit_space = Some((w, space, at_look));
             cx.notify();
         }
-    });
-}
-
-/// Delete Space… (deleteSpace): asks first; the store queues its engine data for deletion. The space's own page goes
-/// back to the list.
-fn delete_space(view: &SettingsWindow, space: &str, cx: &mut Context<SettingsWindow>) {
-    let name = {
-        let b = &view.shell.read(cx).store;
-        if b.space_order.len() <= 1 {
-            return;
-        }
-        b.spaces
-            .get(space)
-            .map(|s| s.name.clone())
-            .unwrap_or_default()
-    };
-    let space = space.to_owned();
-    if view.shell.read(cx).store.engine_profile(&space).is_empty() {
-        super::data::ask(
-            view,
-            "nn_extensions_list",
-            "",
-            serde_json::json!({}),
-            cx,
-            move |_, answer, cx| {
-                let note =
-                    match bay_runtime::settings_panes::extensions::Extension::parse_list(&answer) {
-                        Some(list) => {
-                            let names = list
-                                .into_iter()
-                                .filter(|e| e.may_modify)
-                                .map(|e| e.name)
-                                .collect::<Vec<_>>();
-                            if names.is_empty() {
-                                String::new()
-                            } else {
-                                format!(
-                                    " Its extensions ({}) stay installed on this Mac, turned off.",
-                                    names.join(", ")
-                                )
-                            }
-                        }
-                        None => {
-                            " Its extensions stay installed on this Mac, turned off.".to_owned()
-                        }
-                    };
-                confirm_delete(&space, &name, &note, cx);
-            },
-        );
-    } else {
-        confirm_delete(&space, &name, "", cx);
-    }
-}
-
-fn confirm_delete(space: &str, name: &str, note: &str, cx: &mut Context<SettingsWindow>) {
-    let options = ConfirmOptions::new(
-        &format!("Delete \u{201c}{name}\u{201d}?"),
-        &format!("Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.{note}"),
-        "Delete Space",
-    )
-    .destructive()
-    .within(SETTINGS);
-    let space = space.to_owned();
-    when_confirmed_in(options, cx, move |this, cx| {
-        update_store(&this.shell, cx, |b| b.delete_space(&space));
-        if this.nav.space_id.as_ref() == Some(&space) {
-            this.nav.go("spaces", None);
-        }
-        cx.notify();
     });
 }
 
@@ -188,7 +119,7 @@ pub(super) fn spaces(
                                 update_store(&shell_menu, cx, |b| b.set_default_space(&menu_id))
                             }
                             Some("delete") => {
-                                delete_space(this, &menu_id, cx);
+                                crate::prompts::delete_space(&this.shell, SETTINGS, &menu_id, cx);
                             }
                             _ => {}
                         }
@@ -635,7 +566,9 @@ pub(super) fn space_details(
                             .when(only, |b| b.opacity(0.5))
                             .on_click(cx.listener({
                                 let space = space_owned.clone();
-                                move |this, _, _, cx| delete_space(this, &space, cx)
+                                move |this, _, _, cx| {
+                                    crate::prompts::delete_space(&this.shell, SETTINGS, &space, cx)
+                                }
                             }))
                             .into_any_element(),
                     ),
