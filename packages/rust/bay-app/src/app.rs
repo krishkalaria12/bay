@@ -1693,8 +1693,10 @@ impl Shell {
                     "boosts" => {
                         let shell = cx.entity();
                         let args = command.clone();
-                        cx.defer(move |cx| { crate::boosts::dev(&shell, &args, cx); });
-                        Some(Ok(serde_json::json!({"document":crate::library::state(cx).map(|s| &s.boosts.0)})))
+                        cx.defer(move |cx| {
+                            crate::boosts::dev(&shell, &args, cx);
+                        });
+                        Some(Ok(crate::boosts::describe(cx)))
                     }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();

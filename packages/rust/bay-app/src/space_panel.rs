@@ -9,7 +9,7 @@ use bay_state::store::{SPACE_EMOJI, SpacePatch};
 use bay_theme::Theme;
 use bay_theme::look::{
     DEFAULT_GRAIN, DEFAULT_INTENSITY, Harmony, MAX_THEME_COLORS, SPACE_COLORS, THEME_PRESETS,
-    default_harmony, harmonize, harmony_after_removing, next_harmony, wheel_color, wheel_position,
+    default_harmony, harmonize, harmony_after_removing, next_harmony, wheel_color,
 };
 use bay_widgets::text_input::TextInput;
 use bay_widgets::{GlassPanel, Icon, color};
@@ -26,7 +26,6 @@ actions!(space_panel, [Close, Submit]);
 
 const PAD: f32 = 14.;
 const FIELD_HEIGHT: f32 = 168.;
-const WHEEL_STEPS: usize = 64;
 const SWATCH: f32 = 18.;
 
 pub fn bind_keys(cx: &mut App) {
@@ -592,60 +591,8 @@ impl SpacePanel {
     fn wheel(&self, width: f32, theme_ui: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (cx0, cy0) = (width / 2., FIELD_HEIGHT / 2.);
         let radius = cx0.min(cy0) - 6.;
-        // The wheel painted cell by cell: round the centre the hue, out from it the lightness; outside it, dimmed.
-        let field = gpui::canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let cell = width / WHEEL_STEPS as f32;
-                let rows = (FIELD_HEIGHT / cell).ceil() as usize;
-                for row in 0..rows {
-                    for col in 0..WHEEL_STEPS {
-                        let (x, y) = (col as f32 * cell + cell / 2., row as f32 * cell + cell / 2.);
-                        let (dx, dy) = (x - cx0, y - cy0);
-                        let distance = ((dx * dx + dy * dy).sqrt() / radius).min(1.);
-                        let angle = (dy.atan2(dx) / std::f32::consts::TAU).rem_euclid(1.);
-                        let mut fill: gpui::Hsla =
-                            color(&wheel_color(angle as f64, distance as f64)).into();
-                        if distance >= 1. {
-                            fill = fill.opacity(0.35);
-                        }
-                        let origin = bounds.origin
-                            + gpui::point(px(col as f32 * cell), px(row as f32 * cell));
-                        window.paint_quad(gpui::fill(
-                            gpui::Bounds::new(origin, gpui::size(px(cell + 0.5), px(cell + 0.5))),
-                            fill,
-                        ));
-                    }
-                }
-            },
-        )
-        .absolute()
-        .inset_0();
         let colors = self.colors();
-        let dots: Vec<AnyElement> = colors
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let (angle, distance) = wheel_position(c);
-                let a = angle as f32 * std::f32::consts::TAU;
-                let (x, y) = (
-                    cx0 + a.cos() * distance as f32 * radius,
-                    cy0 + a.sin() * distance as f32 * radius,
-                );
-                let size = if i == 0 { 26. } else { 16. };
-                div()
-                    .absolute()
-                    .left(px(x - size / 2.))
-                    .top(px(y - size / 2.))
-                    .size(px(size))
-                    .rounded_full()
-                    .bg(color(c))
-                    .border(px(2.5))
-                    .border_color(gpui::white())
-                    .shadow_md()
-                    .into_any_element()
-            })
-            .collect();
+        let field = bay_widgets::ColorField::new(width, FIELD_HEIGHT, colors.clone()).element();
         let schemes = [
             ("auto", "sparkles", "Automatic"),
             ("light", "sun.max", "Light"),
@@ -711,7 +658,6 @@ impl SpacePanel {
             .rounded(px(14.))
             .overflow_hidden()
             .child(field)
-            .children(dots)
             .on_drag(WheelDrag { width, radius }, |_, _, _, cx| {
                 cx.new(|_| crate::card::NoPreview)
             })
