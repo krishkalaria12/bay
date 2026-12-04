@@ -71,6 +71,8 @@ pub struct PageFacts {
     pub fullscreen: bool,
     pub crashed: bool,
     pub browser_id: i64,
+    /// Chrome's own id of its tab, for the bay command (crate::cli); 0 until its page exists, and while it sleeps.
+    pub chrome_tab: i64,
     /// It was a new tab's when it was first shown: a download it starts leaves it blank, not closed.
     pub was_new_tab: bool,
     /// The page stopped answering: "Page Unresponsive" shows over it.
@@ -418,6 +420,7 @@ impl Pages {
                 }
                 let facts = self.facts_mut(tab_id);
                 facts.status.clear();
+                facts.chrome_tab = 0;
                 facts.was_new_tab = false;
                 b.update_live(
                     tab_id,
@@ -431,7 +434,14 @@ impl Pages {
                     },
                 );
             }
-            PageEvent::Ready { browser_id } => self.facts_mut(tab_id).browser_id = browser_id,
+            PageEvent::Ready {
+                browser_id,
+                chrome_tab,
+            } => {
+                let facts = self.facts_mut(tab_id);
+                facts.browser_id = browser_id;
+                facts.chrome_tab = chrome_tab;
+            }
             PageEvent::Status(text) => self.facts_mut(tab_id).status = text,
             PageEvent::Fullscreen(fullscreen) => self.facts_mut(tab_id).fullscreen = fullscreen,
             PageEvent::Crashed => {
@@ -648,6 +658,7 @@ pub enum PageEvent {
     },
     Ready {
         browser_id: i64,
+        chrome_tab: i64,
     },
     Status(String),
     Fullscreen(bool),
@@ -734,6 +745,7 @@ impl PageEvent {
             },
             "ready" => Self::Ready {
                 browser_id: number("browserId") as i64,
+                chrome_tab: number("tabId") as i64,
             },
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),

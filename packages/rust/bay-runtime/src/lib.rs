@@ -12,6 +12,7 @@ pub mod bookmark_sync;
 pub mod bookmarks_page;
 pub mod boosts_doc;
 pub mod capture;
+pub mod cli;
 pub mod downloads;
 pub mod easel;
 pub mod extensions;
