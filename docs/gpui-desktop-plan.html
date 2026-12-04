@@ -558,12 +558,12 @@
                 <tr>
                   <td>2 · The window</td>
                   <td>
-                    Done, with the gaps in <a href="#gaps">Known gaps</a>. The spike is gone: <code>bay-app</code> is the app. <code>bay-runtime</code> plans
-                    what the store asks of the platform as plain operations the app runs, and turns the platform's reports into store commands, all tested on
-                    the store alone: windows (<code>nativeWindows.ts</code>, <code>shellService.ts</code>), the tabs' page views and their events
-                    (<code>TabPageCard.tsx</code>, <code>tabNavigation.ts</code>, <code>openFromPage.ts</code>), warm pages for the spaces either side, Back to
-                    a New Tab page, the back and forward lists (<code>historyMenu.ts</code>), split geometry, the sidebar's rows and every drop
-                    (<code>dnd.tsx</code>), tabs dragged out of a window (<code>windowDrop.ts</code>), tab sleeping and the tabs reopened at launch
+                    Implemented; foreground acceptance checks remain in <a href="#gaps">Known gaps</a>. The spike is gone: <code>bay-app</code> is the app.
+                    <code>bay-runtime</code> plans what the store asks of the platform as plain operations the app runs, and turns the platform's reports into
+                    store commands, all tested on the store alone: windows (<code>nativeWindows.ts</code>, <code>shellService.ts</code>), the tabs' page views
+                    and their events (<code>TabPageCard.tsx</code>, <code>tabNavigation.ts</code>, <code>openFromPage.ts</code>), warm pages for the spaces
+                    either side, Back to a New Tab page, the back and forward lists (<code>historyMenu.ts</code>), split geometry, the sidebar's rows and every
+                    drop (<code>dnd.tsx</code>), tabs dragged out of a window (<code>windowDrop.ts</code>), tab sleeping and the tabs reopened at launch
                     (<code>tabLifecycle.ts</code>), and the session's saves. On macOS the windows are the Mac app's Chrome-hosted ones and the pages
                     <code>NNCoreWebView</code> in GPUI's native view element. Built on that: window chrome (traffic lights placed, hidden with the sidebar or
                     shown on hover as <code>Windows.swift</code> does, full screen, Keep on Top, a new window held until it draws, warnings before closing and
@@ -583,7 +583,8 @@
                 <tr>
                   <td>3 · Features</td>
                   <td>
-                    3a done, its gaps below. 3b done, its gaps below: unread counts on favorites from their pages' titles (<code>bay-runtime</code>'s
+                    Batches 3a–3e are implemented with the specific limits and pending acceptance checks listed in <a href="#p3">Phase 3</a> and the
+                    <a href="#parity">parity checklist</a>. Batch 3b includes unread counts on favorites from their pages' titles (<code>bay-runtime</code>'s
                     <code>unread</code>, the Tabs pane's switch); Little Bay (its bar over the one page card with the page's host and title, Copy Link and Open
                     in Bay; ⌥⌘N with its field open; ⌘W, ⌘L and ⌘O answered by it, its page's commands run there and the rest sent to the main window, the tab
                     and sidebar commands off in the menu; Esc closes it; the ones left alone put away after Settings › Links' hours); links from other apps
@@ -604,13 +605,13 @@
                     read and merged as <code>liveFolderService</code> does, <code>live.json</code> kept in React's shape, the folder block in the sidebar with
                     its pips, stacks, Show More, notes and Completed footer, its menus, hover card and rename, refreshes at launch, on a window coming forward,
                     after leaving an item's tab and every sweep, and Settings › Live Folders' Connect sheets, GitHub's device flow, Disconnect and Refresh, the
-                    tokens in the Keychain service the app already uses (checked against React's mock server). 3c done, its gaps below: capture
+                    tokens in the Keychain service the app already uses (checked against React's mock server). Batch 3c includes capture
                     (<code>bay-runtime</code>'s <code>capture</code>, with React's tests) with the page dimmed for a click or a drag, its result lifted into
                     place with Copy, Library, Easel, Save, Mark Up, Retake and Close, the Mark Up editor's six tools, Capture Full Page, Portrait and quote
                     cards with their text-fragment links, taken and drawn by the engine; the Easel page (<code>bay-runtime</code>'s <code>easel</code>): canvas,
                     tools, selection, text, links, undo, zoom and pan, its keys and menus, Export PNG and Export as HTML…, saved through the library; share
                     links for folders, splits and picked tabs, a <code>bay://share/</code> link caught from other apps, the address field or a page and added as
-                    a folder after asking; and folders kept in a shared Finder folder, synced both ways. 3d done, its gaps below. Extensions
+                    a folder after asking; and folders kept in a shared Finder folder, synced both ways. Batch 3d includes extensions
                     (<code>bay-runtime</code>'s <code>extensions</code>, with React's tests): pinned actions with their badges and the puzzle menu in the
                     toolbar, popups sized to their page, the side panel with its draggable edge, the install and Pin Extensions dialogs, extension search
                     engines, tabs and windows opened by an extension, Add to Bay and Remove on Chrome Web Store pages, the Extensions menu, and Settings' Add
@@ -668,14 +669,14 @@
                     file). And Phase 2's polish: springs and haptics for the swipe capsule and space paging, a torn-off tab's window growing, a dragged bookmark
                     row sliding, a download's flight to its button, favicons in the Back and Forward menus, Tidy Name (<code>bay-core</code>'s port of
                     <code>tidyDownloads.ts</code>), the downloads palette's menus drawn in the palette, and the look's wave slider and grain dial. Checked
-                    through the harness on scratch data and fake browser profiles. 3e is implemented, with the gaps below. WebKit pages, engine switching,
-                    protected-video offers, Site Controls and Engines settings are wired. Sync has its encrypted-folder engine, adapters, settings, recovery kit
-                    and phone-pairing logic. Tidy Tabs and Downloads, Ask on Page, translation, Finder files, notifications, AppleScript, Handoff and the Dock
-                    tile are connected. Checks use background test copies and fixtures. The bay command (<code>bay-runtime</code>'s <code>cli</code>, with
-                    React's tests): the engine's server follows <code>cliControl</code> with the active tab, a coding agent is asked about once in a non-private
-                    window and listed in Settings › Advanced with its spaces sheet, Install runs the bundled script, and userscripts load from the Scripts
-                    folder into each space's profile with <code>status.json</code>. Checked with the real CLI and <code>bay mcp serve</code> against a test
-                    instance, installing into a scratch home.
+                    through the harness on scratch data and fake browser profiles. Batch 3e is implemented; real Mac, profile and sync acceptance remains
+                    pending. WebKit pages, engine switching, protected-video offers, Site Controls and Engines settings are wired. Sync has its encrypted-folder
+                    engine, adapters, settings, recovery kit and phone-pairing logic. Tidy Tabs and Downloads, Ask on Page, translation, Finder files,
+                    notifications, AppleScript, Handoff and the Dock tile are connected. Checks use background test copies and fixtures. The bay command
+                    (<code>bay-runtime</code>'s <code>cli</code>, with React's tests): the engine's server follows <code>cliControl</code> with the active tab,
+                    a coding agent is asked about once in a non-private window and listed in Settings › Advanced with its spaces sheet, Install runs the bundled
+                    script, and userscripts load from the Scripts folder into each space's profile with <code>status.json</code>. Checked with the real CLI and
+                    <code>bay mcp serve</code> against a test instance, installing into a scratch home.
                   </td>
                 </tr>
                 <tr>
@@ -758,70 +759,75 @@
             UI work remain separate phases.
           </p>
           <h3 id="gaps">Known gaps</h3>
+          <p class="prose">
+            Capability limits, unverified acceptance checks and later release work are listed separately in the status descriptions. A feature marked
+            implemented has code and fixture coverage; it has not necessarily passed foreground, real-account or shipping gates.
+          </p>
           <ul class="prose">
-            <li>
+            <li id="gap-storage">
               Settings and downloads still use written JSON until each has a typed home. Settings merge saved values with
               <code>DEFAULT_SETTINGS</code> and migrate older names as <code>restoreSettings</code> does. Library, Boosts, Live Folders and plugins use their
               versioned documents in <code>BAY_DATA_DIR</code>.
             </li>
-            <li>
+            <li id="gap-updates">
               Updates (Sparkle) are excluded from this pass. General's update controls need the framework, channel and deferral handling, and a signed candidate
               before they can work. Phase 5 has not started.
             </li>
-            <li>
+            <li id="gap-telemetry">
               Usage telemetry now has shared consent, cancellation, persistence errors and durable opt-out handling. Crash reports, error logs and performance
               telemetry from the React Native client remain unported. Consent and receipts describe only the implemented usage fields; checks never send to the
               production collector.
             </li>
-            <li>
+            <li id="gap-clearing">
               History's Clear Browsing Data reports unavailable profiles, but the engine's completion callback cannot report internal failures for each selected
               data kind. That needs an engine ABI change.
             </li>
-            <li>
+            <li id="gap-engine">
               Boosts apply on Chromium. WebKit needs a matching page API before it can apply them. Private Site Controls permissions remain unavailable because
               the engine service rejects private profiles; using the regular profile would change the wrong permissions.
             </li>
-            <li>
+            <li id="gap-plugin-cancellation">
               Live Folder refreshes limit host work to four sources and cancel queued or waiting work when a folder or account disappears. Arbitrary plugin
               JavaScript and autonomous <code>bay.fetch</code> calls lack per-invocation ownership in the plugin protocol, so cancellation drops their results
               but cannot stop that handler's JavaScript. Stopping the plugin cancels its requests.
             </li>
-            <li>
+            <li id="gap-calendar">
               Calendar entrance motion and loading states are implemented; complete exit-animation parity is not established. Native calendar access, Join and
               Open System Settings still need checks with a person and real accounts.
             </li>
-            <li>
+            <li id="gap-webkit-acceptance">
               Foreground WebKit rendering, real DRM playback, sign-in carrying and passkey permission requests remain unverified. Covered background rendering
               and capture now work, including a tall multi-band fixture; generic capture, download metadata, profile cleanup and the Passwords passkey row are
               connected. The intro shader in a foreground window and actual intro music playback remain unverified; checks mute the music.
             </li>
-            <li>
+            <li id="gap-native-acceptance">
               Real keychain unlock, Safari Full Disk Access, Dia AppleScript, default-browser changes, Dock changes and login items were not exercised. Import
-              checks use fake browser roots and native stand-ins. Sync now reads the host's actual profile and Safe Storage mode in code; real installed-profile
-              passwords, iCloud Drive, the production relay and a phone remain untested.
+              checks use fake browser roots and native stand-ins. Signed-in Gmail/GitHub previews and account connection flows also still need real-account
+              acceptance. Sync now reads the host's actual profile and Safe Storage mode in code; real installed-profile passwords, iCloud Drive, the production
+              relay and a phone remain untested.
             </li>
-            <li>
+            <li id="gap-sharing-acceptance">
               Native menus, open/save/folder dialogs, Finder drag-out, share-sheet completion, external Easel publishing, Web Store installs and real extension
               permission updates need a person or real services. Local publication failure/success, plugin sandboxes, signed kill-switch feeds, bounded
               redirects and response bodies are covered by fixtures. Checks copy to
               <code>BAY_DEV_CLIPBOARD</code> and never open files or URLs in other apps.
             </li>
-            <li>
+            <li id="gap-system-acceptance">
               Real picture-in-picture, cast devices and Sources menus, audible playback, screen/window listing, site permissions and system notifications remain
               tested through code and stand-ins only. They can reach the person's screen, speakers or network. Real Apple events, cross-device Handoff, global
               shortcuts, the menu bar button and Dock tile persistence remain unverified.
             </li>
-            <li>
+            <li id="gap-foreground-acceptance">
               Resize tearing, marked text in page fields, VoiceOver navigation, a measured 500-row frame budget and retained real sign-ins remain Phase 0
               acceptance checks. Hidden test windows draw about every 30 ms; visible frame timing and real gesture routing need foreground validation. Space
               paging intentionally stops at the last space, matching the current React Native pager.
             </li>
-            <li>
+            <li id="gap-cli-acceptance">
               The bay command reads its saved install path and distinguishes release builds from scratch instances. Development bundles without
               <code>BAY_CLI_SHA256_FILE</code> still cannot install a verified CLI release. System installation is checked only through scratch
               <code>BAY_CLI_HOME</code> and <code>BAY_CLI_BIN_DIR</code> overrides.
             </li>
-            <li>
+            <li id="gap-platforms">
               Windows and Linux UI work remains Phase 6. <code>Icon</code> still needs generated Lucide SVGs there, and D16 is open. Shared-crate and stand-in
               app cross-target checks do not validate those desktop hosts. Cross-building the native sync host also needs SQLite C toolchains and platform
               headers.
@@ -1489,36 +1495,60 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
           </ul>
 
           <div class="phase-head" id="p3"><h3>Phase 3 · Features</h3></div>
+          <p class="prose">
+            Updated 4 Dec 2026 after the five gap passes. Implementation and isolated fixture checks are complete for the ported paths. Each batch below names
+            its remaining capability limits and acceptance work. Phase 4 hardening and Phase 5 shipping are still open.
+          </p>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th scope="col">Batch</th>
                   <th scope="col">Contents</th>
+                  <th scope="col">State</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td>3a · Pages</td>
-                  <td>Library, downloads, history, bookmarks, settings, onboarding, import screens, new tab page</td>
+                  <td>Library, Boosts, downloads, history, bookmarks, settings, onboarding, import screens, new tab page</td>
+                  <td>
+                    Implemented; <a href="#gap-engine">Chromium-only Boosts</a>, <a href="#gap-telemetry">usage-only telemetry</a> and
+                    <a href="#gap-clearing">limited clear-data error reporting</a>. <a href="#gap-native-acceptance">Real-profile acceptance pending</a>.
+                  </td>
                 </tr>
                 <tr>
                   <td>3b · Links</td>
-                  <td>Little Bay, link routing rules, previews (folders, Gmail, GitHub, calendar), unread counts</td>
+                  <td>Little Bay, link routing rules, previews (folders, Gmail, GitHub, calendar), unread counts, plugins and Live Folders</td>
+                  <td>
+                    Implemented; <a href="#gap-plugin-cancellation">running plugin-source cancellation is limited</a>.
+                    <a href="#gap-calendar">Calendar exit motion</a>, <a href="#gap-native-acceptance">real-account acceptance</a> and
+                    <a href="#gap-system-acceptance">system acceptance</a> remain unverified.
+                  </td>
                 </tr>
                 <tr>
                   <td>3c · Capture</td>
                   <td>Capture, Capture Full Page, Portrait, Easels, quote cards, sharing, markup</td>
+                  <td>Implemented; <a href="#gap-sharing-acceptance">share-sheet and production publishing acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>3d · Page chrome</td>
                   <td>Extensions toolbar and popups, Site Controls, permission and autofill prompts, picture in picture, media controls, cast</td>
+                  <td>
+                    Implemented; <a href="#gap-engine">private permission APIs unavailable</a>.
+                    <a href="#gap-sharing-acceptance">Real extension acceptance</a> and
+                    <a href="#gap-system-acceptance">media/device/permission acceptance</a> pending.
+                  </td>
                 </tr>
                 <tr>
                   <td>3e · Mac extras</td>
                   <td>
                     WebKit tabs and engine choice, sync screens, CLI and agents, AppleScript, Handoff, Calendar, Tidy Tabs and Downloads, Translate, dock tile,
                     userscripts, Finder files
+                  </td>
+                  <td>
+                    Implemented; <a href="#gap-webkit-acceptance">foreground WebKit/DRM/passkey</a>,
+                    <a href="#gap-native-acceptance">real Mac/profile/sync</a> and <a href="#gap-cli-acceptance">system CLI installation</a> acceptance pending.
                   </td>
                 </tr>
               </tbody>
@@ -1562,7 +1592,10 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
 
         <section id="parity" aria-labelledby="parity-h">
           <h2 id="parity-h">6. Parity checklist</h2>
-          <p class="prose">One row per area. "Today" names where the behaviour lives now; that code is the spec. State changes as rows land.</p>
+          <p class="prose">
+            One row per area. "Today" names where the behaviour lives now; that code is the spec. Implemented means code and fixture checks are complete;
+            remaining capability limits and manual acceptance are named per row. Release readiness is tracked in the gates below.
+          </p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1578,127 +1611,142 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Window and chrome</td>
                   <td><code>components/window</code>, <code>NNCoreChromeWindow.mm</code>, <code>ChromeWindows.swift</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Sidebar</td>
                   <td><code>components/sidebar</code>, <code>store/tabs.ts</code>, <code>folders.ts</code>, <code>sidebarUndo.ts</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Top tab bar</td>
                   <td><code>components/tabStrip</code>, <code>store/tabStripSync.ts</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Spaces and themes</td>
                   <td><code>components/spaces</code>, <code>store/spaces.ts</code>, <code>lib/theme.ts</code>, <code>packages/shaders</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Tab lifecycle</td>
                   <td><code>lib/tabLifecycle.ts</code>, <code>store/tabTidying.ts</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Command bar</td>
                   <td><code>components/commandBar</code>, <code>packages/core</code> suggestions</td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Split View, Peek, Find</td>
                   <td><code>components/split</code>, <code>linkOverlay</code>, <code>find</code>, <code>store/peeks.ts</code>, <code>splits.ts</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Menus and shortcuts</td>
                   <td><code>Menus.swift</code>, <code>lib/shortcutCatalog.ts</code></td>
                   <td>2</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Persistence</td>
                   <td><code>lib/persist.ts</code>, <code>savedDocument.ts</code></td>
                   <td>1</td>
-                  <td>Done</td>
+                  <td>Implemented</td>
                 </tr>
                 <tr>
                   <td>Library, downloads, history, bookmarks</td>
                   <td><code>components/library</code>, <code>downloads</code>, <code>bookmarks</code>, <code>pages</code></td>
                   <td>3a</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-clearing">engine clear-data error reporting limited</a>.</td>
+                </tr>
+                <tr>
+                  <td>Boosts</td>
+                  <td><code>components/boosts</code>, <code>lib/boosts.ts</code></td>
+                  <td>3a</td>
+                  <td>Implemented on Chromium; <a href="#gap-engine">WebKit application unavailable</a>.</td>
+                </tr>
+                <tr>
+                  <td>Plugins and Live Folders</td>
+                  <td><code>lib/plugins</code>, <code>components/plugins</code>, <code>sidebar/LiveFolderBlock.tsx</code></td>
+                  <td>3a, 3b</td>
+                  <td>Implemented; <a href="#gap-plugin-cancellation">individual running plugin-source cancellation limited</a>.</td>
                 </tr>
                 <tr>
                   <td>Settings and onboarding</td>
                   <td><code>components/settings</code>, <code>onboarding</code></td>
                   <td>3a</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-telemetry">usage telemetry only</a>. <a href="#gap-native-acceptance">Native setup acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Import</td>
                   <td><code>components/import</code>, <code>packages/import</code></td>
                   <td>3a</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-native-acceptance">real-profile/keychain acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Little Bay and links</td>
                   <td><code>components/littleBay</code>, <code>store/littleBay.ts</code>, <code>LittleBayAccess.swift</code></td>
                   <td>3b</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-system-acceptance">global shortcut and Apple Event acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Previews and unread</td>
                   <td><code>components/previews</code></td>
                   <td>3b</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-native-acceptance">signed-in account acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Capture and Easels</td>
                   <td><code>components/capture</code>, <code>Capture.swift</code>, <code>Easel.swift</code></td>
                   <td>3c</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-sharing-acceptance">native sharing and production publishing acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Extensions</td>
                   <td><code>components/extensions</code>, <code>ExtensionsModule.swift</code></td>
                   <td>3d</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-sharing-acceptance">Web Store, picker and real permission-update acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Site Controls and prompts</td>
                   <td><code>components/site</code>, <code>components/AppDialog.tsx</code></td>
                   <td>3d</td>
-                  <td>Done, with gaps</td>
+                  <td>
+                    Implemented; <a href="#gap-engine">private permissions unavailable</a>.
+                    <a href="#gap-system-acceptance">Real permission acceptance pending</a>.
+                  </td>
                 </tr>
                 <tr>
                   <td>Media and picture in picture</td>
                   <td><code>components/media</code>, <code>NNCorePictureInPicture.mm</code></td>
                   <td>3d</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-system-acceptance">real playback/device/screen acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>WebKit tabs</td>
                   <td><code>store/engines.ts</code>, <code>WebKit*.swift</code></td>
                   <td>3e</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-webkit-acceptance">foreground, DRM and passkey acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Sync</td>
                   <td><code>apps/browser/src/sync</code>, <code>packages/sync</code>, <code>bay-sync</code></td>
                   <td>3e</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-native-acceptance">real profile, cloud, relay and phone acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>CLI and agents</td>
                   <td><code>components/cli</code>, <code>CliModule.swift</code>, <code>apps/cli</code></td>
                   <td>3e</td>
-                  <td>Done, with gaps</td>
+                  <td>Implemented; <a href="#gap-cli-acceptance">system installation acceptance pending</a>.</td>
                 </tr>
                 <tr>
                   <td>Mac extras</td>
@@ -1707,7 +1755,10 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                     <code>TranslateModule.swift</code>, <code>UserScripts*.swift</code>, <code>docktile</code>
                   </td>
                   <td>3e</td>
-                  <td>Done, with gaps</td>
+                  <td>
+                    Implemented; <a href="#gap-calendar">calendar exit motion unverified</a>.
+                    <a href="#gap-system-acceptance">Real system acceptance pending</a>.
+                  </td>
                 </tr>
                 <tr>
                   <td>Updates</td>
