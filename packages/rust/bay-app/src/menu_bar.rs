@@ -204,6 +204,9 @@ fn collect(items: &[MenuItem], out: &mut Vec<String>) {
 }
 
 const EXTRA_ACTIONS: &[(&str, &str)] = &[
+    ("siteControls", "Site Controls"),
+    ("copyScreenshot", "Copy Screenshot"),
+    ("toggleDeveloperMode", "Toggle Developer Mode"),
     ("tidyTabs", "Tidy Tabs"),
     ("undoPinnedFolderMove", "Undo Sidebar Change"),
     ("showOnboarding", "Set up Bay"),

@@ -738,3 +738,33 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod hidden_action_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hidden_only_actions_can_be_remapped_without_listing_duplicate_alternates() {
+        let list = shortcut_list(&json!([{"title": "Tabs", "children": [
+            {"id": "newTab", "title": "New Tab", "key": "t", "modifiers": ["command"]},
+            {"id": "newTab", "title": "New Tab Alternate", "hidden": true, "key": "t", "modifiers": ["control"]},
+            {"id": "selectTab|1", "title": "Tab 1", "hidden": true, "key": "1", "modifiers": ["command"]},
+            {"id": "siteControls", "title": "Site Controls", "hidden": true},
+        ]} ]));
+        assert_eq!(
+            list.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["newTab", "selectTab|1", "siteControls"]
+        );
+        assert!(list.iter().all(|item| item.remappable));
+        let overrides = with_shortcut(
+            &Overrides::new(),
+            "siteControls",
+            Some(&Combo::new("s", &["option", "command"])),
+        );
+        assert_eq!(
+            effective(&list[2], &overrides),
+            Combo::new("s", &["option", "command"])
+        );
+    }
+}
