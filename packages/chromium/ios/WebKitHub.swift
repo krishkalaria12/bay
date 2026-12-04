@@ -657,7 +657,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   private var items: [String: Item] = [:]
   private var byDownload: [ObjectIdentifier: String] = [:]
-  private let fallbackFolder: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+  // BAY_DOWNLOADS_DIR: a check's own folder.
+  private let fallbackFolder: URL = ProcessInfo.processInfo.environment["BAY_DOWNLOADS_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
     ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
 
   // Where Chromium saves too: the Downloads folder, without asking (Bay has no download settings).

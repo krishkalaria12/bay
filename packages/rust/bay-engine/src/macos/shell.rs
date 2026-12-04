@@ -102,6 +102,7 @@ unsafe extern "C" {
     fn bay_shell_set_page_handler(handler: Option<PageHandler>);
     fn bay_shell_page_new(
         token: u64,
+        webkit: bool,
         profile: *const c_char,
         url: *const c_char,
         adopt_id: *const c_char,
@@ -134,6 +135,7 @@ unsafe extern "C" {
     );
     fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_shell_page_clear_site_data(page: *mut c_void, context: *mut c_void, done: Done);
     fn bay_shell_page_capture_picture(
         page: *mut c_void,
         scale: f64,
@@ -318,6 +320,7 @@ mod stub {
     pub(super) unsafe fn bay_shell_set_page_handler(_: Option<PageHandler>) {}
     pub(super) unsafe fn bay_shell_page_new(
         _: u64,
+        _: bool,
         _: *const c_char,
         _: *const c_char,
         _: *const c_char,
@@ -365,6 +368,14 @@ mod stub {
         unsafe { done(context, std::ptr::null()) }
     }
     pub(super) unsafe fn bay_shell_page_security_info(
+        _: *mut c_void,
+        context: *mut c_void,
+        done: super::Done,
+    ) {
+        // SAFETY: as evaluate.
+        unsafe { done(context, std::ptr::null()) }
+    }
+    pub(super) unsafe fn bay_shell_page_clear_site_data(
         _: *mut c_void,
         context: *mut c_void,
         done: super::Done,
@@ -937,14 +948,16 @@ pub fn on_page_event(handler: impl Fn(u64, &str, &str) + 'static) {
     unsafe { bay_shell_set_page_handler(Some(page_event)) };
 }
 
-/// A tab's page view (NNCoreWebView). It makes its tab once it's in a window; the app places it with GPUI's native view
-/// element.
+/// A tab's page view: Chromium's (NNCoreWebView) or WebKit's (swift/WebKitPage.swift), used alike. It makes its tab once
+/// it's in a window; the app places it with GPUI's native view element.
 pub struct PageView(NonNull<c_void>);
 
 impl PageView {
     /// `token` names the view in its events; `transfer_key` (the tab's id) lets it take a page handed off.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         token: u64,
+        webkit: bool,
         profile: &str,
         url: Option<&str>,
         adopt_id: Option<&str>,
@@ -960,6 +973,7 @@ impl PageView {
         NonNull::new(unsafe {
             bay_shell_page_new(
                 token,
+                webkit,
                 profile.as_ptr(),
                 or_null(&url),
                 or_null(&adopt),
@@ -1106,6 +1120,13 @@ impl PageView {
         unsafe { bay_shell_page_security_info(self.0.as_ptr(), context, reply) }
     }
 
+    /// Clears the cookies and site data the page's engine holds for its site: JSON `{cookies, storage}`.
+    pub fn clear_site_data(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        // SAFETY: as evaluate.
+        unsafe { bay_shell_page_clear_site_data(self.0.as_ptr(), context, reply) }
+    }
+
     /// The page's back and forward list, as JSON.
     pub fn history(&self, done: impl FnOnce(Option<String>) + 'static) {
         let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
@@ -1148,9 +1169,21 @@ pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
     unsafe { bay_shell_request(json.as_ptr(), context, reply) }
 }
 
-/// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time);
-/// `done` runs once the engine is done. Main thread in and out.
+/// Clears the profile's data of these kinds ("history", "siteData", "cache") since `since` (ms; None: all time), in
+/// both engines; `done` runs once they're done. Main thread in and out.
 pub fn clear_browsing_data(
+    profile: &str,
+    types: &[&str],
+    since: Option<f64>,
+    done: impl FnOnce() + 'static,
+) {
+    let (owner, kinds) = (profile.to_owned(), serde_json::json!(types));
+    clear_chromium_data(profile, types, since, move || {
+        super::webkit::clear_browsing_data(&owner, kinds, since, done)
+    });
+}
+
+fn clear_chromium_data(
     profile: &str,
     types: &[&str],
     since: Option<f64>,

@@ -50,8 +50,8 @@ pub use bookmarks::{
     BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots, root_ids_for,
 };
 pub use engines::{
-    CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, protected_video_site, registrable_domain,
-    site_domain_of, site_of, tab_pick,
+    CHROMIUM, EngineSwitch, PROTECTED_VIDEO_SITES, WEBKIT, engine_name, engine_symbol,
+    other_engine, protected_video_site, registrable_domain, site_domain_of, site_of, tab_pick,
 };
 pub use folders::{FolderMove, MAX_FOLDER_DEPTH, PinState, folder_depth, normalize_pinned_folders};
 pub use groups::GroupPatch;

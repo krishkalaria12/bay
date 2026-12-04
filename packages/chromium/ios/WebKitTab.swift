@@ -503,8 +503,13 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     var next = 1.0
     if direction > 0 { next = Self.zoomLevels.first { $0 > current + 0.001 } ?? current }
     if direction < 0 { next = Self.zoomLevels.last { $0 < current - 0.001 } ?? current }
-    view.pageZoom = next
-    if !host.isEmpty { WebKitHub.shared.setZoom(next, profile: profile, host: host) }
+    setZoom(next)
+  }
+
+  func setZoom(_ zoom: Double) {
+    guard let view = webView else { return }
+    view.pageZoom = zoom
+    if !host.isEmpty { WebKitHub.shared.setZoom(zoom, profile: profile, host: host) }
     emitZoom()
   }
 

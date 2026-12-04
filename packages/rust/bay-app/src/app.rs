@@ -1019,8 +1019,10 @@ impl Shell {
         };
         let token = self.next_token;
         self.next_token += 1;
+        self.store.keep_engine(&spec.tab_id, &spec.engine);
         let page = PageView::new(
             token,
+            spec.engine == bay_state::store::WEBKIT,
             &spec.profile,
             spec.url.as_deref(),
             spec.adopt_id.as_deref(),
@@ -1032,7 +1034,7 @@ impl Shell {
             return;
         };
         let view = page.view();
-        // SAFETY: a fresh NNCoreWebView in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
+        // SAFETY: a fresh page view in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
         let native = open.handle.update(cx, |_, window, cx| unsafe {
             NativeView::new(view, window, cx)
         });

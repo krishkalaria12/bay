@@ -100,12 +100,13 @@ void bay_shell_set_appearance(const char *mode);
 // The app closes it: no "close" event follows.
 void bay_shell_window_close(void *window);
 
-// A page view (NNCoreWebView) event: its name and JSON payload, for the page made with `token`.
+// A page view (include/bay_page.h) event: its name and JSON payload, for the page made with `token`.
 typedef void (*BayPageEvent)(uint64_t token, const char *name, const char *json);
 void bay_shell_set_page_handler(BayPageEvent handler);
 
-// A page view, retained; it makes its tab once it's in a window. NULL or empty strings are none.
-void *bay_shell_page_new(uint64_t token, const char *profile, const char *url, const char *adopt_id,
+// A page view, retained: Chromium's, or WebKit's with `webkit`. It makes its tab once it's in a window. NULL or empty
+// strings are none.
+void *bay_shell_page_new(uint64_t token, bool webkit, const char *profile, const char *url, const char *adopt_id,
                          const char *transfer_key, bool peek_links);
 void bay_shell_page_set_visible(void *page, bool visible);
 void bay_shell_page_set_warm(void *page, bool warm);
@@ -126,6 +127,7 @@ void bay_shell_page_discard(void *page, bool unload);
 bool bay_shell_page_is_discarded(void *page);
 // `done(context, json)` once, on the main thread; json is NULL when the call failed.
 void bay_shell_page_evaluate(void *page, const char *code, void *context, void (*done)(void *, const char *));
+void bay_shell_page_clear_site_data(void *page, void *context, void (*done)(void *, const char *));
 void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *));
 void bay_shell_fetch(const char *url, void *context, void (*done)(void *, const char *));
 void bay_shell_allow_blocked_page(const char *host, bool allowed, bool remember, void *context, void (*done)(void *, const char *));

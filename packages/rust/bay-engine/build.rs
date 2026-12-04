@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 10] = [
+const SYSTEM_FRAMEWORKS: [&str; 11] = [
     "AppKit",
+    "AuthenticationServices",
     "Carbon",
     "EventKit",
     "Foundation",
@@ -27,7 +28,13 @@ const SYSTEM_FRAMEWORKS: [&str; 10] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 1] = ["desktop/ios/TidyNames.swift"];
+const SHARED_SWIFT: [&str; 5] = [
+    "desktop/ios/TidyNames.swift",
+    "chromium/ios/WebKitContentRules.swift",
+    "chromium/ios/WebKitHub.swift",
+    "chromium/ios/WebKitPageScript.swift",
+    "chromium/ios/WebKitTab.swift",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -124,9 +131,10 @@ fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
 fn swift(manifest: &Path, packages: &Path, glue: &Path) {
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     let bridging = manifest.join("swift/BayMac-Bridging.h");
+    let page = manifest.join("include/bay_page.h");
     let mut sources = files(&manifest.join("swift"), "swift");
     sources.extend(SHARED_SWIFT.iter().map(|path| packages.join(path)));
-    for file in sources.iter().chain([&bridging]) {
+    for file in sources.iter().chain([&bridging, &page]) {
         println!("cargo:rerun-if-changed={}", file.display());
     }
     println!(

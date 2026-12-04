@@ -6,6 +6,8 @@
 
 #import "NNCoreWebView.h"
 
+#import "bay_page.h"
+
 namespace {
 
 NSString *Text(const char *text) {
@@ -100,7 +102,7 @@ CGPoint PointOf(id value) {
 extern "C" void bay_capture_page_image(void *page, const char *options, void *context, void (*done)(void *, const char *)) {
   NSDictionary *parsed = JsonValue(options);
   if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
-  [(__bridge NNCoreWebView *)page captureImage:parsed
+  [(__bridge NSView<BayPage> *)page captureImage:parsed
                                     completion:^(NSDictionary *image) {
                                       char *json = JsonCopy(image);
                                       done(context, json);
@@ -110,7 +112,7 @@ extern "C" void bay_capture_page_image(void *page, const char *options, void *co
 
 // The page as it's shown, a PNG at the screen's scale (captureScreenshot): base64, or NULL.
 extern "C" void bay_capture_page_screenshot(void *page, void *context, void (*done)(void *, const char *)) {
-  [(__bridge NNCoreWebView *)page captureScreenshot:^(NSString *png) {
+  [(__bridge NSView<BayPage> *)page captureScreenshot:^(NSString *png) {
     done(context, png.UTF8String);
   }];
 }

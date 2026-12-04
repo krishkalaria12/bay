@@ -19,6 +19,8 @@ pub struct PageSpec {
     pub tab_id: String,
     pub window_id: String,
     pub profile: String,
+    /// "chromium" or "webkit": the engine whose view it is.
+    pub engine: String,
     /// What it loads first, as the engine names it.
     pub url: Option<String>,
     /// A page the engine already made, to adopt (a link opened in a new tab, a restored tab's).
@@ -81,12 +83,24 @@ pub struct PageFacts {
     pub blocked_count: u32,
     /// It was opened from a New Tab page: Back past its first page shows that New Tab page again (historyMenu.ts).
     pub back_to_new_tab: bool,
+    /// A link moved the tab to its site's engine: Back reopens this page (its engine, its address) in that one.
+    pub engine_back: Option<(String, String)>,
+    /// "Play <host> in WebKit?": the page's protected video stalled in Chromium.
+    pub engine_offer: Option<String>,
+}
+
+impl PageFacts {
+    /// Whether Back goes somewhere past the page's own history.
+    pub fn leads_back(&self) -> bool {
+        self.back_to_new_tab || self.engine_back.is_some()
+    }
 }
 
 struct Mounted {
     window_id: String,
     space_id: String,
     profile: String,
+    engine: String,
     /// The last navigation this view was sent.
     seq: Option<u64>,
     muted: bool,
@@ -100,8 +114,8 @@ struct Mounted {
 #[derive(Default)]
 pub struct Pages {
     mounted: HashMap<String, Mounted>,
-    /// Pages handed off, by tab, with the profile they're of.
-    handed_off: HashMap<String, String>,
+    /// Pages handed off, by tab, with the profile and engine they're of.
+    handed_off: HashMap<String, (String, String)>,
     facts: HashMap<String, PageFacts>,
 }
 
@@ -219,14 +233,14 @@ impl Pages {
             }
         }
 
-        // A view whose window, space or profile changed is another view (TabPageCard's key).
+        // A view whose window, space, profile or engine changed is another view (TabPageCard's keys).
         let mut gone: Vec<String> = self
             .mounted
             .iter()
             .filter(|(id, m)| {
                 wanted.get(*id).is_none_or(|w| {
                     w.window_id != m.window_id || w.space_id != m.space_id || w.profile != m.profile
-                })
+                }) || b.tab_engine(id) != m.engine
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -235,12 +249,10 @@ impl Pages {
             let Some(m) = self.mounted.remove(&tab_id) else {
                 continue;
             };
-            let keeps = !quitting
-                && b.tabs
-                    .get(&tab_id)
-                    .is_some_and(|t| t.wants_page() && b.engine_profile(&t.space_id) == m.profile);
+            let keeps = !quitting && keeps_page(b, &tab_id, &m.profile, &m.engine);
             if keeps {
-                self.handed_off.insert(tab_id.clone(), m.profile.clone());
+                self.handed_off
+                    .insert(tab_id.clone(), (m.profile, m.engine));
             }
             ops.push(PageOp::Remove {
                 tab_id,
@@ -267,12 +279,14 @@ impl Pages {
                 .or_else(|| t.adopt_id.as_ref().map(|_| t.url.clone()))
                 .filter(|u| !u.is_empty());
             let peek_links = b.peeks_links(tab_id);
+            let engine = b.tab_engine(tab_id);
             self.mounted.insert(
                 tab_id.clone(),
                 Mounted {
                     window_id: w.window_id.clone(),
                     space_id: w.space_id.clone(),
                     profile: w.profile.clone(),
+                    engine: engine.clone(),
                     seq: t.navigation.as_ref().map(|n| n.seq),
                     muted: t.muted,
                     peek_links,
@@ -284,6 +298,7 @@ impl Pages {
                 tab_id: tab_id.clone(),
                 window_id: w.window_id.clone(),
                 profile: w.profile.clone(),
+                engine,
                 url: url.map(|u| to_engine_url(&u)),
                 adopt_id: t.adopt_id.clone(),
                 peek_links,
@@ -332,11 +347,7 @@ impl Pages {
         let mut released: Vec<String> = self
             .handed_off
             .iter()
-            .filter(|(id, profile)| {
-                !b.tabs
-                    .get(*id)
-                    .is_some_and(|t| t.wants_page() && b.engine_profile(&t.space_id) == **profile)
-            })
+            .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
             .map(|(id, _)| id.clone())
             .collect();
         released.sort();
@@ -584,6 +595,14 @@ impl Pages {
     }
 }
 
+/// Whether the tab still wants the page it had, of this profile and engine.
+fn keeps_page(b: &Browser, tab_id: &str, profile: &str, engine: &str) -> bool {
+    b.tabs
+        .get(tab_id)
+        .is_some_and(|t| t.wants_page() && b.engine_profile(&t.space_id) == profile)
+        && b.tab_engine(tab_id) == engine
+}
+
 fn is_blank(url: &str) -> bool {
     url.is_empty() || url == "about:blank"
 }
@@ -598,6 +617,8 @@ pub struct Navigation {
     pub can_go_forward: bool,
     pub is_loading: bool,
     pub theme_color: Option<String>,
+    /// The page the view has committed to (WebKit's only): not `url` while a navigation is pending.
+    pub committed_url: String,
 }
 
 /// A page's request for a new tab or window (NNCoreWebView's "openWindow").

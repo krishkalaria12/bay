@@ -27,7 +27,7 @@ const SIDEBAR_BUTTON_END_ROOM: f32 = 32.;
 
 /// Where a popover hangs: from the pane's left or right.
 #[derive(Clone, Copy)]
-enum Side {
+pub enum Side {
     Left(f32),
     Right(f32),
 }
@@ -124,7 +124,7 @@ fn shade(theme: &Theme, dark: f32, light: f32) -> gpui::Hsla {
 }
 
 /// A popover's surface, growing in from its corner as it appears (Popover); `key` names what it shows.
-fn popover(
+pub fn popover(
     theme: &Theme,
     key: String,
     width: f32,
@@ -168,7 +168,7 @@ fn popover(
 }
 
 /// The rounded tile a prompt's icon sits in.
-fn icon_tile(theme: &Theme, symbol: &str) -> Div {
+pub fn icon_tile(theme: &Theme, symbol: &str) -> Div {
     div()
         .size(px(30.))
         .flex_none()
@@ -181,7 +181,7 @@ fn icon_tile(theme: &Theme, symbol: &str) -> Div {
 }
 
 /// A prompt's icons, title, message, detail and buttons (PromptBody).
-fn prompt_body(
+pub fn prompt_body(
     theme: &Theme,
     icons: Vec<AnyElement>,
     title: &str,
@@ -228,7 +228,7 @@ fn prompt_body(
 }
 
 /// A prompt's button (PromptButton): what it does runs on a click.
-fn prompt_button(
+pub fn prompt_button(
     theme: &Theme,
     id: impl Into<ElementId>,
     title: &str,

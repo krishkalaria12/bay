@@ -6,14 +6,16 @@
 #import "NNCoreHost.h"
 #import "NNCoreWebView.h"
 
+#import "bay_page.h"
+
 namespace {
 
 NSString *Text(const char *text) {
   return text ? [NSString stringWithUTF8String:text] ?: @"" : @"";
 }
 
-NNCoreWebView *View(void *page) {
-  return (__bridge NNCoreWebView *)page;
+NSView<BayPage> *View(void *page) {
+  return (__bridge NSView<BayPage> *)page;
 }
 
 NSString *JsonText(id value) {
@@ -66,7 +68,7 @@ extern "C" void bay_media_page_run_script(void *page, const char *code) {
 }
 
 extern "C" void bay_media_page_set_auto_pip(void *page, bool on) {
-  NNCoreWebView *view = View(page);
+  NSView<BayPage> *view = View(page);
   if (view.autoPictureInPicture != on) view.autoPictureInPicture = on;
 }
 

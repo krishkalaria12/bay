@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use super::{Browser, Settings};
-use crate::model::Tab;
+use crate::model::{EnginePick, Tab};
 
 pub const CHROMIUM: &str = "chromium";
 pub const WEBKIT: &str = "webkit";
@@ -88,6 +88,25 @@ pub fn registrable_domain(hostname: &str) -> String {
         }
     };
     labels[labels.len().saturating_sub(keep)..].join(".")
+}
+
+/// The engine's name in the app's words.
+pub fn engine_name(engine: &str) -> &'static str {
+    if engine == WEBKIT {
+        "WebKit"
+    } else {
+        "Chromium"
+    }
+}
+
+/// The symbol that stands for the engine.
+pub fn engine_symbol(engine: &str) -> &'static str {
+    if engine == WEBKIT { "safari" } else { "globe" }
+}
+
+/// The engine that isn't `engine`.
+pub fn other_engine(engine: &str) -> &'static str {
+    if engine == WEBKIT { CHROMIUM } else { WEBKIT }
 }
 
 /// A web page's site: its scheme and host:port key, its host, and its registrable domain.
@@ -184,23 +203,19 @@ impl Settings {
     }
 }
 
-impl Browser {
-    /// WebKit is there to open pages in: the build has it, and Bay hasn't switched it off.
-    pub fn webkit_on(&self) -> bool {
-        self.webkit_on
-    }
+/// The settings engine choice reads, with whether WebKit is there.
+#[derive(Clone, Copy)]
+struct Rules<'a> {
+    settings: &'a Settings,
+    webkit_on: bool,
+}
 
-    pub fn set_webkit_on(&mut self, on: bool) {
-        self.webkit_on = on;
-    }
-
-    /// A page WebKit can show: a web page or a file, while WebKit is on.
-    pub fn can_use_webkit(&self, url: &str) -> bool {
+impl Rules<'_> {
+    fn can_use_webkit(&self, url: &str) -> bool {
         self.webkit_on && !url.is_empty() && web_or_file(url)
     }
 
-    /// The engine pages open in when nothing else decides: the mode's, else the default engine.
-    pub fn default_engine(&self) -> String {
+    fn default_engine(&self) -> String {
         if !self.webkit_on {
             return CHROMIUM.to_owned();
         }
@@ -210,14 +225,11 @@ impl Browser {
             .to_owned()
     }
 
-    /// The person's rule for a page's site.
-    pub fn site_rule(&self, url: &str) -> Option<String> {
+    fn site_rule(&self, url: &str) -> Option<String> {
         site_domain_of(url).and_then(|d| self.settings.site_engine(&d).map(str::to_owned))
     }
 
-    /// The engine a page's site asks for, if anything does: the mode's single engine, the site's rule, then WebKit
-    /// for a streaming site.
-    pub fn chosen_engine(&self, url: &str) -> Option<String> {
+    fn chosen_engine(&self, url: &str) -> Option<String> {
         if !self.can_use_webkit(url) {
             return None;
         }
@@ -231,13 +243,66 @@ impl Browser {
             })
     }
 
-    /// A fresh page's engine at an address: Chromium for Bay's own pages, else its site's choice, else the default.
-    pub fn engine_for_url(&self, url: &str) -> String {
+    fn engine_for_url(&self, url: &str) -> String {
         if !self.can_use_webkit(url) {
             return CHROMIUM.to_owned();
         }
         self.chosen_engine(url)
             .unwrap_or_else(|| self.default_engine())
+    }
+}
+
+/// What a tab's engine switch offers (Site Controls, the tab menu, the command bar): its page's engine and the other
+/// one, its site and the site's rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineSwitch {
+    pub engine: String,
+    pub other: String,
+    pub site: String,
+    pub rule: Option<String>,
+}
+
+impl Browser {
+    fn rules(&self) -> Rules<'_> {
+        Rules {
+            settings: &self.settings,
+            webkit_on: self.webkit_on,
+        }
+    }
+
+    /// WebKit is there to open pages in: the build has it, and Bay hasn't switched it off.
+    pub fn webkit_on(&self) -> bool {
+        self.webkit_on
+    }
+
+    pub fn set_webkit_on(&mut self, on: bool) {
+        self.webkit_on = on;
+    }
+
+    /// A page WebKit can show: a web page or a file, while WebKit is on.
+    pub fn can_use_webkit(&self, url: &str) -> bool {
+        self.rules().can_use_webkit(url)
+    }
+
+    /// The engine pages open in when nothing else decides: the mode's, else the default engine.
+    pub fn default_engine(&self) -> String {
+        self.rules().default_engine()
+    }
+
+    /// The person's rule for a page's site.
+    pub fn site_rule(&self, url: &str) -> Option<String> {
+        self.rules().site_rule(url)
+    }
+
+    /// The engine a page's site asks for, if anything does: the mode's single engine, the site's rule, then WebKit
+    /// for a streaming site.
+    pub fn chosen_engine(&self, url: &str) -> Option<String> {
+        self.rules().chosen_engine(url)
+    }
+
+    /// A fresh page's engine at an address: Chromium for Bay's own pages, else its site's choice, else the default.
+    pub fn engine_for_url(&self, url: &str) -> String {
+        self.rules().engine_for_url(url)
     }
 
     fn engine_of(&self, t: &Tab, depth: u8) -> String {
@@ -286,14 +351,23 @@ impl Browser {
     /// The engine the settings want the tab in: Chromium-only pages, the single-engine mode, the tab's own pick, the
     /// site's rule, streaming sites, the default engine.
     pub fn wanted_engine(&self, tab_id: &str) -> String {
+        self.wanted_engine_under(&self.settings, tab_id)
+    }
+
+    /// The engine `settings` would want the tab in (the ones before a change).
+    pub fn wanted_engine_under(&self, settings: &Settings, tab_id: &str) -> String {
+        let rules = Rules {
+            settings,
+            webkit_on: self.webkit_on,
+        };
         let Some(t) = self.tabs.get(tab_id) else {
             return CHROMIUM.to_owned();
         };
         let url = page_address(t);
-        if !self.can_use_webkit(url) {
+        if !rules.can_use_webkit(url) {
             return CHROMIUM.to_owned();
         }
-        if let Some(single) = self.settings.single_engine() {
+        if let Some(single) = settings.single_engine() {
             // A page Chromium made for the tab (an extension's, a pop-up) keeps Chromium: extensions exist only there.
             let chromium_driven = t
                 .adopt_id
@@ -306,7 +380,7 @@ impl Browser {
             }
             .to_owned();
         }
-        tab_pick(t, url).unwrap_or_else(|| self.engine_for_url(url))
+        tab_pick(t, url).unwrap_or_else(|| rules.engine_for_url(url))
     }
 
     /// An address the person typed: its site's choice (the tab's pick while it stays on the site), else the default.
@@ -325,16 +399,108 @@ impl Browser {
     /// The engine a tab's icon is marked with: a web page in the engine other pages don't open in.
     pub fn engine_mark(&self, tab_id: &str) -> Option<String> {
         let t = self.tabs.get(tab_id)?;
-        let url = if t.url.is_empty() {
-            t.navigation.as_ref().map_or("", |n| n.url.as_str())
-        } else {
-            &t.url
-        };
-        if !self.can_use_webkit(url) {
+        if !self.can_use_webkit(shown_address(t)) {
             return None;
         }
         let engine = self.tab_engine(tab_id);
         (engine != self.default_engine()).then_some(engine)
+    }
+
+    /// What the tab's engine switch offers: only for a web page in Automatic mode with WebKit there.
+    pub fn engine_switch_for(&self, tab_id: &str) -> Option<EngineSwitch> {
+        let t = self.tabs.get(tab_id)?;
+        let url = shown_address(t);
+        let site = site_domain_of(url)?;
+        if !self.can_use_webkit(url) || self.settings.engine_mode() != "automatic" {
+            return None;
+        }
+        let engine = self.tab_engine(tab_id);
+        Some(EngineSwitch {
+            other: other_engine(&engine).to_owned(),
+            engine,
+            site,
+            rule: self.site_rule(url),
+        })
+    }
+
+    /// A tab keeps the engine its first view chose (persistEngine).
+    pub fn keep_engine(&mut self, tab_id: &str, engine: &str) {
+        if self.webkit_on
+            && let Some(t) = self.tabs.get_mut(tab_id).filter(|t| t.engine.is_none())
+        {
+            t.engine = Some(engine.to_owned());
+        }
+    }
+
+    /// The tab's page opens in `engine` at `url`, dropping the page it adopted; a tab with no page just takes the engine.
+    pub fn move_to_engine(&mut self, tab_id: &str, engine: &str, url: &str) {
+        let Some(t) = self.tabs.get(tab_id) else {
+            return;
+        };
+        let navigation = t.wants_page().then(|| self.navigation_to(url, true));
+        if let Some(t) = self.tabs.get_mut(tab_id) {
+            t.engine = Some(engine.to_owned());
+            if navigation.is_some() {
+                t.adopt_id = None;
+                t.navigation = navigation;
+            }
+        }
+    }
+
+    /// A sleeping tab takes the engine, for when it's next shown: a page Chromium could give it back isn't that one's.
+    pub fn take_engine(&mut self, tab_id: &str, engine: &str) {
+        if let Some(t) = self.tabs.get_mut(tab_id) {
+            t.engine = Some(engine.to_owned());
+            t.wake_adopt_id = None;
+        }
+    }
+
+    /// Reopen in… done: the engine stays the tab's while it's on this site, unless the site's own choice already makes
+    /// it (a later rule still reaches the tab then).
+    pub fn keep_engine_pick(&mut self, tab_id: &str, engine: &str, site: &str) {
+        let Some(t) = self.tabs.get(tab_id) else {
+            return;
+        };
+        let follows = self.engine_for_url(shown_address(t)) == engine;
+        let pick = (!follows).then(|| EnginePick {
+            engine: engine.to_owned(),
+            site: site.to_owned(),
+            extra: Default::default(),
+        });
+        if let Some(t) = self.tabs.get_mut(tab_id) {
+            t.engine_pick = pick;
+        }
+    }
+
+    /// The site's rule (None removes it), `replacing` another site's when a rule's site was edited.
+    pub fn set_site_rule(&mut self, site: &str, engine: Option<&str>, replacing: Option<&str>) {
+        let mut rules = self
+            .settings
+            .value("siteEngines")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        rules.remove(site);
+        if let Some(old) = replacing {
+            rules.remove(old);
+        }
+        if let Some(engine) = engine {
+            rules.insert(site.to_owned(), engine.into());
+        }
+        self.update_settings([("siteEngines".to_owned(), Value::Object(rules))]);
+    }
+
+    /// The tab's own address, else the one it's going to.
+    pub fn shown_address(&self, tab_id: &str) -> &str {
+        self.tabs.get(tab_id).map_or("", shown_address)
+    }
+}
+
+fn shown_address(t: &Tab) -> &str {
+    if t.url.is_empty() {
+        t.navigation.as_ref().map_or("", |n| n.url.as_str())
+    } else {
+        &t.url
     }
 }
 

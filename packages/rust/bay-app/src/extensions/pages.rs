@@ -22,7 +22,7 @@ pub fn page_view(
         s.next_token += 1;
         s.next_token
     })?;
-    let page = PageView::new(token, profile, Some(url), None, "", false)?;
+    let page = PageView::new(token, false, profile, Some(url), None, "", false)?;
     engine::set_host(&page, host);
     // SAFETY: a fresh NNCoreWebView in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
     let native = unsafe { NativeView::new(page.view(), window, cx) }.ok()?;

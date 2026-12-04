@@ -393,6 +393,7 @@ pub mod shell;
 pub mod site;
 pub mod swift;
 pub mod system;
+pub mod webkit;
 
 /// What the app hears of itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
