@@ -1,12 +1,13 @@
 #!/bin/bash
-# Builds the bay CLI: a standalone compiled executable using Bun.
+# Builds the bay CLI: a standalone compiled executable from packages/rust/bay-cli.
 #
 #   apps/cli/scripts/build.sh [version] [out dir]
 #
 set -euo pipefail
 
 cli_dir=$(cd "$(dirname "$0")/.." && pwd)
-cd "$cli_dir"
+repo=$(cd "$cli_dir/../.." && pwd)
+workspace="$repo/packages/rust"
 
 version="${1:-0.1.0}"
 out_dir="${2:-$cli_dir/dist}"
@@ -17,12 +18,12 @@ out_dir=$(cd "$out_dir" && pwd)
 stage=$(mktemp -d "${TMPDIR:-/tmp}/bay-cli-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-bun install --frozen-lockfile
+# rustup's toolchain (packages/rust/rust-toolchain.toml) ahead of any system Rust on PATH.
+export PATH="$HOME/.cargo/bin:$PATH"
+export BAY_CLI_VERSION="$version"
+cargo build --locked --profile release -p bay-cli --target aarch64-apple-darwin --manifest-path "$workspace/Cargo.toml"
 
-bun build --compile ./bin/bay.ts \
-  --target=bun-darwin-arm64 \
-  --define BAY_CLI_VERSION="\"$version\"" \
-  --outfile "$out_dir/bay"
+install -m 0755 "$workspace/target/aarch64-apple-darwin/release/bay" "$out_dir/bay"
 
 package="bay-cli-$version"
 mkdir -p "$stage/$package/bin"

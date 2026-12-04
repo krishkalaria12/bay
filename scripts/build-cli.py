@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -10,8 +11,8 @@ import subprocess
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-TARGETS = {"linux": ("bun-linux-x64", "bay", "linux-x64"),
-           "win": ("bun-windows-x64", "bay.exe", "windows-x64")}
+TARGETS = {"linux": ("x86_64-unknown-linux-gnu", "bay", "linux-x64"),
+           "win": ("x86_64-pc-windows-msvc", "bay.exe", "windows-x64")}
 
 
 def validate(directory, platform):
@@ -31,8 +32,16 @@ def validate(directory, platform):
     return manifest
 
 
+def _find_cargo():
+    cargo_bin = pathlib.Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
+    if cargo_bin.is_file():
+        return str(cargo_bin)
+    return shutil.which("cargo")
+
+
 def build(directory, platform, version=None):
     cli = REPO / "apps/cli"
+    workspace = REPO / "packages/rust"
     version = version or json.loads((cli / "package.json").read_text())["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", version):
         raise ValueError("invalid CLI version")
@@ -40,13 +49,19 @@ def build(directory, platform, version=None):
     if directory.exists():
         raise ValueError("build the CLI in a fresh output directory")
     directory.mkdir(parents=True)
-    bun = shutil.which("bun")
-    if not bun:
-        raise ValueError("Bun is required to bundle the bay command")
-    subprocess.run([bun, "install", "--frozen-lockfile"], cwd=cli, check=True)
-    subprocess.run([bun, "build", "--compile", "./bin/bay.ts", "--target=" + target,
-                    "--define", "BAY_CLI_VERSION=" + json.dumps(version),
-                    "--outfile", str(directory / name)], cwd=cli, check=True)
+    cargo = _find_cargo()
+    if not cargo:
+        raise ValueError("Cargo is required to build the bay command")
+    env = dict(os.environ, BAY_CLI_VERSION=version)
+    subprocess.run(
+        [cargo, "build", "--locked", "--profile", "release", "-p", "bay-cli", "--target", target,
+         "--manifest-path", str(workspace / "Cargo.toml")],
+        cwd=workspace,
+        env=env,
+        check=True,
+    )
+    built = workspace / "target" / target / "release" / name
+    shutil.copy2(built, directory / name)
     manifest = {"version": version, "platform": label,
                 "sha256": hashlib.sha256((directory / name).read_bytes()).hexdigest()}
     (directory / "manifest.json").write_text(json.dumps(manifest) + "\n")
