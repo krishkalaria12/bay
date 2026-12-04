@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { DEFAULT_SETTINGS } from "../store/settings";
+import { DEFAULT_SETTINGS, type Settings } from "../store/settings";
 import { checked } from "../lib/checked";
 import { isJsonObject, type JsonInput, type JsonObject, type JsonValue } from "../lib/json";
 import { span, spanStart, timed } from "@bay/platform/profiling";
@@ -193,6 +193,16 @@ const projectionFields: Record<keyof BrowserProjection, "array" | "record"> = {
   downloads: "array",
 };
 
+type NullableSetting = { [K in keyof Settings]: null extends Settings[K] ? K : never }[keyof Settings];
+
+/** The settings that can be null, and what they hold otherwise: their default shows only one of the two. */
+const nullableSettings: Record<NullableSetting, "number" | "record"> = {
+  cleanUpInactiveTabsAfterHours: "number",
+  externalLinkDefault: "record",
+  littleBayPutAwayAfterHours: "number",
+  littleBayShortcut: "record",
+};
+
 /** Whether a commit is a delta rather than the whole state. */
 const isDelta = (value: JsonInput): boolean => isJsonObject(value) && Object.hasOwn(value, "partial");
 
@@ -249,8 +259,11 @@ export function decodeBrowserCommit(value: JsonInput, previous: BrowserCommit | 
   for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
     const item = settings[key];
 
-    if (fallback === null) {
-      if (item !== null && (!v.is(v.number(), item) || !Number.isFinite(item))) invalid();
+    if (Object.hasOwn(nullableSettings, key)) {
+      if (item === null) continue;
+
+      if (nullableSettings[checked<NullableSetting>(key)] === "record") record(item);
+      else if (!v.is(v.number(), item)) invalid();
     } else if (Array.isArray(fallback)) {
       // SAFETY: the checks above established this shape.
       if (!Array.isArray(item)) invalid();
