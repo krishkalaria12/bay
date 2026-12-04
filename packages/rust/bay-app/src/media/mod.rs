@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use crate::app::{Inbound, Shell};
 
 pub use badges::badged;
-pub use cast::{cast_picker, toolbar_marks};
+pub use cast::{cast_button, cast_picker, has_cast, toolbar_marks};
 pub use players::{HOVER_SIZE, hover_player, session_list, sidebar_player};
 pub use share::{share_bar, share_picker};
 
@@ -37,6 +37,11 @@ pub use share::{share_bar, share_picker};
 pub enum Reply {
     /// The page answered a request for Picture in Picture.
     Pip { tab_id: String, ok: bool },
+    PipChecked {
+        tab_id: String,
+        url: String,
+        kind: Option<PipKind>,
+    },
     /// An artwork came back (`{uri, …}` JSON), or didn't.
     Artwork {
         tab_id: String,
@@ -71,6 +76,7 @@ pub struct Media {
     /// The automatic Picture in Picture last given to Chrome, and to each page.
     auto_pip_global: Option<bool>,
     auto_pip_pages: HashMap<String, bool>,
+    pip_checks: HashSet<String>,
     /// The popovers drawn now, and what the share bars and picker keep between draws.
     popovers: HashMap<popover::Kind, Entity<popover::MediaPopover>>,
     share_views: share::ShareViews,
@@ -102,6 +108,7 @@ impl Media {
             self.state.page_gone(tab_id);
         }
         self.auto_pip_pages.remove(tab_id);
+        self.pip_checks.remove(tab_id);
     }
 
     /// The artwork of a tab's session, when fetched; a data: PNG or JPEG shows at once.
@@ -274,6 +281,16 @@ fn share_capture_ended(shell: &mut Shell, tab_id: &str, cx: &mut App) {
 /// An engine's answer came back.
 pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
     match reply {
+        Reply::PipChecked { tab_id, url, kind } => {
+            shell.media.pip_checks.remove(&tab_id);
+            if shell.store.tabs.get(&tab_id).is_some_and(|t| t.url == url) {
+                if let Some(kind) = kind {
+                    shell.media.state.set_pip_state(&tab_id, kind, true);
+                }
+                let toggle = shell.media.state.pip_toggle(&tab_id);
+                apply_pip_toggle(shell, &tab_id, toggle);
+            }
+        }
         Reply::Pip { tab_id, ok } => {
             shell.media.state.pip_requested(&tab_id, ok);
             shell
@@ -526,6 +543,9 @@ pub fn toggle_mute(shell: &mut Shell, tab_id: &str) {
 pub fn go_to_tab(shell: &mut Shell, tab_id: &str) {
     shell.media.state.session_list = None;
     shell.store.activate(tab_id, None);
+    if let Some(live) = shell.live(tab_id) {
+        live.page().command("focus");
+    }
 }
 
 /// Asks the shown session's artwork of its page once; it shows when it comes back.
@@ -562,6 +582,42 @@ pub fn toggle_pip(shell: &mut Shell, tab_id: &str) {
     shell
         .media
         .record(json!({ "tab": tab_id, "pip": format!("{toggle:?}") }));
+    if toggle == PipToggle::Request && !test_mode() {
+        if !shell.media.pip_checks.insert(tab_id.to_owned()) {
+            return;
+        }
+        let Some(live) = shell.live(tab_id) else {
+            shell.media.pip_checks.remove(tab_id);
+            return;
+        };
+        let (queue, tab, url) = (
+            shell.queue(),
+            tab_id.to_owned(),
+            shell.store.tabs[tab_id].url.clone(),
+        );
+        let script = "post(\"result\", JSON.stringify(window.documentPictureInPicture?.window ? 'document' : document.pictureInPictureElement ? 'video' : null))";
+        let page = live.page();
+        page.evaluate(script, move |answer| {
+            let kind = answer
+                .as_deref()
+                .and_then(|a| serde_json::from_str::<String>(a).ok())
+                .and_then(|s| match s.as_str() {
+                    "document" => Some(PipKind::Document),
+                    "video" => Some(PipKind::Video),
+                    _ => None,
+                });
+            let _ = queue.unbounded_send(Inbound::Media(Reply::PipChecked {
+                tab_id: tab,
+                url,
+                kind,
+            }));
+        });
+        return;
+    }
+    apply_pip_toggle(shell, tab_id, toggle);
+}
+
+fn apply_pip_toggle(shell: &mut Shell, tab_id: &str, toggle: PipToggle) {
     let test = test_mode();
     match toggle {
         // A test instance's fake: the page answers yes and its window reports open, as the engine's would.

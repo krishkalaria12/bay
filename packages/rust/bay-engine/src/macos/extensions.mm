@@ -122,3 +122,12 @@ extern "C" void bay_extensions_page_set_host(void *page, const char *kind) {
 extern "C" char *bay_extensions_page_execute_action(void *page, const char *extension_id) {
   return Copy([(__bridge NNCoreWebView *)page executeExtensionAction:Text(extension_id)]);
 }
+
+extern "C" char *bay_extensions_choose_folder(void) {
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = NO;
+  panel.canChooseDirectories = YES;
+  panel.allowsMultipleSelection = NO;
+  panel.message = @"Choose an extension folder";
+  return [panel runModal] == NSModalResponseOK && panel.URL ? strdup(panel.URL.path.UTF8String) : nullptr;
+}

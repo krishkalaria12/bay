@@ -342,6 +342,9 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         }
         _ => {}
     }
+    if let Some(space) = choice.strip_prefix("space:") {
+        return crate::prompts::move_tab_to_space(&tab, space, window_id, cx);
+    }
     edit(shell, window_id, cx, |b, w| {
         let ids = vec![tab.clone()];
         match choice.as_str() {
@@ -452,9 +455,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             "unsplit" => b.remove_tab_from_split(&tab),
             "close" => b.close_tab(&tab),
             other => {
-                if let Some(space) = other.strip_prefix("space:") {
-                    b.move_tab_to_space(&tab, space, Some(w));
-                } else if let Some(group) = other.strip_prefix("group:") {
+                if let Some(group) = other.strip_prefix("group:") {
                     b.add_tabs_to_group(group, &ids);
                 } else if let Some(target) = other.strip_prefix("window:") {
                     b.move_tabs_to_window(&ids, Some(target));

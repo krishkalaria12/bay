@@ -14,8 +14,8 @@ use bay_state::model::Tab;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Image, SharedString, Stateful, div, img,
-    prelude::*, px, rgba,
+    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Image,
+    SharedString, Stateful, div, img, prelude::*, px, rgba,
 };
 
 use super::marquee::{Line, marquee};
@@ -91,7 +91,16 @@ fn art(
             img(image.clone())
                 .size(px(side))
                 .rounded(px(6.))
-                .object_fit(gpui::ObjectFit::Cover),
+                .object_fit(gpui::ObjectFit::Cover)
+                .with_animation(
+                    SharedString::from(format!(
+                        "artwork:{}:{}",
+                        s.tab.id,
+                        s.session.now.artwork.as_deref().unwrap_or_default()
+                    )),
+                    Animation::new(std::time::Duration::from_millis(180)),
+                    |image, t| image.opacity(t),
+                ),
         ),
         None => frame.child(
             div()
@@ -672,7 +681,20 @@ pub fn sessions_panel(
                         "Close Media Tabs",
                         &theme,
                     )
-                    .on_click(ask(&shell, "", |s, _| s.media.state.session_list = None)),
+                    .on_click({
+                        let (shell, window) = (shell.clone(), window_id.to_owned());
+                        move |_, _, cx| {
+                            shell.update(cx, |s, cx| {
+                                s.media.state.session_list = None;
+                                if let Some(tab) = s.store.active_tab_id(&window, None)
+                                    && let Some(live) = s.live(&tab)
+                                {
+                                    live.page().command("focus");
+                                }
+                                s.changed(cx);
+                            });
+                        }
+                    }),
                 ),
         )
         .child(

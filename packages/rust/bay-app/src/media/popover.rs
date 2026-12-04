@@ -84,6 +84,12 @@ impl MediaPopover {
                 Kind::Cast { tab_id } => super::close_cast(shell, tab_id),
                 Kind::Sessions { .. } => shell.media.state.session_list = None,
             }
+            if let Kind::Sessions { window_id } = &kind
+                && let Some(tab) = shell.store.active_tab_id(window_id, None)
+                && let Some(live) = shell.live(&tab)
+            {
+                live.page().command("focus");
+            }
             shell.changed(cx);
         });
     }
@@ -151,7 +157,11 @@ impl Render for MediaPopover {
                     .with_animation(
                         gpui::SharedString::from(format!("media-popover:{}", panel.opening)),
                         Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint()),
-                        move |d, t| d.opacity(t).top(px(panel.top - 4. * (1. - t))),
+                        move |d, t| {
+                            d.opacity(t)
+                                .scale(0.96 + 0.04 * t)
+                                .top(px(panel.top - 4. * (1. - t)))
+                        },
                     ),
             )
     }

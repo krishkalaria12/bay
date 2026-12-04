@@ -24,6 +24,8 @@
 
 #include "bay_engine_mac.h"
 
+extern "C" NSMenu *BayShellDockMenu(void);
+
 // MARK: - Launch
 
 @interface BayGpuiAppDelegate : NSObject <NSApplicationDelegate>
@@ -54,6 +56,8 @@ extern "C" void BayEngineSendApp(const char *type) {
 - (BOOL)application:(NSApplication *)sender delegateHandlesKey:(NSString *)key {
   return [BayScripting handles:key];
 }
+
+- (NSMenu *)applicationDockMenu:(NSApplication *)sender { return BayShellDockMenu(); }
 
 - (NSArray<NSObject *> *)appleScriptWindows { return BayScripting.windows; }
 - (NSArray<NSObject *> *)appleScriptProfiles { return BayScripting.profiles; }

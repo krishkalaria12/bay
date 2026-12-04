@@ -72,6 +72,7 @@ const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(30
 
 pub enum Inbound {
     Window(WindowEvent),
+    TabStrip(serde_json::Value),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
@@ -162,6 +163,7 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::chrome_tabs::start(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -524,7 +526,8 @@ impl Shell {
         cx: &mut App,
         close: impl FnOnce(&mut Browser) + 'static,
     ) {
-        let count = self.closing_tabs(window_id).len();
+        let closing = self.closing_tabs(window_id);
+        let count = closing.len();
         let b = &mut self.store;
         if b.settings.value(setting).and_then(|v| v.as_bool()) != Some(true) || count < 2 {
             return close(b);
@@ -532,14 +535,10 @@ impl Shell {
         if crate::prompts::is_asking(window_id, cx) {
             return;
         }
-        let space = b
-            .windows
-            .get(window_id)
-            .and_then(|w| b.spaces.get(&w.space_id))
-            .map_or("Incognito".to_owned(), |s| s.name.clone());
+        let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
         let mut options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
-            &format!("This window has {count} tabs open in your {space} space."),
+            &message,
             "Close All Tabs",
         )
         .within(window_id);
@@ -1335,6 +1334,7 @@ impl Shell {
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
+            Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
             Inbound::Page { token, name, json } => {
                 if crate::extensions::page_event(token, &name, &json, cx) {
                     return;

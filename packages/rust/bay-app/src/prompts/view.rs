@@ -133,7 +133,9 @@ pub fn popover(
     body: impl IntoElement,
 ) -> AnyElement {
     let key = SharedString::from(key);
-    div()
+    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+        .blending(gpui::VisualEffectBlending::WithinWindow)
+        .state(gpui::VisualEffectState::Active)
         .id(ElementId::from(key.clone()))
         .absolute()
         .w(px(width))
@@ -142,11 +144,6 @@ pub fn popover(
             Side::Right(x) => p.right(px(x)),
         })
         .rounded(px(12.))
-        .bg(color(if theme.dark {
-            "rgba(38,36,37,0.97)"
-        } else {
-            "rgba(252,251,252,0.98)"
-        }))
         .border(px(0.5))
         .border_color(shade(theme, 0.14, 0.12))
         .shadow(vec![gpui::BoxShadow {
@@ -162,7 +159,11 @@ pub fn popover(
         .with_animation(
             SharedString::from(format!("in:{key}")),
             Animation::new(Duration::from_millis(170)).with_easing(|t| 1. - (1. - t).powi(3)),
-            move |p, t| p.opacity(t).top(px(top - 4. * (1. - t))),
+            move |p, t| {
+                p.opacity(t)
+                    .scale(0.96 + 0.04 * t)
+                    .top(px(top - 4. * (1. - t)))
+            },
         )
         .into_any_element()
 }

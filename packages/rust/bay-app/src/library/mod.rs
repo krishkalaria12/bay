@@ -642,7 +642,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         Some("close") => shell.update(cx, |shell, cx| shell.close_tab(&tab, cx)),
         Some(other) => {
             if let Some(space) = other.strip_prefix("space:").map(str::to_owned) {
-                update_store(shell, cx, |b| b.move_tab_to_space(&tab, &space, Some(&w)));
+                crate::prompts::move_tab_to_space(&tab, &space, &w, cx);
             }
         }
         None => {}

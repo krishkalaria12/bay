@@ -8,6 +8,7 @@
 
 mod dev;
 mod dialog;
+mod move_tab;
 mod space;
 pub use space::delete_space;
 pub mod view;
@@ -35,6 +36,7 @@ pub use dev::{describe, dev};
 pub use dialog::{
     SETTINGS, confirm, dialog_overlay, prompt, when_confirmed, when_confirmed_in, window_gone,
 };
+pub use move_tab::move_tab_to_space;
 pub use view::overlays;
 
 type DialogDone = Box<dyn FnOnce(DialogAnswer, &mut App)>;

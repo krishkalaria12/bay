@@ -10,8 +10,9 @@ use bay_theme::Theme;
 use bay_theme::look::{DEFAULT_GRAIN, DEFAULT_INTENSITY};
 use bay_widgets::{color, grain_hash};
 use gpui::{
-    AnyElement, Bounds, Context, DragMoveEvent, Hsla, LineCap, MouseButton, MouseDownEvent,
-    PathBuilder, PathStyle, Pixels, Role, StrokeOptions, Window, div, point, prelude::*, px,
+    AccessibleAction, AnyElement, Bounds, Context, DragMoveEvent, Hsla, LineCap, MouseButton,
+    MouseDownEvent, PathBuilder, PathStyle, Pixels, Role, StrokeOptions, Window, div, point,
+    prelude::*, px,
 };
 
 use std::cell::Cell;
@@ -163,6 +164,23 @@ impl SpacePanel {
             .h(px(height))
             .role(Role::Slider)
             .aria_label("Intensity")
+            .aria_value(format!("{} percent", (value * 100.).round()))
+            .on_a11y_action(AccessibleAction::Increment, {
+                let panel = cx.entity();
+                move |_, _, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.set_dial(Some((value + 0.05).min(1.)), None, cx)
+                    })
+                }
+            })
+            .on_a11y_action(AccessibleAction::Decrement, {
+                let panel = cx.entity();
+                move |_, _, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.set_dial(Some((value - 0.05).max(0.)), None, cx)
+                    })
+                }
+            })
             .child(
                 div()
                     .absolute()
@@ -285,6 +303,23 @@ impl SpacePanel {
             .size(px(size))
             .role(Role::Slider)
             .aria_label("Grain")
+            .aria_value(format!("{} percent", (value * 100.).round()))
+            .on_a11y_action(AccessibleAction::Increment, {
+                let panel = cx.entity();
+                move |_, _, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.set_dial(None, Some((value + 1. / DIAL_STEPS as f64).min(1.)), cx)
+                    })
+                }
+            })
+            .on_a11y_action(AccessibleAction::Decrement, {
+                let panel = cx.entity();
+                move |_, _, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.set_dial(None, Some((value - 1. / DIAL_STEPS as f64).max(0.)), cx)
+                    })
+                }
+            })
             .children(dots)
             .child(
                 div()

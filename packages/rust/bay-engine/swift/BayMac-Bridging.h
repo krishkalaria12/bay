@@ -3,6 +3,7 @@
 #import "NNChromeWindow.h"
 #import "NNCoreEngineBridge.h"
 #import "NNCoreHost.h"
+#import "NNCoreTabStrip.h"
 #import "NNCoreServices.h"
 #import "../../../desktop/ios/NNTryCatch.h"
 // The store's id of a browser window, nil for any other (shell.mm).

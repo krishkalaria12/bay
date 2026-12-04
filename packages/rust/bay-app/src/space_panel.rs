@@ -203,6 +203,7 @@ impl SpacePanel {
             self.shared,
             self.window_id.clone(),
         );
+        let mut transfer = None;
         update_store(&self.shell, cx, |b| {
             let from = b.windows.get(&w).map(|win| win.space_id.clone());
             let tab = take
@@ -230,11 +231,14 @@ impl SpacePanel {
                 );
             }
             if let Some(tab) = tab {
-                b.move_tab_to_space(&tab, &id, Some(&w));
+                transfer = Some((tab, id.clone()));
             }
             b.switch_space(&w, &id);
         });
         self.close(cx);
+        if let Some((tab, space)) = transfer {
+            crate::prompts::move_tab_to_space(&tab, &space, &w, cx);
+        }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {

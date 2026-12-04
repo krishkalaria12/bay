@@ -70,3 +70,6 @@ pub use saver::Saver;
 pub use windows::{WindowOp, WindowSpec, Windows};
 
 pub mod telemetry;
+pub mod window_questions;
+
+pub mod chrome_tabs;
