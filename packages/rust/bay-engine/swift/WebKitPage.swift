@@ -118,7 +118,9 @@ final class WebKitPage: NSView, BayPage, WebKitTabDelegate {
   func evaluate(_ code: String, completion: @escaping (String?) -> Void) { tab.evaluate(code, completion: completion) }
   func capturePicture(_ scale: Double, completion: @escaping ([String: Any]?) -> Void) { tab.capturePicture(scale, completion: completion) }
   func captureScreenshot(_ completion: @escaping (String?) -> Void) { tab.captureScreenshot(completion) }
-  func captureImage(_ options: [String: Any], completion: @escaping ([String: Any]?) -> Void) { completion(nil) }
+  func captureImage(_ options: [String: Any], completion: @escaping ([String: Any]?) -> Void) {
+    WebKitCapture.capture(tab.webView, options: options, completion: completion)
+  }
   func downloadImage(_ url: String, maxPixels: Int, completion: @escaping ([String: Any]?) -> Void) {
     tab.downloadFavicon(url, completion: completion)
   }

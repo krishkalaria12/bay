@@ -862,6 +862,7 @@ impl Shell {
         crate::translate::follow(self, cx);
         crate::prompts::follow(self, cx);
         crate::mac::follow(self, cx);
+        crate::profile_cleanup::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store

@@ -303,7 +303,7 @@ pub(super) fn pane(
     out
 }
 
-fn passkeys(
+pub(super) fn passkeys(
     view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,

@@ -236,20 +236,22 @@ pub(super) fn pane(
     };
     let mut out = vec![
         kit::header(theme, "Passwords", Some(model::STORAGE), picker),
-        group(
-            theme,
-            vec![
+        group(theme, {
+            let mut rows = vec![
                 manager,
                 row(theme, "Import passwords", Some(&import_line), Some(import)),
                 row(theme, "Export passwords", Some(&export_line), Some(export)),
-                row(
-                    theme,
-                    "Password manager apps",
-                    Some(&model::apps_note(in_applications())),
-                    None,
-                ),
-            ],
-        ),
+            ];
+            // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
+            rows.extend(super::engines::passkeys(view, theme, cx));
+            rows.push(row(
+                theme,
+                "Password manager apps",
+                Some(&model::apps_note(in_applications())),
+                None,
+            ));
+            rows
+        }),
     ];
     if !unlocked(view, &profile) {
         let p = profile.clone();
