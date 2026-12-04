@@ -1,0 +1,246 @@
+//! What the plugin service decides without running anything (lib/plugins/pluginService.ts, pluginStore.ts,
+//! pluginContext.ts): plugins.json's shape, how buttons, views and live sources are keyed, the page a command may see,
+//! and what a plugin's row says.
+
+use std::collections::BTreeMap;
+
+use bay_plugins::protocol::web_address;
+use bay_state::Browser;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The plugins' saved state in the data folder.
+pub const DOC: &str = "plugins.json";
+
+/// plugins.json: which plugins are on, their settings, which secrets are set (never their values) and what each keeps.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Saved {
+    #[serde(default)]
+    pub enabled: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub settings: BTreeMap<String, BTreeMap<String, Value>>,
+    #[serde(default)]
+    pub secrets: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub storage: BTreeMap<String, Map<String, Value>>,
+}
+
+impl Saved {
+    /// The document, or an empty one when it isn't there or isn't one.
+    pub fn read(text: Option<&str>) -> Self {
+        text.and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Everything of a plugin, gone.
+    pub fn forget(&mut self, id: &str) {
+        self.enabled.remove(id);
+        self.settings.remove(id);
+        self.secrets.remove(id);
+        self.storage.remove(id);
+    }
+
+    /// Whether a secret setting has a value.
+    pub fn secret_set(&self, id: &str, key: &str) -> bool {
+        self.secrets
+            .get(id)
+            .is_some_and(|keys| keys.iter().any(|k| k == key))
+    }
+
+    /// Notes that a secret is set or forgotten; the keys stay sorted.
+    pub fn mark_secret(&mut self, id: &str, key: &str, set: bool) {
+        let keys = self.secrets.entry(id.to_owned()).or_default();
+        keys.retain(|k| k != key);
+        if set {
+            keys.push(key.to_owned());
+            keys.sort();
+        }
+    }
+}
+
+/// Where a plugin is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginStatus {
+    Off,
+    Starting,
+    Running,
+    Failed,
+}
+
+/// What a plugin's row says under its name (statusText).
+pub fn status_text(
+    enabled: bool,
+    status: PluginStatus,
+    error: Option<&str>,
+    description: &str,
+) -> String {
+    let or = |text: &str, fallback: &str| {
+        if text.is_empty() {
+            fallback.to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    if !enabled {
+        return or(description, "Off");
+    }
+    match (status, error) {
+        (PluginStatus::Starting, _) => "Starting…".to_owned(),
+        (PluginStatus::Failed, error) => error.unwrap_or("Stopped").to_owned(),
+        (PluginStatus::Off, error) => error.unwrap_or("Off").to_owned(),
+        (PluginStatus::Running, Some(error)) => format!("On · last error: {error}"),
+        (PluginStatus::Running, None) => or(description, "On"),
+    }
+}
+
+/// A plugin's button, view or source, as the state keys it (pluginKey).
+pub fn key(plugin: &str, id: &str) -> String {
+    format!("{plugin}/{id}")
+}
+
+/// A live folder source a plugin adds, as live folders name it (pluginSourceId).
+pub fn source_id(plugin: &str, source: &str) -> String {
+    format!("plugin:{plugin}:{source}")
+}
+
+/// A plugin source's plugin and source (parsePluginSourceId).
+pub fn parse_source_id(id: &str) -> Option<(&str, &str)> {
+    let (plugin, source) = id.strip_prefix("plugin:")?.split_once(':')?;
+    let plugin_ok = (2..=40).contains(&plugin.len())
+        && plugin.starts_with(|c: char| c.is_ascii_lowercase())
+        && plugin
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let source_ok = (1..=40).contains(&source.len())
+        && source.starts_with(|c: char| c.is_ascii_alphabetic())
+        && source
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    (plugin_ok && source_ok).then_some((plugin, source))
+}
+
+/// The front public main window: where a plugin's tab opens, and whose page is the active one (frontPublicWindow).
+pub fn front_public_window(b: &Browser) -> Option<String> {
+    let main = |id: &&String| {
+        b.windows
+            .get(*id)
+            .is_some_and(|w| !w.incognito && !w.is_small())
+    };
+    b.ui.focus_order
+        .iter()
+        .find(main)
+        .or_else(|| b.window_order.iter().find(main))
+        .cloned()
+}
+
+/// A page as a plugin may see it: a web page only, never Bay's own.
+fn page(b: &Browser, tab_id: &str) -> Option<(String, String)> {
+    let tab = b.tabs.get(tab_id)?;
+    if !web_address(&tab.url) {
+        return None;
+    }
+    let title = [tab.custom_title.as_deref(), Some(tab.title.as_str())]
+        .into_iter()
+        .flatten()
+        .find(|t| !t.is_empty())
+        .unwrap_or(&tab.url);
+    Some((tab.url.clone(), title.to_owned()))
+}
+
+/// The page a command runs on (commandPage): the tab it was run on from the tab menu, or the window's own; never a
+/// private window's.
+pub fn command_page(
+    b: &Browser,
+    window_id: &str,
+    tab_id: Option<&str>,
+) -> Option<(String, String)> {
+    let window = b.windows.get(window_id).filter(|w| !w.incognito)?;
+    match tab_id {
+        None => page(b, &b.active_tab_id(window_id, None)?),
+        Some(id) => b
+            .tabs
+            .get(id)
+            .filter(|t| t.space_id == window.space_id)
+            .and_then(|_| page(b, id)),
+    }
+}
+
+/// The front public window's page (frontPage).
+pub fn front_page(b: &Browser) -> Option<(String, String)> {
+    command_page(b, &front_public_window(b)?, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_sources_are_named_as_live_folders_name_them() {
+        assert_eq!(source_id("pr-feed", "open"), "plugin:pr-feed:open");
+        assert_eq!(
+            parse_source_id("plugin:pr-feed:open"),
+            Some(("pr-feed", "open"))
+        );
+        assert_eq!(parse_source_id("plugin:Pr:open"), None);
+        assert_eq!(parse_source_id("plugin:pr-feed:9x"), None);
+        assert_eq!(parse_source_id("github"), None);
+        assert_eq!(key("pr-feed", "count"), "pr-feed/count");
+    }
+
+    #[test]
+    fn a_row_says_where_its_plugin_is() {
+        use PluginStatus::*;
+        assert_eq!(status_text(false, Off, None, ""), "Off");
+        assert_eq!(status_text(false, Failed, Some("x"), "Notes."), "Notes.");
+        assert_eq!(status_text(true, Starting, None, "Notes."), "Starting…");
+        assert_eq!(status_text(true, Failed, None, ""), "Stopped");
+        assert_eq!(status_text(true, Off, Some("Halted"), ""), "Halted");
+        assert_eq!(
+            status_text(true, Running, Some("Boom"), ""),
+            "On · last error: Boom"
+        );
+        assert_eq!(status_text(true, Running, None, ""), "On");
+    }
+
+    #[test]
+    fn plugins_json_keeps_which_secrets_are_set_and_forgets_a_plugin() {
+        let mut saved = Saved::read(Some(r#"{"enabled":{"a":true},"storage":{"a":{"k":1}}}"#));
+        assert_eq!(saved.enabled.get("a"), Some(&true));
+        saved.mark_secret("a", "token", true);
+        saved.mark_secret("a", "api", true);
+        assert_eq!(saved.secrets["a"], ["api", "token"]);
+        saved.mark_secret("a", "token", false);
+        assert!(!saved.secret_set("a", "token") && saved.secret_set("a", "api"));
+        saved.forget("a");
+        assert_eq!(saved, Saved::default());
+        assert_eq!(Saved::read(Some("[1]")), Saved::default());
+    }
+
+    #[test]
+    fn a_command_sees_only_a_public_web_page() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let w = b.create_window(bay_state::store::CreateWindow {
+            url: Some("https://example.com/a".into()),
+            ..Default::default()
+        });
+        let tab = b.active_tab_id(&w, None).expect("the window's tab");
+        if let Some(t) = b.tabs.get_mut(&tab) {
+            t.title = "Example".into();
+        }
+        assert_eq!(
+            command_page(&b, &w, None),
+            Some(("https://example.com/a".into(), "Example".into()))
+        );
+        assert_eq!(front_public_window(&b), Some(w.clone()));
+        if let Some(t) = b.tabs.get_mut(&tab) {
+            t.url = "bay://settings".into();
+        }
+        assert_eq!(command_page(&b, &w, None), None);
+        let private = b.create_window(bay_state::store::CreateWindow {
+            incognito: true,
+            url: Some("https://example.com/b".into()),
+            ..Default::default()
+        });
+        assert_eq!(command_page(&b, &private, None), None);
+    }
+}
