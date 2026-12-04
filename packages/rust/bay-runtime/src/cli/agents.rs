@@ -148,6 +148,11 @@ impl Asked {
             .collect()
     }
 
+    /// Whether any agent is still remembered as asked about.
+    pub fn waiting(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// The engine didn't take the answer: the agent is asked about again.
     pub fn failed(&mut self, agent: &str) {
         self.0.remove(agent);

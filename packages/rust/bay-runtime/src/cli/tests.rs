@@ -334,7 +334,9 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
     assert_eq!(questions[0].space_id, b.windows[&w].space_id);
 
     // Answered, it can ask again later; and an answer the engine didn't take is asked for again.
+    assert!(asked.waiting());
     asked.questions(&b, &Agents::default());
+    assert!(!asked.waiting());
     assert_eq!(asked.questions(&b, &waiting).len(), 1);
     asked.failed("codex");
     assert_eq!(asked.questions(&b, &waiting).len(), 1);

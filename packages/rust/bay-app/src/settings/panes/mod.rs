@@ -6,6 +6,7 @@ mod app_icon;
 mod appearance;
 mod autofill;
 mod calendar;
+mod coding_agents;
 pub(super) mod data;
 mod extensions;
 mod general;
@@ -191,5 +192,6 @@ pub fn pane_sheet(
     links::rule_sheet(view, theme, cx)
         .or_else(|| plugins::plugin_sheet(view, theme, cx))
         .or_else(|| live_folders::connect_sheet(view, theme, cx))
+        .or_else(|| coding_agents::spaces_sheet(view, theme, cx))
         .or_else(|| crate::extensions::overlays::settings_dialog(theme, cx))
 }
