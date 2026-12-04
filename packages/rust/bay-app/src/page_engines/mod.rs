@@ -27,6 +27,8 @@ use crate::app::Shell;
 use crate::capture::toast::{Toast, show};
 use crate::prompts::ConfirmOptions;
 
+pub mod view;
+
 /// What waits for the shell's next turn.
 enum Job {
     /// Back from the first page a site's engine moved the tab to.
@@ -556,9 +558,33 @@ async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut 
     });
 }
 
+async fn shell_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> Value {
+    let (to, answer) = oneshot::channel();
+    cx.update(|cx| {
+        let Some(shell) = state(cx).shell.clone() else {
+            return;
+        };
+        shell.update(cx, |s, _| {
+            s.engine.call(
+                "nn_site_settings_get",
+                profile,
+                json!({ "origin": origin }),
+                move |a| {
+                    let _ = to.send(a);
+                },
+            )
+        });
+    });
+    answer.await.unwrap_or(Value::Null)
+}
+
 /// The site's cookies go from the engine the page leaves to the one it opens in; the ledger remembers which both had,
 /// so a sign-out carries too (carrySignIns).
 async fn carry_sign_ins(carry: &engines::Carry, cx: &mut AsyncApp) {
+    let settings = shell_settings(&carry.profile, &carry.origin, cx).await;
+    if !sign_ins::cookies_may_carry(&settings) {
+        return;
+    }
     let read = |engine: &str| {
         let (to, answer) = oneshot::channel::<Value>();
         webkit::site_cookies(engine, &carry.profile, &carry.site, move |v| {

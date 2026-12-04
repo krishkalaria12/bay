@@ -456,6 +456,14 @@ fn pane(
             rect.width as f32,
             cx,
         ));
+        body = body.children(crate::page_engines::view::offer(
+            view,
+            theme,
+            tab_id,
+            &geometry,
+            rect.width as f32,
+            cx,
+        ));
     }
     // A capture over the page (capture/layer.rs), under the toolbar.
     if !elsewhere && !blank && internal.is_none() {

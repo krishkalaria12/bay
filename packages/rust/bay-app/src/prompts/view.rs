@@ -726,7 +726,7 @@ fn popups_prompt(theme: &Theme, tab_id: &str, state: &PopupsState, side: Side) -
 }
 
 /// A popover's row (PopoverRow).
-fn popover_row(
+pub fn popover_row(
     theme: &Theme,
     index: usize,
     symbol: &str,

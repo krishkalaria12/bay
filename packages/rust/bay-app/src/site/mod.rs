@@ -257,6 +257,14 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
 
 fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &str, cx: &mut App) {
     let (id, o) = (tab_id.to_owned(), origin.to_owned());
+    if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+        let settings = bay_engine::macos::webkit::site_settings(profile, origin);
+        if settings.is_object() {
+            state(cx).tabs.tab(&id).settings = Some((o, SiteSettings(settings)));
+            cx.refresh_windows();
+        }
+        return;
+    }
     ask(
         shell,
         "nn_site_settings_get",
@@ -284,6 +292,11 @@ pub fn set_permission(shell: &Entity<Shell>, tab_id: &str, kind: &str, value: &s
     let Some(origin) = origin_of(&url) else {
         return;
     };
+    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+        bay_engine::macos::webkit::set_site_setting(&profile, &origin, kind, value);
+        read_settings(shell, tab_id, &profile, &origin, cx);
+        return;
+    }
     let args = json!({ "origin": origin, "type": kind, "value": value });
     let (shell2, id, p) = (shell.clone(), tab_id.to_owned(), profile.clone());
     ask(
@@ -368,6 +381,23 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
         return when_confirmed(options, cx, move |cx| clear_data(&shell, &id, true, cx));
     }
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
+    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+        let (to, answer) = futures::channel::oneshot::channel();
+        if let Some(live) = s.live(tab_id) {
+            live.page().clear_site_data(move |a| {
+                let _ = to.send(
+                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                        .unwrap_or(Value::Null),
+                );
+            });
+        }
+        when_answered(answer, cx, move |a, cx| {
+            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a.unwrap_or(Value::Null)));
+            shell2.read(cx).tab_command(&id, "reload");
+            cx.refresh_windows();
+        });
+        return;
+    }
     ask(
         shell,
         "nn_site_data_clear",
@@ -402,6 +432,38 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         return when_confirmed(options, cx, move |cx| {
             clear_cookies_and_cache(&shell, &id, true, cx)
         });
+    }
+    if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+        let (to, answer) = futures::channel::oneshot::channel();
+        let (shell, id) = (shell.clone(), tab_id.to_owned());
+        if let Some(live) = s.live(tab_id) {
+            live.page().clear_site_data(move |a| {
+                let _ = to.send(
+                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                        .unwrap_or(Value::Null),
+                );
+            });
+        }
+        when_answered(answer, cx, move |a, cx| {
+            let (done, title, message) = model::clear_cache_toast(&host, &a.unwrap_or(Value::Null));
+            show(
+                cx,
+                &window,
+                Toast::new(
+                    if done {
+                        "trash"
+                    } else {
+                        "exclamationmark.triangle"
+                    },
+                    title,
+                )
+                .message(message),
+            );
+            if done {
+                shell.read(cx).tab_command(&id, "reload");
+            }
+        });
+        return;
     }
     let (cleared, cache) = futures::channel::oneshot::channel::<()>();
     if private {

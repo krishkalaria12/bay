@@ -77,15 +77,21 @@ pub fn plan_carry(
     known: &BTreeSet<String>,
 ) -> CarryPlan {
     let there: HashMap<String, &SiteCookie> = target.iter().map(|c| (c.key(), c)).collect();
-    let source_keys: BTreeSet<String> = source.iter().map(SiteCookie::key).collect();
-    let set = source
+    let source_keys: BTreeSet<String> = source
         .iter()
+        .take(MAX_CARRIED)
+        .map(SiteCookie::key)
+        .collect();
+    let set: Vec<SiteCookie> = source
+        .iter()
+        .take(MAX_CARRIED)
         .filter(|c| there.get(&c.key()).is_none_or(|t| !t.same(c)))
         .cloned()
         .collect();
     let remove = target
         .iter()
         .filter(|c| known.contains(&c.key()) && !source_keys.contains(&c.key()))
+        .take(MAX_CARRIED - set.len())
         .map(|c| CookieName {
             name: c.name.clone(),
             domain: c.domain.clone(),
@@ -97,6 +103,14 @@ pub fn plan_carry(
         remove,
         known: source_keys,
     }
+}
+
+/// A site's blocked-cookie setting prevents copying its sign-ins to the other engine.
+pub fn cookies_may_carry(settings: &Value) -> bool {
+    settings
+        .pointer("/settings/cookies/value")
+        .and_then(Value::as_str)
+        != Some("block")
 }
 
 /// The cookies an engine answered, or None when it couldn't read them.

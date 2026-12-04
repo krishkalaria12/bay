@@ -4,8 +4,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use bay_runtime::page_engines::sign_ins::{
-    Ledger, PageStorage, SiteCookie, applied, cookies_from, plan_carry, storage_from,
-    write_storage_script,
+    Ledger, MAX_CARRIED, PageStorage, SiteCookie, applied, cookies_from, cookies_may_carry,
+    plan_carry, storage_from, write_storage_script,
 };
 use bay_runtime::page_engines::visits::{Visit, Visits, WebKitPage};
 use bay_runtime::page_engines::{
@@ -489,4 +489,31 @@ fn the_questions_say_where_the_page_goes() {
     let two = settings_question(&["Mail".into(), "Docs".into()]);
     assert_eq!(two.0, "Reload 2 pages in other engines?");
     assert_eq!(two.3, "Keep Them as They Are");
+}
+
+#[test]
+fn blocked_cookies_prevent_sign_in_carry() {
+    assert!(!cookies_may_carry(
+        &json!({ "settings": { "cookies": { "value": "block" } } })
+    ));
+    assert!(cookies_may_carry(
+        &json!({ "settings": { "cookies": { "value": "allow" } } })
+    ));
+    assert!(cookies_may_carry(&Value::Null));
+}
+
+#[test]
+fn a_carry_limits_source_cookies_and_keeps_removals_within_the_same_budget() {
+    let source: Vec<_> = (0..MAX_CARRIED + 1)
+        .map(|n| cookie(&format!("source-{n}"), "value"))
+        .collect();
+    let target = [cookie("signed-out", "old")];
+    let plan = plan_carry(&source, &target, &keys(&target));
+    assert_eq!(plan.set.len(), MAX_CARRIED);
+    assert_eq!(plan.known.len(), MAX_CARRIED);
+    assert!(plan.remove.is_empty());
+    let source = &source[..MAX_CARRIED - 1];
+    let plan = plan_carry(source, &target, &keys(&target));
+    assert_eq!(plan.set.len() + plan.remove.len(), MAX_CARRIED);
+    assert_eq!(plan.remove[0].name, "signed-out");
 }
