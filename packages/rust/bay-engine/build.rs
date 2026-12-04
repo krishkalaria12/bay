@@ -28,14 +28,16 @@ const SYSTEM_FRAMEWORKS: [&str; 11] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 7] = [
+const SHARED_SWIFT: [&str; 9] = [
     "desktop/ios/LocalFileAccess.swift",
     "desktop/ios/Notifications.swift",
+    "desktop/ios/Scripting.swift",
     "desktop/ios/TidyNames.swift",
     "chromium/ios/WebKitContentRules.swift",
     "chromium/ios/WebKitHub.swift",
     "chromium/ios/WebKitPageScript.swift",
     "chromium/ios/WebKitTab.swift",
+    "desktop/ios/WindowActivity.swift",
 ];
 
 fn main() {
@@ -84,6 +86,18 @@ fn main() {
     }
 
     swift(&manifest, &repo.join("packages"), &glue);
+
+    let exceptions = repo.join("packages/desktop/ios/NNTryCatch.m");
+    println!("cargo:rerun-if-changed={}", exceptions.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        exceptions.with_extension("h").display()
+    );
+    cc::Build::new()
+        .file(exceptions)
+        .flag("-fobjc-arc")
+        .flag("-mmacosx-version-min=14.0")
+        .compile("bay_script_exceptions");
 
     let mut build = cc::Build::new();
     build

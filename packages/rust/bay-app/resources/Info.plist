@@ -14,6 +14,10 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Bay GPUI</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.png</string>
+	<key>NSDockTilePlugIn</key>
+	<string>BayDockTile.plugin</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -24,6 +28,12 @@
 	<string>14.0</string>
 	<key>NSPrincipalClass</key>
 	<string>BrowserCrApplication</string>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
+	<key>OSAScriptingDefinition</key>
+	<string>Bay.sdef</string>
+	<key>NSUserActivityTypes</key>
+	<array><string>NSUserActivityTypeBrowsingWeb</string></array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>

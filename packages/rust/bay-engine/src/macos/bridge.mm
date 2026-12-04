@@ -6,12 +6,15 @@
 // sendEvent:, keyDown:, makeFirstResponder: and performKeyEquivalent: ask GPUI first. The methods are replaced once
 // per window class, and only windows routed with bay_engine_route_window go through the hooks.
 #import <AppKit/AppKit.h>
+#import <UserNotifications/UserNotifications.h>
+#import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #import <pthread.h>
 
 #import "NNCore.h"
 #import "NNCoreEngineBridge.h"
 #import "NNCoreHost.h"
+#import "BayMac-Swift.h"
 
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/ps/IOPSKeys.h>
@@ -46,6 +49,21 @@ extern "C" void BayEngineSendApp(const char *type) {
 
 @implementation BayGpuiAppDelegate {
   BOOL _didLaunch;
+}
+
+- (BOOL)application:(NSApplication *)sender delegateHandlesKey:(NSString *)key {
+  return [BayScripting handles:key];
+}
+
+- (NSArray<NSObject *> *)appleScriptWindows { return BayScripting.windows; }
+- (NSArray<NSObject *> *)appleScriptProfiles { return BayScripting.profiles; }
+- (NSString *)version { return BayScripting.scriptVersion; }
+
+- (BOOL)application:(NSApplication *)application continueUserActivity:(NSUserActivity *)activity
+    restorationHandler:(void (^)(NSArray<id<NSUserActivityRestoring>> *))restorationHandler {
+  if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !activity.webpageURL) return NO;
+  [self application:application openURLs:@[ activity.webpageURL ]];
+  return YES;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
