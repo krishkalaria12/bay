@@ -753,10 +753,12 @@ pub fn describe(cx: &App) -> Value {
         .into_iter()
         .filter_map(|tab| {
             let session = s.captures.session(&tab)?;
+            let editor = s.layers.get(&tab).and_then(|layer| layer.read(cx).describe_editor(cx));
             Some((
                 tab,
                 serde_json::json!({
                     "phase": format!("{:?}", session.phase).to_lowercase(),
+                    "editor": editor,
                     "url": session.url,
                     "name": session.name,
                     "image": session.image.as_ref().map(|i| serde_json::json!({
@@ -776,6 +778,16 @@ pub fn describe(cx: &App) -> Value {
 /// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
 /// notes what it would share.
 pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
+    if let Some(args) = dev.get("editor") {
+        if let Some(layer) = args["tab"]
+            .as_str()
+            .and_then(|tab| cx.try_global::<CaptureState>()?.layers.get(tab))
+            .cloned()
+        {
+            layer.update(cx, |layer, cx| layer.dev_editor(args, cx));
+        }
+        return;
+    }
     let tab = |k: &str| dev.get(k).and_then(Value::as_str).map(str::to_owned);
     let off_clipboard = std::env::var_os("BAY_DEV_CLIPBOARD").is_some();
     if let Some(t) = tab("begin") {

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use bay_runtime::capture::markup::{
     MARKUP_COLORS, MARKUP_WIDTHS, Mark, Markup, Point, Shape, TOOLS, Tool, arrow_head, image_rect,
-    text_points,
+    preview_size, text_points,
 };
 use bay_runtime::capture::session::CapturedImage;
 use bay_theme::Theme;
@@ -43,6 +43,13 @@ struct Preview {
     image: Arc<gpui::RenderImage>,
 }
 
+struct DraftPreview {
+    surface: bay_engine::macos::capture::MarkupPreview,
+    size: (u32, u32),
+    key: String,
+    image: Option<Arc<gpui::RenderImage>>,
+}
+
 impl Drop for Preview {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
@@ -54,6 +61,9 @@ pub struct Editor {
     image: CapturedImage,
     decoded: Option<Arc<gpui::RenderImage>>,
     preview: Option<Preview>,
+    draft: Option<DraftPreview>,
+    draft_size: Option<(u32, u32)>,
+    draft_generation: u64,
     pane: (f64, f64),
     theme: Option<Theme>,
     tool: Tool,
@@ -65,6 +75,7 @@ pub struct Editor {
     typing: Option<Typing>,
     focus: FocusHandle,
     focused: bool,
+    backing: f64,
 }
 
 fn hsla(hex: &str, alpha: f32) -> Hsla {
@@ -76,10 +87,26 @@ fn hsla(hex: &str, alpha: f32) -> Hsla {
 impl Editor {
     pub fn new(tab_id: String, image: CapturedImage, cx: &mut Context<Self>) -> Self {
         let pixels = (image.width, image.height);
+        cx.on_release(|editor, cx| {
+            let images = [
+                editor.draft.as_mut().and_then(|d| d.image.take()),
+                editor.preview.take().map(|p| p.image.clone()),
+            ];
+            // The current window may be updating; defer until it is back in App's window table.
+            cx.defer(move |cx| {
+                for image in images.into_iter().flatten() {
+                    cx.drop_image(image, None);
+                }
+            });
+        })
+        .detach();
         Self {
             tab_id,
             decoded: crate::easel::decode_image(&image.path),
             preview: None,
+            draft: None,
+            draft_size: None,
+            draft_generation: 0,
             image,
             pane: (0., 0.),
             theme: None,
@@ -91,6 +118,7 @@ impl Editor {
             typing: None,
             focus: cx.focus_handle(),
             focused: false,
+            backing: 1.,
         }
     }
 
@@ -100,6 +128,21 @@ impl Editor {
             self.theme = Some(theme);
             cx.notify();
         }
+    }
+
+    pub(super) fn describe(&self) -> serde_json::Value {
+        let rect = image_rect(self.marks.pixels, self.canvas_size(), self.backing);
+        serde_json::json!({"imageRect":self.bounds.get().map(|b| [f64::from(f32::from(b.origin.x)) + rect[0], f64::from(f32::from(b.origin.y)) + rect[1], rect[2], rect[3]]), "tool":format!("{:?}",self.tool), "draftReady":self.draft.is_some(), "draftPainted":self.marks.current.as_ref().is_some_and(|m| m.highlighter) && self.draft.as_ref().is_some_and(|d| d.image.is_some()), "viewport":self.draft_size, "current":self.marks.current.is_some(), "marks":self.marks.marks.len()})
+    }
+
+    pub(super) fn dev(&mut self, args: &serde_json::Value, cx: &mut Context<Self>) {
+        if args["tool"] == "highlighter" {
+            self.tool = Tool::Highlighter;
+        }
+        if let Some(color) = MARKUP_COLORS.iter().find(|c| args["color"] == **c) {
+            self.color = color;
+        }
+        cx.notify();
     }
 
     fn panel(&self) -> (f32, f32) {
@@ -210,6 +253,73 @@ impl Editor {
             self.marks.release(ppp);
             cx.notify();
         }
+    }
+
+    fn draft_preview(
+        &mut self,
+        rect: [f64; 4],
+        ppp: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<gpui::RenderImage>> {
+        let backing = f64::from(window.scale_factor());
+        let size = preview_size((rect[2] * backing, rect[3] * backing));
+        // Prepare from the cached source when the editor opens/resizes, before its first pointer stroke.
+        if size != self.draft_size {
+            self.draft_size = size;
+            if let Some(image) = self.draft.as_mut().and_then(|d| d.image.take()) {
+                cx.drop_image(image, Some(window));
+            }
+            self.draft = None;
+            self.draft_generation = self.draft_generation.wrapping_add(1);
+            if let (Some(size), Some(decoded)) = (size, self.decoded.clone()) {
+                let generation = self.draft_generation;
+                let source = decoded.size(0);
+                let prepared = cx.background_executor().spawn(async move {
+                    bay_engine::macos::capture::PreparedMarkupPreview::new(
+                        decoded.as_bytes(0)?,
+                        (source.width.into(), source.height.into()),
+                        size,
+                    )
+                });
+                cx.spawn(async move |view, cx| {
+                    let prepared = prepared.await;
+                    let _ = view.update(cx, |editor, cx| {
+                        if editor.draft_generation != generation {
+                            return;
+                        }
+                        editor.draft = prepared
+                            .and_then(bay_engine::macos::capture::MarkupPreview::new)
+                            .map(|surface| DraftPreview {
+                                surface,
+                                size,
+                                key: String::new(),
+                                image: None,
+                            });
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        if !self.marks.current.as_ref().is_some_and(|m| m.highlighter) {
+            return None;
+        }
+        let draft = self.draft.as_mut()?;
+        let marks = self.marks.preview_json();
+        let key = format!("{ppp}:{marks}");
+        if draft.key != key {
+            draft.key = key;
+            if let Some(image) = draft.image.take() {
+                cx.drop_image(image, Some(window));
+            }
+            let bytes = draft.surface.draw(&marks, ppp)?;
+            let image = image::RgbaImage::from_raw(draft.size.0, draft.size.1, bytes)?;
+            draft.image = Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+                image,
+            )])));
+        }
+        draft.image.clone()
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -587,14 +697,20 @@ impl Render for Editor {
             window.focus(&self.focus, cx);
         }
         let (panel_w, panel_h) = self.panel();
+        self.backing = f64::from(window.scale_factor());
         let (rect, ppp) = self.fit(window);
+        let draft = self.draft_preview(rect, ppp, window, cx);
         let key = format!("{ppp}:{}", self.marks.to_json());
         if self.marks.marks.is_empty() {
-            self.preview = None;
+            if let Some(preview) = self.preview.take() {
+                cx.drop_image(preview.image.clone(), Some(window));
+            }
         } else if self.marks.current.is_none() && self.preview.as_ref().is_none_or(|p| p.key != key)
         {
             // A failed rebuild must show current vectors, never a previous mark set.
-            self.preview = None;
+            if let Some(preview) = self.preview.take() {
+                cx.drop_image(preview.image.clone(), Some(window));
+            }
             // Use the export compositor for settled marks too: multiply highlighter, rounded boxes and text shadows.
             if let Some(image) =
                 bay_engine::macos::capture::markup(&self.image.path, &self.marks.to_json(), ppp)
@@ -610,18 +726,19 @@ impl Render for Editor {
                 });
             }
         }
-        let picture: gpui::ImageSource = self
-            .preview
-            .as_ref()
-            .map(|p| p.image.clone())
+        let picture: gpui::ImageSource = draft
+            .clone()
+            .or_else(|| self.preview.as_ref().map(|p| p.image.clone()))
             .or_else(|| self.decoded.clone())
             .map_or_else(|| PathBuf::from(&self.image.path).into(), Into::into);
-        let mut drawn: Vec<Mark> = if self.preview.is_some() {
+        let mut drawn: Vec<Mark> = if draft.is_some() || self.preview.is_some() {
             Vec::new()
         } else {
             self.marks.marks.clone()
         };
-        drawn.extend(self.marks.current.clone());
+        if draft.is_none() {
+            drawn.extend(self.marks.current.clone());
+        }
         let texts: Vec<(f32, f32, f32, String, String)> = drawn
             .iter()
             .filter_map(|m| match &m.shape {

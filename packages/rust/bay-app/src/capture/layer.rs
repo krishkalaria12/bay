@@ -98,6 +98,18 @@ pub struct CaptureLayer {
     measured: Rc<Cell<f32>>,
 }
 
+impl CaptureLayer {
+    pub(super) fn describe_editor(&self, cx: &App) -> Option<serde_json::Value> {
+        self.editor.as_ref().map(|e| e.read(cx).describe())
+    }
+
+    pub(super) fn dev_editor(&self, args: &serde_json::Value, cx: &mut App) {
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |e, cx| e.dev(args, cx));
+        }
+    }
+}
+
 /// The capture over a tab's pane (`pane`: its page's size), once it's taken.
 pub fn layer(
     view: &BrowserWindow,

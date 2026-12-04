@@ -3,6 +3,9 @@
 // marks drawn on, and quote cards. Pictures the app makes go to the temporary folder's Bay Captures, as the engine's do.
 // Main thread only.
 #import <AppKit/AppKit.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 #import "NNCoreWebView.h"
 
@@ -320,6 +323,105 @@ extern "C" char *bay_capture_markup(const char *path, const char *marks, double 
   if (out) CGImageRelease(out);
   return json;
 }
+
+namespace {
+// Display-sized baseline and work bitmap, made once from GPUI's already-decoded source pixels.
+struct MarkupPreview {
+  CGContextRef context;
+  std::vector<uint8_t> baseline;
+  size_t width, height;
+  double scale_x, scale_y;
+  bool opaque;
+  ~MarkupPreview() { CGContextRelease(context); }
+};
+
+void *PreviewWithBitmap(CGContextRef cg, uint32_t source_width, uint32_t source_height, uint32_t width, uint32_t height) {
+  auto *data = static_cast<uint8_t *>(CGBitmapContextGetData(cg));
+  bool opaque = true;
+  for (size_t i = 3; i < size_t(width) * height * 4; i += 4)
+    if (data[i] != 255) { opaque = false; break; }
+  return new MarkupPreview{cg, std::vector<uint8_t>(data, data + width * height * 4), width, height,
+                           double(width) / source_width, double(height) / source_height, opaque};
+}
+
+CGContextRef PreviewBitmap(uint32_t width, uint32_t height) {
+  if (!width || !height || width > 2048 || height > 2048 || uint64_t(width) * height > 2097152) return nullptr;
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef cg = CGBitmapContextCreate(nullptr, width, height, 8, width * 4, srgb,
+                                        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+  CGColorSpaceRelease(srgb);
+  return cg;
+}
+}  // namespace
+
+extern "C" void *bay_capture_preview_new(const uint8_t *source, size_t length, uint32_t source_width, uint32_t source_height,
+                                          uint32_t width, uint32_t height) {
+  if (!source || !source_width || !source_height || uint64_t(source_width) * source_height > SIZE_MAX / 4 ||
+      uint64_t(source_width) * source_height * 4 != length ||
+      !width || !height || width > 2048 || height > 2048 || uint64_t(width) * height > 2097152) return nullptr;
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGDataProviderRef provider = CGDataProviderCreateWithData(nullptr, source, length, nullptr);
+  CGImageRef image = provider ? CGImageCreate(source_width, source_height, 8, 32, size_t(source_width) * 4, srgb,
+                                             kCGBitmapByteOrder32Little | kCGImageAlphaFirst, provider, nullptr, false, kCGRenderingIntentDefault) : nullptr;
+  if (provider) CGDataProviderRelease(provider);
+  CGContextRef cg = image ? PreviewBitmap(width, height) : nullptr;
+  CGColorSpaceRelease(srgb);
+  if (!cg) { if (image) CGImageRelease(image); return nullptr; }
+  CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+  CGContextDrawImage(cg, CGRectMake(0, 0, width, height), image);
+  CGImageRelease(image);
+  return PreviewWithBitmap(cg, source_width, source_height, width, height);
+}
+
+// Core Graphics only: may run on a worker while Rust owns the source bytes. No object or pointer crosses back.
+extern "C" bool bay_capture_preview_prepare(const uint8_t *source, size_t length, uint32_t source_width, uint32_t source_height,
+                                            uint32_t width, uint32_t height, uint8_t *out, size_t out_length) {
+  if (!out || uint64_t(width) * height * 4 != out_length) return false;
+  auto *preview = static_cast<MarkupPreview *>(bay_capture_preview_new(source, length, source_width, source_height, width, height));
+  if (!preview) return false;
+  memcpy(out, preview->baseline.data(), out_length);
+  delete preview;
+  return true;
+}
+
+extern "C" void *bay_capture_preview_from_baseline(const uint8_t *bytes, size_t length, uint32_t source_width, uint32_t source_height,
+                                                    uint32_t width, uint32_t height) {
+  if (!bytes || !source_width || !source_height || uint64_t(width) * height * 4 != length) return nullptr;
+  CGContextRef cg = PreviewBitmap(width, height);
+  if (!cg) return nullptr;
+  memcpy(CGBitmapContextGetData(cg), bytes, length);
+  return PreviewWithBitmap(cg, source_width, source_height, width, height);
+}
+
+extern "C" bool bay_capture_preview_draw(void *raw, const char *marks, double pixels_per_point, uint8_t *out, size_t length) {
+  auto *preview = static_cast<MarkupPreview *>(raw);
+  if (!preview || !out || length != preview->baseline.size() || !std::isfinite(pixels_per_point) || pixels_per_point <= 0) return false;
+  NSArray *list = JsonValue(marks);
+  if (![list isKindOfClass:NSArray.class]) return false;
+  CGContextRef cg = preview->context;
+  auto *data = static_cast<uint8_t *>(CGBitmapContextGetData(cg));
+  memcpy(data, preview->baseline.data(), length);
+  CGContextSaveGState(cg);
+  CGContextTranslateCTM(cg, 0, preview->height);
+  CGContextScaleCTM(cg, preview->scale_x, -preview->scale_y);
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES];
+  for (id mark in list)
+    if ([mark isKindOfClass:NSDictionary.class]) DrawMark(mark, cg, pixels_per_point);
+  [NSGraphicsContext restoreGraphicsState];
+  CGContextRestoreGState(cg);
+  if (preview->opaque) { memcpy(out, data, length); return true; }
+  // GPUI sprites take straight-alpha BGRA; Core Graphics' bitmap is premultiplied BGRA.
+  for (size_t i = 0; i < length; i += 4) {
+    const unsigned alpha = data[i + 3];
+    for (size_t c = 0; c < 3; ++c)
+      out[i + c] = alpha == 255 ? data[i + c] : alpha ? std::min(255u, (unsigned(data[i + c]) * 255 + alpha / 2) / alpha) : 0;
+    out[i + 3] = alpha;
+  }
+  return true;
+}
+
+extern "C" void bay_capture_preview_drop(void *preview) { delete static_cast<MarkupPreview *>(preview); }
 
 // MARK: - Quote cards
 
