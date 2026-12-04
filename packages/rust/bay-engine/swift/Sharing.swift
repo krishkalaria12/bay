@@ -65,34 +65,3 @@ private enum SharingSheet {
     return true
   }
 }
-
-private enum SharedFolderWatch {
-  static var sources: [String: DispatchSourceFileSystemObject] = [:]
-
-  /// Whether a test instance may watch the folder: only inside its own data folder.
-  static func allowed(_ path: String) -> Bool {
-    guard path.hasPrefix("/") else { return false }
-    guard TestInstance.isOne else { return true }
-    guard let root = ProcessInfo.processInfo.environment["BAY_DATA_DIR"] else { return false }
-    let file = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-    let base = URL(fileURLWithPath: root).resolvingSymlinksInPath().standardizedFileURL.path
-    return file == base || file.hasPrefix(base + "/")
-  }
-
-  static func follow(_ paths: [String]) {
-    let wanted = Set(paths.filter(allowed))
-    for (path, source) in sources where !wanted.contains(path) {
-      source.cancel()
-      sources[path] = nil
-    }
-    for path in wanted where sources[path] == nil {
-      let fd = open(path, O_EVTONLY)
-      guard fd >= 0 else { continue }
-      let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend], queue: .main)
-      source.setEventHandler { MacServices.emit("sharing.folderChanged", ["path": path]) }
-      source.setCancelHandler { close(fd) }
-      sources[path] = source
-      source.resume()
-    }
-  }
-}
