@@ -113,6 +113,11 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .on_click(cx.listener(move |_, _, _, cx| {
                 system::set_default_string(DEFAULTS_KEY, &id);
                 apply(&id);
+                bay_engine::macos::swift::call(
+                    "integration.iconChanged",
+                    &serde_json::json!({ "icon": id }),
+                    |_| {},
+                );
                 cx.notify();
             }))
             .child(

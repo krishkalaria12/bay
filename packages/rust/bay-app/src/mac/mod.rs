@@ -1,6 +1,7 @@
 //! Bay's ties to the Mac: Finder files in the sidebar, notifications.
 
 pub mod files;
+pub mod integration;
 pub mod notifications;
 
 use gpui::{App, Context, Entity};
@@ -11,6 +12,7 @@ use crate::app::Shell;
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     files::start(shell, cx);
     notifications::start(shell, cx);
+    integration::start(shell, cx);
 }
 
 /// A page view's event, when it's the Mac's (a notification).
@@ -37,6 +39,7 @@ pub fn tick() {
 /// The store changed.
 pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     files::follow(shell, cx);
+    integration::follow(cx);
 }
 
 /// A window came forward.
@@ -50,6 +53,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     match command["area"].as_str().unwrap_or_default() {
         "files" => files::dev(command, shell, cx),
         "notifications" => notifications::dev(command, shell, cx),
+        "integration" => integration::dev(command, shell, cx),
         other => json!({ "error": format!("no area {other}") }),
     }
 }

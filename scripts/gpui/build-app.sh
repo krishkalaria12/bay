@@ -54,6 +54,17 @@ printf 'APPL????' >"$contents/PkgInfo"
 # What the host glue reads from the bundle: the page script and the content blocker's lists and resources.
 glue="$repo/packages/chromium/ios"
 cp "$glue/page_script.js" "$glue/filter_lists.json" "$contents/Resources/"
+cp "$repo/apps/browser/macos/Bay-macOS/Bay.sdef" "$contents/Resources/"
+# The Dock tile uses the same artwork as Settings, even after the app quits.
+art="$repo/apps/browser/macos/Bay-macOS/Assets.xcassets"
+cp "$art/AppIcon.appiconset/icon_512x512_1x.png" "$contents/Resources/AppIcon.png"
+for icon in Navy Coral Noir Cobalt Bridge; do
+  lower=$(printf '%s' "$icon" | tr '[:upper:]' '[:lower:]')
+  cp "$art/AppIcon$icon.imageset/$lower.png" "$contents/Resources/AppIcon$icon.png"
+done
+TARGET_BUILD_DIR="$out" PLUGINS_FOLDER_PATH="Bay GPUI.app/Contents/PlugIns" \
+  DERIVED_FILE_DIR="$workspace/target/gpui-dock" PRODUCT_BUNDLE_IDENTIFIER="in.krishkalaria.bay.gpui" \
+  MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" "$repo/packages/desktop/docktile/build.sh"
 "$repo/packages/chromium/scripts/filter-lists.sh"
 "$repo/packages/chromium/scripts/blocker-resources.sh"
 mkdir -p "$contents/Resources/FilterLists" "$contents/Resources/ContentBlocker"
