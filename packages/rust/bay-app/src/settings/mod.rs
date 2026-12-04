@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::app::Shell;
 
+pub use panes::open_sync_sheet;
 pub use panes::restore_app_icon;
 
 const SIDEBAR_WIDTH: f32 = 220.;

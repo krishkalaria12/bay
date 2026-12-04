@@ -668,11 +668,14 @@
                     file). And Phase 2's polish: springs and haptics for the swipe capsule and space paging, a torn-off tab's window growing, a dragged bookmark
                     row sliding, a download's flight to its button, favicons in the Back and Forward menus, Tidy Name (<code>bay-core</code>'s port of
                     <code>tidyDownloads.ts</code>), the downloads palette's menus drawn in the palette, and the look's wave slider and grain dial. Checked
-                    through the harness on scratch data and fake browser profiles. 3e under way. The bay command (<code>bay-runtime</code>'s <code>cli</code>,
-                    with React's tests): the engine's server follows <code>cliControl</code> with the active tab, a coding agent is asked about once in a
-                    non-private window and listed in Settings › Advanced with its spaces sheet, Install runs the bundled script, and userscripts load from the
-                    Scripts folder into each space's profile with <code>status.json</code>. Checked with the real CLI and <code>bay mcp serve</code> against a
-                    test instance, installing into a scratch home.
+                    through the harness on scratch data and fake browser profiles. 3e is implemented, with the gaps below. WebKit pages, engine switching,
+                    protected-video offers, Site Controls and Engines settings are wired. Sync has its encrypted-folder engine, adapters, settings, recovery kit
+                    and phone-pairing logic. Tidy Tabs and Downloads, Ask on Page, translation, Finder files, notifications, AppleScript, Handoff and the Dock
+                    tile are connected. Checks use background test copies and fixtures. The bay command (<code>bay-runtime</code>'s <code>cli</code>, with
+                    React's tests): the engine's server follows <code>cliControl</code> with the active tab, a coding agent is asked about once in a non-private
+                    window and listed in Settings › Advanced with its spaces sheet, Install runs the bundled script, and userscripts load from the Scripts
+                    folder into each space's profile with <code>status.json</code>. Checked with the real CLI and <code>bay mcp serve</code> against a test
+                    instance, installing into a scratch home.
                   </td>
                 </tr>
                 <tr>
@@ -791,13 +794,12 @@
             </li>
             <li>
               Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error). Row menus
-              are native and unchecked by the harness, which can't answer a menu without a person. There are no toasts yet: Tidy Name's Renamed with Undo and
-              Couldn't Rename, the Library's media errors (a line on the page, dropped in the sidebar) and a private window's Open Library in a Regular Window.
-              On Bookmarks the lifted row isn't clipped to the list. The old <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that
-              for everyone who ran it). Dragging several rows down past others placed them out of order in the React Native app; here each lands before the
-              first row that isn't moving. Deleting the original space doesn't name the extensions it keeps, and engines show a favicon only once the site has
-              been visited (the React Native app fetches one). Downloads: no file dragged out of a card; Tidy Name doesn't rename as downloads finish and has no
-              on-device model, only the local cleaner; the palette's menus have no error line and fade in rather than grow from their button. Open When Done
+              are native and unchecked by the harness, which can't answer a menu without a person. Missing toasts: the Library's media errors (a line on the
+              page, dropped in the sidebar) and a private window's Open Library in a Regular Window. On Bookmarks the lifted row isn't clipped to the list. The
+              old <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it). Dragging several rows down past
+              others placed them out of order in the React Native app; here each lands before the first row that isn't moving. Deleting the original space
+              doesn't name the extensions it keeps, and engines show a favicon only once the site has been visited (the React Native app fetches one).
+              Downloads: no file dragged out of a card; the palette's menus have no error line and fade in rather than grow from their button. Open When Done
               isn't run by the checks, which don't open files.
             </li>
             <li>
@@ -805,17 +807,16 @@
               off with no telemetry client, the pane and Extensions don't follow the blocker's or the engine's change events (they read again after their own
               changes), and adding a list (it downloads) isn't run by the checks. Passwords: no masked field, so a password is edited only once shown; import,
               export and Delete open panels and alerts the checks don't run. Extensions: pinning a turned-off one fails as in React; the link field's
-              placeholder is cut off. Sync: only its off state, until a GPUI sync engine. ↩ doesn't submit these panes' sheets.
+              placeholder is cut off. ↩ doesn't submit these panes' sheets except where the sync sheets handle it.
             </li>
             <li>
               More settings gaps. Shortcuts: only actions with a menu item take a recorded shortcut. Links: the Little Bay shortcut's key code comes from a US
-              keyboard, and Add… has no plus. Calendar: no system notification for an alert while Bay is in the background (no notification permission yet); the
-              badge's spring, Refresh's spin and the alert's entrance aren't animated, and there's no Loading events state; a favorite's agenda card and alert
-              line up with the grid's top row; Join, Connect and Open System Settings aren't run by the checks (Join is covered by tests). A page picture is
-              taken after a tab has shown for a moment, not as it leaves. Plugins don't run: on is only saved, secret and text settings can't be edited, Bay's
-              kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced: Show Boosts opens the Library without going to Boosts, and
-              Turned Off by Bay is missing. General's updates are drawn but inert (no Sparkle). The chosen app icon lasts while the app runs: there is no Dock
-              tile plug-in.
+              keyboard, and Add… has no plus. Calendar: the badge's spring, Refresh's spin and the alert's entrance aren't animated, and there's no Loading
+              events state; a favorite's agenda card and alert line up with the grid's top row; Join, Connect and Open System Settings aren't run by the checks
+              (Join is covered by tests). A page picture is taken after a tab has shown for a moment, not as it leaves. Plugins don't run: on is only saved,
+              secret and text settings can't be edited, Bay's kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced: Show Boosts
+              opens the Library without going to Boosts, and Turned Off by Bay is missing. General's updates are drawn but inert (no Sparkle). The Dock tile
+              plug-in is now bundled; its loading and icon persistence are covered by the Mac verification limits below.
             </li>
             <li>
               Library and New Tab against the React Native app: The Library button has no hover preview or Show Recent Media and Downloads items; the top strip
@@ -868,24 +869,24 @@
               Pin Extensions; a window an extension makes unfocused still comes to the front as a tab. Not checked: Split View, Little Bay, typing in a popup.
             </li>
             <li>
-              Site Controls and the address field against the React Native app: no Translate rows, Opens in or WebKit's Protected Media (3e); Developer Mode and
+              Site Controls and the address field against the React Native app: Translate, Opens in and WebKit's Protected Media are wired; Developer Mode and
               New Boost are drawn dimmed, and a Boost's row doesn't open its editor; in a private window permissions show “…” and Clear Cookies and Cache says
-              it couldn't (the engine's calls refuse private profiles). The field has no Translate or blocked pop-ups button, no Bookmark and Split buttons on
-              hover and no right-click menu; its text doesn't fade at the end. The command bar has no Site Controls button and doesn't list Clear Cookies and
-              Cache, so that command has no way in yet. The Copied Quote toast has no Share…, the selection's bar is centred on an estimated width, and the
-              sidebar menus' Copy items don't go through the check's clipboard log. The share sheet and Load Unpacked… from More aren't run by the checks.
+              it couldn't (the engine's calls refuse private profiles). The field has no blocked pop-ups button, no Bookmark and Split buttons on hover and no
+              right-click menu; its text doesn't fade at the end. The command bar has no Site Controls button and doesn't list Clear Cookies and Cache, so that
+              command has no way in yet. The Copied Quote toast has no Share…, the selection's bar is centred on an estimated width, and the sidebar menus' Copy
+              items don't go through the check's clipboard log. The share sheet and Load Unpacked… from More aren't run by the checks.
             </li>
             <li>
               Link previews don't show in the React Native Mac app: <code>NNCoreWebView.mm</code> never passed the page's <code>linkPreview</code> message on.
               It does on this branch; <code>main</code> needs the same change.
             </li>
             <li>
-              Prompts against the React Native app: allowing notifications doesn't ask macOS for access, and pages' notifications aren't shown
-              (<code>webNotifications.ts</code>); no Play in WebKit offer (3e); nothing reopens the blocked pop-ups prompt once closed; only the active tab is
-              told to Chrome's tab strip, not the order, pins, groups or what extensions change there (<code>tabStripSync.ts</code>); Edit › AutoFill opens
-              Settings without choosing the window's space; “Move Tab to Space?” isn't asked; the close question doesn't list tabs by space; the Plugins pane
-              still asks with alerts. Device choosers, addresses and cards were checked with made-up requests only, and Allow, Save, Update and Open were never
-              pressed for a real one. Chrome's own file chooser, certificate page and leave-page question weren't run.
+              Prompts against the React Native app: notification permission, posting and Play in WebKit are wired; system notifications use a stand-in in
+              checks. Nothing reopens the blocked pop-ups prompt once closed; only the active tab is told to Chrome's tab strip, not the order, pins, groups or
+              what extensions change there (<code>tabStripSync.ts</code>); Edit › AutoFill opens Settings without choosing the window's space; “Move Tab to
+              Space?” isn't asked; the close question doesn't list tabs by space; the Plugins pane still asks with alerts. Device choosers, addresses and cards
+              were checked with made-up requests only, and Allow, Save, Update and Open were never pressed for a real one. Chrome's own file chooser,
+              certificate page and leave-page question weren't run.
             </li>
             <li>
               Media against the React Native app: the real floating window, its controls and opening by itself, real cast devices, the cast Sources menu and the
@@ -905,9 +906,32 @@
               React. Settings' buttons and checkboxes were run through the harness, not clicked. After <code>bay scripts uninstall</code> the CLI prints
               "unknown result" for each space (its status check drops <code>removed</code>; React's the same).
             </li>
+            <li>WebKit's private-session end now clears its in-memory data. Commands the menu bar holds for later phases stay disabled.</li>
             <li>
-              The store's requests of the app (<code>Effect</code>) for a private session's end (WebKit's in-memory data) is dropped until WebKit tabs (3e)
-              exist. Commands the menu bar holds for later phases stay disabled.
+              WebKit (3e): foreground page rendering is unverified. Covered background captures showed a blank page area despite successful requests, titles,
+              security information and site-service checks. The generic <code>captureImage</code> adapter returns nil; its capture tools remain unavailable,
+              though the separate picture and screenshot methods are wired. WebKit downloads lack page/referrer metadata, so generic camera filenames cannot use
+              the page title for Tidy naming. Neither engine has a profile-deletion cleanup flow. Passwords lacks Engines' passkey row. Rule-editor buttons and
+              native menus were reviewed in code; real DRM playback, sign-in carrying and passkey permission requests were not exercised.
+            </li>
+            <li>
+              Sync (3e): scratch-folder sync, recovery-phrase rejoining, type and space settings, safe clipboard logging, text/PDF kit exports and settings
+              screens passed harness checks. Phone pairing passed against a stand-in relay. Real iCloud Drive, the production relay, the user's Keychain and a
+              real phone were not exercised. Password reads currently use the test profile directory and mock Safe Storage secret; installed-profile password
+              access remains unwired. Folder/save dialogs and native menus were not selected. The new sync host crate's Linux and Windows checks need C
+              toolchains for SQLite; Linux lacks <code>x86_64-linux-gnu-gcc</code> and Windows lacks its C headers. The existing shared-crate cross-target
+              checks passed.
+            </li>
+            <li>
+              Tidy, Ask and Translate (3e): native Tidy Tabs, download naming and Undo, and Ask passed fixture checks. Translation used a fake translator;
+              actual translation and language-download prompts were not exercised. Language and context menus were checked in code. An inherited naming issue
+              was observed: <code>Annual_Report_2026_FINAL.pdf</code> became <code>Nordic Rail Annual Report 2026.pdf</code> without that company in the
+              fixture; the shared prompt contains that example company. Undo restored the exact original name and file.
+            </li>
+            <li>
+              Mac integrations (3e): native scripting objects, tab insertion, JavaScript values and errors, missing targets and tab closing passed the harness.
+              Real Apple events, cross-device Handoff, Dock plug-in loading and icon persistence, Finder dialogs/drops and actual system notifications were not
+              exercised. Fixture files and guarded services cover these paths; shared React Native file-access and Handoff checks also passed.
             </li>
             <li>
               The find bar's page scripts (<code>REPLACE</code>, <code>JUMP_TO_SELECTION</code>) are read at build time from the React Native app's
@@ -1781,13 +1805,13 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>WebKit tabs</td>
                   <td><code>store/engines.ts</code>, <code>WebKit*.swift</code></td>
                   <td>3e</td>
-                  <td>Not started</td>
+                  <td>Done, with gaps</td>
                 </tr>
                 <tr>
                   <td>Sync</td>
                   <td><code>apps/browser/src/sync</code>, <code>packages/sync</code>, <code>bay-sync</code></td>
                   <td>3e</td>
-                  <td>Not started</td>
+                  <td>Done, with gaps</td>
                 </tr>
                 <tr>
                   <td>CLI and agents</td>
@@ -1802,7 +1826,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                     <code>TranslateModule.swift</code>, <code>UserScripts*.swift</code>, <code>docktile</code>
                   </td>
                   <td>3e</td>
-                  <td>Not started</td>
+                  <td>Done, with gaps</td>
                 </tr>
                 <tr>
                   <td>Updates</td>

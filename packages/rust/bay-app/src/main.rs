@@ -67,6 +67,8 @@ mod space_panel;
 #[cfg(target_os = "macos")]
 mod symbol_colors;
 #[cfg(target_os = "macos")]
+mod sync;
+#[cfg(target_os = "macos")]
 mod tab_strip;
 #[cfg(target_os = "macos")]
 mod tidy;

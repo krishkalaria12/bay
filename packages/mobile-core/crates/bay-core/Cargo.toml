@@ -41,6 +41,8 @@ bay-adblock = { workspace = true, optional = true }
 [features]
 # The content blocker's C functions, linked into this library for iOS (plan D16). Android's engine carries its own.
 adblock = ["dep:bay-adblock"]
+# The relay in memory (sync::stand_in), for the desktop sync engine's tests too.
+stand-in = []
 
 [dev-dependencies]
 pollster.workspace = true

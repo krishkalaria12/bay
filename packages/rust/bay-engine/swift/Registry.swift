@@ -6,4 +6,5 @@ func registerMacServices() {
   registerWebKitServices()
   registerIntegrationServices()
   registerTranslateServices()
+  registerSyncServices()
 }

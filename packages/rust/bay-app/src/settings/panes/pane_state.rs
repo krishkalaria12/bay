@@ -57,6 +57,8 @@ pub struct PaneState {
     pub passkey_access: Option<serde_json::Value>,
     pub asked_passkeys: bool,
     pub asking_passkeys: bool,
+    pub sync_sheet: Option<super::sync::SyncSheet>,
+    pub sync_failure: Option<String>,
 }
 
 impl PaneState {

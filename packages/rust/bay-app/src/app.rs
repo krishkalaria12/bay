@@ -161,6 +161,7 @@ fn launch() {
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
         crate::tidy::start(&shell);
+        crate::sync::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -1529,6 +1530,7 @@ impl Shell {
     fn quit(&mut self) {
         self.quitting = true;
         crate::live::flush();
+        crate::sync::prepare_quit();
         self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
@@ -1790,6 +1792,17 @@ impl Shell {
                     "extensions" => {
                         extensions = command.get("do").map(|_| command.clone());
                         Some(Ok(crate::extensions::describe(cx)))
+                    }
+                    "sync" => {
+                        let request = command.clone();
+                        let entity = cx.entity();
+                        let state = crate::sync::describe();
+                        cx.defer(move |cx| {
+                            if let Err(error) = crate::sync::dev(&request, &entity, cx) {
+                                eprintln!("bay-dev sync: {error}");
+                            }
+                        });
+                        Some(Ok(state))
                     }
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),

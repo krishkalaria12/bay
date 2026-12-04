@@ -824,7 +824,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                 .iter()
                 .all(|id| b.tabs.get(id).is_some_and(|t| t.muted))
     };
-    let items = vec![
+    let mut items = vec![
         item("newTab", "New Tab", "plus").shortcut("t", &["command"]),
         MenuItem::separator(),
         item("clean", "Clean Up Tabs", "wand.and.stars").shortcut("k", &["option", "command"]),
@@ -847,9 +847,15 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         item("newFolder", "New Folder", "folder.badge.plus"),
         crate::live::menus::new_folder_item(),
     ];
+    if let Some(synced) = crate::sync::menu::for_window(shell, window_id, cx) {
+        items.insert(1, synced);
+    }
     let Some(choice) = show_menu(&items) else {
         return;
     };
+    if crate::sync::menu::open(shell, window_id, &choice, cx) {
+        return;
+    }
     if crate::live::menus::run_new_folder(shell, window_id, &choice, cx) {
         return;
     }
