@@ -1369,6 +1369,7 @@ impl Shell {
                 }
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
+                    crate::boosts::page_message(&tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
@@ -1687,6 +1688,12 @@ impl Shell {
                     }
                     // Capture's sessions and toasts: `{"app": "capture"}`; with `"dev": {…}` a step of capture's first
                     // (capture::dev), run once this poll is done.
+                    "boosts" => {
+                        let shell = cx.entity();
+                        let args = command.clone();
+                        cx.defer(move |cx| { crate::boosts::dev(&shell, &args, cx); });
+                        Some(Ok(serde_json::json!({"document":crate::library::state(cx).map(|s| &s.boosts.0)})))
+                    }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
                         Some(Ok(crate::capture::describe(cx)))

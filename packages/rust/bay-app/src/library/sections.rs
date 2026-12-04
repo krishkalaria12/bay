@@ -751,7 +751,12 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         );
                         Rc::new(move |cx| super::boost_menu(&shell, &w, &id, &host, &name, cx))
                     };
-                    let (shell, w, h) = (b.shell.clone(), b.window_id.clone(), host.clone());
+                    let (shell, w, h, edit_id) = (
+                        b.shell.clone(),
+                        b.window_id.clone(),
+                        host.clone(),
+                        boost.id.clone(),
+                    );
                     let (id, enabled) = (boost.id.clone(), boost.enabled);
                     let accessory = div()
                         .flex()
@@ -790,7 +795,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         &boost.name,
                         &format!("{host} · {}", boost.summary),
                         favicon(&b.shell, "", &site, None, theme, cx),
-                        move |cx| super::edit_boost_on_site(&shell, &w, &h, cx),
+                        move |cx| super::edit_boost_on_site(&shell, &w, &h, Some(&edit_id), cx),
                         Some(menu),
                         Some(accessory),
                     )

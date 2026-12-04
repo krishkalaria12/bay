@@ -414,6 +414,29 @@ mod tests {
     }
 
     #[test]
+    fn saved_script_flags_never_bypass_consent() {
+        let mut d = Map::new();
+        put(
+            &mut d,
+            &new_boost("x", "a.example", 1., "My Boost").unwrap(),
+        );
+        d.insert(
+            "scripts".into(),
+            json!({"x":{"enabled":true,"privateWindows":true,"code":"window.fixture=1"}}),
+        );
+        assert_eq!(engine_boosts(&d)[0]["script"], "");
+        assert_eq!(engine_boosts(&d)[0]["scriptInPrivate"], false);
+        d.insert("scriptsAcknowledged".into(), json!(true));
+        assert!(
+            engine_boosts(&d)[0]["script"]
+                .as_str()
+                .unwrap()
+                .contains("window.fixture")
+        );
+        assert_eq!(engine_boosts(&d)[0]["scriptInPrivate"], true);
+    }
+
+    #[test]
     fn scripts_are_local_off_until_consent_and_never_exported_by_default() {
         let mut d = Map::new();
         let b = new_boost("x", "a.example", 1., "My Boost").unwrap();

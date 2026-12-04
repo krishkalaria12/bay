@@ -5,6 +5,8 @@
 mod app;
 mod ask;
 #[cfg(target_os = "macos")]
+mod boosts;
+#[cfg(target_os = "macos")]
 mod calendar;
 #[cfg(target_os = "macos")]
 mod capture;

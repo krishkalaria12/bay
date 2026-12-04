@@ -75,6 +75,7 @@ pub fn start(cx: &mut App) {
     state.error = error;
     state.boosts = boosts;
     state.boosts_error = boosts_error;
+    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
 }
 
 pub fn state(cx: &App) -> Option<&LibraryState> {
@@ -109,6 +110,7 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     {
         eprintln!("bay: boosts.json couldn't be written: {e}");
     }
+    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
     cx.refresh_windows();
 }
 
@@ -660,11 +662,13 @@ pub fn boost_menu(
 ) {
     let items = [
         MenuItem::action("edit", "Edit on Site").symbol("paintbrush.pointed"),
+        MenuItem::action("export", "Export Boost…").symbol("square.and.arrow.up"),
         MenuItem::separator(),
         MenuItem::action("delete", "Delete Boost…").symbol("trash"),
     ];
     match show_menu(&items).as_deref() {
-        Some("edit") => edit_boost_on_site(shell, window_id, host, cx),
+        Some("edit") => edit_boost_on_site(shell, window_id, host, Some(id), cx),
+        Some("export") => crate::boosts::export(id, window_id, cx),
         Some("delete") => {
             let options = ConfirmOptions::new(
                 &format!("Delete “{name}”?"),
@@ -684,8 +688,14 @@ pub fn boost_menu(
     }
 }
 
-/// A Boost's site in a new tab (editBoostOnSite). The Boost editor isn't in this app yet.
-pub fn edit_boost_on_site(shell: &Entity<Shell>, window_id: &str, host: &str, cx: &mut App) {
+/// A Boost's site in a new tab, with its editor (editBoostOnSite).
+pub fn edit_boost_on_site(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    host: &str,
+    id: Option<&str>,
+    cx: &mut App,
+) {
     if library_window(shell, Some(window_id), cx).is_none() {
         return;
     }
@@ -697,4 +707,5 @@ pub fn edit_boost_on_site(shell: &Entity<Shell>, window_id: &str, host: &str, cx
         bay_runtime::open::OpenMode::Foreground,
         cx,
     );
+    crate::boosts::open(shell, window_id, id, false, cx);
 }
