@@ -92,6 +92,54 @@ void ReportFrame(NSWindow *window) {
 }  // namespace
 
 // For the Swift library (swift/Shell.swift).
+@interface BayLittleDockTarget : NSObject
++ (instancetype)shared;
+- (void)toggle:(id)sender;
+@end
+
+@implementation BayLittleDockTarget
++ (instancetype)shared {
+  static BayLittleDockTarget *target;
+  if (!target) target = [[BayLittleDockTarget alloc] init];
+  return target;
+}
+- (void)toggle:(id)sender {
+  // Background test copies never change the person's windows or activate the app.
+  if ([NSProcessInfo.processInfo.environment[@"BAY_BACKGROUND"] isEqualToString:@"1"]) return;
+  NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
+  BOOL shown = NO;
+  for (NSWindow *window in NSApp.windows) if (IsSmall(window)) {
+    [windows addObject:window];
+    shown |= window.isVisible && !window.isMiniaturized;
+  }
+  if (!shown && windows.count) [NSApp activateIgnoringOtherApps:YES];
+  for (NSWindow *window in windows) {
+    if (shown) [window orderOut:nil];
+    else {
+      if (window.isMiniaturized) [window deminiaturize:nil];
+      [window makeKeyAndOrderFront:nil];
+    }
+  }
+}
+@end
+
+// The Dock's dynamic Little Bay row, as LittleBayAccess.dockItem makes it.
+extern "C" NSMenu *BayShellDockMenu(void) {
+  BOOL any = NO, shown = NO;
+  for (NSWindow *window in NSApp.windows) if (IsSmall(window)) {
+    any = YES;
+    shown |= window.isVisible && !window.isMiniaturized;
+  }
+  NSMenu *menu = [[NSMenu alloc] init];
+  if (any) {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:shown ? @"Hide All Little Bay Windows" : @"Show All Little Bay Windows"
+                                               action:@selector(toggle:) keyEquivalent:@""];
+    item.target = BayLittleDockTarget.shared;
+    [menu addItem:item];
+  }
+  return menu;
+}
+
 extern "C" NSString *BayShellWindowId(NSWindow *window) {
   return WindowId(window);
 }
