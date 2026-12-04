@@ -73,6 +73,8 @@ mod tab_strip;
 #[cfg(target_os = "macos")]
 mod tidy;
 #[cfg(target_os = "macos")]
+mod toast;
+#[cfg(target_os = "macos")]
 mod tokens;
 mod translate;
 #[cfg(target_os = "macos")]

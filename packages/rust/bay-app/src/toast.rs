@@ -1,6 +1,6 @@
-//! A window's toast (components/ui/toasts.ts, split/SplitChrome.tsx SplitToast): a note at the foot of the window that
-//! goes after a moment (4 s with an action, 2.6 s without), or stays while it's sticky. A new toast takes the place of
-//! the one shown, and waits its own time.
+//! A window's toast (components/ui/toasts.ts, split/SplitChrome.tsx SplitToast), shared by every feature: a note at the
+//! foot of the window that goes after a moment (4 s with an action, 2.6 s without), or stays while it's sticky. A new
+//! toast takes the place of the one shown, and waits its own time.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -9,8 +9,8 @@ use std::time::Duration;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Role, SharedString, div, ease_out_quint,
-    prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, Context, Global, Role, SharedString, div,
+    ease_out_quint, prelude::*, px,
 };
 
 use crate::window::BrowserWindow;
@@ -67,6 +67,11 @@ impl Toast {
         }
     }
 
+    /// A toast with the icon React's shows when it names none (SplitToast).
+    pub fn plain(title: impl Into<String>) -> Self {
+        Self::new("rectangle.split.3x1", title)
+    }
+
     pub fn message(mut self, message: impl Into<String>) -> Self {
         self.message = Some(message.into());
         self
@@ -117,32 +122,41 @@ impl Toast {
 
 /// Each window's toast, and the number of the last one shown.
 #[derive(Default)]
-pub struct Toasts {
+struct Toasts {
     shown: HashMap<String, (u64, Toast)>,
     seq: u64,
 }
 
-impl Toasts {
-    pub fn describe(&self) -> serde_json::Value {
-        self.shown
-            .iter()
-            .map(|(w, (_, t))| {
-                (
-                    w.clone(),
-                    serde_json::json!({
-                        "title": t.title,
-                        "message": t.message,
-                        "action": t.action.as_ref().map(|a| a.title),
-                    }),
-                )
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into()
-    }
+impl Global for Toasts {}
+
+fn toasts(cx: &mut App) -> &mut Toasts {
+    cx.default_global::<Toasts>()
+}
+
+/// What the dev harness reads: each window's toast.
+pub fn describe(cx: &App) -> serde_json::Value {
+    let Some(toasts) = cx.try_global::<Toasts>() else {
+        return serde_json::json!({});
+    };
+    toasts
+        .shown
+        .iter()
+        .map(|(w, (_, t))| {
+            (
+                w.clone(),
+                serde_json::json!({
+                    "title": t.title,
+                    "message": t.message,
+                    "action": t.action.as_ref().map(|a| a.title),
+                }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 fn hide(cx: &mut App, window_id: &str, id: u64) {
-    let toasts = &mut super::state(cx).toasts;
+    let toasts = toasts(cx);
     if toasts
         .shown
         .get(window_id)
@@ -155,8 +169,7 @@ fn hide(cx: &mut App, window_id: &str, id: u64) {
 
 /// Removes only the keyed toast, leaving a newer unrelated note in place.
 pub fn hide_key(cx: &mut App, window_id: &str, key: &str) {
-    let id = super::state(cx)
-        .toasts
+    let id = toasts(cx)
         .shown
         .get(window_id)
         .filter(|(_, t)| t.key.as_deref() == Some(key))
@@ -168,7 +181,7 @@ pub fn hide_key(cx: &mut App, window_id: &str, key: &str) {
 
 /// Shows `toast` in the window (showToast), in place of the one shown.
 pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
-    let toasts = &mut super::state(cx).toasts;
+    let toasts = toasts(cx);
     let before = toasts
         .shown
         .get(window_id)
@@ -198,7 +211,7 @@ pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
 
 /// Presses the button of the window's toast, as a click on it does; whether it has one.
 pub fn press_action(cx: &mut App, window_id: &str) -> bool {
-    let shown = super::state(cx).toasts.shown.get(window_id).cloned();
+    let shown = toasts(cx).shown.get(window_id).cloned();
     let Some((id, action)) = shown.and_then(|(id, t)| Some((id, t.action?))) else {
         return false;
     };
@@ -213,12 +226,7 @@ pub fn toast_layer(
     theme: &Theme,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let (id, toast) = cx
-        .try_global::<super::CaptureState>()?
-        .toasts
-        .shown
-        .get(&view.id)?
-        .clone();
+    let (id, toast) = cx.try_global::<Toasts>()?.shown.get(&view.id)?.clone();
     let window_id = view.id.clone();
     let button = |label: &'static str| {
         div()

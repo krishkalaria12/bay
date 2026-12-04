@@ -9,7 +9,6 @@
 mod layer;
 mod markup;
 mod quote;
-pub mod toast;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,19 +26,18 @@ use gpui::{App, Entity, Global};
 use serde_json::Value;
 
 use crate::app::{Inbound, Shell};
+pub(crate) use crate::toast;
 
 pub use layer::layer;
 pub use quote::share_selection_quote;
-pub use toast::toast_layer;
 
 const ICON: &str = "camera.viewfinder";
 
-/// Every tab's capture, the views showing them, and each window's toast.
+/// Every tab's capture and the views showing them.
 #[derive(Default)]
 pub struct CaptureState {
     pub captures: Captures,
     layers: HashMap<String, Entity<layer::CaptureLayer>>,
-    toasts: toast::Toasts,
 }
 
 impl Global for CaptureState {}
