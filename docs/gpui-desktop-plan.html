@@ -725,7 +725,7 @@
                 </tr>
                 <tr>
                   <td>Swipe between spaces</td>
-                  <td>Not built.</td>
+                  <td>Built and checked through background replay; foreground gesture acceptance remains open.</td>
                 </tr>
                 <tr>
                   <td>500 rows within 8.3 ms</td>
@@ -752,224 +752,105 @@
             <code>~/Library/Application Support/in.krishkalaria.bay.gpui/Spike</code>).
           </p>
 
+          <p class="prose">
+            4 Dec 2026: the five desktop gap passes now cover Settings and input, browser chrome, native onboarding and import, Library and sharing, and plugins
+            and Live Folders. Checks use isolated background app copies, fake profiles and loopback services. Hardening, signed distribution and Windows/Linux
+            UI work remain separate phases.
+          </p>
           <h3 id="gaps">Known gaps</h3>
           <ul class="prose">
             <li>
-              Settings and downloads are kept as written JSON until each has a typed home. The Library's, Boosts', Live Folders' and plugins' documents
-              (<code>library.json</code>, <code>boosts.json</code>, <code>live.json</code>, <code>plugins.json</code>) are read and written by their pages and
-              panes, only when the app has <code>BAY_DATA_DIR</code>, as the session is; the others aren't read yet.
+              Settings and downloads still use written JSON until each has a typed home. Settings merge saved values with
+              <code>DEFAULT_SETTINGS</code> and migrate older names as <code>restoreSettings</code> does. Library, Boosts, Live Folders and plugins use their
+              versioned documents in <code>BAY_DATA_DIR</code>.
             </li>
             <li>
-              Settings have no typed fields: each reads its saved value, else the app's default (<code>DEFAULT_SETTINGS</code>, which
-              <code>apps/browser/scripts/default-settings.mjs</code> writes into the crate), and loading merges the defaults in and moves older names as
-              <code>restoreSettings</code> does. Share links (<code>@bay/core</code> <code>sharedCollection.ts</code>) are ported to <code>bay-core</code>'s
-              <code>shared_collection</code>, its own lz-string included, and make the same tokens as the JavaScript (checked against its output); the prompt
-              that adds an opened link's collection, and Share in the menus, come with the sharing feature in Phase 3. Addresses, search and URLs come from the
-              mobile core's Rust port of <code>@bay/core</code>'s input (<code>bay-core</code>, a path dependency), shared rather than copied.
+              Updates (Sparkle) are excluded from this pass. General's update controls need the framework, channel and deferral handling, and a signed candidate
+              before they can work. Phase 5 has not started.
             </li>
             <li>
-              The dev harness takes JSON commands, not JavaScript: <code>scripts/lib/instance.mjs</code>'s scripts need a GPUI body for each check they port.
-              The glass backdrop uses AppKit's HUD material in both appearances, where the Mac app's dark one is a private material (29).
+              Usage telemetry now has shared consent, cancellation, persistence errors and durable opt-out handling. Crash reports, error logs and performance
+              telemetry from the React Native client remain unported. Consent and receipts describe only the implemented usage fields; checks never send to the
+              production collector.
             </li>
             <li>
-              Updates (Sparkle) aren't in the GPUI app: <code>packages/desktop/ios/Updater.swift</code> (channels, deferral, the pending-update button) needs
-              Sparkle's framework in the bundle and a signed build, which <code>scripts/gpui/build-app.sh</code> doesn't make yet.
+              History's Clear Browsing Data reports unavailable profiles, but the engine's completion callback cannot report internal failures for each selected
+              data kind. That needs an engine ABI change.
             </li>
             <li>
-              <code>Icon</code> draws nothing on Windows and Linux until Lucide's SVGs are generated for them (D16, Phase 6), and D16 itself is still open: the
-              macOS half follows its recommendation.
+              Boosts apply on Chromium. WebKit needs a matching page API before it can apply them. Private Site Controls permissions remain unavailable because
+              the engine service rejects private profiles; using the regular profile would change the wrong permissions.
             </li>
             <li>
-              The engine interface covers services and events. Windows and pages go through the host glue's Objective-C (<code>NNChromeWindowHost</code>,
-              <code>NNCoreWebView</code>) from <code>bay-engine</code>'s <code>shell.mm</code>, as the React Native app's do, not through versioned verbs:
-              moving them into <code>bay_engine_api</code> needs an engine rebuild, and nothing in Phase 2 needs it yet.
+              Live Folder refreshes limit host work to four sources and cancel queued or waiting work when a folder or account disappears. Arbitrary plugin
+              JavaScript and autonomous <code>bay.fetch</code> calls lack per-invocation ownership in the plugin protocol, so cancellation drops their results
+              but cannot stop that handler's JavaScript. Stopping the plugin cancels its requests.
             </li>
             <li>
-              Phase 2 against the React Native app: a tab torn off into a new window resizes that window live from the card's size, where the React Native app
-              grows a picture of the window and fades it. A swipe between spaces pages the sidebar's rows only: the window's tint doesn't cross-fade, the top
-              strip's pages don't slide, a neighbouring page shows at most 40 rows without its active tab, and the last space no longer wraps to the first (as
-              the React Native pager). The Back and Forward menus show a globe for a favicon not loaded within 150 ms. Animation frames come about 30 ms apart
-              while a test instance draws hidden; a visible window's rate isn't measured. The wave slider and the dial have no VoiceOver increment and
-              decrement. In the ⌘/ menu, Send Feedback stays off until its screen comes.
+              Calendar entrance motion and loading states are implemented; complete exit-animation parity is not established. Native calendar access, Join and
+              Open System Settings still need checks with a person and real accounts.
             </li>
             <li>
-              Phase 3a against the React Native app: History's Clear Browsing Data never says it failed (the host's clear answers without an error). Row menus
-              are native and unchecked by the harness, which can't answer a menu without a person. Missing toasts: the Library's media errors (a line on the
-              page, dropped in the sidebar) and a private window's Open Library in a Regular Window. On Bookmarks the lifted row isn't clipped to the list. The
-              old <code>bookmarks.json</code> isn't moved into Chrome (the React Native app did that for everyone who ran it). Dragging several rows down past
-              others placed them out of order in the React Native app; here each lands before the first row that isn't moving. Deleting the original space
-              doesn't name the extensions it keeps, and engines show a favicon only once the site has been visited (the React Native app fetches one).
-              Downloads: no file dragged out of a card; the palette's menus have no error line and fade in rather than grow from their button. Open When Done
-              isn't run by the checks, which don't open files.
+              Foreground WebKit rendering, real DRM playback, sign-in carrying and passkey permission requests remain unverified. Covered background rendering
+              and capture now work, including a tall multi-band fixture; generic capture, download metadata, profile cleanup and the Passwords passkey row are
+              connected. The intro shader in a foreground window and actual intro music playback remain unverified; checks mute the music.
             </li>
             <li>
-              Settings panes against the React Native app. Privacy: My filters' Edit… does nothing (the text field is single-line), the diagnostics switch is
-              off with no telemetry client, the pane and Extensions don't follow the blocker's or the engine's change events (they read again after their own
-              changes), and adding a list (it downloads) isn't run by the checks. Passwords: no masked field, so a password is edited only once shown; import,
-              export and Delete open panels and alerts the checks don't run. Extensions: pinning a turned-off one fails as in React; the link field's
-              placeholder is cut off. ↩ doesn't submit these panes' sheets except where the sync sheets handle it.
+              Real keychain unlock, Safari Full Disk Access, Dia AppleScript, default-browser changes, Dock changes and login items were not exercised. Import
+              checks use fake browser roots and native stand-ins. Sync now reads the host's actual profile and Safe Storage mode in code; real installed-profile
+              passwords, iCloud Drive, the production relay and a phone remain untested.
             </li>
             <li>
-              More settings gaps. Shortcuts: only actions with a menu item take a recorded shortcut. Links: the Little Bay shortcut's key code comes from a US
-              keyboard, and Add… has no plus. Calendar: the badge's spring, Refresh's spin and the alert's entrance aren't animated, and there's no Loading
-              events state; a favorite's agenda card and alert line up with the grid's top row; Join, Connect and Open System Settings aren't run by the checks
-              (Join is covered by tests). A page picture is taken after a tab has shown for a moment, not as it leaves. Plugins don't run: on is only saved,
-              secret and text settings can't be edited, Bay's kill switch banner is missing, and Add Plugin… isn't run by the checks. Advanced: Show Boosts
-              opens the Library without going to Boosts, and Turned Off by Bay is missing. General's updates are drawn but inert (no Sparkle). The Dock tile
-              plug-in is now bundled; its loading and icon persistence are covered by the Mac verification limits below.
+              Native menus, open/save/folder dialogs, Finder drag-out, share-sheet completion, external Easel publishing, Web Store installs and real extension
+              permission updates need a person or real services. Local publication failure/success, plugin sandboxes, signed kill-switch feeds, bounded
+              redirects and response bodies are covered by fixtures. Checks copy to
+              <code>BAY_DEV_CLIPBOARD</code> and never open files or URLs in other apps.
             </li>
             <li>
-              Library and New Tab against the React Native app: The Library button has no hover preview or Show Recent Media and Downloads items; the top strip
-              still has a Downloads button, not the Library's; the sidebar's peek shows tabs, not the Library; a Spaces column's menu has only Open Space and
-              Edit Space…. Media: Copy Image copies the file, Share… isn't offered, an imported image has no source. Easel Rename… shows the name as a
-              placeholder. Boosts: Edit on Site only opens the site, Export Boost… is missing, and the engine doesn't apply Boosts yet. An image loaded while a
-              window draws hidden shows after the next redraw. New Tab has no default-browser check-in, telemetry ask or release-notes card, and its Bay swatch
-              is a two-colour gradient (GPUI can't clip children to a circle).
+              Real picture-in-picture, cast devices and Sources menus, audible playback, screen/window listing, site permissions and system notifications remain
+              tested through code and stand-ins only. They can reach the person's screen, speakers or network. Real Apple events, cross-device Handoff, global
+              shortcuts, the menu bar button and Dock tile persistence remain unverified.
             </li>
             <li>
-              Set up Bay and import against the React Native app: no intro (music and shader) or tool tour (Take the Tour finishes); the backdrop dims rather
-              than blurs; the postcard and receipt aren't tilted; the handoff has no gulp or breathe springs, no fold-away and no nudge on a click. Keychain
-              unlock isn't ported (the step says this build can't open the browser's keychain item, then imports the rest); passwords, cookies, cards and
-              extensions can't be written (no engine services for them); Firefox's primary password step is never reached. Safari isn't read (Full Disk Access
-              isn't checked; its buttons are off), nor are Dia's tabs over AppleScript. A profile named like an existing space always becomes a new space.
-              Browser icons are the bundled pictures. The default browser step has no Dock row or login item; the privacy step writes
-              <code>telemetry.json</code> with no client to send it. The Moved in notice after the card closes isn't ported, and Cancel stops between profiles.
-              Test instances read no browser profile unless <code>BAY_IMPORT_ROOT</code> and <code>BAY_IMPORT_APPS</code> point at fake ones.
+              Resize tearing, marked text in page fields, VoiceOver navigation, a measured 500-row frame budget and retained real sign-ins remain Phase 0
+              acceptance checks. Hidden test windows draw about every 30 ms; visible frame timing and real gesture routing need foreground validation. Space
+              paging intentionally stops at the last space, matching the current React Native pager.
             </li>
             <li>
-              Little Bay and links against the React Native app: a plugin's <code>decideLink</code> isn't asked (plugins don't run), the Dock menu has no Show
-              or Hide All Little Bay Windows, and a link from another app brings its window forward without activating Bay in test instances (they can't come to
-              the front). The global shortcut and the menu bar button aren't pressed by the checks, which never act outside the app; nor is a link handed in
-              through a real Apple Event.
+              The bay command reads its saved install path and distinguishes release builds from scratch instances. Development bundles without
+              <code>BAY_CLI_SHA256_FILE</code> still cannot install a verified CLI release. System installation is checked only through scratch
+              <code>BAY_CLI_HOME</code> and <code>BAY_CLI_BIN_DIR</code> overrides.
             </li>
             <li>
-              Live Folders against the React Native app: the Connect sheet's token fields show what's typed (no masked field); Google's sign-in is checked by
-              tests only; plugin sources aren't wired ("The plugin is off"); no Add Icon… or undo of a rename; no animations (refresh spin, folding, completed
-              items); the sidebar's keys don't step into a folder's rows; hover cards show initials, not avatars; every source is asked at once rather than four
-              at a time, and a request isn't cancelled when its folder or account goes (a late answer is dropped).
+              Windows and Linux UI work remains Phase 6. <code>Icon</code> still needs generated Lucide SVGs there, and D16 is open. Shared-crate and stand-in
+              app cross-target checks do not validate those desktop hosts. Cross-building the native sync host also needs SQLite C toolchains and platform
+              headers.
             </li>
             <li>
-              Capture against the React Native app: no Share in its bar or the quote toast; Developer Mode's Copy Screenshot isn't wired; the ⇧⌘-drag on a page
-              isn't checked; Mark Up on screen has no multiply highlighter, round box corners or text shadow (the export does); its toast lives in
-              <code>capture/toast.rs</code>, not shared; checks copy to a log (<code>BAY_DEV_CLIPBOARD</code>) and never press the Easel button's menu.
+              Window and page hosting still uses <code>NNChromeWindowHost</code>/<code>NNCoreWebView</code> through Objective-C++ glue. Moving that into
+              versioned <code>bay_engine_api</code> verbs needs an engine rebuild. The local engine was built on 20 Nov; <code>engine/</code> has changed since
+              and has no matching published prebuilt.
             </li>
             <li>
-              Easels and sharing against the React Native app: no Share Easel… (its publishing is in <code>bay-runtime</code>, but the app makes no website
-              request yet, behind <code>BAY_EASEL_WEB_SHARING</code>), so deleting an Easel stops no share; a live clip doesn't load its page; no Share PNG… or
-              Invite People… (no share sheet); no toasts (export says so on the page, errors in an alert, no Share Link Copied or Folder Added); a note is one
-              line; text is Helvetica Neue, not the system font; paste takes raw images only, a drop takes files only; shared folders are polled every two
-              seconds, not watched, and their kill switch isn't followed; the split pane's own menu has no Share Split View…. A folder holding a split shares
-              each pane (React refuses it).
+              The dev harness accepts JSON rather than JavaScript. Argent sees the Chromium pages rather than the GPUI shell, so checks deliver events directly
+              to the app's own views under <code>BAY_BACKGROUND=1</code> and <code>BAY_DEV_RENDER_HIDDEN=1</code>. They never use system input or activate the
+              app. Real pointer, keyboard, IME and accessibility checks need a person.
             </li>
             <li>
-              Extensions against the React Native app: the Web Store's Add and Remove buttons and the engine's install, re-enable and permission questions
-              haven't met a real store page or a real update; native menus and the folder picker aren't run by the checks, and the picker has no “Choose an
-              extension folder” message. A side panel dragged past its limits snaps back without a spring; action states are polled every 1.5 s even while Bay
-              is in the background; the toolbar that hides on scroll, plugin buttons and the plugin side panel aren't in the toolbar row; the command bar has no
-              Pin Extensions; a window an extension makes unfocused still comes to the front as a tab. Not checked: Split View, Little Bay, typing in a popup.
+              The glass backdrop uses AppKit's HUD material in both appearances; the React Native dark material is private material 29. Input hooks are
+              installed once per window class and never removed. The Rust app and engine crates have no linked unit-test binaries because Chromium loads only
+              inside an app bundle; pure logic tests use the library crates and stand-in engine. Standalone native fixtures cover the Mark Up compositor and
+              folder watcher.
             </li>
             <li>
-              Site Controls and the address field against the React Native app: Translate, Opens in and WebKit's Protected Media are wired; Developer Mode and
-              New Boost are drawn dimmed, and a Boost's row doesn't open its editor; in a private window permissions show “…” and Clear Cookies and Cache says
-              it couldn't (the engine's calls refuse private profiles). The field has no blocked pop-ups button, no Bookmark and Split buttons on hover and no
-              right-click menu; its text doesn't fade at the end. The command bar has no Site Controls button and doesn't list Clear Cookies and Cache, so that
-              command has no way in yet. The Copied Quote toast has no Share…, the selection's bar is centred on an estimated width, and the sidebar menus' Copy
-              items don't go through the check's clipboard log. The share sheet and Load Unpacked… from More aren't run by the checks.
+              Find bar scripts are read at build time from the React Native selection component so both apps run the same code. They move into the crate when
+              that app goes. Rust builds need rustup first on <code>PATH</code>; the scripts already set it. JSON replies preserve insertion order in GPUI, so
+              readers and tests must not depend on key order.
             </li>
             <li>
-              Link previews don't show in the React Native Mac app: <code>NNCoreWebView.mm</code> never passed the page's <code>linkPreview</code> message on.
-              It does on this branch; <code>main</code> needs the same change.
+              Link previews are forwarded on this branch; <code>main</code> still needs that host-glue change. Reopened tabs whose original space has gone now
+              belong to their destination space, correcting the TypeScript store's orphaned-space behavior.
             </li>
-            <li>
-              Prompts against the React Native app: notification permission, posting and Play in WebKit are wired; system notifications use a stand-in in
-              checks. Nothing reopens the blocked pop-ups prompt once closed; only the active tab is told to Chrome's tab strip, not the order, pins, groups or
-              what extensions change there (<code>tabStripSync.ts</code>); Edit › AutoFill opens Settings without choosing the window's space; “Move Tab to
-              Space?” isn't asked; the close question doesn't list tabs by space; the Plugins pane still asks with alerts. Device choosers, addresses and cards
-              were checked with made-up requests only, and Allow, Save, Update and Open were never pressed for a real one. Chrome's own file chooser,
-              certificate page and leave-page question weren't run.
-            </li>
-            <li>
-              Media against the React Native app: the real floating window, its controls and opening by itself, real cast devices, the cast Sources menu and the
-              toolbar button's menu, and a real screen capture (with the live list of screens) are checked by tests and fakes only, since they reach the
-              person's screen, speakers or network. The toggle trusts the engine's reports, where React also asks the page; the cast button is at the end of the
-              address field, not among the extensions; artwork appears without its fade and was checked from an embedded picture only; long titles end in “…”;
-              the Media Tabs list doesn't give the keyboard back to the page.
-            </li>
-            <li>
-              The popovers, prompts and cards of 3d fade and slide in but don't scale, and have a solid fill, not the menu material; their switches don't slide.
-            </li>
-            <li>
-              The bay command (3e): every GPUI build has its own data folder, so it counts as a test instance and Install works only with
-              <code>BAY_CLI_HOME</code> and <code>BAY_CLI_BIN_DIR</code> set until a release build can tell it isn't one; a build without
-              <code>BAY_CLI_SHA256_FILE</code> has no checksum, so Install finds no verified release; the saved install path isn't read back at launch (as in
-              React), so the row then says only which version is installed. The only sign of a driving command is the "N commands are connected" line, as in
-              React. Settings' buttons and checkboxes were run through the harness, not clicked. After <code>bay scripts uninstall</code> the CLI prints
-              "unknown result" for each space (its status check drops <code>removed</code>; React's the same).
-            </li>
-            <li>WebKit's private-session end now clears its in-memory data. Commands the menu bar holds for later phases stay disabled.</li>
-            <li>
-              WebKit (3e): foreground page rendering is unverified. Covered background captures showed a blank page area despite successful requests, titles,
-              security information and site-service checks. The generic <code>captureImage</code> adapter returns nil; its capture tools remain unavailable,
-              though the separate picture and screenshot methods are wired. WebKit downloads lack page/referrer metadata, so generic camera filenames cannot use
-              the page title for Tidy naming. Neither engine has a profile-deletion cleanup flow. Passwords lacks Engines' passkey row. Rule-editor buttons and
-              native menus were reviewed in code; real DRM playback, sign-in carrying and passkey permission requests were not exercised.
-            </li>
-            <li>
-              Sync (3e): scratch-folder sync, recovery-phrase rejoining, type and space settings, safe clipboard logging, text/PDF kit exports and settings
-              screens passed harness checks. Phone pairing passed against a stand-in relay. Real iCloud Drive, the production relay, the user's Keychain and a
-              real phone were not exercised. Password reads currently use the test profile directory and mock Safe Storage secret; installed-profile password
-              access remains unwired. Folder/save dialogs and native menus were not selected. The new sync host crate's Linux and Windows checks need C
-              toolchains for SQLite; Linux lacks <code>x86_64-linux-gnu-gcc</code> and Windows lacks its C headers. The existing shared-crate cross-target
-              checks passed.
-            </li>
-            <li>
-              Tidy, Ask and Translate (3e): native Tidy Tabs, download naming and Undo, and Ask passed fixture checks. Translation used a fake translator;
-              actual translation and language-download prompts were not exercised. Language and context menus were checked in code. An inherited naming issue
-              was observed: <code>Annual_Report_2026_FINAL.pdf</code> became <code>Nordic Rail Annual Report 2026.pdf</code> without that company in the
-              fixture; the shared prompt contains that example company. Undo restored the exact original name and file.
-            </li>
-            <li>
-              Mac integrations (3e): native scripting objects, tab insertion, JavaScript values and errors, missing targets and tab closing passed the harness.
-              Real Apple events, cross-device Handoff, Dock plug-in loading and icon persistence, Finder dialogs/drops and actual system notifications were not
-              exercised. Fixture files and guarded services cover these paths; shared React Native file-access and Handoff checks also passed.
-            </li>
-            <li>
-              The find bar's page scripts (<code>REPLACE</code>, <code>JUMP_TO_SELECTION</code>) are read at build time from the React Native app's
-              <code>components/site/selection.ts</code> (<code>bay-app/build.rs</code>), so the two apps run the same script; they move into the crate when the
-              React Native app goes.
-            </li>
-            <li>
-              Checks drive the app through its dev harness only, never the system's input: store commands, menu commands, keys typed into the focused window, a
-              row hovered, a swipe replayed through NNSwipe and mouse events replayed straight to the view under the pointer in the app's own windows (never
-              through -[NSWindow sendEvent:], which AppKit can take as the person's click and make the app active). Test instances run with BAY_BACKGROUND=1,
-              the host's test mode, so the app can't come to the front. A window on another Space or covered draws nothing, so checks run with
-              <code>BAY_DEV_RENDER_HIDDEN=1</code> (a vendored GPUI change that keeps hidden windows on the display link) and
-              <code>--disable-features=MacWebContentsOcclusion</code>.
-            </li>
-            <li>
-              One change from the TypeScript store: a tab reopened into another space (its own has gone) is that space's. The TypeScript store kept the closed
-              tab's space on it, which left the tab in no list that shows it.
-            </li>
-            <li>
-              The spike links the engine built on 20 Nov (<code>~/chromium-build</code>); <code>engine/</code> has changed since and has no published prebuilt.
-            </li>
-            <li>
-              Argent can't drive the app: it sees a Chromium browser and offers only its pages. The dev harness posts events to the app's own windows instead
-              (above); a check that needs the system's pointer or keyboard needs a person.
-            </li>
-            <li>
-              Builds in <code>packages/rust</code> need rustup's toolchain first on <code>PATH</code>: a system Rust (Homebrew's 1.99) ignores
-              <code>rust-toolchain.toml</code>. <code>rust.sh</code> and <code>build-app.sh</code> put it first.
-            </li>
-            <li>
-              GPUI turns on <code>serde_json</code>'s <code>preserve_order</code>, so in the GPUI app (and workspace-wide test runs) the shared crates' JSON
-              replies keep insertion order. Readers must not depend on key order; two tests that did now compare values.
-            </li>
-            <li>
-              <code>bay-engine</code> and <code>bay-app</code> run no tests yet: their test binaries would link Chrome's framework, which loads only from inside
-              an app bundle. Phase 1 tests run on the stand-in engine.
-            </li>
-            <li>The input hooks are simpler than the reference port's: installed once per window class, never removed.</li>
           </ul>
         </section>
 
