@@ -20,7 +20,7 @@ pub struct Tab {
     pub group: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Group {
     pub id: String,
@@ -292,6 +292,12 @@ impl Strips {
                 }
             }
             for look in looks {
+                let previous = before
+                    .and_then(|s| s.groups.as_ref())
+                    .and_then(|groups| groups.iter().find(|g| g.id == look.id));
+                if previous == Some(look) {
+                    continue;
+                }
                 if let Some(id) = self
                     .groups
                     .get(&look.id)
@@ -598,5 +604,54 @@ mod tests {
         report["rejected"] = json!(true);
         s.receive(&mut b, report);
         assert!(s.commands(&b).is_empty());
+    }
+    #[test]
+    fn unchanged_engine_group_looks_do_not_overwrite_unsent_local_edits() {
+        let (mut b, window, ids) = fixture();
+        let a = b.create_group(&ids[..1], Some("A"), None, None).unwrap();
+        let other = b.create_group(&ids[1..], Some("B"), None, None).unwrap();
+        let mut s = Strips::default();
+        s.groups.insert("engine-a".into(), a.clone());
+        s.groups.insert("engine-b".into(), other.clone());
+        let mut initial = tx(1, json!(-1), &b, &window, &ids, 0);
+        initial["strips"][0]["groups"] = json!([
+            {"id":"engine-a","title":"A","color":"grey","collapsed":false},
+            {"id":"engine-b","title":"B","color":"grey","collapsed":false}
+        ]);
+        initial["strips"][0]["tabs"][0]["group"] = json!("engine-a");
+        initial["strips"][0]["tabs"][1]["group"] = json!("engine-b");
+        initial["strips"][0]["tabs"][2]["group"] = json!("engine-b");
+        s.receive(&mut b, initial.clone());
+        b.update_group(
+            &a,
+            GroupPatch {
+                name: Some("A edited".into()),
+                ..Default::default()
+            },
+        );
+        let commands = s.commands(&b);
+        assert_eq!(commands[0].1["op"], "group");
+        b.update_group(
+            &other,
+            GroupPatch {
+                name: Some("B edited".into()),
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        );
+        let mut unrelated = initial.clone();
+        unrelated["rev"] = json!(2);
+        unrelated["cmd"] = Value::Null;
+        s.receive(&mut b, unrelated);
+        assert_eq!(b.groups[&other].name, "B edited");
+        assert!(b.groups[&other].collapsed);
+        let mut acknowledged = initial;
+        acknowledged["rev"] = json!(3);
+        acknowledged["cmd"] = json!(commands[0].0);
+        acknowledged["strips"][0]["groups"][0]["title"] = json!("A edited");
+        s.receive(&mut b, acknowledged);
+        let next = s.commands(&b);
+        assert_eq!(next[0].1["title"], "B edited");
+        assert_eq!(next[0].1["collapsed"], true);
     }
 }
