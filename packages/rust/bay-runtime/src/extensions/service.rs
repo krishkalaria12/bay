@@ -19,6 +19,10 @@ pub const INSTALL_SETTLE_LAST_MS: f64 = 3500.;
 /// How often the toolbar's actions and panels are looked at again: the engine has no event for them.
 pub const ACTION_POLL_MS: f64 = 1500.;
 
+pub fn actions_due(active: bool, last_poll: f64, now: f64) -> bool {
+    active && now - last_poll >= ACTION_POLL_MS
+}
+
 /// What's due now: profiles to read, and profiles whose search engines to reconcile.
 #[derive(Debug, Default, PartialEq)]
 pub struct Due {

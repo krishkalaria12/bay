@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use bay_engine::macos::extensions as engine;
 use bay_engine::macos::shell::PageView;
-use bay_runtime::extensions::service::{ACTION_POLL_MS, Service};
+use bay_runtime::extensions::service::Service;
 use bay_runtime::extensions::side_panels::{PanelContext, SidePanels};
 use bay_runtime::extensions::web_store::{STORE_SCRIPT, StorePages, removed_id};
 use bay_runtime::extensions::{
@@ -151,6 +151,7 @@ pub struct ExtensionsState {
     /// Each window's active tab as last seen.
     active: HashMap<String, Option<String>>,
     last_poll: f64,
+    app_active: bool,
     /// Each window's panel as drawn, and the drag of its edge.
     drawn: HashMap<String, side_panel::Drawn>,
     resize: HashMap<String, side_panel::Resize>,
@@ -277,6 +278,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         next_token: FIRST_TOKEN,
         active: HashMap::new(),
         last_poll: 0.,
+        app_active: std::env::var("BAY_BACKGROUND").as_deref() != Ok("1"),
         drawn: HashMap::new(),
         resize: HashMap::new(),
     });
@@ -322,13 +324,29 @@ fn tick(cx: &mut App) {
         reconcile(&profile, cx);
     }
     let poll = with(cx, |s| {
-        let due = now - s.last_poll >= ACTION_POLL_MS;
+        let due = model::service::actions_due(s.app_active, s.last_poll, now);
         if due {
             s.last_poll = now;
         }
         due
     });
     if poll == Some(true) {
+        refresh_actions(cx);
+        sync_panels(cx);
+    }
+}
+
+/// Background windows keep engine events, but stop polling toolbar actions and side panels.
+pub fn set_active(active: bool, cx: &mut App) {
+    let resumed = with(cx, |s| {
+        let resumed = active && !s.app_active;
+        s.app_active = active;
+        if resumed {
+            s.last_poll = 0.;
+        }
+        resumed
+    });
+    if resumed == Some(true) {
         refresh_actions(cx);
         sync_panels(cx);
     }
@@ -560,17 +578,20 @@ fn open_requested_tab(b: &mut Browser, request: &model::tabs::TabsRequest) {
             url,
             adopt_id,
             space_id,
+            background,
         } => {
             b.create_window(bay_state::store::CreateWindow {
                 url: Some(url),
                 adopt_id: Some(adopt_id),
                 space_id: Some(space_id),
+                background,
                 ..Default::default()
             });
         }
-        TabRoute::Window { url } => {
+        TabRoute::Window { url, background } => {
             b.create_window(bay_state::store::CreateWindow {
                 url: Some(url),
+                background,
                 ..Default::default()
             });
         }
