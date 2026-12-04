@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use bay_runtime::easel::draw::{DrawOp, draw_item};
 use bay_runtime::easel::editor::EaselEditor;
-use bay_runtime::easel::export::FONT_FAMILY;
 use bay_runtime::easel::geometry::{Point, Rect};
 use bay_runtime::library::doc::EaselItem;
 use bay_widgets::color;
@@ -36,6 +35,8 @@ fn decode(path: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
 }
 
+/// The canvas's text is in the system font, as EaselDrawing draws it (NSFont.systemFont).
+const SYSTEM_FONT: &str = ".SystemUIFont";
 /// The image at `path`, decoded the first time it's asked for.
 pub fn image(path: &str) -> Option<Arc<RenderImage>> {
     IMAGES.with(|cache| {
@@ -59,7 +60,7 @@ pub fn measure(window: &Window, text: &str, size: f64) -> f64 {
     }
     let run = TextRun {
         len: text.len(),
-        font: gpui::font(FONT_FAMILY.split(',').next().unwrap_or("Helvetica Neue")),
+        font: gpui::font(SYSTEM_FONT),
         color: gpui::black(),
         background_color: None,
         underline: None,
@@ -181,7 +182,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
             }
             let run = TextRun {
                 len: text.len(),
-                font: gpui::font(FONT_FAMILY.split(',').next().unwrap_or("Helvetica Neue")),
+                font: gpui::font(SYSTEM_FONT),
                 color: hsla(color, 1.),
                 background_color: None,
                 underline: None,
