@@ -277,7 +277,20 @@ impl Render for LibrarySidebar {
                     let (shell, w) = (self.shell.clone(), self.window_id.clone());
                     move |_, _, cx| {
                         if healthy {
-                            super::import_media(&shell, &w, cx);
+                            let failed = super::import_media(&shell, &w, cx);
+                            if failed > 0 {
+                                let files = if failed == 1 {
+                                    "One file".to_owned()
+                                } else {
+                                    format!("{failed} files")
+                                };
+                                crate::toast::show(
+                                    cx,
+                                    &w,
+                                    crate::toast::Toast::plain("Couldn't Import Images")
+                                        .message(format!("{files} couldn't be imported.")),
+                                );
+                            }
                         }
                     }
                 })
@@ -362,7 +375,6 @@ impl Render for LibrarySidebar {
                             cx.notify();
                         });
                     }),
-                    report: Rc::new(|_, _| {}),
                 };
                 body(&b, section, cx)
             }
@@ -529,9 +541,17 @@ fn downloads(
                 .gap(px(10.))
                 .role(gpui::Role::Button)
                 .aria_label(SharedString::from(format!("Open {}", d.filename)))
-                .on_click(move |_, _, _| {
-                    if done {
-                        file_action(FileAction::Open, &path);
+                .on_click({
+                    let w = w.clone();
+                    move |_, _, cx| {
+                        if done && !file_action(FileAction::Open, &path) {
+                            crate::toast::show(
+                                cx,
+                                &w,
+                                crate::toast::Toast::plain("Couldn't Open File")
+                                    .message("The file may have been moved or deleted."),
+                            );
+                        }
                     }
                 })
                 .on_mouse_down(MouseButton::Right, move |_, _, cx| {

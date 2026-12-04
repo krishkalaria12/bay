@@ -111,11 +111,26 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     cx.refresh_windows();
 }
 
-/// The window a Library command acts in: the one given, else the frontmost; never a private one (libraryWindow).
-fn library_window(shell: &Entity<Shell>, window_id: Option<&str>, cx: &App) -> Option<String> {
+/// The window a Library command acts in: the one given, else the frontmost; never a private one, which says so
+/// (libraryWindow).
+fn library_window(shell: &Entity<Shell>, window_id: Option<&str>, cx: &mut App) -> Option<String> {
     let b = &shell.read(cx).store;
-    b.resolve_window_id(window_id)
-        .filter(|w| public_window(b, w))
+    let window = b.resolve_window_id(window_id)?;
+    if public_window(b, &window) {
+        return Some(window);
+    }
+    private_toast(&window, cx);
+    None
+}
+
+/// A private window's Library command (libraryWindow): the Library is saved on this Mac.
+fn private_toast(window_id: &str, cx: &mut App) {
+    crate::toast::show(
+        cx,
+        window_id,
+        crate::toast::Toast::new("books.vertical", "Open Library in a Regular Window")
+            .message("Library and Easels are saved on this Mac."),
+    );
 }
 
 /// Shows the Library (openLibrary): in the sidebar where it fits, else as a page.
@@ -136,7 +151,7 @@ pub fn open_library(
 /// openLibrary on the store itself, for the commands that run inside the shell's update.
 pub fn open_library_in(b: &mut Browser, window_id: &str, section: Option<&str>, cx: &mut App) {
     if !public_window(b, window_id) {
-        return;
+        return private_toast(window_id, cx);
     }
     start(cx);
     if fits_sidebar(b, window_id) {
@@ -422,30 +437,68 @@ pub fn import_media(shell: &Entity<Shell>, window_id: &str, cx: &mut App) -> usi
     failed
 }
 
-/// A media card's menu (mediaMenu); what went wrong, if anything did.
-pub fn media_menu(
+/// Opens a media file in its app (openMediaFile); a toast says when it can't.
+pub fn open_media_file(path: &str, window_id: &str, cx: &mut App) {
+    use bay_engine::macos::shell::{FileAction, file_action};
+    if !file_action(FileAction::Open, path) {
+        crate::toast::show(
+            cx,
+            window_id,
+            crate::toast::Toast::plain("Couldn't Open Image")
+                .message("The file may have been moved or deleted."),
+        );
+    }
+}
+
+/// A media card's menu (mediaMenu); what goes wrong is said in a toast.
+pub fn media_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App) {
+    if library_window(shell, Some(window_id), cx).is_none() {
+        return;
+    }
+    let Some(media) = state(cx).and_then(|s| s.data.media.get(id)).cloned() else {
+        return;
+    };
+    if let Err(message) = run_media_menu(shell, window_id, &media, cx) {
+        crate::toast::show(
+            cx,
+            window_id,
+            crate::toast::Toast::plain("Couldn't Complete Media Action").message(message),
+        );
+    }
+}
+
+fn run_media_menu(
     shell: &Entity<Shell>,
     window_id: &str,
-    id: &str,
+    media: &LibraryMedia,
     cx: &mut App,
-) -> Option<String> {
-    use bay_engine::macos::shell::{FileAction, file_action};
-    let media = state(cx)?.data.media.get(id)?.clone();
+) -> Result<(), String> {
     let exists = Path::new(&media.path).exists();
     let healthy = state(cx).is_some_and(|s| s.error.is_none());
     let items = [
         MenuItem::action("copy", "Copy Image").enabled(exists),
         MenuItem::action("save", "Save to Downloads").enabled(exists),
+        MenuItem::action("share", "Share…").enabled(exists),
         MenuItem::action("source", "Open Source").enabled(media.source.is_some()),
         MenuItem::action("easel", "Add to Easel…").enabled(exists && healthy),
         MenuItem::separator(),
         MenuItem::action("remove", "Remove from Library").enabled(healthy),
     ];
     match show_menu(&items).as_deref() {
-        Some("copy") if !file_action(FileAction::Copy, &media.path) => {
-            Some("The image is unavailable.".into())
+        Some("copy") if !crate::capture::copy_to_clipboard(&media.path, None) => {
+            return Err("The image is unavailable.".into());
         }
-        Some("save") => save_to_downloads(&media).err(),
+        Some("save") => {
+            save_to_downloads(media)?;
+            crate::toast::show(
+                cx,
+                window_id,
+                crate::toast::Toast::plain("Saved to Downloads").message(media.name.clone()),
+            );
+        }
+        Some("share") => {
+            crate::sharing::sheet::share_file(&media.path, &media.name, None, window_id);
+        }
         Some("source") => {
             if let Some(source) = &media.source {
                 crate::pages::open_from_page(
@@ -456,18 +509,15 @@ pub fn media_menu(
                     cx,
                 );
             }
-            None
         }
-        Some("easel") => {
-            choose_easel(shell, window_id, &media.id, cx);
-            None
-        }
+        Some("easel") => choose_easel(shell, window_id, &media.id, cx),
         Some("remove") => {
-            change(cx, |d| d.remove_media(id));
-            None
+            let id = media.id.clone();
+            change(cx, |d| d.remove_media(&id));
         }
-        _ => None,
+        _ => {}
     }
+    Ok(())
 }
 
 /// Add to Easel…: a new Easel or one of them, the image put on it and the Easel opened (chooseEasel).
