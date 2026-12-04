@@ -65,6 +65,21 @@ pub struct Markup {
     pub current: Option<Mark>,
 }
 
+/// A retina preview fitted to its viewport, capped at 2 Mi pixels and a 2048-pixel edge.
+pub fn preview_size(view: (f64, f64)) -> Option<(u32, u32)> {
+    let (w, h) = view;
+    if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+        return None;
+    }
+    let scale = 1_f64
+        .min(2048. / w.max(h))
+        .min((2_097_152. / (w * h)).sqrt());
+    Some((
+        (w * scale).floor().max(1.) as u32,
+        (h * scale).floor().max(1.) as u32,
+    ))
+}
+
 /// Where the image is drawn in a view `bounds` wide and high: fitted and centred, never past the size it was on the page
 /// (`backing`, the screen's scale); x, y, width, height.
 pub fn image_rect(pixels: (f64, f64), bounds: (f64, f64), backing: f64) -> [f64; 4] {
@@ -242,11 +257,48 @@ impl Markup {
     pub fn to_json(&self) -> String {
         serde_json::to_string(&self.marks).unwrap_or_else(|_| "[]".into())
     }
+
+    /// The on-screen compositor includes the stroke still under the pointer.
+    pub fn preview_json(&self) -> String {
+        serde_json::to_string(
+            &self
+                .marks
+                .iter()
+                .chain(self.current.iter())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_preview_includes_current_marks_but_export_does_not() {
+        let mut m = Markup::new((4000., 3000.));
+        m.press(Tool::Highlighter, (10., 20.), "#FFFF00", 6., 2.);
+        assert_eq!(
+            serde_json::from_str::<Vec<serde_json::Value>>(&m.preview_json())
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(m.to_json(), "[]");
+    }
+
+    #[test]
+    fn preview_memory_depends_on_the_viewport_and_is_bounded_on_retina() {
+        let rect = image_rect((40_000., 30_000.), (700., 525.), 2.);
+        assert_eq!(
+            preview_size((rect[2] * 2., rect[3] * 2.)),
+            Some((1400, 1050))
+        );
+        let (w, h) = preview_size((8000., 6000.)).unwrap();
+        assert!(u64::from(w) * u64::from(h) <= 2_097_152 && w <= 2048 && h <= 2048);
+        assert_eq!(preview_size((0., 10.)), None);
+    }
 
     #[test]
     fn the_image_fits_its_view_centred_never_past_its_size_on_the_page() {

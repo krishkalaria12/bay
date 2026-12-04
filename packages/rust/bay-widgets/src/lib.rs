@@ -4,6 +4,8 @@
 #[cfg(target_os = "macos")]
 mod backdrop;
 #[cfg(target_os = "macos")]
+mod color_field;
+#[cfg(target_os = "macos")]
 mod glass;
 #[cfg(target_os = "macos")]
 mod icon;
@@ -20,6 +22,8 @@ mod virtual_list;
 
 #[cfg(target_os = "macos")]
 pub use backdrop::{WindowBackdrop, grain_hash, grain_tile};
+#[cfg(target_os = "macos")]
+pub use color_field::ColorField;
 #[cfg(target_os = "macos")]
 pub use glass::{GlassPanel, glass_tint};
 #[cfg(target_os = "macos")]

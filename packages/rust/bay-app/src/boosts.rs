@@ -1,8 +1,9 @@
 //! BoostEditor: a site's live look, CSS and this Mac's optional JavaScript.
 
 use std::collections::HashMap;
+use std::{cell::Cell, rc::Rc};
 
-use bay_runtime::boosts::{self as model, Boost, BoostColor};
+use bay_runtime::boosts::{self as model, Boost};
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{MenuItem, color, show_menu};
@@ -32,6 +33,7 @@ struct Editor {
     code: bool,
     picking: Option<String>,
     picker_id: String,
+    wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 fn now_ms() -> f64 {
@@ -404,6 +406,7 @@ impl Editor {
             code: false,
             picking: None,
             picker_id: String::new(),
+            wheel_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -534,10 +537,45 @@ impl Render for Editor {
                     })),
                 );
         } else {
-            body = body.child(div().flex().gap(px(7.)).children(["#4F7BE8", "#EF5DA8", "#38A57D", "#E6A141"].iter().map(|hex| {
-                let hex = *hex;
-                div().id(SharedString::from(format!("boost-color-{hex}"))).size(px(40.)).rounded_full().bg(color(hex)).role(Role::Button).aria_label(SharedString::from(format!("Colour {hex}"))).on_click(cx.listener(move |e, _, _, cx| e.patch(json!({"color":BoostColor {accent:hex.into(),..Default::default()}}), cx)))
-            })));
+            let tint = b.color.clone().unwrap_or_default();
+            let dots = if b.color.is_some() {
+                vec![tint.accent.clone(), model::tint_ends(&tint).1]
+            } else {
+                vec![tint.accent.clone()]
+            };
+            let height = 244. * 236. / 268.;
+            let view = cx.weak_entity();
+            let bounds = self.wheel_bounds.clone();
+            body = body.child(
+                bay_widgets::ColorField::new(244., height, dots)
+                    .geometry(99. * 244. / 268., 34., 20.)
+                    .on_layout(move |b| bounds.set(Some(b)))
+                    .on_change(move |accent, _, cx| {
+                        let _ = view.update(cx, |e, cx| {
+                            let mut tint =
+                                boost(&e.id, cx).and_then(|b| b.color).unwrap_or_default();
+                            tint.accent = accent.clone();
+                            tint.theme = false;
+                            e.patch(json!({"color":tint}), cx);
+                        });
+                    })
+                    .element(),
+            );
+            body = body.child(
+                button("boost-second-color", "Second Colour", &theme).on_click(cx.listener(
+                    |e, _, _, cx| {
+                        if let Some(mut tint) = boost(&e.id, cx).and_then(|b| b.color) {
+                            let spreads = [40., 180., 150., 310., 0.];
+                            let at = spreads
+                                .iter()
+                                .position(|v| *v == tint.spread)
+                                .map_or(0, |i| (i + 1) % spreads.len());
+                            tint.spread = spreads[at];
+                            e.patch(json!({"color":tint}), cx);
+                        }
+                    },
+                )),
+            );
             for (key, title, value) in [
                 ("invert", "Invert", b.invert),
                 ("color", "Original Colours", b.color.is_none()),
@@ -810,4 +848,12 @@ pub fn dev(shell: &Entity<Shell>, args: &Value, cx: &mut App) -> Value {
         _ => {}
     }
     json!({"document":crate::library::state(cx).map(|s| &s.boosts.0), "editor":cx.try_global::<Editors>().and_then(|s| s.0.get(&window)).map(|e| e.read(cx).id.clone())})
+}
+
+pub fn describe(cx: &App) -> Value {
+    let editors: serde_json::Map<String, Value> = cx.try_global::<Editors>().map(|s| s.0.iter().map(|(window, e)| {
+        let e = e.read(cx);
+        (window.clone(), json!({"id":e.id,"tab":e.tab,"wheel":e.wheel_bounds.get().map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)])}))
+    }).collect()).unwrap_or_default();
+    json!({"document":crate::library::state(cx).map(|s| &s.boosts.0),"editors":editors})
 }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use crate::library::boosts::boost_host;
-pub use css::{Palette, color_css, tab_style, user_css};
+pub use css::{Palette, color_css, tab_style, tint_ends, user_css};
 
 pub const MAX_CODE: usize = 200_000;
 pub const FONTS: &[&str] = &[

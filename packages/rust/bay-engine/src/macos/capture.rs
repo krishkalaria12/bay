@@ -28,6 +28,32 @@ unsafe extern "C" {
         marks: *const c_char,
         pixels_per_point: f64,
     ) -> *mut c_char;
+    fn bay_capture_preview_from_baseline(
+        source: *const u8,
+        length: usize,
+        source_width: u32,
+        source_height: u32,
+        width: u32,
+        height: u32,
+    ) -> *mut c_void;
+    fn bay_capture_preview_prepare(
+        source: *const u8,
+        length: usize,
+        source_width: u32,
+        source_height: u32,
+        width: u32,
+        height: u32,
+        out: *mut u8,
+        out_length: usize,
+    ) -> bool;
+    fn bay_capture_preview_draw(
+        preview: *mut c_void,
+        marks: *const c_char,
+        pixels_per_point: f64,
+        out: *mut u8,
+        length: usize,
+    ) -> bool;
+    fn bay_capture_preview_drop(preview: *mut c_void);
     fn bay_capture_quote_card(
         text: *const c_char,
         title: *const c_char,
@@ -47,6 +73,39 @@ use stub::*;
 mod stub {
     use std::ffi::{c_char, c_void};
     use std::ptr;
+
+    pub(super) unsafe fn bay_capture_preview_from_baseline(
+        _: *const u8,
+        _: usize,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> *mut c_void {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_capture_preview_prepare(
+        _: *const u8,
+        _: usize,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: *mut u8,
+        _: usize,
+    ) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_capture_preview_draw(
+        _: *mut c_void,
+        _: *const c_char,
+        _: f64,
+        _: *mut u8,
+        _: usize,
+    ) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_capture_preview_drop(_: *mut c_void) {}
 
     pub(super) unsafe fn bay_capture_page_image(
         _: *mut c_void,
@@ -197,6 +256,102 @@ pub fn markup(path: &str, marks: &str, pixels_per_point: f64) -> Option<serde_js
     let (path, marks) = (c(path), c(marks));
     // SAFETY: as portrait.
     json(unsafe { bay_capture_markup(path.as_ptr(), marks.as_ptr(), pixels_per_point) })
+}
+
+/// Owned premultiplied viewport pixels prepared off the UI thread; no source pointer is retained.
+pub struct PreparedMarkupPreview {
+    bytes: Vec<u8>,
+    source_size: (u32, u32),
+    size: (u32, u32),
+}
+
+impl PreparedMarkupPreview {
+    pub fn new(source: &[u8], source_size: (u32, u32), size: (u32, u32)) -> Option<Self> {
+        if size.0 == 0
+            || size.1 == 0
+            || size.0 > 2048
+            || size.1 > 2048
+            || u64::from(size.0) * u64::from(size.1) > 2_097_152
+        {
+            return None;
+        }
+        let mut bytes = vec![0; size.0 as usize * size.1 as usize * 4];
+        // SAFETY: Core Graphics only, confined to this call. Source/output slices live throughout and are not retained.
+        let ok = unsafe {
+            bay_capture_preview_prepare(
+                source.as_ptr(),
+                source.len(),
+                source_size.0,
+                source_size.1,
+                size.0,
+                size.1,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+            )
+        };
+        ok.then_some(Self {
+            bytes,
+            source_size,
+            size,
+        })
+    }
+}
+
+/// A main-thread, display-sized Mark Up surface sharing the export compositor, without PNG or file work per frame.
+pub struct MarkupPreview {
+    raw: std::ptr::NonNull<c_void>,
+    size: (u32, u32),
+    _main: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl MarkupPreview {
+    pub fn new(prepared: PreparedMarkupPreview) -> Option<Self> {
+        let PreparedMarkupPreview {
+            bytes,
+            source_size,
+            size,
+        } = prepared;
+        // SAFETY: main thread; copies owned viewport bytes and returns null for unsupported sizes. No pointer is retained.
+        let raw = std::ptr::NonNull::new(unsafe {
+            bay_capture_preview_from_baseline(
+                bytes.as_ptr(),
+                bytes.len(),
+                source_size.0,
+                source_size.1,
+                size.0,
+                size.1,
+            )
+        })?;
+        Some(Self {
+            raw,
+            size,
+            _main: std::marker::PhantomData,
+        })
+    }
+
+    /// Straight-alpha BGRA pixels in the same order as the exported image.
+    pub fn draw(&mut self, marks: &str, pixels_per_point: f64) -> Option<Vec<u8>> {
+        let mut bytes = vec![0; self.size.0 as usize * self.size.1 as usize * 4];
+        let marks = c(marks);
+        // SAFETY: the live surface's dimensions set exactly this output buffer's length; no pointer is retained.
+        unsafe {
+            bay_capture_preview_draw(
+                self.raw.as_ptr(),
+                marks.as_ptr(),
+                pixels_per_point,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+            )
+        }
+        .then_some(bytes)
+    }
+}
+
+impl Drop for MarkupPreview {
+    fn drop(&mut self) {
+        // SAFETY: this uniquely owned main-thread handle is dropped once.
+        unsafe { bay_capture_preview_drop(self.raw.as_ptr()) }
+    }
 }
 
 /// A quote card rendered at 2×: `{path, width, height}`, or None when the text can't go on one.

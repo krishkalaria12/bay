@@ -80,15 +80,22 @@ fn hex_hsl(h: f64, s: f64, l: f64) -> String {
     )
 }
 
-fn tint(c: &BoostColor) -> ([[f64; 3]; 3], [f64; 3]) {
+/// The accent's dark end and its companion's light end (tintEnds).
+pub fn tint_ends(c: &BoostColor) -> (String, String) {
     let [h, s, _] = hsl(&c.accent);
     let sat = s.max(0.35);
-    let dark = rgb(&hex_hsl(h, sat, 0.1 + 0.22 * c.brightness));
-    let light = rgb(&hex_hsl(
+    let dark = hex_hsl(h, sat, 0.1 + 0.22 * c.brightness);
+    let light = hex_hsl(
         (h + c.spread / 360.).rem_euclid(1.),
         sat * 0.85,
         0.84 + 0.13 * c.brightness,
-    ));
+    );
+    (dark, light)
+}
+
+fn tint(c: &BoostColor) -> ([[f64; 3]; 3], [f64; 3]) {
+    let (dark, light) = tint_ends(c);
+    let (dark, light) = (rgb(&dark), rgb(&light));
     let k = 0.2 + 0.75 * c.contrast;
     let m = std::array::from_fn(|i| {
         std::array::from_fn(|j| {
