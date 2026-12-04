@@ -20,6 +20,7 @@ struct Editors(HashMap<String, Entity<Editor>>);
 impl Global for Editors {}
 
 struct Editor {
+    entity_id: gpui::EntityId,
     shell: Entity<Shell>,
     window: String,
     tab: String,
@@ -100,6 +101,7 @@ pub fn open(
         Some(b)
     });
     let Some(selected) = selected else { return };
+    crate::site::close(&tab, cx);
     let editor = cx.new(|cx| Editor::new(shell.clone(), window_id, &tab, &selected, cx));
     cx.default_global::<Editors>()
         .0
@@ -109,19 +111,27 @@ pub fn open(
 
 pub fn overlay(view: &BrowserWindow, cx: &App) -> Option<AnyElement> {
     let editor = cx.try_global::<Editors>()?.0.get(&view.id)?;
-    let tab = &editor.read(cx).tab;
-    (view
-        .shell
-        .read(cx)
-        .store
-        .active_tab_id(&view.id, None)
-        .as_ref()
-        == Some(tab))
+    let e = editor.read(cx);
+    (e.valid(cx)
+        && view
+            .shell
+            .read(cx)
+            .store
+            .active_tab_id(&view.id, None)
+            .as_ref()
+            == Some(&e.tab))
     .then(|| editor.clone().into_any_element())
 }
 
 /// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
 pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
+    let stale = cx
+        .try_global::<Editors>()
+        .and_then(|s| s.0.get(&view.id))
+        .is_some_and(|e| !e.read(cx).valid(cx));
+    if stale {
+        close(&view.id, cx);
+    }
     let shell = view.shell.read(cx);
     let Some(library) = crate::library::state(cx) else {
         return;
@@ -163,8 +173,51 @@ fn close(window: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+pub fn escape(shell: &Shell, tab: &str, cx: &mut App) -> bool {
+    let window = cx.try_global::<Editors>().and_then(|s| {
+        s.0.iter()
+            .find(|(_, e)| e.read(cx).tab == tab)
+            .map(|(w, _)| w.clone())
+    });
+    let Some(window) = window else { return false };
+    cx.default_global::<Editors>().0.remove(&window);
+    shell.evaluate_in(tab, &model::picker::picker(None, None), |_| {});
+    cx.refresh_windows();
+    true
+}
+
+/// Navigations retire the picker document; another host also retires its editor session.
+pub fn page_event(shell: &Shell, tab: &str, name: &str, payload: &Value, cx: &mut App) {
+    if name != "navigation" {
+        return;
+    }
+    let editor = cx
+        .try_global::<Editors>()
+        .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned());
+    let Some(editor) = editor else { return };
+    let e = editor.read(cx);
+    let url = payload["url"]
+        .as_str()
+        .unwrap_or_else(|| shell.store.shown_address(tab));
+    let valid =
+        crate::library::state(cx).is_some_and(|s| model::editor_matches(&s.boosts.0, &e.id, url));
+    let window = e.window.clone();
+    if !valid {
+        cx.default_global::<Editors>().0.remove(&window);
+        shell.evaluate_in(tab, &model::picker::picker(None, None), |_| {});
+        cx.refresh_windows();
+    } else if payload["isLoading"] == true {
+        editor.update(cx, |e, cx| {
+            e.picking = None;
+            e.picker_id = crate::easel::fresh_id();
+            cx.notify();
+        });
+        shell.evaluate_in(tab, &model::picker::picker(None, None), |_| {});
+    }
+}
+
 /// Page picker messages are accepted only from the editor's tab and current picker generation.
-pub fn page_message(tab: &str, payload: &Value, cx: &mut App) {
+pub fn page_message(shell: &Shell, tab: &str, payload: &Value, cx: &mut App) {
     if payload["kind"] != "boost" {
         return;
     }
@@ -177,7 +230,16 @@ pub fn page_message(tab: &str, payload: &Value, cx: &mut App) {
         .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned());
     let Some(editor) = editor else { return };
     editor.update(cx, |e, cx| {
-        if data["pickerId"] != e.picker_id {
+        let allowed = crate::library::state(cx).is_some_and(|s| {
+            model::picker_message_allowed(
+                &s.boosts.0,
+                &e.id,
+                shell.store.shown_address(tab),
+                &e.picker_id,
+                &data,
+            )
+        });
+        if !allowed {
             return;
         }
         if data["type"] == "select" {
@@ -228,6 +290,27 @@ pub fn export(id: &str, window: &str, cx: &mut App) {
 }
 
 impl Editor {
+    fn valid(&self, cx: &App) -> bool {
+        let current = cx
+            .try_global::<Editors>()
+            .and_then(|s| s.0.get(&self.window))
+            .is_some_and(|e| e.entity_id() == self.entity_id);
+        current
+            && crate::library::state(cx).is_some_and(|s| {
+                model::editor_matches(
+                    &s.boosts.0,
+                    &self.id,
+                    self.shell.read(cx).store.shown_address(&self.tab),
+                )
+            })
+    }
+
+    fn patch(&self, value: Value, cx: &mut App) {
+        if self.valid(cx) {
+            patch(&self.id, value, cx);
+        }
+    }
+
     fn new(
         shell: Entity<Shell>,
         window: &str,
@@ -276,7 +359,7 @@ impl Editor {
                     };
                     color[key] = json!(value);
                 }
-                patch(&e.id, json!({"color":color}), cx);
+                e.patch(json!({"color":color}), cx);
             })
             .detach();
             colors.insert(key, field);
@@ -291,14 +374,17 @@ impl Editor {
             f
         });
         cx.subscribe(&name, |e, f, _: &TextChanged, cx| {
-            patch(&e.id, json!({"name":f.read(cx).text()}), cx)
+            e.patch(json!({"name":f.read(cx).text()}), cx)
         })
         .detach();
         cx.subscribe(&css, |e, f, _: &TextChanged, cx| {
-            patch(&e.id, json!({"css":f.read(cx).text()}), cx)
+            e.patch(json!({"css":f.read(cx).text()}), cx)
         })
         .detach();
         cx.subscribe(&script, |e, f, _: &TextChanged, cx| {
+            if !e.valid(cx) {
+                return;
+            }
             let text = f.read(cx).text().to_owned();
             crate::library::change_boosts(cx, |d| {
                 model::set_script(&mut d.0, &e.id, &json!({"code":text}))
@@ -306,6 +392,7 @@ impl Editor {
         })
         .detach();
         Self {
+            entity_id: cx.entity_id(),
             shell,
             window: window.to_owned(),
             tab: tab.to_owned(),
@@ -321,6 +408,9 @@ impl Editor {
     }
 
     fn picking(&mut self, mode: &str, cx: &mut Context<Self>) {
+        if !self.valid(cx) {
+            return;
+        }
         self.picking = if self.picking.as_deref() == Some(mode) {
             None
         } else {
@@ -336,6 +426,9 @@ impl Editor {
     }
 
     fn script_toggle(&self, cx: &mut Context<Self>) {
+        if !self.valid(cx) {
+            return;
+        }
         let (on, acknowledged) = crate::library::state(cx)
             .map(|s| {
                 (
@@ -350,10 +443,14 @@ impl Editor {
                 model::set_script(&mut d.0, &id, &json!({"enabled":!on}))
             });
         } else {
+            let editor = cx.weak_entity();
             crate::prompts::when_confirmed(crate::prompts::ConfirmOptions::new("Run JavaScript in Boosts?", "Scripts can read and change pages on this site, including information you enter. Only run code you trust. Scripts stay on this Mac.", "Allow Scripts").within(&self.window), cx, move |cx| {
-                crate::library::change_boosts(cx, |d| {
-                    d.0.insert("scriptsAcknowledged".into(), json!(true));
-                    model::set_script(&mut d.0, &id, &json!({"enabled":true}))
+                let _ = editor.update(cx, |e, cx| {
+                    if !e.valid(cx) { return }
+                    crate::library::change_boosts(cx, |d| {
+                        d.0.insert("scriptsAcknowledged".into(), json!(true));
+                        model::set_script(&mut d.0, &id, &json!({"enabled":true}))
+                    });
                 });
             });
         }
@@ -391,7 +488,6 @@ impl Render for Editor {
         let Some(b) = boost(&self.id, cx) else {
             return div().into_any_element();
         };
-        let id = self.id.clone();
         let mut body = div().flex().flex_col().gap(px(10.));
         if self.code {
             let script = crate::library::state(cx)
@@ -425,6 +521,9 @@ impl Render for Editor {
                         &theme,
                     )
                     .on_click(cx.listener(move |e, _, _, cx| {
+                        if !e.valid(cx) {
+                            return;
+                        }
                         crate::library::change_boosts(cx, |d| {
                             model::set_script(
                                 &mut d.0,
@@ -436,23 +535,21 @@ impl Render for Editor {
                 );
         } else {
             body = body.child(div().flex().gap(px(7.)).children(["#4F7BE8", "#EF5DA8", "#38A57D", "#E6A141"].iter().map(|hex| {
-                let (id, hex) = (id.clone(), *hex);
-                div().id(SharedString::from(format!("boost-color-{hex}"))).size(px(40.)).rounded_full().bg(color(hex)).role(Role::Button).aria_label(SharedString::from(format!("Colour {hex}"))).on_click(move |_, _, cx| patch(&id, json!({"color":BoostColor {accent:hex.into(),..Default::default()}}), cx))
+                let hex = *hex;
+                div().id(SharedString::from(format!("boost-color-{hex}"))).size(px(40.)).rounded_full().bg(color(hex)).role(Role::Button).aria_label(SharedString::from(format!("Colour {hex}"))).on_click(cx.listener(move |e, _, _, cx| e.patch(json!({"color":BoostColor {accent:hex.into(),..Default::default()}}), cx)))
             })));
             for (key, title, value) in [
                 ("invert", "Invert", b.invert),
                 ("color", "Original Colours", b.color.is_none()),
             ] {
-                let id = id.clone();
                 body = body.child(
                     button(
                         &format!("boost-{key}"),
                         &format!("{title}{}", if value { " ✓" } else { "" }),
                         &theme,
                     )
-                    .on_click(move |_, _, cx| {
-                        patch(
-                            &id,
+                    .on_click(cx.listener(move |e, _, _, cx| {
+                        e.patch(
                             if key == "invert" {
                                 json!({"invert":!value})
                             } else {
@@ -460,7 +557,7 @@ impl Render for Editor {
                             },
                             cx,
                         )
-                    }),
+                    })),
                 );
             }
             let tint = b.color.clone().unwrap_or_default();
@@ -508,7 +605,7 @@ impl Render for Editor {
                 .on_click(cx.listener(move |e, _, _, cx| {
                     let mut color = tint.clone();
                     color.theme = !color.theme;
-                    patch(&e.id, json!({"color":color}), cx);
+                    e.patch(json!({"color":color}), cx);
                 })),
             );
             body = body.child(
@@ -539,7 +636,7 @@ impl Render for Editor {
                         .and_then(|s| s.parse::<usize>().ok())
                         .and_then(|i| model::FONTS.get(i))
                     {
-                        patch(&e.id, json!({"font":i}), cx);
+                        e.patch(json!({"font":i}), cx);
                     }
                 })),
             );
@@ -555,11 +652,7 @@ impl Render for Editor {
                         .iter()
                         .position(|s| (*s - size).abs() < 0.01)
                         .unwrap_or(0);
-                    patch(
-                        &e.id,
-                        json!({"size":model::SIZES[(at+1)%model::SIZES.len()]}),
-                        cx,
-                    );
+                    e.patch(json!({"size":model::SIZES[(at+1)%model::SIZES.len()]}), cx);
                 })),
             );
             let cases = ["none", "capitalize", "uppercase", "lowercase"];
@@ -568,7 +661,7 @@ impl Render for Editor {
                 .child(
                     button("boost-case", &format!("Case: {}", b.text_case), &theme).on_click(
                         cx.listener(move |e, _, _, cx| {
-                            patch(&e.id, json!({"textCase":cases[(at+1)%cases.len()]}), cx)
+                            e.patch(json!({"textCase":cases[(at+1)%cases.len()]}), cx)
                         }),
                     ),
                 )
@@ -598,24 +691,23 @@ impl Render for Editor {
                         if b.focus.is_empty() {
                             e.picking("focus", cx)
                         } else {
-                            patch(&e.id, json!({"focus":[]}), cx)
+                            e.patch(json!({"focus":[]}), cx)
                         }
                     })),
                 );
             for selector in b.zaps {
-                let id = id.clone();
                 body = body.child(
                     button(
                         &format!("boost-zap-{selector}"),
                         &format!("× {selector}"),
                         &theme,
                     )
-                    .on_click(move |_, _, cx| {
-                        if let Some(mut b) = boost(&id, cx) {
+                    .on_click(cx.listener(move |e, _, _, cx| {
+                        if let Some(mut b) = boost(&e.id, cx) {
                             b.zaps.retain(|s| *s != selector);
-                            patch(&id, json!({"zaps":b.zaps}), cx);
+                            e.patch(json!({"zaps":b.zaps}), cx);
                         }
-                    }),
+                    })),
                 );
             }
         }
@@ -646,10 +738,14 @@ impl Render for Editor {
                 }
             }))
             .child(
-                div().flex().gap(px(6.)).child(self.name.clone()).child(
-                    button("boost-close", "×", &theme)
-                        .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
-                ),
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(self.name.clone()))
+                    .child(
+                        button("boost-close", "×", &theme)
+                            .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
+                    ),
             )
             .child(
                 div()

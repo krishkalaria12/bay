@@ -270,6 +270,26 @@ pub fn all(document: &Map<String, Value>) -> Vec<Boost> {
     boosts
 }
 
+/// An editor belongs to one site's current Boost, never a different site's page in the same tab.
+pub fn editor_matches(document: &Map<String, Value>, id: &str, url: &str) -> bool {
+    let Some(host) = for_url(url) else {
+        return false;
+    };
+    all(document).iter().any(|b| b.id == id && b.host == host)
+}
+
+pub fn picker_message_allowed(
+    document: &Map<String, Value>,
+    id: &str,
+    url: &str,
+    generation: &str,
+    message: &Value,
+) -> bool {
+    !generation.is_empty()
+        && message["pickerId"].as_str() == Some(generation)
+        && editor_matches(document, id, url)
+}
+
 pub fn script(document: &Map<String, Value>, id: &str) -> Script {
     let value = &document
         .get("scripts")
@@ -378,6 +398,34 @@ pub fn winning_colors(document: &Map<String, Value>) -> HashMap<String, BoostCol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_and_picker_cannot_follow_a_tab_to_another_host_or_accept_old_documents() {
+        let mut d = Map::new();
+        put(
+            &mut d,
+            &new_boost("x", "a.example", 1., "My Boost").unwrap(),
+        );
+        assert!(editor_matches(&d, "x", "https://a.example/one"));
+        assert!(picker_message_allowed(
+            &d,
+            "x",
+            "https://a.example/two",
+            "new",
+            &json!({"pickerId":"new"})
+        ));
+        assert!(!editor_matches(&d, "x", "https://b.example/"));
+        assert!(!picker_message_allowed(
+            &d,
+            "x",
+            "https://a.example/",
+            "new",
+            &json!({"pickerId":"old"})
+        ));
+        assert!(!editor_matches(&d, "x", "bay://history"));
+        d.clear();
+        assert!(!editor_matches(&d, "x", "https://a.example/"));
+    }
 
     #[test]
     fn untrusted_selectors_fonts_and_numeric_fields_cannot_escape_the_sheet() {

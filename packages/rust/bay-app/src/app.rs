@@ -1364,12 +1364,14 @@ impl Shell {
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                     && !crate::capture::escape(self, &tab_id, cx)
+                    && !crate::boosts::escape(self, &tab_id, cx)
                 {
                     self.escape_in_page(&tab_id);
                 }
+                crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
-                    crate::boosts::page_message(&tab_id, &payload, cx);
+                    crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
