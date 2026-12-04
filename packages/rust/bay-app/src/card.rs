@@ -782,6 +782,22 @@ fn toolbar_bar(
                             .right(px(8.))
                             .flex()
                             .child(
+                                toolbar_button("toolbar-split-menu", "ellipsis", theme, true, 0.)
+                                    .relative()
+                                    .left_0()
+                                    .top_0()
+                                    .aria_label("Split View actions")
+                                    .tooltip(bay_widgets::tooltip("Split View actions"))
+                                    .on_click({
+                                        let (shell, w, tab) =
+                                            (view.shell.clone(), view.id.clone(), tab.id.clone());
+                                        move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            crate::sharing::split_menu(&shell, &w, &tab, cx);
+                                        }
+                                    }),
+                            )
+                            .child(
                                 toolbar_button("toolbar-split-close", "xmark", theme, true, 0.)
                                     .relative()
                                     .left_0()

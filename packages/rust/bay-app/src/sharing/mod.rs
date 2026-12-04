@@ -55,6 +55,116 @@ pub fn share_collection(
     }
 }
 
+/// The pane's Split View menu (splitActions.ts): layout, ordering and the shared snapshot link.
+pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) {
+    use bay_state::store::{MAX_SPLIT_PANES, OpenPane, SplitSide};
+    use bay_widgets::{MenuItem, show_menu};
+    let Some(split) = shell.read(cx).store.split_of(tab).cloned() else {
+        return;
+    };
+    let horizontal = split.orientation == "horizontal";
+    let index = split.tab_ids.iter().position(|id| id == tab).unwrap_or(0);
+    let full = split.tab_ids.len() >= MAX_SPLIT_PANES;
+    let stacked = split
+        .stack
+        .as_ref()
+        .is_some_and(|s| index == s.index.0 as usize || index == s.index.0 as usize + 1);
+    let private = shell
+        .read(cx)
+        .store
+        .windows
+        .get(window)
+        .is_some_and(|w| w.incognito);
+    let mut items = vec![
+        MenuItem::action(
+            "add",
+            if horizontal {
+                "Add Vertical Split View"
+            } else {
+                "Add Horizontal Split View"
+            },
+        )
+        .enabled(!full),
+        MenuItem::action(
+            "bottom",
+            if horizontal {
+                "Add Bottom Split"
+            } else {
+                "Add Right Split"
+            },
+        )
+        .enabled(!full && !stacked),
+        MenuItem::separator(),
+        MenuItem::action(
+            "left",
+            if horizontal {
+                "Move Pane Left"
+            } else {
+                "Move Pane Up"
+            },
+        )
+        .enabled(index > 0),
+        MenuItem::action(
+            "right",
+            if horizontal {
+                "Move Pane Right"
+            } else {
+                "Move Pane Down"
+            },
+        )
+        .enabled(index + 1 < split.tab_ids.len()),
+        MenuItem::action("flip", "Flip Split View"),
+        MenuItem::action(
+            "convert",
+            if horizontal {
+                "Convert to Vertical Split View"
+            } else {
+                "Convert to Horizontal Split View"
+            },
+        ),
+        MenuItem::separator(),
+        MenuItem::action("remove", "Remove from Split View"),
+    ];
+    if !private {
+        items.push(MenuItem::action("share", "Share Split View…").symbol("square.and.arrow.up"));
+    }
+    items.extend([
+        MenuItem::action("separate", "Separate All Tabs"),
+        MenuItem::separator(),
+        MenuItem::action("close", "Close Pane"),
+    ]);
+    let Some(choice) = show_menu(&items) else {
+        return;
+    };
+    if choice == "share" {
+        return share_collection(shell, window, CollectionSource::Split(split.id), cx);
+    }
+    crate::app::update_store(shell, cx, |b| match choice.as_str() {
+        "add" | "bottom" => {
+            let side = match (horizontal, choice.as_str()) {
+                (true, "add") | (false, "bottom") => SplitSide::Right,
+                _ => SplitSide::Bottom,
+            };
+            let _ = b.open_split_pane(
+                window,
+                OpenPane {
+                    anchor_tab_id: Some(tab.to_owned()),
+                    side,
+                    ..Default::default()
+                },
+            );
+        }
+        "left" => b.move_pane(tab, -1),
+        "right" => b.move_pane(tab, 1),
+        "flip" => b.flip_split(&split.id),
+        "convert" => b.toggle_split_orientation(&split.id),
+        "remove" => b.remove_tab_from_split(tab),
+        "separate" => b.separate_split(&split.id),
+        "close" => b.close_tab(tab),
+        _ => {}
+    });
+}
+
 /// Whether the store leaves the address to the app (`Browser::set_app_urls`): a shared collection's link.
 pub fn is_app_url(url: &str) -> bool {
     is_shared_collection_url(url)
