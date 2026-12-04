@@ -613,7 +613,7 @@ impl BrowserWindow {
         }
     }
 
-    pub fn theme(&self, window: &Window, cx: &App) -> Theme {
+    fn plain_theme(&self, space: Option<&str>, window: &Window, cx: &App) -> Theme {
         let dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -625,9 +625,31 @@ impl BrowserWindow {
         theme_for(&theme_key(
             &self.shell.read(cx).store,
             Some(&self.id),
-            None,
+            space,
             &look,
         ))
+    }
+
+    pub fn space_theme(&self, space: &str, window: &Window, cx: &App) -> Theme {
+        self.plain_theme(Some(space), window, cx)
+    }
+
+    pub fn theme(&self, window: &Window, cx: &App) -> Theme {
+        let mut theme = self.plain_theme(None, window, cx);
+        let offset = self.motion.pager_offset();
+        if offset.abs() > 0.001 {
+            let b = &self.shell.read(cx).store;
+            let neighbour = self
+                .motion
+                .pager
+                .selected
+                .checked_add_signed(if offset > 0. { 1 } else { -1 })
+                .and_then(|i| b.space_order.get(i));
+            if let Some(space) = neighbour {
+                theme.blend_backdrop(&self.space_theme(space, window, cx), offset.abs());
+            }
+        }
+        theme
     }
 
     fn shown_find_tab(&self, cx: &App) -> Option<String> {
@@ -810,6 +832,9 @@ impl Render for BrowserWindow {
             .active_tab_id(&self.id, None)
             .is_some_and(|id| shell.pages_fullscreen(&id));
         let tab_layout_top = w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top");
+        if tab_layout_top {
+            self.motion.page_width = f32::from(window.viewport_size().width);
+        }
         let right = b.settings.str("sidebarPosition") == Some("right") && !tab_layout_top;
         let w_sidebar_open = w.sidebar_open;
         let sidebar_open = w.sidebar_open && !fullscreen_page && !tab_layout_top;

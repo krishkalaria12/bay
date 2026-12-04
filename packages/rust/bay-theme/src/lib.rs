@@ -86,6 +86,41 @@ pub struct Theme {
     pub power_up_color: Option<String>,
 }
 
+impl Theme {
+    /// Cross-fades the window's backdrop while spaces page; the controls keep their own space's palette.
+    pub fn blend_backdrop(&mut self, other: &Theme, weight: f64) {
+        let weight = weight.clamp(0., 1.);
+        if weight == 0. {
+            return;
+        }
+        let mix_color = |from: &str, to: &str| {
+            let (Some(a), Some(b)) = (parse_color(from), parse_color(to)) else {
+                return from.to_owned();
+            };
+            let mix = |a: f32, b: f32| {
+                ((f64::from(a) + f64::from(b - a) * weight) * 255.)
+                    .round()
+                    .clamp(0., 255.) as u8
+            };
+            format!(
+                "#{:02X}{:02X}{:02X}{:02X}",
+                mix(a.r, b.r),
+                mix(a.g, b.g),
+                mix(a.b, b.b),
+                mix(a.a, b.a)
+            )
+        };
+        for (from, to) in self.window_tint.iter_mut().zip(&other.window_tint) {
+            *from = mix_color(from, to);
+        }
+        self.backdrop.tint_color = mix_color(&self.backdrop.tint_color, &other.backdrop.tint_color);
+        self.backdrop.tint_alpha += (other.backdrop.tint_alpha - self.backdrop.tint_alpha) * weight;
+        self.backdrop.tint_lightness +=
+            (other.backdrop.tint_lightness - self.backdrop.tint_lightness) * weight;
+        self.grain += (other.grain - self.grain) * weight;
+    }
+}
+
 fn s(v: &str) -> String {
     v.to_owned()
 }
@@ -572,5 +607,24 @@ pub fn theme_key(
         format!("{own}{CONTRAST}")
     } else {
         own
+    }
+}
+
+#[cfg(test)]
+mod backdrop_blend_tests {
+    use super::*;
+    #[test]
+    fn paging_blends_the_backdrop_without_switching_control_colors() {
+        let mut a = base(false);
+        let mut b = base(false);
+        a.window_tint = ["#000000".into(), "#FF0000".into()];
+        b.window_tint = ["#FFFFFF".into(), "#0000FF".into()];
+        a.backdrop.tint_color = "#000000".into();
+        b.backdrop.tint_color = "#FFFFFF".into();
+        let text = a.text_primary.clone();
+        a.blend_backdrop(&b, 0.5);
+        assert_eq!(a.window_tint, ["#808080FF", "#800080FF"]);
+        assert_eq!(a.backdrop.tint_color, "#808080FF");
+        assert_eq!(a.text_primary, text);
     }
 }
