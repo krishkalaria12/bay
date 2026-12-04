@@ -1230,6 +1230,7 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
   }
   const NSUInteger limit = [spec[@"maxResponseBytes"] isKindOfClass:NSNumber.class] ? [spec[@"maxResponseBytes"] unsignedLongLongValue] : 0;
   const BOOL redirects = ![spec[@"redirects"] isEqual:@NO];
+  const BOOL anonymous = [spec[@"anonymous"] isEqual:@YES];
   void (^completed)(NSData *, NSURLResponse *, NSError *) = ^(NSData *body, NSURLResponse *response, NSError *error) {
           if (error || ![response isKindOfClass:NSHTTPURLResponse.class])
             return answer(@{@"error" : error.code == NSURLErrorDataLengthExceedsMaximum ? @"answer too large" :
@@ -1249,12 +1250,17 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
           answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"url" : url, @"body" : text ?: @""});
         };
   NSURLSessionDataTask *task;
-  if (limit || !redirects) {
+  if (limit || !redirects || anonymous) {
     BayRequestBody *collector = [BayRequestBody new];
     collector.limit = limit;
     collector.redirects = redirects;
     collector.done = completed;
-    NSURLSession *transport = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    if (anonymous) {
+      configuration.URLCredentialStorage = nil;
+      configuration.HTTPCookieStorage = nil;
+    }
+    NSURLSession *transport = [NSURLSession sessionWithConfiguration:configuration
                                                            delegate:collector delegateQueue:nil];
     task = [transport dataTaskWithRequest:request];
   } else {

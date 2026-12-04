@@ -38,16 +38,14 @@ pub fn card(
 }
 
 fn avatar(
-    view: &BrowserWindow,
     name: &str,
     uri: Option<&str>,
     theme: &Theme,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let image = uri.filter(|uri| !uri.is_empty()).and_then(|uri| {
-        view.shell
-            .update(cx, |shell, _| shell.engine.favicon("", uri, Some(uri)))
-    });
+    let image = uri
+        .filter(|uri| !uri.is_empty())
+        .and_then(|uri| super::avatars::image(uri, cx));
     if let Some(image) = image {
         return img(image)
             .size(px(20.))
@@ -309,13 +307,7 @@ fn pull_request(
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .child(avatar(
-                    view,
-                    &pr.author,
-                    pr.author_avatar.as_deref(),
-                    theme,
-                    cx,
-                ))
+                .child(avatar(&pr.author, pr.author_avatar.as_deref(), theme, cx))
                 .child(
                     div()
                         .flex_1()

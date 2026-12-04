@@ -3,6 +3,7 @@
 //! of the site, and the page's selection and held link, dropped when the tab goes to another page.
 
 pub mod address;
+pub mod avatar;
 pub mod controls;
 pub mod link_preview;
 pub mod selection;
