@@ -891,18 +891,5 @@ fn spaces(
 
 /// A space's actions from its column (SpaceSwitcher openSpaceMenu): show it, or its name and look.
 pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
-    use bay_widgets::{MenuItem, show_menu};
-    let items = [
-        MenuItem::action("open", "Open Space"),
-        MenuItem::action("edit", "Edit Space…"),
-    ];
-    let (w, space) = (window_id.to_owned(), space_id.to_owned());
-    match show_menu(&items).as_deref() {
-        Some("open") => update_store(shell, cx, |b| b.switch_space(&w, &space)),
-        Some("edit") => shell.update(cx, |shell, cx| {
-            shell.edit_space = Some((w, space, false));
-            cx.notify();
-        }),
-        _ => {}
-    }
+    crate::sidebar::menus::space_menu(shell, window_id, space_id, cx);
 }

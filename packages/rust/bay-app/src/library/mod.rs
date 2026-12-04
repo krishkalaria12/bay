@@ -3,6 +3,7 @@
 //! are read the first time it shows and written back after every change; bay-runtime's library holds the logic.
 
 mod button;
+mod images;
 mod page;
 mod recent;
 mod sections;
@@ -708,4 +709,52 @@ pub fn edit_boost_on_site(
         cx,
     );
     crate::boosts::open(shell, window_id, id, false, cx);
+}
+
+/// Export Pinned Tabs: the same snapshots as sidebarExport.ts, saved through the native file panel.
+pub fn export_pinned(shell: &Entity<Shell>, window: &str, space: &str, choice: &str, cx: &mut App) {
+    use bay_runtime::sidebar_export::{bookmarks_html, bookmarks_json, exported_space};
+    let (name, text, ext) = {
+        let b = &shell.read(cx).store;
+        let ids = if choice == "export:all" {
+            bay_runtime::library::lists::public_space_ids(b)
+        } else {
+            vec![space.to_owned()]
+        };
+        let spaces: Vec<_> = ids.iter().map(|id| exported_space(b, id)).collect();
+        let name = if choice == "export:all" {
+            "Bay pinned tabs".to_owned()
+        } else {
+            format!(
+                "{} pinned tabs",
+                b.spaces.get(space).map_or("Space", |s| s.name.as_str())
+            )
+        };
+        let json = choice == "export:json";
+        (
+            name,
+            if json {
+                bookmarks_json(&spaces)
+            } else {
+                bookmarks_html(&spaces)
+            },
+            if json { "json" } else { "html" },
+        )
+    };
+    let done = bay_engine::macos::swift::ask(
+        "sharing.saveText",
+        &serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
+    );
+    if done.is_null() {
+        return;
+    }
+    crate::toast::show(
+        cx,
+        window,
+        crate::toast::Toast::plain(if done == true {
+            "Pinned Tabs Exported"
+        } else {
+            "Couldn't Export Pinned Tabs"
+        }),
+    );
 }

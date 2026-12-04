@@ -780,17 +780,38 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
     let more_than_one = shell.read(cx).store.space_order.len() > 1;
     let items = vec![
         item("rename", "Rename…", "character.cursor.ibeam"),
+        item("icon", "Change Icon…", "face.smiling"),
         item("look", "Edit Theme…", "paintpalette"),
         MenuItem::separator(),
         item("newFolder", "New Folder", "folder.badge.plus"),
+        crate::live::menus::new_folder_item(),
+        MenuItem::submenu(
+            "Export Pinned Tabs",
+            vec![
+                MenuItem::action("export:html", "This Space as Bookmarks…"),
+                MenuItem::action("export:all", "All Spaces as Bookmarks…").enabled(more_than_one),
+                MenuItem::action("export:json", "This Space as JSON…"),
+            ],
+        ),
         MenuItem::separator(),
+        item("settings", "Settings…", "gearshape"),
         item("delete", "Delete Space…", "trash").enabled(more_than_one),
     ];
     let Some(choice) = show_menu(&items) else {
         return;
     };
     let space = space_id.to_owned();
+    if choice.starts_with("export:") {
+        return crate::library::export_pinned(shell, window_id, space_id, &choice, cx);
+    }
+    if choice.starts_with("live:") {
+        update_store(shell, cx, |b| b.switch_space(window_id, space_id));
+        crate::live::menus::run_new_folder(shell, window_id, &choice, cx);
+        return;
+    }
     match choice.as_str() {
+        "settings" => return crate::settings::open(shell, Some("spaces"), Some(space_id), cx),
+        "icon" => return crate::space_panel::open_icon(shell, window_id, space_id, cx),
         "rename" | "look" => {
             let w = window_id.to_owned();
             return shell.update(cx, |shell, cx| {
@@ -798,17 +819,12 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 shell.changed(cx);
             });
         }
-        "delete" => {
-            let w = window_id.to_owned();
-            return update_store(shell, cx, |b| {
-                b.delete_space(&space);
-                let _ = w;
-            });
-        }
+        "delete" => return crate::prompts::delete_space(shell, window_id, &space, cx),
         _ => {}
     }
     edit(shell, window_id, cx, |b, w| {
         if choice == "newFolder" {
+            b.switch_space(w, &space);
             b.new_pinned_folder(w, &[], "New Folder", None, Some(&space), None);
         }
     });

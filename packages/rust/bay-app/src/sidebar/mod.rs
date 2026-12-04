@@ -4,7 +4,7 @@
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
 pub(crate) mod hover;
-mod menus;
+pub(crate) mod menus;
 mod pager;
 mod rows;
 pub mod site_preview;

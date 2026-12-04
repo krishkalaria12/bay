@@ -2,7 +2,7 @@
 //! button, once the pointer has rested on it. It stays while the pointer is on it.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use bay_engine::macos::shell::{FileAction, file_action};
@@ -206,7 +206,7 @@ fn file_row(
         )
 }
 
-fn thumbnail(path: &str, theme: &Theme) -> AnyElement {
+fn thumbnail(path: &str, theme: &Theme, cx: &mut App) -> AnyElement {
     let tertiary = color(&theme.text_tertiary);
     let photo = move || {
         Icon::new("photo")
@@ -217,7 +217,10 @@ fn thumbnail(path: &str, theme: &Theme) -> AnyElement {
     if !Path::new(path).exists() {
         return photo();
     }
-    img(PathBuf::from(path))
+    let Some(image) = super::images::get(path, cx) else {
+        return photo();
+    };
+    img(image)
         .size(px(30.))
         .rounded(px(4.))
         .object_fit(ObjectFit::Cover)
@@ -249,7 +252,7 @@ pub fn preview(
                 .collect()
         })
         .unwrap_or_default();
-    let (downloads, width) = {
+    let (downloads, width, top) = {
         let b = &shell.read(cx).store;
         let downloads: Vec<Download> = b
             .downloads_in(window_id)
@@ -263,7 +266,11 @@ pub fn preview(
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(crate::window::layout::SIDEBAR_WIDTH, |v| v as f32);
-        (downloads, sidebar - 20.)
+        (
+            downloads,
+            sidebar - 20.,
+            bay_runtime::new_tab::tab_layout(b, window_id) == "top",
+        )
     };
     let nothing = media.is_empty() && downloads.is_empty();
     let list = div()
@@ -285,7 +292,7 @@ pub fn preview(
                 format!("recent-media-{id}"),
                 name,
                 path,
-                thumbnail(path, theme),
+                thumbnail(path, theme, cx),
                 window_id,
                 theme,
             )
@@ -377,8 +384,8 @@ pub fn preview(
             div()
                 .id("library-recent")
                 .absolute()
-                .bottom(px(28.))
-                .left_0()
+                .when(top, |d| d.top(px(28.)).right_0())
+                .when(!top, |d| d.bottom(px(28.)).left_0())
                 .w(px(width))
                 .pb(px(8.))
                 .occlude()

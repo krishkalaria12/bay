@@ -4,6 +4,33 @@ import AppKit
 /// folders' watch (SharedFoldersModule.watch). A test instance notes what it would share and never opens the sheet; it
 /// watches only folders inside its own data folder.
 func registerSharingServices() {
+  MacServices.on("sharing.saveText") { args, reply in
+    guard let name = args["name"] as? String, let text = args["text"] as? String else { return reply(false) }
+    let leaf = URL(fileURLWithPath: name).lastPathComponent
+    let target: URL
+    if TestInstance.isOne {
+      guard let root = ProcessInfo.processInfo.environment["BAY_DOWNLOADS_DIR"] else { return reply(false) }
+      let folder = URL(fileURLWithPath: root, isDirectory: true)
+      guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return reply(false) }
+      let base = (leaf as NSString).deletingPathExtension
+      let ext = (leaf as NSString).pathExtension
+      var file = folder.appendingPathComponent(leaf)
+      var number = 1
+      while FileManager.default.fileExists(atPath: file.path) {
+        file = folder.appendingPathComponent("\(base) (\(number))").appendingPathExtension(ext)
+        number += 1
+      }
+      target = file
+    } else {
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = leaf
+      panel.canCreateDirectories = true
+      guard panel.runModal() == .OK, let url = panel.url else { return reply(NSNull()) }
+      target = url
+    }
+    do { try text.write(to: target, atomically: true, encoding: .utf8); reply(true) }
+    catch { reply(false) }
+  }
   // A file under its own name (a capture, an Easel's PNG, a quote card with its link): {path, name, url?, windowId,
   // anchor?: [x, y, width, height] in the window's content from its top-left}.
   MacServices.on("sharing.file") { args, reply in
