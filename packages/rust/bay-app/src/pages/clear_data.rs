@@ -237,7 +237,7 @@ impl Render for ClearData {
                         .mt(px(14.))
                         .text_size(px(12.))
                         .text_color(color(&theme.text_secondary))
-                        .child(clear_failed(self.history)),
+                        .child(clear_failed(self.history, self.site_data)),
                 )
             })
             .child(
