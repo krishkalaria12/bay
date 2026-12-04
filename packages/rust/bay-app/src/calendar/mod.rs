@@ -55,6 +55,7 @@ pub struct Calendar {
     pub calendars: Vec<SystemCalendar>,
     pub events: Vec<CalendarEvent>,
     pub last_fetch: Option<f64>,
+    pub loading: bool,
     /// The meeting whose alert shows (useMeetingAlert).
     pub alert: Option<CalendarEvent>,
     hidden: Vec<String>,
@@ -137,6 +138,7 @@ fn access_now() -> Access {
 /// events in the shown ones. Without access it holds nothing.
 fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
     cal.hidden = hidden.to_vec();
+    cal.loading = false;
     if fixture_mode() {
         let text = data_dir().and_then(|d| d.read(meetings::FIXTURE_DOC).ok().flatten());
         let (calendars, events) = meetings::fixture(text.as_deref(), cal.launched_at);
@@ -188,12 +190,9 @@ fn alert_event(events: &[CalendarEvent], now: f64, doc: Option<&str>) -> Option<
 
 /// Reads the calendar now (refreshCalendar): the preview's Refresh.
 pub fn refresh(now: f64, cx: &mut App) {
-    let doc = live_text();
-    let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
     CALENDAR.with_borrow_mut(|cal| {
-        read(cal, &hidden, now);
-        cal.next_refresh = now + REFRESH_EVERY_MS;
-        cal.alert = alert_event(&cal.events, now, doc.as_deref());
+        cal.loading = cal.access.connected();
+        cal.next_refresh = now;
     });
     cx.refresh_windows();
 }

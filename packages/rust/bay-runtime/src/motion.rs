@@ -13,6 +13,26 @@ pub struct Spring {
 }
 
 impl Spring {
+    /// React Native's speed and bounciness (lib/springPresets.ts bouncySpring).
+    pub fn bouncy(speed: f64, bounciness: f64) -> Self {
+        let b = bounciness / 1.7 / 20. * 0.8;
+        let tension = 0.5 + speed / 1.7 / 20. * 199.5;
+        let no_bounce = if tension <= 18. {
+            0.0007 * tension.powi(3) - 0.031 * tension.powi(2) + 0.64 * tension + 1.28
+        } else if tension <= 44. {
+            0.000044 * tension.powi(3) - 0.006 * tension.powi(2) + 0.36 * tension + 2.
+        } else {
+            0.00000045 * tension.powi(3) - 0.000332 * tension.powi(2) + 0.1078 * tension + 5.84
+        };
+        let blend = 2. * b - b * b;
+        let friction = blend * 0.01 + (1. - blend) * no_bounce;
+        Self {
+            stiffness: (tension - 30.) * 3.62 + 194.,
+            damping: (friction - 8.) * 3. + 25.,
+            mass: 1.,
+        }
+    }
+
     /// SwiftUI's response and damping ratio as stiffness and damping (swipeMotion.ts springParams).
     pub fn response(response: f64, damping_ratio: f64) -> Self {
         Self {

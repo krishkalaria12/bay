@@ -250,3 +250,36 @@ fn live_folders_sit_between_the_pinned_groups_and_the_list() {
     assert_eq!(first_listed(&live) - first_listed(&plain), 80. + 7.);
     assert!(plain.row("l:lf-1").is_none());
 }
+
+#[test]
+fn wrapped_favorites_anchor_cards_to_their_own_grid_row() {
+    let (mut b, f) = fixture();
+    for index in 0..8 {
+        let tab = b
+            .new_tab(
+                &f.w,
+                NewTab {
+                    url: Some(format!("https://favorite{index}.example/")),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        b.pin_tabs(&[tab], true);
+    }
+    let layout = sidebar_layout(&b, &f.w, None, INNER, true);
+    let row = layout.row_of_tab(&f.favorite).unwrap();
+    let RowKind::Tiles { ids, columns, .. } = &row.kind else {
+        panic!("expected favorite grid")
+    };
+    for (index, id) in ids.iter().enumerate() {
+        assert_eq!(
+            layout.tab_top(id),
+            Some(
+                row.y
+                    + (index / columns) as f64
+                        * (bay_runtime::sidebar::PINNED_HEIGHT + bay_runtime::sidebar::TILE_GAP)
+            )
+        );
+    }
+}

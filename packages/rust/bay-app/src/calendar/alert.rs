@@ -6,8 +6,9 @@ use bay_runtime::meetings::{self, Participant};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, deferred, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::preview::{now_color, overlapping_avatars, small_button, title_of};
@@ -282,5 +283,21 @@ pub fn render(
                 .children(main_button)
                 .children(open_all),
         );
+    let card = card.with_animation(
+        SharedString::from(format!("meeting-alert-{}", event.occurrence)),
+        Animation::new(std::time::Duration::from_millis(650)),
+        |card, t| {
+            let spring = bay_runtime::motion::SpringRun::new(
+                bay_runtime::motion::Spring::bouncy(14., 6.),
+                0.,
+                1.,
+                0.,
+            );
+            let shown = spring.value(f64::from(t) * 0.65) as f32;
+            card.opacity(shown.clamp(0., 1.))
+                .scale(0.97 + shown * 0.03)
+                .mt(px(-10. * (1. - shown)))
+        },
+    );
     Some(deferred(card).with_priority(2).into_any_element())
 }

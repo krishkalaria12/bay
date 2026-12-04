@@ -133,10 +133,11 @@ impl BrowserWindow {
             return Some((block + at) as f32);
         }
         // A favorite's tile: its grid's row.
-        layout
-            .row(key)
-            .or_else(|| layout.row_of_tab(key.strip_prefix("t:")?))
-            .map(|r| r.y as f32)
+        layout.row(key).map(|row| row.y as f32).or_else(|| {
+            layout
+                .tab_top(key.strip_prefix("t:")?)
+                .map(|top| top as f32)
+        })
     }
 
     /// The dev harness's hover on a row, by its key.
