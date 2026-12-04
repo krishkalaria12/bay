@@ -79,6 +79,7 @@ pub struct EngineLink {
     wanted: Vec<(String, String, bool)>,
     /// Chrome's bookmarks and the store's tree, kept alike; the cache is in the data folder.
     bookmarks: BookmarkSync,
+    legacy_bookmarks: Option<String>,
     data: Option<DataDir>,
     /// A cache write is waiting for its moment.
     cache_scheduled: bool,
@@ -105,6 +106,7 @@ impl EngineLink {
             asking: HashSet::new(),
             wanted: Vec::new(),
             bookmarks: BookmarkSync::default(),
+            legacy_bookmarks: None,
             cache_scheduled: false,
             open_when_done: HashSet::new(),
             data: std::env::var_os("BAY_DATA_DIR").map(DataDir::new),
@@ -191,6 +193,7 @@ impl EngineLink {
                 .and_then(|d| d.read(LEGACY_FILE).ok().flatten());
             if let Some(legacy) = legacy {
                 self.bookmarks.move_in(b, &legacy);
+                self.legacy_bookmarks = Some(legacy);
             }
         }
         if self.bookmarks.take_moved() {
@@ -206,13 +209,16 @@ impl EngineLink {
 
     /// The old bookmarks.json goes once Chrome has had time to write its own: a launch that stops before then moves it
     /// again.
-    fn remove_old_bookmarks(&self) {
+    fn remove_old_bookmarks(&mut self) {
+        let Some(imported) = self.legacy_bookmarks.take() else {
+            return;
+        };
         let Some(path) = self.data.as_ref().and_then(|d| d.path(LEGACY_FILE).ok()) else {
             return;
         };
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(KEPT_MS));
-            if let Err(error) = std::fs::remove_file(&path) {
+            if let Err(error) = bay_runtime::bookmark_move::remove_unchanged(&path, &imported) {
                 eprintln!("bay: the old {LEGACY_FILE} couldn't be removed: {error}");
             }
         });

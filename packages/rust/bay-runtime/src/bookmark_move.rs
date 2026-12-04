@@ -18,16 +18,33 @@ pub const LEGACY_FILE: &str = "bookmarks.json";
 /// How long it stays once it has moved (LEGACY_BOOKMARKS_KEPT_MS).
 pub const KEPT_MS: u64 = 10_000;
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 struct LegacyDoc {
-    #[serde(default)]
-    bookmarks: Bookmarks,
+    version: u32,
+    bookmarks: LegacyTree,
+}
+
+#[derive(Deserialize)]
+struct LegacyTree {
+    nodes: IndexMap<String, BookmarkNode>,
+    roots: IndexMap<String, bay_state::store::Roots>,
 }
 
 /// The file's bookmarks; None when it holds nothing.
 pub fn read_legacy(json: &str) -> Result<Option<Bookmarks>, serde_json::Error> {
     let doc: Option<LegacyDoc> = serde_json::from_str(json)?;
-    Ok(doc.map(|d| d.bookmarks))
+    doc.map(|doc| {
+        if doc.version != 2 {
+            return Err(serde::de::Error::custom(
+                "unsupported legacy bookmarks version",
+            ));
+        }
+        Ok(Bookmarks {
+            nodes: doc.bookmarks.nodes,
+            roots: doc.bookmarks.roots,
+        })
+    })
+    .transpose()
 }
 
 /// Each engine profile the file has bookmarks for, with its roots there: the first space of those sharing one.
@@ -149,4 +166,45 @@ pub fn launch_trees(b: &Browser, legacy: &Bookmarks) -> IndexMap<String, Flat> {
             (profile, flat)
         })
         .collect()
+}
+
+/// Removes only the legacy document that was imported, keeping a replacement written during the grace period.
+pub fn remove_unchanged(path: &std::path::Path, imported: &str) -> std::io::Result<bool> {
+    match std::fs::read_to_string(path) {
+        Ok(current) if current == imported => {
+            std::fs::remove_file(path)?;
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrecognized_documents_are_never_moved() {
+        for document in [
+            "{}",
+            r#"{"version": 3, "bookmarks": {"nodes": {}, "roots": {}}}"#,
+            r#"{"version": 2, "bookmarks": {}}"#,
+            r#"{"version": 2, "bookmarks": {"nodes": []}}"#,
+        ] {
+            assert!(read_legacy(document).is_err(), "accepted {document}");
+        }
+    }
+
+    #[test]
+    fn a_file_replaced_during_the_grace_period_is_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LEGACY_FILE);
+        std::fs::write(&path, "replacement").unwrap();
+        assert!(!remove_unchanged(&path, "imported").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+        assert!(remove_unchanged(&path, "replacement").unwrap());
+        assert!(!path.exists());
+    }
 }
