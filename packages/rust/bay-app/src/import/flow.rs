@@ -335,6 +335,11 @@ impl ImportFlow {
         .detach();
     }
 
+    /// The active native job, for a background owner to stop retaining a completed or replaced run.
+    pub fn active_job(&self) -> Option<&str> {
+        (!self.cancel.load(Ordering::Relaxed)).then_some(self.job.as_str())
+    }
+
     /// Stops an import that's running: what landed stays.
     pub fn cancel(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);

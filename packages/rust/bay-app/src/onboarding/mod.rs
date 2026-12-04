@@ -25,7 +25,6 @@ struct Onboard {
     view: Option<Entity<OnboardingView>>,
     session: u64,
     tour: Option<Entity<tour::Tour>>,
-    background_imports: Vec<Entity<crate::import::flow::ImportFlow>>,
 }
 
 impl Global for Onboard {}
@@ -141,36 +140,65 @@ fn dismiss(cx: &mut App) {
     }
 }
 
-fn keep_import(flow: Entity<crate::import::flow::ImportFlow>, window: String, cx: &mut App) {
-    if flow.read(cx).step != bay_runtime::import_flow::Step::Progress {
+fn keep_import(
+    flow: Entity<crate::import::flow::ImportFlow>,
+    window: String,
+    session: u64,
+    cx: &mut App,
+) {
+    let f = flow.read(cx);
+    if f.step != bay_runtime::import_flow::Step::Progress {
         return;
     }
-    cx.default_global::<Onboard>()
-        .background_imports
-        .push(flow.clone());
-    cx.observe(&flow, move |flow, cx| {
-        let f = flow.read(cx);
-        if f.step != bay_runtime::import_flow::Step::Done {
-            return;
+    let Some(job) = f.active_job().map(str::to_owned) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            let finished = cx.update(|cx| {
+                // A replacement job belongs to its new owner; never cancel it or show the older run's toast.
+                if flow.read(cx).active_job() != Some(job.as_str()) {
+                    return true;
+                }
+                let shell = cx.default_global::<Onboard>().shell.clone();
+                let open = shell
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).store.windows.contains_key(&window));
+                if !open {
+                    flow.update(cx, |f, _| f.cancel());
+                    return true;
+                }
+                let current_session = cx.default_global::<Onboard>().session;
+                let f = flow.read(cx);
+                if f.step == bay_runtime::import_flow::Step::Progress {
+                    return false;
+                }
+                if f.step != bay_runtime::import_flow::Step::Done || current_session != session {
+                    return true;
+                }
+                let title = if f.failures.is_empty() {
+                    "Moved in"
+                } else {
+                    "Some of your things didn't move in"
+                };
+                let summary = f.counts.summary();
+                let mut toast = crate::capture::toast::Toast::new("checkmark", title);
+                if !summary.is_empty() {
+                    toast = toast.message(format!(
+                        "{} came along.",
+                        bay_runtime::import_flow::listed(&summary)
+                    ));
+                }
+                crate::capture::toast::show(cx, &window, toast);
+                true
+            });
+            if finished {
+                break;
+            }
         }
-        let title = if f.failures.is_empty() {
-            "Moved in"
-        } else {
-            "Some of your things didn't move in"
-        };
-        let summary = f.counts.summary();
-        let mut toast = crate::capture::toast::Toast::new("checkmark", title);
-        if !summary.is_empty() {
-            toast = toast.message(format!(
-                "{} came along.",
-                bay_runtime::import_flow::listed(&summary)
-            ));
-        }
-        crate::capture::toast::show(cx, &window, toast);
-        let id = flow.entity_id();
-        cx.default_global::<Onboard>()
-            .background_imports
-            .retain(|f| f.entity_id() != id);
     })
     .detach();
 }
@@ -302,9 +330,15 @@ impl OnboardingView {
         save(serde_json::json!({"completedAt": now()}));
         self.intro = None;
         if self.handoff.background {
-            keep_import(self.handoff.flow.clone(), self.state.window_id.clone(), cx);
+            keep_import(
+                self.handoff.flow.clone(),
+                self.state.window_id.clone(),
+                self.state.session,
+                cx,
+            );
         }
         self.state.leaving = true;
+        let session = self.state.session;
         let tour_after = self.state.tour_after;
         let window = self.state.window_id.clone();
         cx.notify();
@@ -313,6 +347,13 @@ impl OnboardingView {
                 .timer(std::time::Duration::from_millis(420))
                 .await;
             cx.update(|cx| {
+                let current = cx
+                    .try_global::<Onboard>()
+                    .and_then(|g| g.view.as_ref())
+                    .map(|v| v.read(cx).state.session);
+                if current != Some(session) {
+                    return;
+                }
                 dismiss(cx);
                 if tour_after {
                     tour::start(&window, cx);
@@ -332,6 +373,12 @@ impl OnboardingView {
         }
         match arg("do") {
             "continue" => self.primary(cx),
+            "keepSettingUp"
+                if self.state.step == Step::Import
+                    && self.handoff.phase(cx) == bay_runtime::import_flow::Phase::Moving =>
+            {
+                handoff::keep_setting_up(self, cx)
+            }
             "skip" => self.skip(cx),
             "back" => self.back(cx),
             "finish" => self.finish(cx),

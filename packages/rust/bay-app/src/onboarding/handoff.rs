@@ -294,6 +294,11 @@ pub fn primary(view: &mut OnboardingView, cx: &mut Cx) {
     }
 }
 
+pub fn keep_setting_up(view: &mut OnboardingView, cx: &mut Cx) {
+    view.handoff.background = true;
+    view.advance(None, cx);
+}
+
 fn finish(view: &mut OnboardingView, cx: &mut Cx) {
     let name = view.handoff.name(cx);
     let brought = !view.handoff.flow.read(cx).counts.summary().is_empty();
@@ -1128,8 +1133,7 @@ fn bay_content(
             .child(actions(vec![
                 pill("keep-setting-up", "Keep Setting Up", true)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.handoff.background = true;
-                        this.advance(None, cx);
+                        keep_setting_up(this, cx);
                     }))
                     .into_any_element(),
             ]))
