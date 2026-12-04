@@ -12,9 +12,9 @@ use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, img, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, img, prelude::FluentBuilder, px,
 };
 
 use super::{button, checkbox, empty_state, open_from_page, page_header, page_theme, search_box};
@@ -197,9 +197,7 @@ impl HistoryPage {
             Some("window") => OpenMode::Window,
             Some("incognito") => OpenMode::Incognito,
             Some("copy") => {
-                return cx.write_to_clipboard(ClipboardItem::new_string(
-                    bay_core::input::clean::clean_url(url),
-                ));
+                return bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
             }
             Some("more") => {
                 let site = host_label(url);

@@ -16,9 +16,9 @@ use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, relative,
+    AnyElement, App, AppContext, Context, Entity, Image, ImageFormat, InteractiveElement,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
 use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
@@ -136,8 +136,8 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         Some("copyFile") => {
             file_action(FileAction::Copy, &path);
         }
-        Some("copyPath") => cx.write_to_clipboard(ClipboardItem::new_string(path)),
-        Some("copy") => cx.write_to_clipboard(ClipboardItem::new_string(url)),
+        Some("copyPath") => bay_widgets::copy_text(&path, cx),
+        Some("copy") => bay_widgets::copy_text(&url, cx),
         Some("page") => update_store(shell, cx, |b| {
             crate::commands::open_internal_page(b, &w, "downloads")
         }),
