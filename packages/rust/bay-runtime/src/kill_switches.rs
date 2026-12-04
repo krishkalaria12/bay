@@ -4,7 +4,8 @@
 //! (switches.json), so a switch holds offline and from the first moment of the next launch, and a feed older than it is
 //! refused. Settings › Advanced says what's off and why.
 
-use bay_switches::{Active, Checked};
+use bay_switches::Checked;
+pub use bay_switches::{Active, PUBLIC_KEYS};
 use serde::{Deserialize, Serialize};
 
 /// The kept feed, beside the app's other documents.

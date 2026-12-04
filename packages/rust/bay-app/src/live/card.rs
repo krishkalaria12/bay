@@ -8,7 +8,7 @@ use bay_live::preview;
 use bay_live::{CheckState, LiveItem, Mergeable, PullRequestCheck};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
-use gpui::{AnyElement, Context, MouseButton, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, MouseButton, SharedString, div, img, prelude::*, px};
 
 use super::block::{LiveColors, live_colors, site_icon};
 use crate::window::BrowserWindow;
@@ -37,7 +37,24 @@ pub fn card(
     })
 }
 
-fn avatar(name: &str, theme: &Theme) -> AnyElement {
+fn avatar(
+    view: &BrowserWindow,
+    name: &str,
+    uri: Option<&str>,
+    theme: &Theme,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let image = uri.filter(|uri| !uri.is_empty()).and_then(|uri| {
+        view.shell
+            .update(cx, |shell, _| shell.engine.favicon("", uri, Some(uri)))
+    });
+    if let Some(image) = image {
+        return img(image)
+            .size(px(20.))
+            .flex_none()
+            .rounded(px(10.))
+            .into_any_element();
+    }
     div()
         .size(px(20.))
         .flex_none()
@@ -292,7 +309,13 @@ fn pull_request(
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .child(avatar(&pr.author, theme))
+                .child(avatar(
+                    view,
+                    &pr.author,
+                    pr.author_avatar.as_deref(),
+                    theme,
+                    cx,
+                ))
                 .child(
                     div()
                         .flex_1()

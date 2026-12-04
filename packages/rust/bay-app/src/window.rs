@@ -799,7 +799,12 @@ impl Render for BrowserWindow {
             window.request_animation_frame();
         }
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
-        let panel_room = extension_panel.as_ref().map_or(0., |(room, _)| *room);
+        let plugin_panel = crate::plugins::panel::render(self, &theme, cx);
+        let panel_room = [&extension_panel, &plugin_panel]
+            .into_iter()
+            .flatten()
+            .map(|(room, _)| *room)
+            .sum();
         let extension_overlays = crate::extensions::overlays::render(self, &theme, window, cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;
@@ -980,6 +985,8 @@ impl Render for BrowserWindow {
             .child(div().flex_1().min_w_0().h_full().child(card))
             .children(
                 extension_panel
+                    .into_iter()
+                    .chain(plugin_panel)
                     .filter(|_| !fullscreen_page)
                     .map(|(_, panel)| panel),
             );

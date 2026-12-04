@@ -137,6 +137,17 @@ fn read_dir(path: &str) -> Result<Vec<DirectoryLink>, FolderStatus> {
     Ok(links)
 }
 
+/// Syncs every bound folder now, or pauses them while Bay's kill switch has them off.
+pub fn sync_all(shell: &Entity<Shell>, cx: &mut App) {
+    let ids: Vec<String> = cx
+        .try_global::<SharedFolders>()
+        .map(|s| s.bindings.keys().cloned().collect())
+        .unwrap_or_default();
+    for id in ids {
+        sync(shell, &id, cx);
+    }
+}
+
 /// Syncs one folder now (syncFolder).
 pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
     let Some(binding) = cx
@@ -150,6 +161,9 @@ pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
             .status
             .insert(folder_id.to_owned(), status);
     };
+    if crate::kill_switches::off("sharedFolders") {
+        return set_status(FolderStatus::Paused, cx);
+    }
     let files = match read_dir(&binding.path) {
         Ok(files) => files,
         Err(status) => return set_status(status, cx),

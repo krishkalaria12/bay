@@ -27,6 +27,8 @@ mod icon_grid;
 #[cfg(target_os = "macos")]
 mod import;
 #[cfg(target_os = "macos")]
+mod kill_switches;
+#[cfg(target_os = "macos")]
 mod library;
 #[cfg(target_os = "macos")]
 mod little_bay;
@@ -48,6 +50,8 @@ mod onboarding;
 mod page_engines;
 #[cfg(target_os = "macos")]
 mod pages;
+#[cfg(target_os = "macos")]
+mod plugins;
 #[cfg(target_os = "macos")]
 mod prompts;
 #[cfg(target_os = "macos")]

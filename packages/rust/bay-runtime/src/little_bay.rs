@@ -49,39 +49,44 @@ fn opens_in_little_bay(url: &str) -> bool {
 
 /// Opens links from another app (openExternalUrls) where each one's destination says. The window to bring forward.
 pub fn open_external(b: &mut Browser, urls: &[String], source_app: Option<&str>) -> Option<String> {
-    let mut front = None;
-    for url in urls {
-        // A shared collection's link is the app's own question, not a page (handleSharedCollectionUrl).
-        if crate::sharing::collections::is_shared_collection_url(url) {
-            continue;
-        }
-        let target = destination_for(b, url, source_app);
-        let space_id = match &target {
-            LinkDestination::Space { space_id, .. } => space_id.clone(),
-            LinkDestination::MostRecentSpace => b.most_recent_space(),
-            _ => b.settings.default_space_id().to_owned(),
-        };
-        front = Some(match target {
-            LinkDestination::LittleBay if opens_in_little_bay(url) => {
-                b.create_window(CreateWindow {
-                    small: true,
-                    url: Some(url.clone()),
-                    space_id: Some(space_id),
-                    ..Default::default()
-                })
-            }
-            LinkDestination::NewWindow => b.create_window(CreateWindow {
-                url: Some(url.clone()),
-                space_id: Some(space_id),
-                ..Default::default()
-            }),
-            _ => open_in_main_window_for(b, url, &space_id),
-        });
+    urls.iter()
+        .filter_map(|url| open_link(b, url, source_app, None))
+        .last()
+}
+
+/// Opens one link from another app where a plugin `decided`, else where the rules say.
+pub fn open_link(
+    b: &mut Browser,
+    url: &str,
+    source_app: Option<&str>,
+    decided: Option<LinkDestination>,
+) -> Option<String> {
+    // A shared collection's link is the app's own question, not a page (handleSharedCollectionUrl).
+    if crate::sharing::collections::is_shared_collection_url(url) {
+        return None;
     }
-    if let Some(id) = &front {
-        b.set_focused_window(id);
-    }
-    front
+    let target = decided.unwrap_or_else(|| destination_for(b, url, source_app));
+    let space_id = match &target {
+        LinkDestination::Space { space_id, .. } => space_id.clone(),
+        LinkDestination::MostRecentSpace => b.most_recent_space(),
+        _ => b.settings.default_space_id().to_owned(),
+    };
+    let front = match target {
+        LinkDestination::LittleBay if opens_in_little_bay(url) => b.create_window(CreateWindow {
+            small: true,
+            url: Some(url.to_owned()),
+            space_id: Some(space_id),
+            ..Default::default()
+        }),
+        LinkDestination::NewWindow => b.create_window(CreateWindow {
+            url: Some(url.to_owned()),
+            space_id: Some(space_id),
+            ..Default::default()
+        }),
+        _ => open_in_main_window_for(b, url, &space_id),
+    };
+    b.set_focused_window(&front);
+    Some(front)
 }
 
 /// A new tab in the frontmost main window on the space (else the frontmost main window), or a new window when there's

@@ -582,6 +582,9 @@ async fn shell_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> Value
 /// The site's cookies go from the engine the page leaves to the one it opens in; the ledger remembers which both had,
 /// so a sign-out carries too (carrySignIns).
 async fn carry_sign_ins(carry: &engines::Carry, cx: &mut AsyncApp) {
+    if crate::kill_switches::off("signInCarry") {
+        return;
+    }
     let settings = shell_settings(&carry.profile, &carry.origin, cx).await;
     if !sign_ins::cookies_may_carry(&settings) {
         return;

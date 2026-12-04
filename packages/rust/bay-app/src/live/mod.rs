@@ -18,14 +18,17 @@ use bay_live::refresh::{self, Before};
 use bay_live::rows::{BlockLayout, BlockView, block_layout};
 use bay_live::sources::{self, SourceEnv};
 use bay_live::store::{FolderPatch, LIVE_DOC};
-use bay_live::{FolderKind, LiveItem, LiveState};
+use bay_live::{FolderKind, LiveError, LiveErrorKind, LiveItem, LiveState};
 use bay_secrets::Secrets;
 use bay_state::Browser;
+use futures::StreamExt;
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
 
+/// How many of a folder's sources are asked at once.
+const SOURCE_CONCURRENCY: usize = 4;
 /// How soon a change is written (the store's debounce).
 const SAVE_AFTER: Duration = Duration::from_millis(800);
 /// How often the app looks at the store for what changes the folders: tabs left, spaces gone.
@@ -240,6 +243,7 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
                 s.remove_folder(id);
             }
         });
+        gone_spaces.iter().for_each(|id| http::cancel_folder(id));
     }
     // The tab a window showed before, when it was an item's: its folder refreshes a moment later.
     let mut nudge = Vec::new();
@@ -335,6 +339,33 @@ async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> 
     }
 }
 
+/// A plugin's live source's items (pluginSource): its plugin answers, through its sandbox.
+async fn plugin_items(source: &str, cx: &mut AsyncApp) -> Result<Vec<LiveItem>, LiveError> {
+    let off = || LiveError::new(LiveErrorKind::NotConfigured, "The plugin is off");
+    let (plugin, name) = crate::plugins::parse_source_id(source).ok_or_else(off)?;
+    if !crate::plugins::enabled(plugin) {
+        return Err(off());
+    }
+    let items = crate::plugins::source_items(plugin, name, cx)
+        .await
+        .map_err(LiveError::other)?;
+    Ok(items
+        .into_iter()
+        .map(|item| LiveItem {
+            id: format!("{source}:{}", item.id),
+            source: source.to_owned(),
+            url: item.url,
+            title: item.title,
+            subtitle: item.subtitle.unwrap_or_default(),
+            icon: item.icon,
+            updated_at: item.updated_at.map_or_else(now, |at| at as i64),
+            section: None,
+            pr: None,
+            doc: None,
+        })
+        .collect())
+}
+
 /// Refreshes a folder (refreshFolder): the sources are asked, and the answers land in the state. One already
 /// refreshing is left to finish.
 pub fn refresh_folder(folder_id: &str, cx: &mut App) {
@@ -352,7 +383,6 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
     };
     cx.refresh_windows();
     cx.spawn(async move |cx| {
-        let http = http::EngineHttp;
         let (endpoints, accounts, config) = with(|m| {
             (
                 m.endpoints.clone(),
@@ -362,26 +392,45 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
         })
         .unwrap_or_default();
         let asks = folder.sources.iter().map(|source| {
-            let (http, endpoints, accounts, config, folder) =
-                (&http, &endpoints, &accounts, &config, &folder);
-            let cx = cx.clone();
+            let (endpoints, accounts, config, folder) = (&endpoints, &accounts, &config, &folder);
+            let mut cx = cx.clone();
             async move {
-                let secret = source_secret(source, http, &cx).await;
+                if source.starts_with("plugin:") {
+                    return (source.clone(), plugin_items(source, &mut cx).await);
+                }
+                let generation = with(|m| m.account_gen(source));
+                let http = http::EngineHttp::folder(&folder.id, source);
+                let secret = source_secret(source, &http, &cx).await;
                 let env = SourceEnv {
-                    http,
+                    http: &http,
                     endpoints,
                     secret,
                     accounts,
                     config,
                 };
-                (source.clone(), sources::fetch(source, folder, &env).await)
+                let items = sources::fetch(source, folder, &env).await;
+                // Disconnected meanwhile: its requests were cancelled.
+                let gone = with(|m| m.account_gen(source)) != generation;
+                let items = if gone {
+                    Err(LiveError::new(
+                        LiveErrorKind::NotConfigured,
+                        "Not signed in",
+                    ))
+                } else {
+                    items
+                };
+                (source.clone(), items)
             }
         });
-        let results = futures::future::join_all(asks).await;
+        let results: Vec<_> = futures::stream::iter(asks)
+            .buffered(SOURCE_CONCURRENCY)
+            .collect()
+            .await;
         let fetched = refresh::collect(&before, results);
         let missing = refresh::missing(&before, &fetched);
         let mut gone = BTreeMap::new();
         for (source, items) in missing {
+            let http = http::EngineHttp::folder(&id, &source);
             let secret = source_secret(&source, &http, cx).await;
             let env = SourceEnv {
                 http: &http,
@@ -432,6 +481,24 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
     .detach();
 }
 
+/// Refreshes the folders that have a source (refreshSource): a plugin said it has news.
+pub fn refresh_source(source: &str, cx: &mut App) {
+    let folders: Vec<String> = read(|s| {
+        s.folder_order
+            .iter()
+            .filter(|id| {
+                s.folders
+                    .get(*id)
+                    .is_some_and(|f| f.sources.iter().any(|x| x == source))
+            })
+            .cloned()
+            .collect()
+    });
+    for id in folders {
+        refresh_folder(&id, cx);
+    }
+}
+
 // MARK: Folder actions
 
 /// A new folder of a kind in the window's space, with the connected sources (newLiveFolder); it refreshes at once.
@@ -470,6 +537,7 @@ pub fn delete_folder(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
         }
     });
     change(cx, |s| s.remove_folder(folder_id));
+    http::cancel_folder(folder_id);
 }
 
 pub fn update_folder(folder_id: &str, patch: FolderPatch, cx: &mut App) {
@@ -661,6 +729,7 @@ pub fn dev_read(command: &Value) -> Value {
         saved["completing"] = serde_json::to_value(&m.state.completing).unwrap_or_default();
         saved["showAll"] = serde_json::to_value(&m.state.show_all).unwrap_or_default();
         saved["running"] = json!(m.running.iter().collect::<Vec<_>>());
+        saved["requests"] = json!(http::running());
         saved["flow"] = m
             .flow
             .as_ref()

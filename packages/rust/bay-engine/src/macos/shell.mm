@@ -1143,6 +1143,17 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
               }] resume];
 }
 
+// Plugin redirects are checked in Rust before the next request may leave the host.
+@interface BayNoRedirects : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation BayNoRedirects
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completion {
+  completion(nil);
+}
+@end
+
 // The requests that may still be cancelled, by their token.
 static NSMutableDictionary<NSNumber *, NSURLSessionDataTask *> *Requests() {
   static NSMutableDictionary *tasks = [NSMutableDictionary dictionary];
@@ -1187,7 +1198,11 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
         [request setValue:pair[1] forHTTPHeaderField:pair[0]];
     }
   }
-  NSURLSessionDataTask *task = [session
+  static BayNoRedirects *noRedirects = [BayNoRedirects new];
+  static NSURLSession *singleStep = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                               delegate:noRedirects delegateQueue:nil];
+  NSURLSession *transport = [spec[@"redirects"] isEqual:@NO] ? singleStep : session;
+  NSURLSessionDataTask *task = [transport
       dataTaskWithRequest:request
         completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
           if (error || ![response isKindOfClass:NSHTTPURLResponse.class])

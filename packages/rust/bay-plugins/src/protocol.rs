@@ -152,22 +152,57 @@ pub fn host_allowed(patterns: &[String], address: &str) -> bool {
             Some(rest) => (true, rest),
             None => (false, rest),
         };
-        let (host, port) = match rest.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (rest, None),
-        };
-        if host.is_empty() || host.contains(['/', ':']) {
+        let Some(pattern) = web_origin(&format!("{scheme}://{rest}")) else {
             return false;
-        }
-        let port = match port {
-            Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => p.parse().ok(),
-            Some(_) => return false,
-            None => Some(if scheme == "https" { 443 } else { 80 }),
         };
-        scheme == origin.scheme
-            && port == Some(origin.port)
-            && (origin.host == host || wildcard && origin.host.ends_with(&format!(".{host}")))
+        pattern.scheme == origin.scheme
+            && pattern.port == origin.port
+            && (origin.host == pattern.host
+                || wildcard && origin.host.ends_with(&format!(".{}", pattern.host)))
     })
+}
+
+/// Resolves a redirect before the host sends another request, checking the next origin against the manifest.
+/// Credentials never cross origins; a 303, or a POST answered by 301/302, becomes a GET.
+pub fn redirect(
+    hosts: &[String],
+    current: &str,
+    status: u64,
+    location: &str,
+    init: &FetchInit,
+) -> Result<(String, FetchInit), String> {
+    let next = Url::parse(current)
+        .and_then(|base| base.join(location))
+        .map_err(|_| "The redirect has no valid address".to_owned())?
+        .to_string();
+    if !host_allowed(hosts, &next) {
+        return Err(format!(
+            "The request was sent on to {}, which the manifest doesn't list",
+            origin_text(&next)
+        ));
+    }
+    let mut init = init.clone();
+    if web_origin(current) != web_origin(&next) {
+        init.headers.retain(|(key, _)| {
+            !matches!(
+                key.to_ascii_lowercase().as_str(),
+                "authorization" | "proxy-authorization" | "cookie"
+            )
+        });
+    }
+    if status == 303 && init.method != "HEAD"
+        || matches!(status, 301 | 302) && init.method == "POST"
+    {
+        init.method = "GET".into();
+        init.body = None;
+        init.headers.retain(|(key, _)| {
+            !matches!(
+                key.to_ascii_lowercase().as_str(),
+                "content-type" | "content-length"
+            )
+        });
+    }
+    Ok((next, init))
 }
 
 // MARK: Calls
@@ -609,6 +644,50 @@ mod tests {
         ] {
             assert!(!host_allowed(&hosts, url), "{url}");
         }
+    }
+
+    #[test]
+    fn ipv6_hosts_match_the_manifest_origin_and_port() {
+        let hosts = vec!["http://[::1]:3000".into()];
+        assert!(host_allowed(&hosts, "http://[::1]:3000/path"));
+        assert!(!host_allowed(&hosts, "http://[::1]:3001/path"));
+        assert!(!host_allowed(&hosts, "http://[::2]:3000/path"));
+        assert!(!host_allowed(&hosts, "https://[::1]:3000/path"));
+    }
+
+    #[test]
+    fn redirects_are_checked_before_the_next_request_and_drop_cross_origin_secrets() {
+        let hosts = vec![
+            "https://api.example.com".into(),
+            "https://cdn.example.com".into(),
+        ];
+        let init = FetchInit {
+            method: "POST".into(),
+            headers: vec![
+                ("Authorization".into(), "secret".into()),
+                ("Content-Type".into(), "text/plain".into()),
+            ],
+            body: Some("payload".into()),
+        };
+        assert!(
+            redirect(
+                &hosts,
+                "https://api.example.com/a",
+                307,
+                "https://other.test/b",
+                &init
+            )
+            .is_err()
+        );
+        let (next, kept) =
+            redirect(&hosts, "https://api.example.com/a", 307, "../b", &init).unwrap();
+        assert_eq!(next, "https://api.example.com/b");
+        assert_eq!(kept, init);
+        let (_, changed) =
+            redirect(&hosts, &next, 303, "https://cdn.example.com/b", &init).unwrap();
+        assert_eq!(changed.method, "GET");
+        assert_eq!(changed.body, None);
+        assert!(changed.headers.is_empty());
     }
 
     #[test]

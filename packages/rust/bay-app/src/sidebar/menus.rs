@@ -293,6 +293,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             );
         }
         items.push(MenuItem::submenu("More", more).symbol("ellipsis.circle"));
+        items.extend(crate::plugins::tab_menu_items());
         items.push(MenuItem::separator());
         items.push(item("close", "Close Tab", "xmark").shortcut("w", &["command"]));
         items.push(item("closeBelow", "Close Tabs Below", "arrow.down").enabled(below));
@@ -302,6 +303,10 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         return;
     };
     let tab = tab_id.to_owned();
+    let from_menu = crate::plugins::Source::TabMenu;
+    if crate::plugins::run_choice(window_id, &choice, from_menu, Some(&tab), cx) {
+        return;
+    }
     match choice.as_str() {
         "rename" => {
             let key = format!("t:{tab}");

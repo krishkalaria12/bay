@@ -4,7 +4,7 @@
 use bay_live::store::FolderPatch;
 use bay_live::{Filters, FolderKind, LiveItem};
 use bay_widgets::{MenuItem, show_menu};
-use gpui::{App, ClipboardItem, Entity};
+use gpui::{App, Entity};
 
 use super::{change, read};
 use crate::app::{Shell, update_store};
@@ -75,7 +75,7 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
             .map(|id| {
                 let name = bay_live::sources::source_info(id).name;
                 let title = if s.accounts.contains_key(*id) {
-                    name.to_owned()
+                    name.into_owned()
                 } else {
                     format!("{name} (Not Connected)")
                 };
@@ -83,20 +83,20 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
                     .checked(folder.sources.iter().any(|x| x == id))
             })
             .collect();
-        // A source a folder still has from a plugin.
-        sources.extend(
-            folder
-                .sources
-                .iter()
-                .filter(|id| id.starts_with("plugin:"))
-                .map(|id| {
-                    MenuItem::action(
-                        format!("source:{id}"),
-                        bay_live::sources::source_info(id).name,
-                    )
-                    .checked(true)
-                }),
-        );
+        // The plugins' sources, and one the folder still has from a plugin that's off now.
+        let mut from_plugins = crate::plugins::sources_for(folder.kind);
+        for id in folder.sources.iter().filter(|id| id.starts_with("plugin:")) {
+            if !from_plugins.contains(id) {
+                from_plugins.push(id.clone());
+            }
+        }
+        sources.extend(from_plugins.iter().map(|id| {
+            MenuItem::action(
+                format!("source:{id}"),
+                bay_live::sources::source_info(id).name,
+            )
+            .checked(folder.sources.contains(id))
+        }));
         items.extend([
             MenuItem::submenu(if pr { "Pull Requests" } else { "Documents" }, sources).symbol(
                 if pr {
@@ -287,13 +287,8 @@ pub fn run_item_choice(
     match choice {
         "open" => super::open_item(shell, window_id, folder_id, item, false, cx),
         "background" => super::open_item(shell, window_id, folder_id, item, true, cx),
-        "copy" => cx.write_to_clipboard(ClipboardItem::new_string(
-            bay_core::input::clean::clean_url(&item.url),
-        )),
-        "copyMd" => cx.write_to_clipboard(ClipboardItem::new_string(markdown_link(
-            &item.title,
-            &item.url,
-        ))),
+        "copy" => bay_widgets::copy_text(&bay_core::input::clean::clean_url(&item.url), cx),
+        "copyMd" => bay_widgets::copy_text(&markdown_link(&item.title, &item.url), cx),
         "unread" => {
             change(cx, |s| {
                 if s.is_unread(folder_id, &item.id) {

@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use bay_plugins::protocol::web_address;
+use bay_plugins::protocol::{LinkDecision, web_address};
 use bay_state::Browser;
+use bay_state::store::{LinkDestination, is_incognito_space};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// The plugins' saved state in the data folder.
 pub const DOC: &str = "plugins.json";
@@ -170,6 +171,44 @@ pub fn front_page(b: &Browser) -> Option<(String, String)> {
     command_page(b, &front_public_window(b)?, None)
 }
 
+/// The spaces a plugin may send a link to: the public ones, in the sidebar's order, by id and name.
+fn link_spaces(b: &Browser) -> Vec<(&str, &str)> {
+    b.space_order
+        .iter()
+        .filter(|id| !is_incognito_space(id))
+        .filter_map(|id| Some((id.as_str(), b.spaces.get(id)?.name.as_str())))
+        .collect()
+}
+
+/// What a decide hook is asked about a link from another app.
+pub fn link_question(b: &Browser, url: &str, source_app: Option<&str>) -> Value {
+    let spaces: Vec<Value> = link_spaces(b)
+        .into_iter()
+        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .collect();
+    json!({ "url": url, "sourceApp": source_app, "spaces": spaces })
+}
+
+/// Where a decide hook's answer sends the link (pluginDestination): a space by its id, else by its name; None for a
+/// space there isn't, which leaves the link to the rules.
+pub fn link_destination(b: &Browser, decision: LinkDecision) -> Option<LinkDestination> {
+    let wanted = match decision {
+        LinkDecision::LittleBay => return Some(LinkDestination::LittleBay),
+        LinkDecision::NewWindow => return Some(LinkDestination::NewWindow),
+        LinkDecision::Space(wanted) => wanted,
+    };
+    let spaces = link_spaces(b);
+    let name = wanted.to_lowercase();
+    let (space, _) = spaces
+        .iter()
+        .find(|(id, _)| *id == wanted)
+        .or_else(|| spaces.iter().find(|(_, n)| n.to_lowercase() == name))?;
+    Some(LinkDestination::Space {
+        space_id: (*space).to_owned(),
+        sync_profile_id: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +281,28 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(command_page(&b, &private, None), None);
+    }
+    #[test]
+    fn a_plugin_sends_a_link_to_a_public_space_by_id_or_name() {
+        let b = Browser::new(bay_state::store::resolve_typed);
+        let (id, space) = b.spaces.iter().next().expect("the first space");
+        let question = link_question(&b, "https://a.dev/", Some("com.apple.mail"));
+        assert_eq!(question["sourceApp"], "com.apple.mail");
+        assert_eq!(
+            question["spaces"],
+            json!([{ "id": id, "name": space.name }])
+        );
+        let there = Some(LinkDestination::Space {
+            space_id: id.clone(),
+            sync_profile_id: None,
+        });
+        let to = |wanted: &str| link_destination(&b, LinkDecision::Space(wanted.to_owned()));
+        assert_eq!(to(id), there);
+        assert_eq!(to(&space.name.to_uppercase()), there);
+        assert_eq!(to("nowhere"), None);
+        assert_eq!(
+            link_destination(&b, LinkDecision::LittleBay),
+            Some(LinkDestination::LittleBay)
+        );
     }
 }
