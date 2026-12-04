@@ -569,12 +569,18 @@ fn this_site(
     col = col.children(crate::page_engines::view::engine_row(
         shell, theme, tab_id, cx,
     ));
-    col = col.children(boosts(shell, theme, url, cx));
+    col = col.children(boosts(shell, theme, tab_id, url, cx));
     col.into_any_element()
 }
 
 /// The site's Boosts, each switched here, and New Boost (BoostRows).
-fn boosts(shell: &Entity<Shell>, theme: &Theme, url: &str, cx: &App) -> Vec<AnyElement> {
+fn boosts(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    url: &str,
+    cx: &App,
+) -> Vec<AnyElement> {
     let Some(host) = boost_site(url) else {
         return Vec::new();
     };
@@ -584,12 +590,23 @@ fn boosts(shell: &Entity<Shell>, theme: &Theme, url: &str, cx: &App) -> Vec<AnyE
     let Some(library) = cx.try_global::<crate::library::LibraryState>() else {
         return Vec::new();
     };
+    let window_id = shell
+        .read(cx)
+        .store
+        .windows
+        .values()
+        .find(|w| shell.read(cx).store.active_tab_id(&w.id, None).as_deref() == Some(tab_id))
+        .map(|w| w.id.clone());
+    let Some(window_id) = window_id else {
+        return Vec::new();
+    };
     let on = library.boosts.on();
     let list = site_boosts(library.boosts.rows(), &host);
     let mut out = vec![heading(theme, "Boosts", 13.).into_any_element()];
     for b in &list {
         let lit = b.enabled && on;
         let (shell, id) = (shell.clone(), b.id.clone());
+        let (edit_shell, edit_id, edit_window) = (shell.clone(), id.clone(), window_id.clone());
         out.push(
             row(SharedString::from(format!("site-boost-{}", b.id)), &b.name)
                 .icon(if lit {
@@ -611,10 +628,13 @@ fn boosts(shell: &Entity<Shell>, theme: &Theme, url: &str, cx: &App) -> Vec<AnyE
                     .into_any_element(),
                 ))
                 .build(theme)
+                .on_click(move |_, _, cx| {
+                    crate::boosts::open(&edit_shell, &edit_window, Some(&edit_id), false, cx)
+                })
                 .into_any_element(),
         );
     }
-    // The Boost editor isn't in this build yet: New Boost waits for it.
+    let (shell, window_id) = (shell.clone(), window_id.clone());
     out.push(
         row(
             "site-boost-new",
@@ -626,7 +646,7 @@ fn boosts(shell: &Entity<Shell>, theme: &Theme, url: &str, cx: &App) -> Vec<AnyE
         )
         .icon("plus")
         .build(theme)
-        .opacity(0.45)
+        .on_click(move |_, _, cx| crate::boosts::open(&shell, &window_id, None, true, cx))
         .into_any_element(),
     );
     out

@@ -158,6 +158,8 @@ fn launch() {
         let shell = cx.new(|_| Shell::new(sender.clone()));
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
+        crate::library::start(cx);
+        crate::new_tab::start(cx);
         crate::live::start(&shell, cx);
         crate::extensions::start(&shell, cx);
         crate::site::start(&shell, cx);
@@ -1365,11 +1367,14 @@ impl Shell {
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                     && !crate::capture::escape(self, &tab_id, cx)
+                    && !crate::boosts::escape(self, &tab_id, cx)
                 {
                     self.escape_in_page(&tab_id);
                 }
+                crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
+                    crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
@@ -1694,6 +1699,12 @@ impl Shell {
                     }
                     // Capture's sessions and toasts: `{"app": "capture"}`; with `"dev": {…}` a step of capture's first
                     // (capture::dev), run once this poll is done.
+                    "boosts" => {
+                        let shell = cx.entity();
+                        let args = command.clone();
+                        cx.defer(move |cx| { crate::boosts::dev(&shell, &args, cx); });
+                        Some(Ok(serde_json::json!({"document":crate::library::state(cx).map(|s| &s.boosts.0)})))
+                    }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
                         Some(Ok(crate::capture::describe(cx)))

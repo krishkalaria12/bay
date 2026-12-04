@@ -2,6 +2,9 @@
 //! is drawn by the card (card.rs blank_surface), which also opens the command bar on a new tab; this adds the page's
 //! extras: the Personalize button and its panel, which pick the space's colour and the window's tab layout.
 
+mod cards;
+pub use cards::start;
+
 use bay_runtime::new_tab::{
     BAY_THEME_COLORS, LookChoice, look_choice, pick_look, pick_tab_layout, shows_personalize,
     tab_layout,
@@ -38,7 +41,7 @@ fn set_open(window_id: Option<String>, cx: &mut App) {
 }
 
 /// The extras over a blank tab (NewTabExtras): the Personalize button, and its panel while open.
-pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &App) -> Option<AnyElement> {
+pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
     if !shows_personalize(&view.shell.read(cx).store, &view.id) {
         return None;
     }
@@ -75,6 +78,7 @@ pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &App) -> Option<AnyElemen
         div()
             .absolute()
             .inset_0()
+            .children(cards::render(view, theme, cx))
             .when(open, |d| d.children(panel(view, theme, cx)))
             .child(button)
             .into_any_element(),
@@ -234,9 +238,38 @@ fn swatch(
                         .opacity(0.85)
                 })
                 .rounded_full()
-                .bg(swatch_fill(colors)),
+                .bg(swatch_fill(colors))
+                .when(colors.len() > 2, |d| d.child(bay_swatch(colors))),
         )
         .into_any_element()
+}
+
+/// The Bay look's three colours fill wedges of a circle, without relying on child clipping.
+fn bay_swatch(colors: &[&str]) -> impl IntoElement {
+    let colors: Vec<_> = colors.iter().map(|c| color(c)).collect();
+    gpui::canvas(
+        |bounds, _, _| bounds,
+        move |bounds, _, window, _| {
+            let center = bounds.center();
+            let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
+            for (index, fill) in colors.iter().enumerate() {
+                let mut path = gpui::PathBuilder::fill();
+                path.move_to(center);
+                for step in 0..=32 {
+                    let angle = (index as f32 + step as f32 / 32.) / colors.len() as f32
+                        * std::f32::consts::TAU;
+                    path.line_to(
+                        center + gpui::point(px(radius * angle.cos()), px(radius * angle.sin())),
+                    );
+                }
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, *fill);
+                }
+            }
+        },
+    )
+    .size_full()
 }
 
 /// A swatch's fill: its colour, or for Bay's look its colours across (GPUI rounds a fill, not its children).

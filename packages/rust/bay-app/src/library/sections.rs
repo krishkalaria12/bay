@@ -1,7 +1,7 @@
 //! A Library section's contents, shared by its page and its sidebar (LibraryPage.tsx LibrarySectionBody, Downloads
 //! aside). Compact, for the sidebar: tighter margins and smaller cards.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use bay_runtime::history_page::host_label;
@@ -358,12 +358,13 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
                 .when(available, |d| {
                     let (path, w) = (m.path.clone(), b.window_id.clone());
                     d.on_click(move |_, _, cx| super::open_media_file(&path, &w, cx))
-                        .child(
-                            img(PathBuf::from(&m.path))
+                        .child(match super::images::get(&m.path, cx) {
+                            Some(image) => img(image)
                                 .size_full()
                                 .object_fit(ObjectFit::Contain)
-                                .with_fallback(unavailable),
-                        )
+                                .into_any_element(),
+                            None => unavailable(),
+                        })
                 })
                 .when(!available, |d| d.child(unavailable()));
             div()
@@ -427,10 +428,13 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                     let [x, y, w, h] = p.frame.map(|v| v as f32);
                     let inner = match (item.kind.as_str(), &item.path) {
                         ("image", Some(path)) if Path::new(path).exists() => {
-                            img(PathBuf::from(path))
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element()
+                            match super::images::get(path, cx) {
+                                Some(image) => img(image)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => div().into_any_element(),
+                            }
                         }
                         ("image", _) => div()
                             .text_size(px(9.))
@@ -751,7 +755,12 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         );
                         Rc::new(move |cx| super::boost_menu(&shell, &w, &id, &host, &name, cx))
                     };
-                    let (shell, w, h) = (b.shell.clone(), b.window_id.clone(), host.clone());
+                    let (shell, w, h, edit_id) = (
+                        b.shell.clone(),
+                        b.window_id.clone(),
+                        host.clone(),
+                        boost.id.clone(),
+                    );
                     let (id, enabled) = (boost.id.clone(), boost.enabled);
                     let accessory = div()
                         .flex()
@@ -790,7 +799,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         &boost.name,
                         &format!("{host} · {}", boost.summary),
                         favicon(&b.shell, "", &site, None, theme, cx),
-                        move |cx| super::edit_boost_on_site(&shell, &w, &h, cx),
+                        move |cx| super::edit_boost_on_site(&shell, &w, &h, Some(&edit_id), cx),
                         Some(menu),
                         Some(accessory),
                     )

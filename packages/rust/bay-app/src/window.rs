@@ -779,6 +779,7 @@ impl Focusable for BrowserWindow {
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme(window, cx);
+        crate::boosts::follow(self, &theme, cx);
         if theme.glass != self.see_through {
             self.see_through = theme.glass;
             window.set_background_appearance(if theme.glass {
@@ -1200,6 +1201,7 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .children(crate::boosts::overlay(self, cx))
             .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())

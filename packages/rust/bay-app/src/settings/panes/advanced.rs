@@ -99,7 +99,7 @@ pub(super) fn advanced(
             ],
         ),
     ]);
-    out.extend(super::advanced_rows::websites(view, theme));
+    out.extend(super::advanced_rows::websites(view, theme, cx));
     out.extend([
         section_header(theme, "Data", None),
         group(

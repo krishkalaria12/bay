@@ -20,7 +20,7 @@ thread_local! {
     static IMAGES: RefCell<HashMap<String, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
 }
 
-fn decode(path: &str) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode(path: &str) -> Option<Arc<RenderImage>> {
     let mut image = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()

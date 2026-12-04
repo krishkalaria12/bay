@@ -3,6 +3,7 @@
 //! are read the first time it shows and written back after every change; bay-runtime's library holds the logic.
 
 mod button;
+mod images;
 mod page;
 mod recent;
 mod sections;
@@ -75,6 +76,7 @@ pub fn start(cx: &mut App) {
     state.error = error;
     state.boosts = boosts;
     state.boosts_error = boosts_error;
+    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
 }
 
 pub fn state(cx: &App) -> Option<&LibraryState> {
@@ -109,6 +111,7 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     {
         eprintln!("bay: boosts.json couldn't be written: {e}");
     }
+    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
     cx.refresh_windows();
 }
 
@@ -312,14 +315,17 @@ pub(crate) fn remove_easel(shell: &Entity<Shell>, window_id: &str, id: &str, cx:
     )
     .destructive()
     .within(window_id);
-    let (shell, id) = (shell.clone(), id.to_owned());
+    let (shell, id, window) = (shell.clone(), id.to_owned(), window_id.to_owned());
     when_confirmed(options, cx, move |cx| {
-        if change(cx, |d| d.delete_easel(&id)) {
-            update_store(&shell, cx, |b| {
-                let tabs = bay_runtime::library::actions::easel_tabs(b, &id);
-                b.close_tabs(&tabs);
-            });
-        }
+        let deleting = id.clone();
+        crate::sharing::easels::before_delete(&id, &window, cx, move |ok, cx| {
+            if ok && change(cx, |d| d.delete_easel(&deleting)) {
+                update_store(&shell, cx, |b| {
+                    let tabs = bay_runtime::library::actions::easel_tabs(b, &deleting);
+                    b.close_tabs(&tabs);
+                });
+            }
+        });
     });
 }
 
@@ -660,11 +666,13 @@ pub fn boost_menu(
 ) {
     let items = [
         MenuItem::action("edit", "Edit on Site").symbol("paintbrush.pointed"),
+        MenuItem::action("export", "Export Boost…").symbol("square.and.arrow.up"),
         MenuItem::separator(),
         MenuItem::action("delete", "Delete Boost…").symbol("trash"),
     ];
     match show_menu(&items).as_deref() {
-        Some("edit") => edit_boost_on_site(shell, window_id, host, cx),
+        Some("edit") => edit_boost_on_site(shell, window_id, host, Some(id), cx),
+        Some("export") => crate::boosts::export(id, window_id, cx),
         Some("delete") => {
             let options = ConfirmOptions::new(
                 &format!("Delete “{name}”?"),
@@ -684,8 +692,14 @@ pub fn boost_menu(
     }
 }
 
-/// A Boost's site in a new tab (editBoostOnSite). The Boost editor isn't in this app yet.
-pub fn edit_boost_on_site(shell: &Entity<Shell>, window_id: &str, host: &str, cx: &mut App) {
+/// A Boost's site in a new tab, with its editor (editBoostOnSite).
+pub fn edit_boost_on_site(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    host: &str,
+    id: Option<&str>,
+    cx: &mut App,
+) {
     if library_window(shell, Some(window_id), cx).is_none() {
         return;
     }
@@ -696,5 +710,54 @@ pub fn edit_boost_on_site(shell: &Entity<Shell>, window_id: &str, host: &str, cx
         &url,
         bay_runtime::open::OpenMode::Foreground,
         cx,
+    );
+    crate::boosts::open(shell, window_id, id, false, cx);
+}
+
+/// Export Pinned Tabs: the same snapshots as sidebarExport.ts, saved through the native file panel.
+pub fn export_pinned(shell: &Entity<Shell>, window: &str, space: &str, choice: &str, cx: &mut App) {
+    use bay_runtime::sidebar_export::{bookmarks_html, bookmarks_json, exported_space};
+    let (name, text, ext) = {
+        let b = &shell.read(cx).store;
+        let ids = if choice == "export:all" {
+            bay_runtime::library::lists::public_space_ids(b)
+        } else {
+            vec![space.to_owned()]
+        };
+        let spaces: Vec<_> = ids.iter().map(|id| exported_space(b, id)).collect();
+        let name = if choice == "export:all" {
+            "Bay pinned tabs".to_owned()
+        } else {
+            format!(
+                "{} pinned tabs",
+                b.spaces.get(space).map_or("Space", |s| s.name.as_str())
+            )
+        };
+        let json = choice == "export:json";
+        (
+            name,
+            if json {
+                bookmarks_json(&spaces)
+            } else {
+                bookmarks_html(&spaces)
+            },
+            if json { "json" } else { "html" },
+        )
+    };
+    let done = bay_engine::macos::swift::ask(
+        "sharing.saveText",
+        &serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
+    );
+    if done.is_null() {
+        return;
+    }
+    crate::toast::show(
+        cx,
+        window,
+        crate::toast::Toast::plain(if done == true {
+            "Pinned Tabs Exported"
+        } else {
+            "Couldn't Export Pinned Tabs"
+        }),
     );
 }

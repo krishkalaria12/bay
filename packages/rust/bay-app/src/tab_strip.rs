@@ -1,6 +1,6 @@
 //! The top tab strip (components/tabStrip/TabStrip.tsx TopTabStrip), for windows that show tabs on top: the
 //! Essentials in a dock, then the tabs, groups (their chip, then their members; a collapsed one shows its shown tab) and
-//! splits, a New Tab button, and the Downloads button at the end. Tabs share the width, as Chrome's, from 173 pt down to
+//! splits, a New Tab button, and the Library button at the end. Tabs share the width, as Chrome's, from 173 pt down to
 //! a favicon's room. The traffic lights centre on the strip's middle.
 
 use bay_state::store::StripEntry;
@@ -176,8 +176,7 @@ pub fn render(
             })
             .into_any_element(),
     );
-    let shell_dl = view.shell.clone();
-    let w_dl = view.id.clone();
+    let library = crate::library::library_button(&view.shell, &view.id, theme, cx);
     div()
         .id("tab-strip")
         .absolute()
@@ -210,31 +209,11 @@ pub fn render(
         )
         .child(
             div()
-                .id("strip-downloads")
                 .absolute()
                 .right(px(8.))
-                .top(px(STRIP_MID - DOWNLOADS_BOX / 2.))
-                .size(px(DOWNLOADS_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(10.))
-                .role(Role::Button)
-                .aria_label("Downloads")
-                .hover(|b| b.bg(color(&theme.toolbar_hover)))
-                .child(
-                    Icon::new("arrow.down.circle")
-                        .size(16.)
-                        .color(color(&theme.icon)),
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let w = w_dl.clone();
-                    update_store(&shell_dl, cx, |b| {
-                        let open = b.window_ui.get(&w).is_some_and(|ui| ui.downloads_open);
-                        b.set_downloads_open(&w, !open);
-                    });
-                }),
+                .top(px(STRIP_MID - 14.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(library),
         )
         .into_any_element()
 }

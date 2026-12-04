@@ -62,7 +62,7 @@ fn open_sheet(
     cx.notify();
 }
 
-fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     save_texts(view, cx);
     view.pane_state.plugin_sheet = None;
     cx.notify();

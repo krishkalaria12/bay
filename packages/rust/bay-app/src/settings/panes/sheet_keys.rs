@@ -4,7 +4,7 @@
 use gpui::{Context, KeyDownEvent};
 
 use super::data::Sheet;
-use super::{autofill, links, live_folders, passwords, privacy};
+use super::{autofill, links, live_folders, passwords, plugins, privacy};
 use crate::settings::SettingsWindow;
 
 /// A key the focused field left: ↩ or Escape for the sheet in front.
@@ -52,6 +52,10 @@ fn submit(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
         }
         Some(_) => return false,
         None => {}
+    }
+    if view.pane_state.plugin_sheet.is_some() {
+        plugins::close_sheet(view, cx);
+        return true;
     }
     if view.pane_state.rule_sheet.is_some() {
         links::save_rule(view, cx);

@@ -4,7 +4,9 @@
 //! a rename) comes back in.
 
 mod files;
+mod live;
 mod paint;
+pub(crate) use paint::decode as decode_image;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -133,6 +135,7 @@ pub struct EaselPage {
     focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     saved: u64,
+    live: live::Clips,
     handle: AnyWindowHandle,
     /// Where the keyboard was when the page last drew, for the dev harness: "field", "canvas" or "".
     focused: &'static str,
@@ -162,7 +165,11 @@ impl EaselPage {
             }
         })
         .detach();
-        let field = cx.new(|cx| TextInput::new("", cx));
+        let field = cx.new(|cx| {
+            let mut field = TextInput::new("", cx);
+            field.set_multiline(4, cx);
+            field
+        });
         cx.subscribe_in(&field, window, |this, field, _: &TextChanged, _, cx| {
             this.editor.editor_text = Some(field.read(cx).text().to_owned());
         })
@@ -195,6 +202,7 @@ impl EaselPage {
             focus: cx.focus_handle(),
             bounds: Rc::new(Cell::new(Bounds::default())),
             saved: 0,
+            live: live::Clips::default(),
             handle: window.window_handle(),
             focused: "",
         };
@@ -627,6 +635,28 @@ impl EaselPage {
         }
     }
 
+    fn share_web(&self, _window: &Window, cx: &mut Context<Self>) {
+        let (id, generation) = (
+            self.editor.document.id.clone(),
+            self.editor.document.created_at,
+        );
+        let (view, handle, window) = (cx.weak_entity(), self.handle, self.window_id.clone());
+        crate::prompts::when_confirmed(crate::prompts::ConfirmOptions::new("Share Easel?", "Publish a snapshot anyone with the link can view. Local file paths and live sessions stay on this Mac.", "Publish and Copy Link").within(&window), cx, move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |page, cx| {
+                    let current = crate::library::state(cx).and_then(|s| s.data.easels.get(&id));
+                    if current.is_none_or(|d| d.created_at != generation) || page.editor.document.id != id { return }
+                    let doc = &page.editor.document;
+                    let snapshot = files::embedded_png(doc, window).and_then(|png| bay_runtime::easel::export::share_snapshot(doc, &doc.title, png.as_ref()));
+                    match snapshot {
+                        Ok(snapshot) => crate::sharing::easels::publish(&id, snapshot, &page.window_id, cx),
+                        Err(message) => crate::toast::show(cx, &page.window_id, crate::toast::Toast::plain("Couldn't Share Easel").message(message)),
+                    }
+                });
+            });
+        });
+    }
+
     /// The Easel actions menu (more): rename, the canvas's colour, the selection's commands, export, delete.
     fn more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.document() else {
@@ -651,6 +681,8 @@ impl EaselPage {
             MenuItem::separator(),
             MenuItem::action("html", "Export as HTML…"),
             MenuItem::action("share", "Share PNG…"),
+            MenuItem::action("shareWeb", "Share Easel…"),
+            MenuItem::action("stopSharing", "Stop Sharing Easel…"),
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Easel…"),
         ];
@@ -675,6 +707,21 @@ impl EaselPage {
             "deleteSelection" => self.editor.delete_selection(),
             "html" => return self.export_html(window, cx),
             "share" => return self.share_png(window, cx),
+            "shareWeb" => return self.share_web(window, cx),
+            "stopSharing" => {
+                let window = self.window_id.clone();
+                crate::prompts::when_confirmed(
+                    crate::prompts::ConfirmOptions::new(
+                        "Stop Sharing Easel?",
+                        "Anyone with the link will no longer be able to view it.",
+                        "Stop Sharing",
+                    )
+                    .within(&window),
+                    cx,
+                    move |cx| crate::sharing::easels::before_delete(&id, &window, cx, |_, _| {}),
+                );
+                return;
+            }
             "delete" => {
                 crate::library::remove_easel(&self.shell, &self.window_id, &id, cx);
                 return;
@@ -1156,7 +1203,15 @@ impl EaselPage {
         )
     }
 
-    fn canvas_area(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn canvas_area(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let live = self
+            .live
+            .render(&self.editor, &self.shell, &self.window_id, window, cx);
         let me = cx.entity();
         let painted = cx.entity();
         let bounds = self.bounds.clone();
@@ -1307,6 +1362,7 @@ impl EaselPage {
                 this.sync(window, cx);
             }))
             .child(surface)
+            .children(live)
             .when(empty, |d| {
                 d.child(
                     div()
@@ -1372,7 +1428,7 @@ impl Render for EaselPage {
             .bg(color(&theme.panel))
             .child(self.header(&theme, cx))
             .child(self.toolbar(&theme, cx))
-            .child(self.canvas_area(&theme, cx))
+            .child(self.canvas_area(&theme, window, cx))
             .into_any_element()
     }
 }

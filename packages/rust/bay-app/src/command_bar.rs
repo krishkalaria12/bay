@@ -290,20 +290,27 @@ impl CommandBar {
             .unwrap_or(true);
         let private = b.windows.get(&self.window_id).is_some_and(|w| w.incognito);
         let result = build_suggestions(&self.typed, &source, &options);
-        let has_page = b
+        let url = b
             .active_tab_id(&self.window_id, None)
             .and_then(|id| b.tabs.get(&id))
-            .is_some_and(|tab| !tab.url.is_empty());
-        let mut actions = bar_actions(b, &self.window_id, false, crate::commands::runs);
-        actions.extend(crate::plugins::bar_commands(has_page).into_iter().map(
-            |(id, title, icon, keywords)| BarAction {
-                id,
-                title,
-                icon,
-                hint: None,
-                keywords,
-            },
-        ));
+            .map_or("", |tab| tab.url.as_str());
+        let mut actions = bar_actions(
+            b,
+            &self.window_id,
+            crate::boosts::available(url),
+            crate::commands::runs,
+        );
+        actions.extend(
+            crate::plugins::bar_commands(!url.is_empty())
+                .into_iter()
+                .map(|(id, title, icon, keywords)| BarAction {
+                    id,
+                    title,
+                    icon,
+                    hint: None,
+                    keywords,
+                }),
+        );
         let (lead, after) = shown_actions(&query, &actions);
         self.items = with_actions(result.items, lead.as_ref(), &after);
         self.actions = lead.into_iter().chain(after).collect();

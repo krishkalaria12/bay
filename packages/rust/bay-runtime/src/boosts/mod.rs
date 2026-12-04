@@ -270,6 +270,26 @@ pub fn all(document: &Map<String, Value>) -> Vec<Boost> {
     boosts
 }
 
+/// An editor belongs to one site's current Boost, never a different site's page in the same tab.
+pub fn editor_matches(document: &Map<String, Value>, id: &str, url: &str) -> bool {
+    let Some(host) = for_url(url) else {
+        return false;
+    };
+    all(document).iter().any(|b| b.id == id && b.host == host)
+}
+
+pub fn picker_message_allowed(
+    document: &Map<String, Value>,
+    id: &str,
+    url: &str,
+    generation: &str,
+    message: &Value,
+) -> bool {
+    !generation.is_empty()
+        && message["pickerId"].as_str() == Some(generation)
+        && editor_matches(document, id, url)
+}
+
 pub fn script(document: &Map<String, Value>, id: &str) -> Script {
     let value = &document
         .get("scripts")
@@ -380,6 +400,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editor_and_picker_cannot_follow_a_tab_to_another_host_or_accept_old_documents() {
+        let mut d = Map::new();
+        put(
+            &mut d,
+            &new_boost("x", "a.example", 1., "My Boost").unwrap(),
+        );
+        assert!(editor_matches(&d, "x", "https://a.example/one"));
+        assert!(picker_message_allowed(
+            &d,
+            "x",
+            "https://a.example/two",
+            "new",
+            &json!({"pickerId":"new"})
+        ));
+        assert!(!editor_matches(&d, "x", "https://b.example/"));
+        assert!(!picker_message_allowed(
+            &d,
+            "x",
+            "https://a.example/",
+            "new",
+            &json!({"pickerId":"old"})
+        ));
+        assert!(!editor_matches(&d, "x", "bay://history"));
+        d.clear();
+        assert!(!editor_matches(&d, "x", "https://a.example/"));
+    }
+
+    #[test]
     fn untrusted_selectors_fonts_and_numeric_fields_cannot_escape_the_sheet() {
         let b=normalize(&json!({"id":"x","host":"WWW.Example.com.","font":"Evil\"; } body { color: red","size":99,"zaps":[".a",".a","}{ body","div /* x */"],"textCase":"shout","color":{"accent":"bad","contrast":4}})).unwrap();
         assert_eq!(b.host, "example.com");
@@ -411,6 +459,29 @@ mod tests {
         ] {
             assert_eq!(clean_selector(valid).as_deref(), Some(valid));
         }
+    }
+
+    #[test]
+    fn saved_script_flags_never_bypass_consent() {
+        let mut d = Map::new();
+        put(
+            &mut d,
+            &new_boost("x", "a.example", 1., "My Boost").unwrap(),
+        );
+        d.insert(
+            "scripts".into(),
+            json!({"x":{"enabled":true,"privateWindows":true,"code":"window.fixture=1"}}),
+        );
+        assert_eq!(engine_boosts(&d)[0]["script"], "");
+        assert_eq!(engine_boosts(&d)[0]["scriptInPrivate"], false);
+        d.insert("scriptsAcknowledged".into(), json!(true));
+        assert!(
+            engine_boosts(&d)[0]["script"]
+                .as_str()
+                .unwrap()
+                .contains("window.fixture")
+        );
+        assert_eq!(engine_boosts(&d)[0]["scriptInPrivate"], true);
     }
 
     #[test]

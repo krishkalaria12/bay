@@ -1240,3 +1240,29 @@ impl Render for SpacePanel {
         .with_priority(2)
     }
 }
+
+/// Change Icon… opens the existing space editor with its icon chooser already showing.
+pub fn open_icon(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
+    let Some((handle, view)) = shell.read(cx).window_view(window_id, cx) else {
+        return;
+    };
+    let (shell, window, space) = (shell.clone(), window_id.to_owned(), space_id.to_owned());
+    shell.update(cx, |s, cx| {
+        s.edit_space = Some((window.clone(), space.clone(), false));
+        s.changed(cx);
+    });
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, native, cx| {
+            let _ = view.update(cx, |view, cx| {
+                let panel =
+                    cx.new(|cx| SpacePanel::new(shell, window, Some(space), false, native, cx));
+                panel.update(cx, |p, cx| {
+                    p.picking_icon = true;
+                    cx.notify();
+                });
+                view.space_panel = Some(panel);
+                cx.notify();
+            });
+        });
+    });
+}
