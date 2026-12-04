@@ -26,6 +26,7 @@ use gpui::{App, Entity, Global};
 use serde_json::Value;
 
 use crate::app::{Inbound, Shell};
+use crate::sharing::sheet;
 pub(crate) use crate::toast;
 
 pub use layer::layer;
@@ -67,6 +68,8 @@ pub enum Reply {
         tab_id: String,
         image: Option<Value>,
     },
+    /// The page as it's shown, a base64 PNG, for the developer's screenshot.
+    Screenshot { tab_id: String, png: Option<String> },
     /// The selection and the text round it, for a quote card.
     Quote {
         tab_id: String,
@@ -85,12 +88,14 @@ pub fn session(tab_id: &str, cx: &App) -> Option<Session> {
         .and_then(|s| s.captures.session(tab_id).cloned())
 }
 
-/// The commands of the menu bar's: Capture, Capture Full Page, Capture in Portrait, on the shown tab.
+/// The commands of the menu bar's: Capture, Capture Full Page, Capture in Portrait, on the shown tab; and Developer
+/// Mode's Copy Screenshot.
 pub fn command(shell: &Shell, command: &str, tab_id: &str, cx: &mut App) {
     match command {
         "capture" => begin(shell, tab_id, None, cx),
         "captureFullPage" => full_page(shell, tab_id, cx),
         "capturePortrait" => portrait(shell, tab_id, cx),
+        "copyScreenshot" => screenshot(shell, tab_id),
         _ => {}
     }
 }
@@ -318,6 +323,7 @@ pub fn reply(shell: &Shell, reply: Reply, cx: &mut App) {
             saved_toast(cx, &window, saved, "Saved Full Page Capture");
         }
         Reply::Portrait { tab_id, image } => framed(shell, &tab_id, image, cx),
+        Reply::Screenshot { tab_id, png } => screenshot_taken(shell, &tab_id, png, cx),
         Reply::Quote {
             tab_id,
             url,
@@ -364,7 +370,7 @@ fn save_to_downloads(path: &str, name: &str) -> Option<String> {
 }
 
 /// The picture on the clipboard. A check sets `BAY_DEV_CLIPBOARD` to a file, and the copy is noted there instead.
-fn copy_to_clipboard(path: &str, link: Option<&str>) -> bool {
+pub(crate) fn copy_to_clipboard(path: &str, link: Option<&str>) -> bool {
     if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
         use std::io::Write;
         let line = format!("{path}\t{}\n", link.unwrap_or_default());
@@ -417,6 +423,54 @@ pub fn copy(shell: &Shell, tab_id: &str, cx: &mut App) {
         toast::Toast::new("doc.on.doc", "Copied Capture")
     } else {
         toast::Toast::new(ICON, "Couldn’t Copy the Capture")
+    };
+    toast::show(cx, &window, shown);
+}
+
+/// Share: the share sheet for the picture, under its own name; the capture stays up.
+pub fn share(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    let Some(session) = state(cx).captures.ready(tab_id).cloned() else {
+        return;
+    };
+    let (Some(image), Some(window)) = (session.image, window_of(shell.read(cx), tab_id)) else {
+        return;
+    };
+    sheet::share_file(&image.path, &session.name, None, &window);
+}
+
+/// Copy Screenshot (Developer Mode): the page as it's shown, on the clipboard.
+fn screenshot(shell: &Shell, tab_id: &str) {
+    let Some(live) = shell.live(tab_id) else {
+        return;
+    };
+    let (queue, tab) = (shell.queue(), tab_id.to_owned());
+    engine::page_screenshot(live.page(), move |png| {
+        let _ = queue.unbounded_send(Inbound::Capture(Reply::Screenshot { tab_id: tab, png }));
+    });
+}
+
+/// The screenshot came back: copied, said in a toast. A check notes it in `BAY_DEV_CLIPBOARD`'s log instead.
+fn screenshot_taken(shell: &Shell, tab_id: &str, png: Option<String>, cx: &mut App) {
+    let Some(window) = window_of(shell, tab_id) else {
+        return;
+    };
+    let copied = png.is_some_and(|png| match std::env::var_os("BAY_DEV_CLIPBOARD") {
+        Some(log) => {
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .and_then(|mut f| writeln!(f, "screenshot\t{} bytes of base64", png.len()))
+                .is_ok()
+        }
+        None => engine::copy_png(&png),
+    });
+    let shown = if copied {
+        toast::Toast::new("camera", "Copied Screenshot").message("The page as it's shown now.")
+    } else {
+        toast::Toast::new("camera", "Couldn’t Take a Screenshot")
+            .message("The page didn’t paint in time.")
     };
     toast::show(cx, &window, shown);
 }
@@ -691,7 +745,7 @@ pub fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut A
 /// What the dev harness reads: each tab's capture and each window's toast.
 pub fn describe(cx: &App) -> Value {
     let Some(s) = cx.try_global::<CaptureState>() else {
-        return serde_json::json!({ "sessions": {}, "toasts": {} });
+        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx) });
     };
     let sessions: serde_json::Map<String, Value> = s
         .captures
@@ -713,13 +767,14 @@ pub fn describe(cx: &App) -> Value {
             ))
         })
         .collect();
-    serde_json::json!({ "sessions": sessions, "toasts": s.toasts.describe() })
+    serde_json::json!({ "sessions": sessions, "toasts": toast::describe(cx) })
 }
 
 /// A check's step (`{"app": "capture", "dev": {…}}`): `{"begin": tab}`, `{"message": tab, "data": {…}}` as the page's
 /// selection sends it, `{"copy" | "save" | "library" | "retake" | "close" | "markup": tab}`, `{"fullPage" | "portrait" |
-/// "quote": tab}`, or `{"quoteCard": {text, title, url, colors, dark}}` (rendered only, its file in the log). Steps that
-/// copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard.
+/// "quote" | "share" | "screenshot": tab}`, or `{"quoteCard": {text, title, url, colors, dark}}` (rendered only, its file
+/// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
+/// notes what it would share.
 pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
     let tab = |k: &str| dev.get(k).and_then(Value::as_str).map(str::to_owned);
     let off_clipboard = std::env::var_os("BAY_DEV_CLIPBOARD").is_some();
@@ -745,6 +800,11 @@ pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
         full_page(shell, &t, cx);
     } else if let Some(t) = tab("portrait").filter(|_| off_clipboard) {
         portrait(shell, &t, cx);
+    } else if let Some(t) = tab("share") {
+        let entity = cx.entity();
+        cx.defer(move |cx| share(&entity, &t, cx));
+    } else if let Some(t) = tab("screenshot").filter(|_| off_clipboard) {
+        screenshot(shell, &t);
     } else if let Some(t) = tab("quote").filter(|_| off_clipboard) {
         share_selection_quote(shell, &t, cx);
     } else if let Some(card) = dev.get("quoteCard") {
