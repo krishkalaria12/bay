@@ -104,7 +104,7 @@ chromium linux chromium-bay-window-identity-linux.patch
 chromium all chromium-injected-author-sheet-order.patch
 
 chromium all chromium-devtools-control-token.patch
-chromium mac chromium-devtools-background-target.patch
+chromium all chromium-devtools-background-target.patch
 
 chromium all chromium-scripts-policy.patch
 chromium win,linux chromium-page-interactions-webui.patch
