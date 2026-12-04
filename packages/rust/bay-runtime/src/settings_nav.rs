@@ -27,7 +27,7 @@ const fn item(
     }
 }
 
-/// The sidebar's two sections (SECTIONS), Engines among them only where WebKit is (it isn't, yet).
+/// The sidebar's two sections (SECTIONS).
 pub const SECTIONS: [&[PaneItem]; 2] = [
     &[
         item(
@@ -136,6 +136,13 @@ pub const SECTIONS: [&[PaneItem]; 2] = [
             "calendar",
             "#FF453A",
             "meetings events",
+        ),
+        item(
+            "engines",
+            "Engines",
+            "safari",
+            "#0A84FF",
+            "webkit chromium safari streaming protected video site rules",
         ),
         item(
             "advanced",
@@ -262,15 +269,12 @@ pub struct SettingEntry {
     pub top_tabs_title: Option<String>,
 }
 
-/// Every setting the search knows; Engines' only where WebKit is (it isn't, yet).
+/// Every setting the search knows.
 pub fn settings() -> &'static [SettingEntry] {
     static SETTINGS: std::sync::OnceLock<Vec<SettingEntry>> = std::sync::OnceLock::new();
     SETTINGS.get_or_init(|| {
         serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
             .unwrap_or_default()
-            .into_iter()
-            .filter(|e| e.pane != "engines")
-            .collect()
     })
 }
 

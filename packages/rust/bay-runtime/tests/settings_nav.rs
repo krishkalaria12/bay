@@ -30,7 +30,7 @@ fn back_and_forward_walk_the_panes_seen() {
 
 #[test]
 fn a_search_finds_panes_by_title_and_words() {
-    assert_eq!(search("").iter().map(Vec::len).sum::<usize>(), 16);
+    assert_eq!(search("").iter().map(Vec::len).sum::<usize>(), 17);
     let found: Vec<&str> = search("cookies").remove(0).iter().map(|i| i.id).collect();
     assert_eq!(found, ["privacy"]);
     assert_eq!(search("TAB").remove(0)[0].id, "tabs");
@@ -42,8 +42,8 @@ fn a_search_finds_single_settings_titles_first() {
     use bay_runtime::settings_nav::{find_settings, settings};
     assert!(settings().len() > 80);
     assert!(
-        settings().iter().all(|e| e.pane != "engines"),
-        "no WebKit, no Engines pane"
+        settings().iter().any(|e| e.pane == "engines"),
+        "WebKit's engine settings are searchable"
     );
     assert!(find_settings("w").is_empty(), "one letter finds nothing");
     let found: Vec<&str> = find_settings("warn quit")
@@ -66,4 +66,18 @@ fn a_dragged_space_lands_between_the_rows() {
     assert_eq!(reordered(&ids, "b", 1), ["a", "b", "c"]);
     assert_eq!(reordered(&ids, "b", 2), ["a", "b", "c"]);
     assert_eq!(reordered(&ids, "x", 0), ["a", "b", "c"]);
+}
+
+#[test]
+fn engine_settings_have_a_sidebar_destination_and_searchable_controls() {
+    use bay_runtime::settings_nav::find_settings;
+    assert_eq!(item_of("engines").title, "Engines");
+    let mut nav = Nav::default();
+    nav.go("engines", None);
+    assert_eq!(nav.pane, "engines");
+    assert!(
+        find_settings("bring sign-ins")
+            .iter()
+            .any(|e| e.id == "engines.engineSignIns")
+    );
 }

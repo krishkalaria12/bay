@@ -8,6 +8,7 @@ mod autofill;
 mod calendar;
 mod coding_agents;
 pub(super) mod data;
+mod engines;
 mod extensions;
 mod general;
 mod general_rows;
@@ -59,6 +60,7 @@ pub fn pane(
         "passwords" => passwords::pane(view, theme, cx),
         "autofill" => autofill::pane(view, theme, cx),
         "extensions" => extensions::pane(view, theme, cx),
+        "engines" => engines::pane(view, theme, cx),
         "sync" => sync::pane(view, theme, cx),
         "shortcuts" => shortcuts::pane(view, theme, cx),
         "links" => links::pane(view, theme, cx),
@@ -189,7 +191,8 @@ pub fn pane_sheet(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    links::rule_sheet(view, theme, cx)
+    engines::sheet(view, theme, cx)
+        .or_else(|| links::rule_sheet(view, theme, cx))
         .or_else(|| plugins::plugin_sheet(view, theme, cx))
         .or_else(|| live_folders::connect_sheet(view, theme, cx))
         .or_else(|| coding_agents::spaces_sheet(view, theme, cx))

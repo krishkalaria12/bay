@@ -30,6 +30,13 @@ pub struct RuleSheet {
     pub error: Option<String>,
 }
 
+pub struct EngineRuleSheet {
+    pub editing: Option<String>,
+    pub site: Entity<TextInput>,
+    pub engine: String,
+    pub error: Option<String>,
+}
+
 #[derive(Default)]
 pub struct PaneState {
     pub shortcut_query: Option<Entity<TextInput>>,
@@ -45,6 +52,11 @@ pub struct PaneState {
     /// Spelling's switch, as the engine's first profile has it (None until it answers).
     pub spell_check: Option<bool>,
     pub asked_spelling: bool,
+    pub engine_rule: Option<EngineRuleSheet>,
+    pub engine_differences: bool,
+    pub passkey_access: Option<serde_json::Value>,
+    pub asked_passkeys: bool,
+    pub asking_passkeys: bool,
 }
 
 impl PaneState {
