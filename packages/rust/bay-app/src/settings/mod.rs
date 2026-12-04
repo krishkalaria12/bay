@@ -84,6 +84,10 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
                     view.nav.go(pane, space_id);
+                    view.scroll.set_offset(point(px(0.), px(0.)));
+                    view.scroll_to_mark = false;
+                    view.pane_state.recording = None;
+                    controls::set_mark(None);
                 }
                 window.activate_window();
                 cx.notify();
