@@ -593,6 +593,8 @@ impl Render for Editor {
             self.preview = None;
         } else if self.marks.current.is_none() && self.preview.as_ref().is_none_or(|p| p.key != key)
         {
+            // A failed rebuild must show current vectors, never a previous mark set.
+            self.preview = None;
             // Use the export compositor for settled marks too: multiply highlighter, rounded boxes and text shadows.
             if let Some(image) =
                 bay_engine::macos::capture::markup(&self.image.path, &self.marks.to_json(), ppp)
