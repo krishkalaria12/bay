@@ -2,4 +2,5 @@
 func registerMacServices() {
   registerTidyServices()
   registerLocalFileServices()
+  registerNotificationServices()
 }

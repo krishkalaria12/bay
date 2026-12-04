@@ -27,8 +27,9 @@ const SYSTEM_FRAMEWORKS: [&str; 10] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 2] = [
+const SHARED_SWIFT: [&str; 3] = [
     "desktop/ios/LocalFileAccess.swift",
+    "desktop/ios/Notifications.swift",
     "desktop/ios/TidyNames.swift",
 ];
 
@@ -72,6 +73,7 @@ fn main() {
     sources.push(manifest.join("src/macos/media.mm"));
     sources.push(manifest.join("src/macos/site.mm"));
     sources.push(manifest.join("src/macos/prompts.mm"));
+    sources.push(manifest.join("src/macos/mac.mm"));
     for file in sources.iter().chain(&files(&glue, "h")) {
         println!("cargo:rerun-if-changed={}", file.display());
     }

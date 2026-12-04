@@ -1347,6 +1347,7 @@ impl Shell {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
+                crate::mac::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 if let PageEvent::Swipe {
                     phase,
@@ -1387,6 +1388,7 @@ impl Shell {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
+                crate::mac::set_active(active);
             }
             Inbound::App(AppEvent::Pressure(level)) => {
                 use bay_runtime::lifecycle::Pressure;
@@ -1513,6 +1515,7 @@ impl Shell {
         // The calendar's reads and alert, and the sweep of the call groups.
         if !self.quitting {
             changed |= crate::calendar::tick(&mut self.store, cx);
+            crate::mac::tick();
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {
