@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod controls;
+pub mod developer;
 pub mod link_preview;
 pub mod selection;
 pub mod zoom;
