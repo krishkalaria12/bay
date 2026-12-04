@@ -460,10 +460,24 @@ fn delete_entry(
     });
 }
 
+fn card_digits(sheet: &CardSheet, cx: &gpui::App) -> Option<usize> {
+    sheet.number.as_ref().map(|number| {
+        number
+            .read(cx)
+            .text()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .count()
+    })
+}
+
 pub(super) fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Card(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
+    if card_digits(sheet, cx).is_some_and(|digits| digits < 12) {
+        return;
+    }
     let card = model::card_to_save(
         sheet.saved.as_ref().map(|c| c.id.as_str()),
         sheet.name.read(cx).text(),
@@ -709,13 +723,7 @@ fn card_sheet(
             },
         )
     };
-    let digits = sheet.number.as_ref().map(|n| {
-        n.read(cx)
-            .text()
-            .chars()
-            .filter(char::is_ascii_digit)
-            .count()
-    });
+    let digits = card_digits(sheet, cx);
     let title = match &sheet.saved {
         Some(c) => c.title(),
         None => "Add Card".to_owned(),
