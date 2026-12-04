@@ -191,6 +191,51 @@ pub fn collector(
     Some(parsed.to_string())
 }
 
+/// Saves consent atomically; an opt-out falls back to disabling the old file in place before giving up.
+pub fn write_consent(dir: &bay_state::DataDir, text: &str, sharing: bool) -> std::io::Result<()> {
+    let path = dir.path(STATE_DOC).map_err(std::io::Error::other)?;
+    save_consent_with(&path, text, sharing, || {
+        dir.write(STATE_DOC, text).map_err(std::io::Error::other)
+    })
+}
+
+fn save_consent_with(
+    path: &std::path::Path,
+    text: &str,
+    sharing: bool,
+    atomic: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let failure = match atomic() {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    if sharing {
+        return Err(failure);
+    }
+    if std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        if let Ok(mut file) = options.open(path) {
+            // A partial or empty document also reloads as opted out.
+            file.write_all(text.as_bytes())?;
+            return file.sync_all();
+        }
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(failure),
+    }
+}
+
 /// One HTTP attempt, identified so opt-out or a later generation can discard its reply.
 pub struct Delivery {
     pub generation: u64,
@@ -221,6 +266,10 @@ impl Client {
         {
             saved.sharing = false;
             saved.install_id = None;
+        }
+        if !saved.sharing {
+            saved.install_id = None;
+            saved.session_open = false;
         }
         let queue = queue
             .and_then(|s| serde_json::from_str::<Queue>(s).ok())
@@ -372,6 +421,37 @@ fn otlp_attributes(values: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_atomic_opt_out_cannot_restore_the_previous_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATE_DOC);
+        std::fs::write(&path, r#"{"version":1,"sharing":true,"installId":"old"}"#).unwrap();
+        let off = Client::read(None, None).documents().0;
+        save_consent_with(&path, &off, false, || {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .unwrap();
+        let state = std::fs::read_to_string(&path).unwrap();
+        let restored = Client::read(Some(&state), None);
+        assert!(!restored.saved.sharing);
+        assert!(restored.saved.install_id.is_none());
+    }
+
+    #[test]
+    fn a_failed_opt_in_never_overwrites_the_saved_opt_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATE_DOC);
+        let off = Client::read(None, None).documents().0;
+        std::fs::write(&path, &off).unwrap();
+        assert!(
+            save_consent_with(&path, "on", true, || Err(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            )))
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), off);
+    }
 
     #[test]
     fn scratch_builds_cannot_contact_the_production_collector() {

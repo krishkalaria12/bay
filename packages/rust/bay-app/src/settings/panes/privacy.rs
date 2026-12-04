@@ -775,7 +775,7 @@ fn zoom_levels(
 
 /// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
 fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
-    vec![
+    let mut sections = vec![
         section_header(theme, "Usage reports", None),
         group(
             theme,
@@ -814,7 +814,15 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                 .into_any_element(),
             ],
         ),
-    ]
+    ];
+    if let Some(error) = crate::telemetry::error() {
+        sections.push(
+            kit::note(&error, 11.5, &theme.text_secondary)
+                .mt(px(8.))
+                .into_any_element(),
+        );
+    }
+    sections
 }
 
 // MARK: Sheets

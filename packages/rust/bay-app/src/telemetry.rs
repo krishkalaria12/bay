@@ -17,6 +17,7 @@ struct Telemetry {
     counts_at: f64,
     last_pane: Option<String>,
     request: Option<(u64, bay_engine::macos::shell::RequestToken)>,
+    error: Option<String>,
 }
 
 thread_local! {
@@ -46,18 +47,43 @@ fn isolated() -> bool {
 }
 
 fn persist() {
-    let docs = CLIENT.with_borrow(|c| c.as_ref().map(|c| c.client.documents()));
-    if let Some((state, queue)) = docs
-        && let Some(dir) = dir()
-    {
-        // Consent is written first: an interrupted opt-out must never replay the old queue next launch.
-        if let Err(error) = dir.write(STATE_DOC, &state) {
-            eprintln!("bay: telemetry consent couldn't be saved: {error}");
+    let docs = CLIENT.with_borrow(|c| {
+        c.as_ref()
+            .map(|c| (c.client.documents(), c.client.saved.sharing))
+    });
+    let Some(((state, queue), sharing)) = docs else {
+        return;
+    };
+    let Some(dir) = dir() else { return };
+    // Consent is written first: an interrupted opt-out must never replay the old queue next launch.
+    if let Err(error) = bay_runtime::telemetry::write_consent(&dir, &state, sharing) {
+        CLIENT.with_borrow_mut(|client| {
+            if let Some(client) = client.as_mut() {
+                client.client.set_sharing(false, String::new(), now());
+                client.error = Some("The sharing choice couldn't be saved. Sharing has stopped for this session. Check the data folder and available disk space before restarting Bay.".to_owned());
+            }
+        });
+        cancel_request();
+        let off = CLIENT.with_borrow(|client| client.as_ref().map(|c| c.client.documents()));
+        if let Some((off, empty)) = off {
+            let _ = bay_runtime::telemetry::write_consent(&dir, &off, false);
+            let _ = dir.write(QUEUE_DOC, &empty);
         }
-        if let Err(error) = dir.write(QUEUE_DOC, &queue) {
-            eprintln!("bay: telemetry queue couldn't be saved: {error}");
-        }
+        eprintln!("bay: telemetry consent couldn't be saved: {error}");
+        return;
     }
+    CLIENT.with_borrow_mut(|client| {
+        if let Some(client) = client.as_mut() {
+            client.error = None;
+        }
+    });
+    if let Err(error) = dir.write(QUEUE_DOC, &queue) {
+        eprintln!("bay: telemetry queue couldn't be saved: {error}");
+    }
+}
+
+pub fn error() -> Option<String> {
+    CLIENT.with_borrow(|client| client.as_ref().and_then(|c| c.error.clone()))
 }
 
 pub fn start() {
@@ -102,6 +128,7 @@ pub fn start() {
         counts_at: now,
         last_pane: None,
         request: None,
+        error: None,
     }));
     persist();
 }
@@ -250,7 +277,7 @@ pub fn prepare_quit() {
 }
 
 pub fn describe() -> Value {
-    json!({"sharing": sharing(), "askDone": ask_done(), "title": SHARING_TITLE, "summary": SHARING_SUMMARY})
+    json!({"sharing": sharing(), "askDone": ask_done(), "title": SHARING_TITLE, "summary": SHARING_SUMMARY, "error": error()})
 }
 
 /// The scratch harness can exercise consent without reaching a real collector.
