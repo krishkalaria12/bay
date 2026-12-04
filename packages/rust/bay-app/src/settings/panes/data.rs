@@ -56,6 +56,7 @@ pub enum Sheet {
     FilterLists,
     Site(super::privacy::SiteSheet),
     AddList(super::privacy::AddListSheet),
+    MyFilters(super::privacy::MyFiltersSheet),
     DnsTemplate(super::privacy::DnsSheet),
     WhatsSent,
     Password(super::passwords::PasswordSheet),
@@ -182,6 +183,7 @@ pub fn sheet(
         Sheet::FilterLists
         | Sheet::Site(_)
         | Sheet::AddList(_)
+        | Sheet::MyFilters(_)
         | Sheet::DnsTemplate(_)
         | Sheet::WhatsSent => super::privacy::sheet(view, theme, cx)?,
         Sheet::Password(_) => super::passwords::sheet(view, theme, cx)?,

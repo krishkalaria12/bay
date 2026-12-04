@@ -21,6 +21,7 @@ mod passwords;
 mod plugins;
 mod privacy;
 mod search;
+mod sheet_keys;
 mod shortcuts;
 mod spaces;
 mod sync;
@@ -40,6 +41,7 @@ use super::controls::not_yet;
 pub use app_icon::restore as restore_app_icon;
 pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
+pub use sheet_keys::on_key as sheet_key;
 pub use sync::open_sheet as open_sync_sheet;
 
 pub fn pane(

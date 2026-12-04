@@ -197,7 +197,7 @@ fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 }
 
 /// Connect: the fields checked with the service.
-fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(source) = view
         .pane_state
         .live_sheet

@@ -9,6 +9,7 @@
 
 pub mod ask_page;
 pub mod bookmark_dialog;
+pub mod bookmark_move;
 pub mod bookmark_sync;
 pub mod bookmarks_page;
 pub mod boosts;
@@ -63,3 +64,5 @@ pub mod windows;
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};
 pub use saver::Saver;
 pub use windows::{WindowOp, WindowSpec, Windows};
+
+pub mod telemetry;

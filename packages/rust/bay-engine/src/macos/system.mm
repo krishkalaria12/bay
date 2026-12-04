@@ -1,6 +1,7 @@
 // What Settings reads from macOS beyond the windows (src/macos/system.rs): Calendar access and the calendars, as
 // packages/desktop/ios/Calendar.swift reports them, and the app's icon, as AppIcon.swift keeps it. Main thread only.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <EventKit/EventKit.h>
 
 #include <atomic>
@@ -174,4 +175,31 @@ extern "C" char *bay_system_choose_folder(const char *prompt) {
   panel.allowsMultipleSelection = NO;
   panel.prompt = @(prompt);
   return [panel runModal] == NSModalResponseOK && panel.URL ? strdup(panel.URL.path.UTF8String) : nullptr;
+}
+
+// The virtual key for a character in the current keyboard layout, without shift or option.
+extern "C" int bay_system_key_code(const char *key) {
+  NSString *wanted = [@(key ?: "") lowercaseString];
+  TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+  if (!source) return -1;
+  CFDataRef data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+  int found = -1;
+  if (data) {
+    const UCKeyboardLayout *layout = reinterpret_cast<const UCKeyboardLayout *>(CFDataGetBytePtr(data));
+    for (UInt16 code = 0; code < 128; ++code) {
+      UInt32 dead = 0;
+      UniChar chars[8];
+      UniCharCount length = 0;
+      OSStatus status = UCKeyTranslate(layout, code, kUCKeyActionDown, 0, LMGetKbdType(),
+                                      kUCKeyTranslateNoDeadKeysBit, &dead, 8, &length, chars);
+      if (status != noErr || !length) continue;
+      NSString *text = [[NSString alloc] initWithCharacters:chars length:length];
+      if ([text.lowercaseString isEqualToString:wanted]) {
+        found = code;
+        break;
+      }
+    }
+  }
+  CFRelease(source);
+  return found;
 }

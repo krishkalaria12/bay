@@ -38,7 +38,17 @@ const ManifestSchema = v.object({
 
 const StatusSchema = v.object({
   generation: v.optional(v.number()),
-  profiles: v.optional(v.record(v.string(), v.object({ ok: v.optional(v.boolean()) }))),
+  profiles: v.optional(
+    v.record(
+      v.string(),
+      v.object({
+        ok: v.optional(v.boolean()),
+        removed: v.optional(v.boolean()),
+        disabled: v.optional(v.boolean()),
+        error: v.optional(v.string()),
+      }),
+    ),
+  ),
 });
 
 const RunAtSchema = v.picklist(["document-start", "document-end", "document-idle"]);

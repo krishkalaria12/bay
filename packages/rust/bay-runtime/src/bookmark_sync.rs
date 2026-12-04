@@ -5,7 +5,7 @@
 //!
 //! No engine here: `BookmarkSync` says what to ask of Chrome (`Job`), and the app hands back the answers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bay_state::Browser;
 use bay_state::JsNumber;
@@ -13,6 +13,8 @@ use bay_state::store::{BookmarkNode, Bookmarks, Roots, is_incognito_space, root_
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::bookmark_move::{LEGACY_FILE, launch_trees, moves, read_legacy};
 
 pub const CACHE_FILE: &str = "bookmarks-cache.json";
 
@@ -523,6 +525,27 @@ pub enum Job {
         profile: String,
         ops: Vec<BookmarkOp>,
     },
+    /// Add the old bookmarks.json's bookmarks (nn_bookmarks_apply); `move_done` takes the answer.
+    Move {
+        profile: String,
+        ops: Vec<BookmarkOp>,
+    },
+}
+
+/// The old bookmarks.json on its way into Chrome: nothing is read until it's there.
+#[derive(Default)]
+enum Move {
+    #[default]
+    None,
+    /// What's still to send, and whether a profile's is in flight.
+    Moving {
+        left: VecDeque<(String, Vec<BookmarkOp>)>,
+        busy: bool,
+    },
+    /// In Chrome: the file can go.
+    Moved,
+    /// Chrome didn't take it, or it couldn't be read: the file stays for the next launch.
+    Kept,
 }
 
 #[derive(Default)]
@@ -547,6 +570,7 @@ pub struct BookmarkSync {
     seen: Option<Bookmarks>,
     started: bool,
     cache_due: bool,
+    moving: Move,
 }
 
 impl BookmarkSync {
@@ -570,6 +594,52 @@ impl BookmarkSync {
         self.seen = Some(b.bookmarks.clone());
     }
 
+    /// Moves the app's old bookmarks.json into Chrome before any tree is read (migrate): its trees show meanwhile at a
+    /// launch with no cache. Call right after `start`.
+    pub fn move_in(&mut self, b: &mut Browser, json: &str) {
+        let legacy = match read_legacy(json) {
+            Ok(Some(legacy)) => legacy,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("bay: the old {LEGACY_FILE} couldn't be read: {error}");
+                self.moving = Move::Kept;
+                return;
+            }
+        };
+        if self.engines.values().all(|e| e.shown.is_none()) {
+            for (engine, flat) in launch_trees(b, &legacy) {
+                adopt(b, &engine, &flat, false);
+                self.engines.entry(engine).or_default().shown = Some(flat);
+            }
+            self.seen = Some(b.bookmarks.clone());
+        }
+        let left: VecDeque<_> = moves(b, &legacy).into();
+        self.moving = if left.is_empty() {
+            Move::Moved
+        } else {
+            Move::Moving { left, busy: false }
+        };
+    }
+
+    /// Chrome answered a `Job::Move`: true when it skipped none (an add whose address it can't keep is dropped).
+    pub fn move_done(&mut self, ok: bool) {
+        match &mut self.moving {
+            Move::Moving { .. } if !ok => self.moving = Move::Kept,
+            Move::Moving { left, .. } if left.is_empty() => self.moving = Move::Moved,
+            Move::Moving { busy, .. } => *busy = false,
+            _ => {}
+        }
+    }
+
+    /// Whether the old file is in Chrome now and can go; true once.
+    pub fn take_moved(&mut self) -> bool {
+        let moved = matches!(self.moving, Move::Moved);
+        if moved {
+            self.moving = Move::None;
+        }
+        moved
+    }
+
     /// Something other than the app changed the profile's bookmarks (bookmarks.changed).
     pub fn changed(&mut self, profile: &str) {
         if let Some(state) = self.engines.get_mut(profile).filter(|s| s.shadow.is_some()) {
@@ -581,6 +651,17 @@ impl BookmarkSync {
     pub fn jobs(&mut self, b: &Browser) -> Vec<Job> {
         if !self.started {
             return Vec::new();
+        }
+        if let Move::Moving { left, busy } = &mut self.moving {
+            if *busy {
+                return Vec::new();
+            }
+            *busy = true;
+            return left
+                .pop_front()
+                .map(|(profile, ops)| Job::Move { profile, ops })
+                .into_iter()
+                .collect();
         }
         let profiles = b.engine_profiles();
         for profile in &profiles {
@@ -668,7 +749,8 @@ impl BookmarkSync {
         };
         state.shadow = Some(fetched);
         state.shown = None;
-        adopt(b, profile, &merged, true);
+        // Sync may use a tree only once the old file is in Chrome: before, its bookmarks would read as deleted.
+        adopt(b, profile, &merged, !matches!(self.moving, Move::Kept));
         self.seen = Some(b.bookmarks.clone());
         self.cache_due = true;
         if edits.is_empty() {

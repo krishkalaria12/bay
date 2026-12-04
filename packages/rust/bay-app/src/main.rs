@@ -71,6 +71,8 @@ mod sync;
 #[cfg(target_os = "macos")]
 mod tab_strip;
 #[cfg(target_os = "macos")]
+mod telemetry;
+#[cfg(target_os = "macos")]
 mod tidy;
 #[cfg(target_os = "macos")]
 mod toast;

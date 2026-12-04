@@ -18,10 +18,9 @@ use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, img,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 
 use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
@@ -267,9 +266,7 @@ impl BookmarksPage {
             Some("split") => open(OpenMode::Split),
             Some("copy") => {
                 if let Some(url) = &url {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        bay_core::input::clean::clean_url(url),
-                    ));
+                    bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
                 }
                 None
             }
@@ -1084,7 +1081,7 @@ fn bookmark_row(
                 .child(row);
             div()
                 .h(px(ROW))
-                .child(gpui::deferred(lifted).with_priority(1))
+                .child(bay_widgets::lifted(lifted))
                 .into_any_element()
         }
         None => row.into_any_element(),

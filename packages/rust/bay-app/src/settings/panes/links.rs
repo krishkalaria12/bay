@@ -95,7 +95,7 @@ fn open_rule_sheet(
     cx.notify();
 }
 
-fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(sheet) = &view.pane_state.rule_sheet else {
         return;
     };
@@ -438,12 +438,13 @@ fn link_rules(
     }
     let add = div()
         .id("rule-add")
-        .child(crate::pages::button(
-            "rule-add-button",
-            "Add…",
-            false,
-            theme,
-        ))
+        .child(
+            crate::pages::button("rule-add-button", "Add…", false, theme).child(
+                bay_widgets::Icon::new("plus")
+                    .size(11.)
+                    .color(bay_widgets::color(&theme.text_primary)),
+            ),
+        )
         .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
         .into_any_element();
     vec![
@@ -490,7 +491,12 @@ fn little_bay(
                     RecordTarget::LittleBay,
                     cx,
                     move |_, combo, cx| {
-                        if let Some(value) = links::little_bay_shortcut(&combo) {
+                        let code = if combo.key.chars().count() == 1 {
+                            bay_engine::macos::system::key_code(&combo.key)
+                        } else {
+                            bay_runtime::shortcuts::mac_key_code(&combo.key)
+                        };
+                        if let Some(value) = links::little_bay_shortcut_with_code(&combo, code) {
                             set_setting(&shell, "littleBayShortcut", value, cx);
                         }
                     },

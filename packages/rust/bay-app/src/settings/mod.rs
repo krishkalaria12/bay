@@ -134,7 +134,33 @@ pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
 }
 
 impl SettingsWindow {
+    fn follow_blocker(cx: &mut Context<Self>) {
+        use futures::StreamExt;
+        let (to, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        bay_engine::macos::swift::subscribe("settings", move |name, _| {
+            if name == "settings.blockerChanged" {
+                let _ = to.unbounded_send(());
+            }
+        });
+        bay_engine::macos::swift::call("settings.watch", &serde_json::json!({}), |_| ());
+        cx.spawn(async move |this, cx| {
+            while changes.next().await.is_some() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.data.blocker.reset();
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::follow_blocker(cx);
         let search = cx.new(|cx| TextInput::new("Search", cx));
         let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
         for field in [&search, &awake_field] {
@@ -901,6 +927,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::telemetry::settings(&self.nav.pane);
         let theme = self.theme(window, cx);
         let title = {
             let b = &self.shell.read(cx).store;
@@ -925,6 +952,9 @@ impl Render for SettingsWindow {
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
+            .on_key_down(
+                cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
+            )
             .child(self.sidebar(&theme, cx))
             .child(
                 div()

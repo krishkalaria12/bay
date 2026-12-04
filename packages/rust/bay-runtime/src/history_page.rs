@@ -213,3 +213,16 @@ pub fn clear_plan(
     }
     (since, types)
 }
+
+/// What the dialog says when the engine couldn't clear its part: the app's history had gone by then.
+pub fn clear_failed(history: bool, site_data: bool) -> &'static str {
+    match (history, site_data) {
+        (true, true) => {
+            "Bay's history was cleared, but the engine couldn't clear all the selected browsing data. Try again."
+        }
+        (true, false) => {
+            "Bay's history was cleared, but the engine's history couldn't be. Try again."
+        }
+        _ => "Cookies, site data and cached files couldn't be cleared. Try again.",
+    }
+}

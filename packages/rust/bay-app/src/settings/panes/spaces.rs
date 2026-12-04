@@ -44,9 +44,48 @@ fn delete_space(view: &SettingsWindow, space: &str, cx: &mut Context<SettingsWin
             .map(|s| s.name.clone())
             .unwrap_or_default()
     };
+    let space = space.to_owned();
+    if view.shell.read(cx).store.engine_profile(&space).is_empty() {
+        super::data::ask(
+            view,
+            "nn_extensions_list",
+            "",
+            serde_json::json!({}),
+            cx,
+            move |_, answer, cx| {
+                let note =
+                    match bay_runtime::settings_panes::extensions::Extension::parse_list(&answer) {
+                        Some(list) => {
+                            let names = list
+                                .into_iter()
+                                .filter(|e| e.may_modify)
+                                .map(|e| e.name)
+                                .collect::<Vec<_>>();
+                            if names.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    " Its extensions ({}) stay installed on this Mac, turned off.",
+                                    names.join(", ")
+                                )
+                            }
+                        }
+                        None => {
+                            " Its extensions stay installed on this Mac, turned off.".to_owned()
+                        }
+                    };
+                confirm_delete(&space, &name, &note, cx);
+            },
+        );
+    } else {
+        confirm_delete(&space, &name, "", cx);
+    }
+}
+
+fn confirm_delete(space: &str, name: &str, note: &str, cx: &mut Context<SettingsWindow>) {
     let options = ConfirmOptions::new(
         &format!("Delete \u{201c}{name}\u{201d}?"),
-        "Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.",
+        &format!("Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.{note}"),
         "Delete Space",
     )
     .destructive()

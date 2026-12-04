@@ -1,7 +1,7 @@
 //! bay://downloads (components/pages/DownloadsPage.tsx): the window's downloads as cards, newest first, searched as
 //! typed, each with its file's icon, its progress or size, and what can be done with it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,9 +16,9 @@ use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, relative,
+    AnyElement, App, AppContext, Context, Entity, Image, ImageFormat, InteractiveElement,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
 use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
@@ -34,6 +34,8 @@ type IconCache = HashMap<(String, u32), Option<Arc<Image>>>;
 
 thread_local! {
     static ICONS: RefCell<IconCache> = RefCell::new(HashMap::new());
+    static PRESSED_FILE: RefCell<Option<(String, gpui::Point<gpui::Pixels>)>> = const { RefCell::new(None) };
+    static DRAGGED_FILE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The file's icon (FileIcon): the Finder's, else a document symbol.
@@ -136,8 +138,8 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         Some("copyFile") => {
             file_action(FileAction::Copy, &path);
         }
-        Some("copyPath") => cx.write_to_clipboard(ClipboardItem::new_string(path)),
-        Some("copy") => cx.write_to_clipboard(ClipboardItem::new_string(url)),
+        Some("copyPath") => bay_widgets::copy_text(&path, cx),
+        Some("copy") => bay_widgets::copy_text(&url, cx),
         Some("page") => update_store(shell, cx, |b| {
             crate::commands::open_internal_page(b, &w, "downloads")
         }),
@@ -364,6 +366,34 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
         .hover(|s| s.bg(color(&theme.row_hover)))
         .border(px(1.))
         .border_color(color(form.group_border))
+        .when(file_there, |card| {
+            let (id, w, path) = (d.id.clone(), window_id.clone(), d.path.clone());
+            let pressed_id = id.clone();
+            card.on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
+                PRESSED_FILE.set(Some((pressed_id.clone(), event.position)));
+                DRAGGED_FILE.set(false);
+            })
+            .on_mouse_move(move |event, _, cx| {
+                if event.pressed_button != Some(gpui::MouseButton::Left) {
+                    PRESSED_FILE.set(None);
+                    return;
+                }
+                let dragged = PRESSED_FILE.with_borrow(|pressed| {
+                    pressed.as_ref().is_some_and(|(pressed_id, from)| {
+                        *pressed_id == id
+                            && f32::from(event.position.x - from.x)
+                                .hypot(f32::from(event.position.y - from.y))
+                                > 4.
+                    })
+                });
+                if dragged {
+                    PRESSED_FILE.set(None);
+                    DRAGGED_FILE.set(true);
+                    cx.stop_propagation();
+                    crate::mac::files::drag_out(&w, &path, None);
+                }
+            })
+        })
         .on_mouse_down(gpui::MouseButton::Right, {
             let (shell, w, d) = (shell.clone(), window_id.clone(), d.clone());
             move |_, _, cx| {
@@ -408,7 +438,9 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
                         .when(done, |el| {
                             let path = d.path.clone();
                             el.cursor_pointer().on_click(move |_, _, _| {
-                                file_action(FileAction::Open, &path);
+                                if !DRAGGED_FILE.get() {
+                                    file_action(FileAction::Open, &path);
+                                }
                             })
                         })
                         .child(SharedString::from(name)),

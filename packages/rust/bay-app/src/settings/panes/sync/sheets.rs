@@ -236,6 +236,8 @@ fn phrase_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
+    let placeholder = bay_widgets::color(&theme.text_tertiary).into();
+    input.update(cx, |field, cx| field.style(placeholder, 13., cx));
     let text = input.read(cx).text().to_string();
     let count = word_count(&text);
     let info = crate::sync::folder_info();
@@ -286,7 +288,18 @@ fn phrase_sheet(
         ),
         div()
             .mt(px(12.))
-            .child(kit::field(input, None, theme))
+            .h(px(96.))
+            .p(px(4.))
+            .rounded(px(7.))
+            .bg(bay_widgets::color(form.field))
+            .border(px(1.))
+            .border_color(bay_widgets::color(if error.is_some() {
+                form.destructive
+            } else {
+                form.field_border
+            }))
+            .font_family("Menlo")
+            .child(input.clone())
             .into_any_element(),
         div()
             .mt(px(6.))
@@ -605,6 +618,15 @@ fn phone_sheet(
         ),
         div()
             .mt(px(14.))
+            .on_key_down(cx.listener({
+                let find = find.clone();
+                move |view, e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "enter" && ready && !busy {
+                        cx.stop_propagation();
+                        find(view, cx);
+                    }
+                }
+            }))
             .child(kit::field(input, None, theme))
             .into_any_element(),
     ];

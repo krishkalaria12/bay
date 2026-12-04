@@ -8,7 +8,7 @@ use bay_runtime::settings_panes::privacy::{
 use bay_runtime::settings_panes::without_scheme;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
-use bay_widgets::text_input::TextInput;
+use bay_widgets::text_input::{TextInput, TextSubmitted};
 use bay_widgets::{MenuItem, show_menu};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -39,6 +39,14 @@ pub struct AddListSheet {
     adding: bool,
 }
 
+/// My Filters (MyFiltersSheet): the rules, None until read, in a multi-line field.
+pub struct MyFiltersSheet {
+    input: Entity<TextInput>,
+    loaded: bool,
+    saving: bool,
+    status: Option<String>,
+}
+
 /// NextDNS's configuration or a custom provider (TemplateSheet).
 pub struct DnsSheet {
     nextdns: bool,
@@ -46,44 +54,26 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
-const SHARING_SUMMARY: &str = "Crashes, errors, rough feature counts and speed. Never the sites you visit, anything you type or search, or what's in your tabs.";
+const SHARING_TOGGLE: &str = crate::telemetry::SHARING_TITLE;
+const SHARING_SUMMARY: &str = crate::telemetry::SHARING_SUMMARY;
 const WHATS_SENT: &str = "What's Sent";
 
-/// What diagnostics send (WHATS_SENT).
-const SENT: [(&str, &[&str]); 5] = [
+const SENT: [(&str, &[&str]); 3] = [
     (
-        "With everything",
+        "With every event",
         &[
-            "A random install ID, made on this computer (a new one each time sharing is turned back on)",
-            "App version and build, operating system version, processor architecture, engine version",
-            "Whether it's a test build",
-        ],
-    ),
-    (
-        "Crashes and errors",
-        &[
-            "The error's type and message, with web addresses, paths, file names, quoted text and long numbers taken out",
-            "Function names, script file names and line numbers from the stack trace",
-            "After a crash: the exception type and name (never its message), and the function names where it was thrown and on the crashing thread, from this app's crash report",
-            "Warning and error log lines, cleaned the same way",
+            "A random install ID, made on this computer, replaced each time sharing is turned back on",
+            "App version and build, macOS version, processor architecture, and whether it's a test build",
+            "An event ID and timestamp",
         ],
     ),
     (
         "Usage",
         &[
-            "Launches, updates, and whether the last session ended cleanly",
-            "How many tabs and windows you open (a count, not which)",
-            "Opening split view, switching spaces and opening the command bar",
-            "The kind of command bar row you pick: history, bookmark, tab, address, search, calculator, emoji or action",
-            "Installing an extension, turning sync on or off, translating a page, and which Settings sections you open",
-        ],
-    ),
-    (
-        "Speed",
-        &[
-            "Time to the first window, space switch time, and command bar speed (a sample of keystrokes)",
-            "Memory use and the number of tabs, once an hour",
+            "Launches and whether the previous session ended cleanly",
+            "Session length in minutes",
+            "Counts of tabs, windows and spaces, once an hour",
+            "Which Settings sections you open",
         ],
     ),
     (
@@ -411,14 +401,18 @@ fn own_filters(
                 .into_any_element(),
         );
     }
-    // My filters' editor is a multi-line field, which the GPUI app doesn't have yet.
+    let edit = kit::button("my-filters", "Edit…", Kind::Plain, ready, theme)
+        .when(ready, |b| {
+            b.on_click(cx.listener(|this, _, window, cx| open_my_filters(this, window, cx)))
+        })
+        .into_any_element();
     rows.push(row(
         theme,
         "My filters",
         Some(&model::my_filters_description(
             state.and_then(Blocker::my_filters),
         )),
-        Some(kit::button("my-filters", "Edit…", Kind::Plain, false, theme).into_any_element()),
+        Some(edit),
     ));
     vec![
         kit::header(
@@ -779,10 +773,10 @@ fn zoom_levels(
     ]
 }
 
-/// Crash reports and usage (ShareDiagnosticsSection). The GPUI app has no telemetry yet: its switch shows off.
+/// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
 fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     vec![
-        section_header(theme, "Crash reports and usage", None),
+        section_header(theme, "Usage reports", None),
         group(
             theme,
             vec![
@@ -790,7 +784,18 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                     theme,
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
-                    Some(toggle("share-diagnostics", false, true, theme).into_any_element()),
+                    Some(
+                        toggle(
+                            "share-diagnostics",
+                            crate::telemetry::sharing(),
+                            false,
+                            theme,
+                        )
+                        .on_click(|_, _, cx| {
+                            crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx)
+                        })
+                        .into_any_element(),
+                    ),
                 ),
                 kit::pressable_row(
                     "whats-sent",
@@ -823,11 +828,235 @@ pub(super) fn sheet(
         Sheet::FilterLists => filter_lists_sheet(view, theme, cx),
         Sheet::Site(_) => site_sheet(view, theme, cx),
         Sheet::AddList(_) => add_list_sheet(view, theme, cx),
+        Sheet::MyFilters(_) => my_filters_sheet(view, theme, cx),
         Sheet::DnsTemplate(_) => dns_sheet(view, theme, cx),
         Sheet::WhatsSent => whats_sent_sheet(theme, cx),
         _ => return None,
     })
 }
+
+/// Opens My Filters, its field focused and filled once the rules are read.
+fn open_my_filters(
+    view: &mut SettingsWindow,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let input = kit::new_field("||ads.example.com^", "", cx);
+    input.update(cx, |field, cx| field.set_multiline(MY_FILTERS_ROWS, cx));
+    cx.subscribe(&input, |view, _, _: &TextSubmitted, cx| {
+        save_my_filters(view, cx)
+    })
+    .detach();
+    gpui::Focusable::focus_handle(input.read(cx), cx).focus(window, cx);
+    view.data.sheet = Some(Sheet::MyFilters(MyFiltersSheet {
+        input: input.clone(),
+        loaded: false,
+        saving: false,
+        status: None,
+    }));
+    blocker("userFilters", json!({}), cx, move |view, answer, cx| {
+        let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() else {
+            return;
+        };
+        if sheet.input != input {
+            return;
+        }
+        let Some(text) = answer
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|_| answer.get("error").is_none())
+        else {
+            sheet.status = Some(
+                answer
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The filters couldn't be read. Close this sheet and try again.")
+                    .to_owned(),
+            );
+            return;
+        };
+        sheet.loaded = true;
+        let text = text.to_owned();
+        input.update(cx, |field, cx| {
+            field.set_text(text, cx);
+            field.move_to_end(cx);
+        });
+    });
+    cx.notify();
+}
+
+/// Rows My Filters' field shows (260 points, less its padding, in 17-point lines).
+const MY_FILTERS_ROWS: usize = 13;
+
+fn save_my_filters(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() else {
+        return;
+    };
+    if !sheet.loaded || sheet.saving {
+        return;
+    }
+    sheet.saving = true;
+    let input = sheet.input.clone();
+    let text = input.read(cx).text().to_owned();
+    blocker(
+        "setUserFilters",
+        json!({ "text": text }),
+        cx,
+        move |view, answer, _| {
+            let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() else {
+                return;
+            };
+            if sheet.input != input {
+                return;
+            }
+            match answer["error"].as_str() {
+                Some(error) => {
+                    sheet.saving = false;
+                    sheet.status = Some(error.to_owned());
+                }
+                None => {
+                    view.data.sheet = None;
+                    view.data.blocker.reset();
+                }
+            }
+        },
+    );
+    cx.notify();
+}
+
+/// Import…: a text file's rules after those in the field.
+fn import_my_filters(cx: &mut Context<SettingsWindow>) {
+    let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(paths))) = chosen.await else {
+            return;
+        };
+        let Some(imported) = paths.first().and_then(|p| std::fs::read_to_string(p).ok()) else {
+            return;
+        };
+        let _ = this.update(cx, |view, cx| {
+            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() {
+                let joined = model::join_filters(sheet.input.read(cx).text(), &imported);
+                sheet.input.update(cx, |field, cx| {
+                    field.set_text(joined, cx);
+                    field.move_to_end(cx);
+                });
+            }
+        });
+    })
+    .detach();
+}
+
+/// Export…: the rules saved as a text file ("Exported." once written).
+fn export_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
+        return;
+    };
+    let text = sheet.input.read(cx).text().to_owned();
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let chosen = cx.prompt_for_new_path(&home, Some("Bay filters.txt"));
+    cx.spawn(async move |this, cx| {
+        let saved = match chosen.await {
+            Ok(Ok(Some(path))) => std::fs::write(path, text).is_ok(),
+            _ => false,
+        };
+        let _ = this.update(cx, |view, cx| {
+            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() {
+                sheet.status = saved.then(|| "Exported.".to_owned());
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// My Filters (MyFiltersSheet): the rules in a monospaced multi-line field, with Import…, Export… and Save.
+fn my_filters_sheet(
+    view: &SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
+        return div().into_any_element();
+    };
+    let (input, loaded, saving) = (sheet.input.clone(), sheet.loaded, sheet.saving);
+    let status = sheet.status.clone().unwrap_or_default();
+    let has_text = !input.read(cx).text().is_empty();
+    let placeholder = bay_widgets::color(&theme.text_tertiary).into();
+    input.update(cx, |field, cx| field.style(placeholder, 12., cx));
+    let form = form_colors(theme.dark);
+    let body = vec![
+        kit::sheet_title("My Filters"),
+        kit::note(MY_FILTERS_HELP, 12., &theme.text_secondary)
+            .mt(px(4.))
+            .line_height(px(16.))
+            .into_any_element(),
+        div()
+            .mt(px(12.))
+            .h(px(260.))
+            .rounded(px(7.))
+            .p(px(4.))
+            .bg(bay_widgets::color(form.field))
+            .border(px(1.))
+            .border_color(bay_widgets::color(form.field_border))
+            .font_family("Menlo")
+            .text_color(bay_widgets::color(&theme.text_primary))
+            .child(input)
+            .into_any_element(),
+        div()
+            .mt(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                kit::button("my-filters-import", "Import…", Kind::Plain, loaded, theme)
+                    .when(loaded, |b| {
+                        b.on_click(cx.listener(|_, _, _, cx| import_my_filters(cx)))
+                    }),
+            )
+            .child(
+                kit::button("my-filters-export", "Export…", Kind::Plain, has_text, theme)
+                    .when(has_text, |b| {
+                        b.on_click(cx.listener(|view, _, _, cx| export_my_filters(view, cx)))
+                    }),
+            )
+            .child(
+                kit::note(&status, 11.5, &theme.text_tertiary)
+                    .flex_1()
+                    .min_w_0(),
+            )
+            .child(kit::close_button(
+                "my-filters-cancel",
+                "Cancel",
+                Kind::Plain,
+                theme,
+                cx,
+            ))
+            .child(
+                kit::button(
+                    "my-filters-save",
+                    if saving { "Saving…" } else { "Save" },
+                    Kind::Primary,
+                    loaded && !saving,
+                    theme,
+                )
+                .when(loaded && !saving, |b| {
+                    b.on_click(cx.listener(|view, _, _, cx| save_my_filters(view, cx)))
+                }),
+            )
+            .into_any_element(),
+    ];
+    kit::sheet_frame("my-filters", 560., theme, body, cx)
+}
+
+const MY_FILTERS_HELP: &str = "One rule a line, in adblock syntax: ||ads.example.com^ blocks a host, example.com##.banner hides an element, @@||example.com^ allows one.";
 
 /// Advanced Ad Block Settings (FilterListsSheet): every list by category, each with its checkbox.
 fn filter_lists_sheet(
@@ -1035,7 +1264,7 @@ fn site_sheet(
     kit::sheet_frame("site", 460., theme, body, cx)
 }
 
-fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() else {
         return;
     };
@@ -1115,7 +1344,7 @@ fn add_list_sheet(
     kit::sheet_frame("add-list", 460., theme, body, cx)
 }
 
-fn use_dns(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn use_dns(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::DnsTemplate(sheet)) = this.data.sheet.as_mut() else {
         return;
     };

@@ -11,10 +11,9 @@ use bay_state::model::Download;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
-    App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, deferred, div, prelude::FluentBuilder, px,
-    relative,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyBinding, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, actions, deferred, div, prelude::FluentBuilder, px, relative,
 };
 use serde_json::{Value, json};
 
@@ -266,7 +265,7 @@ impl DownloadsPanel {
 
     fn copy_link(&mut self, _: &CopyLink, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.current(cx) {
-            cx.write_to_clipboard(ClipboardItem::new_string(d.url));
+            bay_widgets::copy_text(&d.url, cx);
         }
     }
 
@@ -325,7 +324,7 @@ impl DownloadsPanel {
     }
 
     /// An action of ⌘K's menu, on the download it was opened for.
-    fn run_action(&mut self, choice: &str, cx: &mut Context<Self>) {
+    fn run_action(&mut self, choice: &str, cx: &mut Context<Self>) -> bool {
         let d = self.current(cx);
         let (path, url, id) = d
             .as_ref()
@@ -345,21 +344,23 @@ impl DownloadsPanel {
                     crate::tidy::downloads::rename_by_hand(&self.shell, d, &t, &self.window_id, cx);
                 }
             }
-            "open" => {
-                file_action(FileAction::Open, &path);
-            }
-            "reveal" => {
-                file_action(FileAction::Reveal, &path);
-            }
-            "copyFile" => {
-                file_action(FileAction::Copy, &path);
-            }
-            "copyPath" => cx.write_to_clipboard(ClipboardItem::new_string(path)),
-            "copy" => cx.write_to_clipboard(ClipboardItem::new_string(url)),
-            "trash" => {
-                if file_action(FileAction::Trash, &path) {
-                    update_store(&self.shell, cx, |b| b.remove_download(&id));
+            "open" | "reveal" | "copyFile" => {
+                let (action, message) = match choice {
+                    "open" => (FileAction::Open, "The file couldn't be opened."),
+                    "reveal" => (FileAction::Reveal, "The file couldn't be shown in Finder."),
+                    _ => (FileAction::Copy, "The file couldn't be copied."),
+                };
+                if !file_action(action, &path) {
+                    return self.action_failed(message, cx);
                 }
+            }
+            "copyPath" => bay_widgets::copy_text(&path, cx),
+            "copy" => bay_widgets::copy_text(&url, cx),
+            "trash" => {
+                if !file_action(FileAction::Trash, &path) {
+                    return self.action_failed("The file couldn't be moved to Trash.", cx);
+                }
+                update_store(&self.shell, cx, |b| b.remove_download(&id));
             }
             "remove" => update_store(&self.shell, cx, |b| b.remove_download(&id)),
             "folder" => {
@@ -387,6 +388,15 @@ impl DownloadsPanel {
             _ => {}
         }
         cx.notify();
+        true
+    }
+
+    fn action_failed(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.error = Some(message.to_owned());
+        }
+        cx.notify();
+        false
     }
 }
 

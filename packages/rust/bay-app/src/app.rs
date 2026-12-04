@@ -124,6 +124,10 @@ pub fn run() -> i32 {
 /// The host glue refuses a development build without a scratch data folder (BAY_DATA_DIR), so the installed Bay's data
 /// is never opened by an unsigned build. One started from Finder or a test tool gets its own folder under Application
 /// Support, apart from the installed app's.
+/// Whether the app picked its data folder itself (no BAY_DATA_DIR given): not a test instance (cli::installer).
+pub static DATA_DIR_CHOSEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn use_dev_data_dir() {
     if std::env::var_os("BAY_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
         return;
@@ -136,6 +140,7 @@ fn use_dev_data_dir() {
     if std::fs::create_dir_all(&dir).is_ok() {
         // SAFETY: the process is still single-threaded; Chromium hasn't started.
         unsafe { std::env::set_var("BAY_DATA_DIR", &dir) };
+        DATA_DIR_CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -345,6 +350,7 @@ impl Shell {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        crate::telemetry::start();
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
@@ -1531,6 +1537,7 @@ impl Shell {
         self.quitting = true;
         crate::live::flush();
         crate::sync::prepare_quit();
+        crate::telemetry::prepare_quit();
         self.engine.write_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
@@ -1542,6 +1549,7 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        crate::telemetry::tick(&self.store);
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
         if now >= self.next_sweep && !self.quitting {
@@ -1860,6 +1868,11 @@ impl Shell {
                         Some(Ok(crate::site::dev_state(command, cx)))
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
+                    "telemetry" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::telemetry::dev(&request, cx));
+                        Some(Ok(crate::telemetry::describe()))
+                    }
                     "cli" => {
                         if command.get("do").is_some() {
                             let request = command.clone();
