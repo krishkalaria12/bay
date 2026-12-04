@@ -15,6 +15,7 @@ use bay_core::input::suggest::{
 };
 use bay_core::input::url::resolve_input;
 use bay_engine::macos::shell;
+use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::text_input::{TextChanged, TextInput};
@@ -103,6 +104,8 @@ pub struct CommandBar {
     /// The completion is off after a deletion, until the next character typed.
     suppress_completion: bool,
     items: Vec<Suggestion>,
+    /// The commands among the rows (`action_row`), by what `action_of` finds them.
+    actions: Vec<BarAction>,
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
     selected: Option<usize>,
@@ -145,6 +148,7 @@ impl CommandBar {
             edited: false,
             suppress_completion: false,
             items: Vec::new(),
+            actions: Vec::new(),
             completion: String::new(),
             selected: None,
             remote: (String::new(), Vec::new()),
@@ -286,7 +290,12 @@ impl CommandBar {
             .unwrap_or(true);
         let private = b.windows.get(&self.window_id).is_some_and(|w| w.incognito);
         let result = build_suggestions(&self.typed, &source, &options);
-        self.items = result.items;
+        let (lead, after) = shown_actions(
+            &query,
+            &bar_actions(b, &self.window_id, false, crate::commands::runs),
+        );
+        self.items = with_actions(result.items, lead.as_ref(), &after);
+        self.actions = lead.into_iter().chain(after).collect();
         self.completion = if self.suppress_completion {
             String::new()
         } else {
@@ -412,7 +421,10 @@ impl CommandBar {
             _ if self.new_tab => "Open in New Tab",
             _ => "Open",
         };
-        let mut items = vec![MenuItem::action("open", primary).symbol("arrow.up.right")];
+        let mut items = vec![match self.action_of(&row) {
+            Some(action) => MenuItem::action("open", &action.title).symbol(&action.icon),
+            None => MenuItem::action("open", primary).symbol("arrow.up.right"),
+        }];
         let url = row_url(&row);
         let tab = match &row {
             Suggestion::Page { tab_id, .. } => tab_id.clone(),
@@ -447,7 +459,7 @@ impl CommandBar {
             }
             "copy" => {
                 if let Some(url) = url {
-                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    crate::site::copy_text(&url, cx);
                 }
             }
             "close" => {
@@ -739,6 +751,31 @@ impl CommandBar {
         self.selected.and_then(|i| self.items.get(i)).cloned()
     }
 
+    /// The command a row runs, when it's one.
+    fn action_of(&self, row: &Suggestion) -> Option<&BarAction> {
+        let Suggestion::Create { id, .. } = row else {
+            return None;
+        };
+        let id = id.strip_prefix(ACTION)?;
+        self.actions.iter().find(|a| a.id == id)
+    }
+
+    /// Runs a command in the bar's window, the bar closed (runBarAction).
+    fn run_action(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (w, id) = (self.window_id.clone(), id.to_owned());
+        update_store(&self.shell, cx, |b| {
+            b.close_panel(&w);
+            b.set_focused_window(&w);
+        });
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            shell.update(cx, |shell, cx| {
+                crate::commands::run(shell, &id, cx);
+                shell.changed(cx);
+            });
+        });
+    }
+
     // MARK: Opening
 
     fn choose(
@@ -773,6 +810,9 @@ impl CommandBar {
                 cx,
             );
         };
+        if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
+            return self.run_action(&id, cx);
+        }
         match row {
             Suggestion::Page {
                 url,
@@ -929,8 +969,16 @@ impl CommandBar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selected == Some(i);
-        let (title, accessory) = labels(s);
+        let (title, mut accessory) = labels(s);
+        let action = self.action_of(s);
+        if let Some(hint) = action.and_then(|a| a.hint.clone()) {
+            accessory = Some(hint);
+        }
         let icon: AnyElement = match s {
+            _ if action.is_some() => Icon::new(action.map_or("", |a| a.icon.as_str()))
+                .size(13.)
+                .color(color(&theme.text_secondary))
+                .into_any_element(),
             Suggestion::Page { url, favicon, .. } => {
                 self.favicon(url, favicon.as_deref(), theme, cx)
             }
@@ -1030,6 +1078,42 @@ impl CommandBar {
                 )
             })
             .into_any_element()
+    }
+
+    /// Site Controls beside the page's address, as the field's dropdown has it.
+    fn site_controls_button(
+        &self,
+        theme: &bay_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.new_tab || self.search_tabs || self.scope.is_some() {
+            return None;
+        }
+        self.current_url(cx).filter(|url| !url.is_empty())?;
+        let (bar, hover) = (cx.entity(), color(&theme.toolbar_hover));
+        Some(
+            div()
+                .id("command-bar-site-controls")
+                .flex_none()
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .hover(move |s| s.bg(hover))
+                .role(Role::Button)
+                .aria_label("Site Controls")
+                .tooltip(bay_widgets::tooltip("Site Controls"))
+                .on_click(move |_, _, cx| {
+                    bar.update(cx, |bar, cx| bar.run_action("siteControls", cx));
+                })
+                .child(
+                    Icon::new("slider.horizontal.3")
+                        .size(15.)
+                        .color(color(&theme.text_secondary)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn favicon(
@@ -1191,7 +1275,8 @@ impl Render for CommandBar {
                                                 .color(color(&theme.text_secondary)),
                                         )
                                     })
-                                    .child(div().flex_1().child(self.field.clone())),
+                                    .child(div().flex_1().child(self.field.clone()))
+                                    .children(self.site_controls_button(&theme, cx)),
                             )
                             .child(
                                 div()
@@ -1370,9 +1455,51 @@ fn suggestion_source(b: &Browser, window_id: &str) -> SuggestionSource {
     }
 }
 
+/// What the id of a command's row starts with: bay-core's rows have no kind for one.
+const ACTION: &str = "action:";
+
+fn action_row(action: &BarAction) -> Suggestion {
+    Suggestion::Create {
+        id: format!("{ACTION}{}", action.id),
+        title: action.title.clone(),
+        url: String::new(),
+        site: String::new(),
+    }
+}
+
+/// The rows with the commands that match (suggest.ts): the one named exactly ahead of the pages, the others after the
+/// search.
+fn with_actions(
+    mut items: Vec<Suggestion>,
+    lead: Option<&BarAction>,
+    after: &[BarAction],
+) -> Vec<Suggestion> {
+    let first = items
+        .iter()
+        .position(|s| !matches!(s, Suggestion::Emoji { .. } | Suggestion::Calc { .. }))
+        .unwrap_or(items.len());
+    let search = items[first..]
+        .iter()
+        .position(|s| {
+            matches!(
+                s,
+                Suggestion::Search {
+                    suggested: false,
+                    ..
+                }
+            )
+        })
+        .map_or(first, |i| first + i + 1);
+    items.splice(search..search, after.iter().map(action_row));
+    items.splice(first..first, lead.map(action_row));
+    items.truncate(ROW_LIMIT as usize);
+    items
+}
+
 /// The address a row opens, when it has one.
 fn row_url(row: &Suggestion) -> Option<String> {
     match row {
+        Suggestion::Create { id, .. } if id.starts_with(ACTION) => None,
         Suggestion::Page { url, .. }
         | Suggestion::Search { url, .. }
         | Suggestion::Create { url, .. }
