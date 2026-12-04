@@ -5,7 +5,6 @@ enum SharedFolderWatch {
   static var wanted = Set<String>()
   static var retry: DispatchSourceTimer?
 
-
   /// Whether a test instance may watch the folder: only inside its own data folder.
   static func allowed(_ path: String) -> Bool {
     guard path.hasPrefix("/") else { return false }
@@ -26,7 +25,8 @@ enum SharedFolderWatch {
       let fd = open(path, O_EVTONLY)
       guard fd >= 0 else { continue }
       let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend, .revoke], queue: .main)
-      source.setEventHandler {
+      source.setEventHandler { [weak source] in
+        guard let source else { return }
         let gone = !source.data.intersection([.delete, .rename, .revoke]).isEmpty
         if gone {
           sources[path] = nil
