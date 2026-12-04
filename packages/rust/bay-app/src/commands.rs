@@ -124,6 +124,7 @@ const RUNS: &[&str] = &[
     "share",
     "clearCookiesAndCache",
     "siteControls",
+    "toggleDeveloperMode",
     "autofill",
     "reopenInEngine",
     "alwaysOpenSiteIn",
@@ -525,7 +526,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 );
             }
         }
-        "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" => {
+        "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" | "toggleDeveloperMode" => {
             if let Some(t) = &page {
                 crate::site::command(command, &t.id, cx);
             }

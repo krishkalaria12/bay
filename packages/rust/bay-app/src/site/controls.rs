@@ -541,6 +541,8 @@ fn this_site(
             })
             .into_any_element()
     });
+    let developer = super::developer::enabled(shell.read(cx), tab_id);
+    let (developer_shell, developer_tab) = (shell.clone(), tab_id.to_owned());
     let mut col = div()
         .flex()
         .flex_col()
@@ -552,15 +554,17 @@ fn this_site(
                 .accessory(blocker_toggle)
                 .build(theme),
         )
-        // Developer Mode (the address, inspector and DevTools over the page) isn't in this build yet.
         .child(
             row("site-developer", "Developer Mode")
                 .icon("chevron.left.forwardslash.chevron.right")
                 .accessory(Some(
-                    toggle("site-developer-toggle", false, theme).into_any_element(),
+                    toggle("site-developer-toggle", developer, theme)
+                        .on_click(move |_, _, cx| {
+                            super::developer::toggle(&developer_shell, &developer_tab, cx)
+                        })
+                        .into_any_element(),
                 ))
-                .build(theme)
-                .opacity(0.45),
+                .build(theme),
         );
     col = col.children(crate::page_engines::view::engine_row(
         shell, theme, tab_id, cx,

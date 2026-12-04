@@ -4,6 +4,7 @@
 
 mod address;
 mod controls;
+pub mod developer;
 mod fade;
 pub mod popover;
 mod preview;
@@ -31,6 +32,8 @@ pub use selection::{copy_link_to_selection, quoted};
 #[derive(Default)]
 pub struct SiteState {
     pub tabs: SiteTabs,
+    developer: bay_runtime::site::developer::Developer,
+    developer_offers: std::collections::HashMap<String, Entity<developer::Offer>>,
     shell: Option<Entity<Shell>>,
 }
 
@@ -48,6 +51,9 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             named = name;
         }
     };
+    developer::follow(shell, cx);
+    cx.observe(shell, |shell, cx| developer::follow(&shell, cx))
+        .detach();
     name_engine(shell, cx);
     cx.observe(shell, move |shell, cx| name_engine(&shell, cx))
         .detach();
@@ -66,6 +72,7 @@ pub fn command(command: &str, tab_id: &str, cx: &mut App) {
             "share" => share_page(&shell, &tab_id, cx),
             "clearCookiesAndCache" => clear_cookies_and_cache(&shell, &tab_id, false, cx),
             "siteControls" => open_controls(&shell, &tab_id, cx),
+            "toggleDeveloperMode" => developer::toggle(&shell, &tab_id, cx),
             _ => {}
         }
     });
@@ -117,6 +124,7 @@ pub fn page_layer(
     let zoom = if zoom > 0. { zoom } else { 1. };
     let site = tab(tab_id, cx);
     let mut out = Vec::new();
+    out.extend(developer::offer(view, theme, tab_id, area.0, cx));
     out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
     out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
     match site.popover {
@@ -539,6 +547,15 @@ pub fn page_event(
     payload: &Value,
     cx: &mut Context<Shell>,
 ) {
+    if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("devMode") {
+        developer::message(
+            shell,
+            tab_id,
+            payload.get("data").unwrap_or(&Value::Null),
+            cx,
+        );
+        return;
+    }
     if name == "command" {
         let text = payload
             .get("text")
@@ -625,6 +642,19 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
             set_blocking(shell, &tab_id, on, cx)
         }
+        "developer" => developer::toggle(shell, &tab_id, cx),
+        "inspect" => developer::set_inspecting(
+            shell,
+            &tab_id,
+            command.get("on").and_then(Value::as_bool).unwrap_or(true),
+            cx,
+        ),
+        "answerDeveloper" => developer::answer(
+            shell,
+            &tab_id,
+            command.get("on").and_then(Value::as_bool).unwrap_or(false),
+            cx,
+        ),
         "clearData" => clear_data(shell, &tab_id, true, cx),
         "clearCache" => clear_cookies_and_cache(shell, &tab_id, true, cx),
         "copyUrl" => address::copy_page_url(shell, &tab_id, cx),
@@ -694,6 +724,8 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "blocker": t.blocker.map(|b| json!({ "enabled": b.enabled, "allowed": b.allowed })),
         "selection": t.shown_selection().map(|s| s.text.clone()),
         "quoting": t.quoting,
+        "developerOffer": cx.try_global::<SiteState>().and_then(|s| s.developer.offer(tab_id)),
+        "inspecting": cx.try_global::<SiteState>().is_some_and(|s| s.developer.inspecting(tab_id)),
         "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
     })
 }
