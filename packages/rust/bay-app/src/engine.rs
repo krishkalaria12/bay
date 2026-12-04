@@ -352,6 +352,20 @@ impl EngineLink {
         }
     }
 
+    /// Both engines' download reports share completion handling and the app's list.
+    pub fn download_changed(&mut self, b: &mut Browser, d: bay_state::model::Download) {
+        if d.state != "downloading"
+            && self.open_when_done.remove(&d.id)
+            && bay_runtime::downloads::is_finished(&d)
+        {
+            bay_engine::macos::shell::file_action(
+                bay_engine::macos::shell::FileAction::Open,
+                &d.path,
+            );
+        }
+        b.upsert_download(d);
+    }
+
     /// An engine event: history changes go into the profile's view (a range deleted reads it again).
     pub fn event(&mut self, b: &mut Browser, event: Event) {
         if event.topic == "downloads.changed" {
@@ -365,17 +379,7 @@ impl EngineLink {
                 .get("download")
                 .and_then(|d| bay_runtime::downloads::parse_download(d, profile))
             {
-                // Open When Done: a download that finished opens; one that stopped otherwise is let go.
-                if d.state != "downloading"
-                    && self.open_when_done.remove(&d.id)
-                    && bay_runtime::downloads::is_finished(&d)
-                {
-                    bay_engine::macos::shell::file_action(
-                        bay_engine::macos::shell::FileAction::Open,
-                        &d.path,
-                    );
-                }
-                b.upsert_download(d);
+                self.download_changed(b, d);
             }
             return;
         }

@@ -67,6 +67,7 @@ pub use link_rules::{
 pub use local_files::{FileDescriptor, local_file_path, normalize_local_files};
 pub use model::{TabList, incognito_space_id, is_incognito_space, pinned_first, snapshot_tab};
 pub use names::auto_group_name;
+pub use names::host_of;
 pub use names::tidy_tab_title;
 pub use organize::{
     CLEAN_UP_AFTER_MS, GroupPlacement, MAX_CLEANED, PrivateSiteMutes, RECENT_TABS, TabTidyPlan,

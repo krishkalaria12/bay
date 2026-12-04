@@ -266,6 +266,11 @@ fn write_groups(doc: Option<&str>, groups: &MeetingGroups) {
     write_live(&live_doc::with_meeting_groups(doc, groups));
 }
 
+/// Whether the tab group is a call's.
+pub fn is_meeting_group(group_id: &str) -> bool {
+    live_doc::meeting_groups(live_text().as_deref()).contains_key(group_id)
+}
+
 /// The store changed (startMeetingGroups' watcher): a call's tab joins its group, the links it opens join it too, and
 /// a calendar just made a favorite offers the alerts.
 pub fn follow(b: &mut Browser, cx: &mut App) {

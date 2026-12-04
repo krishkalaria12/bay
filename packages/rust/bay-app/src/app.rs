@@ -147,6 +147,7 @@ fn launch() {
     let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::window::bind_keys(cx);
+        crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
         let shell = cx.new(|_| Shell::new(sender.clone()));
         listen(&sender);
@@ -159,6 +160,7 @@ fn launch() {
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
+        crate::tidy::start(&shell);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -851,6 +853,7 @@ impl Shell {
         crate::capture::follow(self, cx);
         crate::extensions::follow(self, cx);
         crate::media::follow(self);
+        crate::translate::follow(self, cx);
         crate::prompts::follow(self, cx);
         crate::mac::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
@@ -1373,6 +1376,23 @@ impl Shell {
                 }
                 self.pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                if name == "navigation"
+                    && payload
+                        .get("isLoading")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true)
+                {
+                    crate::translate::loading(&tab_id, cx);
+                }
+                if name == "navigation"
+                    && payload
+                        .get("isLoading")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(false)
+                {
+                    let (entity, tab) = (cx.entity(), tab_id.clone());
+                    cx.defer(move |cx| crate::translate::detect(&entity, &tab, cx));
+                }
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
@@ -1394,6 +1414,7 @@ impl Shell {
                 json,
             } => self.swipe_list(&tab_id, generation, json.as_deref()),
             Inbound::Engine(event) => {
+                crate::tidy::downloads::engine_event(&self.engine, &event, cx);
                 if !crate::cli::engine_event(&event, cx) {
                     self.engine.event(&mut self.store, event);
                 }
@@ -1821,6 +1842,32 @@ impl Shell {
                             cx.defer(move |cx| crate::cli::dev(&request, cx));
                         }
                         Some(Ok(crate::cli::describe(cx)))
+                    }
+                    // Tidy Tabs, Tidy Downloads and Ask on Page (tidy::dev), run once this poll is done: `{"app": "tidy",
+                    // "do": …}`.
+                    "ask" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| {
+                            if let Some(shell) = crate::tidy::shell() {
+                                crate::ask::dev(&request, &shell, cx);
+                            }
+                        });
+                        Some(Ok(crate::ask::describe()))
+                    }
+                    "translate" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| crate::translate::dev(&request, &entity, cx));
+                        Some(Ok(crate::translate::describe(
+                            command
+                                .get("tab")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or_default(),
+                        )))
+                    }
+                    "tidy" => {
+                        let request = command.clone();
+                        cx.defer(move |cx| crate::tidy::dev(&request, cx));
+                        Some(Ok(crate::tidy::describe(cx)))
                     }
                     other => Some(Err(format!("no app command called {other}"))),
                 }

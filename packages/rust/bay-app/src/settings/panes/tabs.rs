@@ -116,7 +116,13 @@ pub(super) fn tabs(
                 ),
             ],
         ),
-        section_header(theme, "Tab groups", Some("Tidy sorts your tabs by site.")),
+        crate::tidy::note::header(
+            theme,
+            "Tab groups",
+            "Apple's on-device model sorts your tabs by topic. Nothing leaves this Mac.",
+            "Tidy sorts your tabs by site.",
+            cx,
+        ),
         group(
             theme,
             vec![

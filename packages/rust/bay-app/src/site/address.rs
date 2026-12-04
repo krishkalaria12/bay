@@ -130,7 +130,13 @@ pub fn toolbar_padding(view: &BrowserWindow, tab_id: &str, cx: &App) -> (f32, f3
     let (zoom, warn, _) = facts(&view.shell, tab_id, cx);
     (
         if warn.is_some() { 28. } else { 10. },
-        3. + 24. + if indicator_shown(zoom) { 24. } else { 0. },
+        3. + 24.
+            + if indicator_shown(zoom) { 24. } else { 0. }
+            + if crate::translate::available() && crate::translate::state(tab_id).offered() {
+                24.
+            } else {
+                0.
+            },
     )
 }
 
@@ -181,6 +187,7 @@ pub fn toolbar_accessories(
             .bottom_0()
             .flex()
             .items_center()
+            .children(crate::translate::view::button(shell, theme, tab_id))
             .when(indicator_shown(zoom), |d| {
                 d.child(zoom_button(shell, theme, tab_id, zoom))
             })
@@ -333,6 +340,8 @@ pub fn sidebar_field_accessories(
         })
     };
     let zoomed = indicator_shown(zoom);
+    let translate = crate::translate::view::button(shell, theme, &tab_id);
+    let translate_width = if translate.is_some() { 24. } else { 0. };
     out.push(
         div()
             .absolute()
@@ -341,6 +350,7 @@ pub fn sidebar_field_accessories(
             .bottom_0()
             .flex()
             .items_center()
+            .children(translate)
             .when(zoomed, |d| {
                 d.child(zoom_button(shell, theme, &tab_id, zoom))
             })
@@ -348,6 +358,6 @@ pub fn sidebar_field_accessories(
             .child(controls)
             .into_any_element(),
     );
-    let right = 3. + 26. + 28. + if zoomed { 24. } else { 0. } + 2.;
+    let right = 3. + 26. + 28. + if zoomed { 24. } else { 0. } + 2. + translate_width;
     (out, (if warn.is_some() { 28. } else { 10. }, right))
 }

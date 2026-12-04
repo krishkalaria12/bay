@@ -7,6 +7,7 @@
 //! The React Native app's counterparts: lib/nativeWindows.ts and lib/shellService.ts (windows),
 //! components/window/TabPageCard.tsx and lib/tabNavigation.ts (pages), lib/persist.ts (saving).
 
+pub mod ask_page;
 pub mod bookmark_dialog;
 pub mod bookmark_sync;
 pub mod bookmarks_page;
@@ -52,6 +53,8 @@ pub mod site;
 pub mod site_previews;
 pub mod theme_controls;
 pub mod tidy;
+pub mod tidy_tabs;
+pub mod translate;
 pub mod unread;
 pub mod windows;
 

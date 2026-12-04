@@ -74,6 +74,7 @@ impl crate::window::BrowserWindow {
         let shell = self.shell.read(cx);
         self.motion.pager.moving()
             || self.motion.flight.is_some()
+            || crate::tidy::divider::waving(&shell.store, &self.id)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
                     .nav_swipes

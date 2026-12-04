@@ -810,7 +810,9 @@ fn details(
         origin.is_some(),
         cx,
     ));
-    // Translate's rows come with page translation.
+    if origin.is_some() {
+        col = col.children(crate::translate::view::rows(&shell, theme, tab_id, cx));
+    }
     if origin.is_some() {
         let settings = origin.and_then(|o| site.settings_of(o));
         for p in PERMISSIONS {
@@ -1016,7 +1018,7 @@ fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let origin = origin_of(&url);
     let host = model::host_of(origin.as_deref());
     let details = super::tab(tab_id, cx).details_open;
-    let items: Vec<MenuItem> = more_items(origin.as_ref().map(|_| host.as_str()), details)
+    let mut items: Vec<MenuItem> = more_items(origin.as_ref().map(|_| host.as_str()), details)
         .into_iter()
         .map(|i| match i {
             MoreItem::Separator => MenuItem::separator(),
@@ -1037,6 +1039,24 @@ fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
             }
         })
         .collect();
+    if origin.is_some()
+        && crate::translate::available()
+        && crate::translate::state(tab_id).offered()
+    {
+        let title =
+            if crate::translate::state(tab_id).status != bay_runtime::translate::Status::Idle {
+                "Show Original".to_owned()
+            } else {
+                format!(
+                    "Translate to {}",
+                    crate::translate::language_name(&crate::translate::default_target())
+                )
+            };
+        items.insert(
+            1.min(items.len()),
+            MenuItem::action("translate", title).symbol("translate"),
+        );
+    }
     if let Some(choice) = show_menu(&items) {
         run_more(shell, tab_id, &choice, cx);
     }
@@ -1048,6 +1068,7 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         return;
     };
     match id {
+        "translate" => crate::translate::toggle(shell, tab_id, cx),
         "clear" => super::clear_data(shell, tab_id, false, cx),
         "markdown" => {
             let title = tab

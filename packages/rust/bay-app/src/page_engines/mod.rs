@@ -176,7 +176,8 @@ fn webkit_event(shell: &mut Shell, event: webkit::Event, cx: &mut Context<Shell>
                 .unwrap_or_default()
                 .to_owned();
             if let Some(d) = bay_runtime::downloads::parse_download(&value, &profile) {
-                shell.store.upsert_download(d);
+                crate::tidy::downloads::reported(&shell.engine, &d, cx);
+                shell.engine.download_changed(&mut shell.store, d);
             }
         }
         webkit::Event::Permission(value) => {
@@ -673,17 +674,14 @@ async fn move_for_video(shell: &Entity<Shell>, tab_id: &str, site: &str, cx: &mu
         s.store.tabs.get(tab_id).map(|t| t.window_id.clone())
     });
     if let Some(window) = window {
-        let toast = Toast {
-            icon: "play.rectangle",
-            title: "Opened in Safari's engine for protected media".into(),
-            message: Some(format!(
-                "{} plays here. You may need to sign in once.",
-                engines::host_label(site)
-            )),
-            sticky: false,
-            reveal: None,
-            quote_link: None,
-        };
+        let toast = Toast::new(
+            "play.rectangle",
+            "Opened in Safari's engine for protected media",
+        )
+        .message(format!(
+            "{} plays here. You may need to sign in once.",
+            engines::host_label(site)
+        ));
         cx.update(|cx| show(cx, &window, toast));
     }
 }

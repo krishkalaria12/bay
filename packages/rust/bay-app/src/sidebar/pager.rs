@@ -89,7 +89,7 @@ fn neighbour_rows(
             field_shown(b, &view.id),
         )
     };
-    let ctx = RowContext::new(view, theme, width, cx);
+    let ctx = RowContext::new(view, theme, width, cx).in_space(space);
     let rows = &layout.rows;
     rows.iter()
         .take(NEIGHBOUR_ROWS)

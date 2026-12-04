@@ -199,10 +199,12 @@ pub(super) fn general(
                 cx,
             )],
         ),
-        section_header(
+        crate::tidy::note::header(
             theme,
             "Downloads",
-            Some("Bay cleans the names on this Mac. Nothing leaves it."),
+            "Apple's on-device model writes the new names. Nothing leaves this Mac.",
+            "Bay cleans the names on this Mac. Nothing leaves it.",
+            cx,
         ),
         group(
             theme,

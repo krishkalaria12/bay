@@ -144,7 +144,7 @@ pub fn sidebar_layout(
 ) -> SidebarLayout {
     let live = crate::live::sidebar_blocks(b, window_id, space_id);
     let files = crate::mac::files::rows(b, window_id, space_id);
-    bay_runtime::sidebar::sidebar_layout_files(
+    let mut layout = bay_runtime::sidebar::sidebar_layout_files(
         b,
         window_id,
         space_id,
@@ -152,7 +152,11 @@ pub fn sidebar_layout(
         field_shown,
         &live,
         &files,
-    )
+    );
+    if crate::tidy::divider::has_buttons(b, window_id, space_id) {
+        layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
+    }
+    layout
 }
 
 pub fn inner_width(width: f32) -> f32 {

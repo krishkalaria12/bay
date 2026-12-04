@@ -21,6 +21,8 @@ pub struct RowContext {
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
     window_id: String,
+    /// Another space than the window's (a neighbour the pager shows).
+    space_id: Option<String>,
     theme: Theme,
     width: f32,
     active: Option<String>,
@@ -67,6 +69,7 @@ impl RowContext {
             view: cx.entity().downgrade(),
             shell: view.shell.clone(),
             window_id: view.id.clone(),
+            space_id: None,
             theme: theme.clone(),
             width,
             active: b.active_tab_id(&view.id, None),
@@ -81,6 +84,12 @@ impl RowContext {
         }
     }
 
+    /// The rows of `space_id` instead of the window's space.
+    pub fn in_space(mut self, space_id: &str) -> Self {
+        self.space_id = Some(space_id.to_owned());
+        self
+    }
+
     pub fn row(&self, r: &Row, window: &mut Window, cx: &mut Context<BrowserWindow>) -> AnyElement {
         let body = match &r.kind {
             RowKind::Tiles {
@@ -93,7 +102,13 @@ impl RowContext {
             RowKind::Split { id, tabs } => self.split(r, id, tabs, cx),
             RowKind::Group { id, collapsed } => self.group(r, id, *collapsed, cx),
             RowKind::Folder { id, collapsed } => self.folder(r, id, *collapsed, cx),
-            RowKind::Divider => self.divider(cx),
+            RowKind::Divider => crate::tidy::divider::divider(
+                &self.shell,
+                &self.window_id,
+                self.space_id.as_deref(),
+                &self.theme,
+                cx,
+            ),
             RowKind::NewTab => self.new_tab(),
             RowKind::Live(id) => self.live_folder(r, id, cx),
             RowKind::File(file) => {
@@ -1001,55 +1016,6 @@ impl RowContext {
                     fill: ghost.1,
                     text: ghost.2,
                 })
-            })
-            .into_any_element()
-    }
-
-    /// The line under the Pinned section, and Clear at its end: today's tabs closed (Arc's).
-    fn divider(&self, cx: &mut Context<BrowserWindow>) -> AnyElement {
-        let theme = &self.theme;
-        let tokens = sidebar_tokens(theme.dark);
-        let has_list = {
-            let b = &self.shell.read(cx).store;
-            !b.sidebar_entries(&self.window_id, None).list.is_empty()
-        };
-        let shell = self.shell.clone();
-        let w = self.window_id.clone();
-        div()
-            .id("pinned-divider")
-            .group("divider")
-            .h_full()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .child(div().flex_1().h(px(1.)).bg(tokens.separator))
-            .when(has_list, |d| {
-                d.child(
-                    div()
-                        .id("clear-tabs")
-                        .text_size(px(11.))
-                        .text_color(color(&theme.text_tertiary))
-                        .invisible()
-                        .group_hover("divider", |d| d.visible())
-                        .hover(|d| d.text_color(color(&theme.text_secondary)))
-                        .role(Role::Button)
-                        .aria_label("Clear")
-                        .child("Clear")
-                        .on_click(move |_, _, cx| {
-                            let w = w.clone();
-                            update_store(&shell, cx, |b| {
-                                b.record_sidebar_edit(Some(&w), |b| {
-                                    let all: Vec<String> = b
-                                        .view_tab_ids(&w, None)
-                                        .into_iter()
-                                        .filter(|id| !b.in_pinned_container(id))
-                                        .collect();
-                                    b.close_tabs(&all);
-                                })
-                            });
-                        }),
-                )
             })
             .into_any_element()
     }
