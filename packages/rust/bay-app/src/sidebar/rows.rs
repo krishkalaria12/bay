@@ -82,7 +82,6 @@ impl RowContext {
     }
 
     pub fn row(&self, r: &Row, window: &mut Window, cx: &mut Context<BrowserWindow>) -> AnyElement {
-        let _ = window;
         let body = match &r.kind {
             RowKind::Tiles {
                 ids,
@@ -97,6 +96,16 @@ impl RowContext {
             RowKind::Divider => self.divider(cx),
             RowKind::NewTab => self.new_tab(),
             RowKind::Live(id) => self.live_folder(r, id, cx),
+            RowKind::File(file) => {
+                let place = crate::mac::files::Place {
+                    shell: self.shell.clone(),
+                    view: self.view.clone(),
+                    window: window.window_handle(),
+                    window_id: self.window_id.clone(),
+                };
+                let keyboard = self.keyboard_row.as_deref() == Some(r.key.as_str());
+                crate::mac::files::render(place, file, &self.theme, keyboard)
+            }
         };
         let accent = color(&self.theme.accent);
         let hover = match &r.kind {

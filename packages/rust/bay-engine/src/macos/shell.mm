@@ -78,6 +78,15 @@ void ReportFrame(NSWindow *window) {
 
 }  // namespace
 
+// For the Swift library (swift/Shell.swift).
+extern "C" NSString *BayShellWindowId(NSWindow *window) {
+  return WindowId(window);
+}
+
+extern "C" NSView *BayShellWindowRoot(NSWindow *window) {
+  return [NNChromeWindowHost rootViewOfWindow:window];
+}
+
 // What a routed window's notifications report (Windows.swift observeFrame / observeDelegateNotifications).
 @interface BayWindowObserver : NSObject
 + (instancetype)shared;

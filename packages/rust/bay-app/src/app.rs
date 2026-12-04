@@ -156,6 +156,7 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::mac::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -446,6 +447,17 @@ impl Shell {
     /// A browser window's engine window.
     pub fn chrome(&self, window_id: &str) -> Option<&ChromeWindow> {
         self.open.get(window_id).map(|o| &o.chrome)
+    }
+
+    /// A browser window's GPUI window and its view.
+    pub fn window_view(
+        &self,
+        window_id: &str,
+        cx: &App,
+    ) -> Option<(gpui::AnyWindowHandle, gpui::WeakEntity<BrowserWindow>)> {
+        let open = self.open.get(window_id)?;
+        let view = open.handle.entity(cx).ok()?.downgrade();
+        Some((open.handle.into(), view))
     }
 
     pub fn live(&self, tab_id: &str) -> Option<&Live> {
@@ -837,6 +849,7 @@ impl Shell {
         crate::extensions::follow(self, cx);
         crate::media::follow(self);
         crate::prompts::follow(self, cx);
+        crate::mac::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
             .store
@@ -1448,7 +1461,10 @@ impl Shell {
     fn window_event(&mut self, event: WindowEvent, cx: &mut Context<Self>) {
         let id = event.window_id;
         match event.kind {
-            WindowEventKind::Focus => self.windows.focused(&mut self.store, &id),
+            WindowEventKind::Focus => {
+                self.windows.focused(&mut self.store, &id);
+                crate::mac::window_focused(cx);
+            }
             WindowEventKind::Frame => self.windows.moved(&mut self.store, &id, event.frame),
             WindowEventKind::Close => {
                 // Its pages close with it (the store unloads its tabs); its GPUI window goes now.
@@ -1736,6 +1752,16 @@ impl Shell {
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
                     "sharing" => Some(crate::sharing::dev(command, cx)),
+                    // The Mac's ties (mac::dev): Finder files, notifications, scripts, Handoff, the Dock. It runs once
+                    // this poll is done and answers in the log.
+                    "mac" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| {
+                            let answer = crate::mac::dev(&request, &entity, cx);
+                            eprintln!("bay-dev mac: {answer}");
+                        });
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     // Site Controls, zoom, the link preview and the selection popover (site::dev), run once this poll
                     // is done: `{"app": "site", "do": …, "tab": id}`.
                     "site" => {

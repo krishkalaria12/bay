@@ -1,3 +1,10 @@
 // What the Swift library sees of the host glue.
 #import "NNCoreHost.h"
 #import "NNCoreServices.h"
+// The store's id of a browser window, nil for any other (shell.mm).
+#import <AppKit/AppKit.h>
+#ifdef __cplusplus
+extern "C"
+#endif
+NSString *_Nullable BayShellWindowId(NSWindow *_Nonnull window);
+NSView *_Nullable BayShellWindowRoot(NSWindow *_Nonnull window);

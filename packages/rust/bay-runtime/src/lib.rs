@@ -25,6 +25,7 @@ pub mod lifecycle;
 pub mod links_pane;
 pub mod little_bay;
 pub mod live_doc;
+pub mod local_files;
 pub mod media;
 pub mod meeting_groups;
 pub mod meetings;
