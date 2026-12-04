@@ -144,7 +144,9 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
         serde_json::json!({
             "pane": view.nav.pane,
             "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
-        "scrolling": view.scroll_to_mark,
+            "scrolling": view.scroll_to_mark,
+            "scrollY": f32::from(view.scroll.offset().y),
+            "sheet": view.data.sheet.is_some(),
         })
     })
 }
