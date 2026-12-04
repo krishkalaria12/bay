@@ -27,7 +27,12 @@ const SYSTEM_FRAMEWORKS: [&str; 10] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 1] = ["desktop/ios/TidyNames.swift"];
+const SHARED_SWIFT: [&str; 4] = [
+    "desktop/ios/AskPage.swift",
+    "desktop/ios/PageTranslation.swift",
+    "desktop/ios/TidyNames.swift",
+    "desktop/ios/TidyTabs.swift",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
