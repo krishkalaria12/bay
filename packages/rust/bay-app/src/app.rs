@@ -1838,8 +1838,15 @@ impl Shell {
                             "engineOffer": facts.engine_offer,
                         })))
                     }
-                    // Site Controls, zoom, the link preview and the selection popover (site::dev), run once this poll
-                    // is done: `{"app": "site", "do": …, "tab": id}`.
+                    // A tear-off's private picture and pager state, without system input.
+                    "motion" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| {
+                            crate::motion::dev(&request, &entity, cx);
+                        });
+                        Some(Ok(crate::motion::describe()))
+                    }
+                    // Site Controls, zoom, previews and selection, deferred until this poll ends.
                     "site" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {
@@ -2080,8 +2087,10 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
             let shell = shell.clone();
             let id = spec.id.clone();
             move |cx: &mut App| {
-                if let Some(point) = grow.take() {
-                    crate::motion::grow_window(&shell, &id, point, cx);
+                if let Some(point) = grow.take()
+                    && crate::motion::grow_window(&shell, &id, point, cx)
+                {
+                    return;
                 }
                 if let Some(open) = shell.read(cx).open.get(&id) {
                     open.chrome.set_alpha(1.);

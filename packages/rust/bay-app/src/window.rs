@@ -1031,7 +1031,10 @@ impl Render for BrowserWindow {
                     };
                 },
             ))
-            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.drag_out = None))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.drag_out = None;
+                crate::motion::end_drag(cx);
+            }))
             .on_mouse_up_out(
                 gpui::MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {

@@ -4,6 +4,7 @@
 #define BAY_ENGINE_MAC_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -88,6 +89,8 @@ void *bay_shell_window_root(void *window);
 void bay_shell_window_place(void *window, bool has_frame, double x, double y, double width, double height, bool small,
                             double small_width, double small_height);
 void bay_shell_window_show(void *window, bool focus);
+// Grows a transient picture over a fully laid out window; `from`: bottom-left screen points, bytes copied before return.
+bool bay_shell_window_grow_picture(void *window, const double *from, const uint8_t *bytes, size_t length);
 void bay_shell_window_focus(void *window);
 void bay_shell_window_set_title(void *window, const char *title);
 void bay_shell_window_set_profile(void *window, const char *profile, const char *const *neighbours, int count);

@@ -520,6 +520,72 @@ extern "C" void bay_shell_window_show(void *pointer, bool focus) {
   ReportFrame(window);
 }
 
+// The real destination stays fully laid out while its picture grows (Windows.swift DragPreview).
+@interface BayGrowPanel : NSPanel
+@end
+@implementation BayGrowPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface BayGrowPicture : NSView
+@property(nonatomic, strong) NSImageView *picture;
+@end
+@implementation BayGrowPicture
+- (BOOL)isFlipped { return YES; }
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+  NSImage *image = self.picture.image;
+  if (image.size.width > 0) self.picture.frame = NSMakeRect(0, 0, self.bounds.size.width,
+      self.bounds.size.width * image.size.height / image.size.width);
+}
+@end
+
+extern "C" bool bay_shell_window_grow_picture(void *pointer, const double *from, const uint8_t *bytes, size_t length) {
+  NSWindow *window = Object<NSWindow>(pointer);
+  if (!window || !from || !bytes || !length || from[2] <= 0 || from[3] <= 0) return false;
+  NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
+  if (!image || image.size.width <= 0 || image.size.height <= 0) return false;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return false;
+  NSRect target = window.frame;
+  BayGrowPanel *panel = [[BayGrowPanel alloc] initWithContentRect:NSMakeRect(from[0], from[1], from[2], from[3])
+      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  panel.releasedWhenClosed = NO;
+  panel.opaque = NO;
+  panel.backgroundColor = NSColor.clearColor;
+  panel.hasShadow = YES;
+  panel.ignoresMouseEvents = YES;
+  panel.level = window.level;
+  panel.animationBehavior = NSWindowAnimationBehaviorNone;
+  BayGrowPicture *view = [[BayGrowPicture alloc] initWithFrame:NSMakeRect(0, 0, from[2], from[3])];
+  view.wantsLayer = YES;
+  view.layer.masksToBounds = YES;
+  view.layer.cornerRadius = 12;
+  view.picture = [[NSImageView alloc] initWithFrame:NSZeroRect];
+  view.picture.image = image;
+  view.picture.imageScaling = NSImageScaleAxesIndependently;
+  [view addSubview:view.picture];
+  panel.contentView = view;
+  [view resizeSubviewsWithOldSize:NSZeroSize];
+  // A child stays with its destination, including background test copies; neither window becomes key.
+  window.alphaValue = 0;
+  [window addChildWindow:panel ordered:NSWindowAbove];
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+    context.duration = 0.2;
+    context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [panel.animator setFrame:target display:YES];
+  } completionHandler:^{
+    window.alphaValue = 1;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+      context.duration = 0.1;
+      panel.animator.alphaValue = 0;
+    } completionHandler:^{
+      [window removeChildWindow:panel];
+      [panel close];
+    }];
+  }];
+  return true;
+}
+
 extern "C" void bay_shell_window_focus(void *window) {
   [Object<NSWindow>(window) makeKeyAndOrderFront:nil];
 }

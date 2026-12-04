@@ -1,7 +1,11 @@
 //! The app's clock for its springs and curves (bay-runtime's motion), and the trackpad's taps.
 
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+mod tear_off;
+pub use tear_off::{describe, dev};
+pub use tear_off::{end_drag, grow_window, prepare_drag};
 
 /// Seconds since the app's first frame of motion: the time bay-runtime's springs are read at.
 pub fn now() -> f64 {
@@ -190,45 +194,6 @@ impl crate::window::BrowserWindow {
             }
         });
     }
-}
-
-/// A window a dragged tab opened grows into its frame from the card let go at `point` (Windows.swift DragPreview's
-/// grow: 0.2 s, easing out).
-pub fn grow_window(
-    shell: &gpui::Entity<crate::app::Shell>,
-    id: &str,
-    point: (f64, f64),
-    cx: &mut gpui::App,
-) {
-    use bay_runtime::motion::{DRAG_CARD, GROW_SECONDS, grow_frame};
-    let Some(chrome) = shell.read(cx).chrome(id) else {
-        return;
-    };
-    let to = chrome.frame();
-    let (w, h) = DRAG_CARD;
-    let from = [point.0 - w / 2., point.1 - h / 2., w, h];
-    chrome.place(Some(from), None);
-    let (shell, id) = (shell.clone(), id.to_owned());
-    let start = now();
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(8))
-                .await;
-            let t = ((now() - start) / GROW_SECONDS).min(1.);
-            let going = cx.update(|cx| {
-                let Some(chrome) = shell.read(cx).chrome(&id) else {
-                    return false;
-                };
-                chrome.place(Some(grow_frame(from, to, t)), None);
-                t < 1.
-            });
-            if !going {
-                break;
-            }
-        }
-    })
-    .detach();
 }
 
 impl crate::window::BrowserWindow {

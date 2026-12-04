@@ -70,6 +70,12 @@ unsafe extern "C" {
         small_height: f64,
     );
     fn bay_shell_window_show(window: *mut c_void, focus: bool);
+    fn bay_shell_window_grow_picture(
+        window: *mut c_void,
+        from: *const f64,
+        bytes: *const u8,
+        length: usize,
+    ) -> bool;
     fn bay_shell_window_focus(window: *mut c_void);
     fn bay_shell_window_set_title(window: *mut c_void, title: *const c_char);
     fn bay_shell_window_set_profile(
@@ -269,6 +275,14 @@ mod stub {
     ) {
     }
     pub(super) unsafe fn bay_shell_window_show(_: *mut c_void, _: bool) {}
+    pub(super) unsafe fn bay_shell_window_grow_picture(
+        _: *mut c_void,
+        _: *const f64,
+        _: *const u8,
+        _: usize,
+    ) -> bool {
+        false
+    }
     pub(super) unsafe fn bay_shell_window_focus(_: *mut c_void) {}
     pub(super) unsafe fn bay_shell_window_set_title(_: *mut c_void, _: *const c_char) {}
     pub(super) unsafe fn bay_shell_window_set_profile(
@@ -819,6 +833,14 @@ impl ChromeWindow {
     pub fn show(&self, focus: bool) {
         // SAFETY: a live window, main thread.
         unsafe { bay_shell_window_show(self.0.as_ptr(), focus) }
+    }
+
+    /// Grows a temporary picture over this window, then reveals it at its unchanged frame.
+    pub fn grow_picture(&self, from: [f64; 4], png: &[u8]) -> bool {
+        // SAFETY: the bridge copies the image and frame before returning; this window is live on the main thread.
+        unsafe {
+            bay_shell_window_grow_picture(self.0.as_ptr(), from.as_ptr(), png.as_ptr(), png.len())
+        }
     }
 
     /// Development: a two-finger swipe replayed in the window at `x`, `y` (from its content's top-left); `steps` is a
