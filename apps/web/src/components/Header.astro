@@ -16,7 +16,8 @@ import { downloadLink, site } from "../site";
       <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/#privacy">Privacy</a></li>
       <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/#more">Extras</a></li>
       <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/#faq">FAQ</a></li>
-      <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/mac/release-notes/">What’s New</a></li>
+      <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/mac/release-notes/" data-os-notes>What’s New</a></li>
+      <li><a class="rounded-lg px-3 py-2 hover:text-ink" href="/downloads/">Downloads</a></li>
     </ul>
     <a
       href={site.github}
@@ -30,6 +31,6 @@ import { downloadLink, site } from "../site";
         ></path>
       </svg>
     </a>
-    <a href={site.downloadUrl} {...downloadLink} data-download-location="header" class="btn px-4 py-2.5 text-[14px]">Download for Mac</a>
+    <a href={site.downloadUrl} {...downloadLink} data-download-location="header" data-os-download class="btn px-4 py-2.5 text-[14px]">Download for Mac</a>
   </nav>
 </header>

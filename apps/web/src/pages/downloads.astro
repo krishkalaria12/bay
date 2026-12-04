@@ -1,0 +1,303 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import Terminal from "../components/Terminal.astro";
+import appIcon from "../assets/app-icon.svg?url";
+import { distros, linuxPackages, linuxVerify, macCommands } from "../downloads";
+import { notesPath, releases } from "../releases";
+import { downloadLink, ids, site } from "../site";
+
+const hasLinuxNotes = releases("linux").length > 0;
+
+const url = `${site.url}/downloads/`;
+const title = "Download Bay for Mac and Linux";
+
+const description =
+  "Download Bay for Apple silicon Macs, or install it on Linux from Bay’s signed APT and RPM repositories, the AUR, or as an AppImage, .deb, .rpm or tarball.";
+
+const schema = [
+  {
+    "@type": "WebPage",
+    "@id": `${url}#webpage`,
+    url,
+    name: title,
+    description,
+    isPartOf: { "@id": ids.site },
+    about: { "@id": ids.app },
+    inLanguage: "en",
+  },
+];
+
+const macSteps = [
+  ["Open Bay.dmg", "It lands in your Downloads folder."],
+  ["Drag Bay into Applications", "Then open it from there or from Spotlight."],
+  ["Bring your things", "Bookmarks, history and passwords come over from your old browser."],
+];
+
+const pill =
+  "shrink-0 rounded-full px-4 py-2 text-[14.5px] font-semibold text-muted transition hover:text-ink aria-selected:bg-ink aria-selected:text-white aria-selected:shadow-[0_6px_16px_-6px_rgba(20,22,28,0.5)]";
+
+const glowCard = "release-glow rounded-[28px] border border-line p-7 shadow-[0_30px_60px_-36px_rgba(30,32,60,0.4)] sm:p-10";
+const link = "font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink";
+---
+
+<Layout title={title} description={description} schema={schema}>
+  <Header />
+
+  <main id="downloads" class="mx-auto max-w-5xl px-5 pt-14 pb-24 sm:pt-20">
+    <!-- Before the panels are parsed: pick the visitor's platform so the other one never flashes. -->
+    <script is:inline>
+      (() => {
+        const root = document.getElementById("downloads");
+        const ua = navigator.userAgent;
+        const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+        const linux = /linux/i.test(platform + ua) && !/android|cros/i.test(ua);
+        const mac = /mac/i.test(platform) && navigator.maxTouchPoints < 2;
+        let detected = "";
+
+        if (linux) detected = "linux";
+        else if (mac) detected = "mac";
+
+        const asked = location.hash.slice(1);
+
+        root.dataset.os = asked === "mac" || asked === "linux" ? asked : detected || "mac";
+        root.dataset.detected = detected;
+      })();
+    </script>
+
+    <section class="text-center">
+      <img src={appIcon} alt="" width="84" height="84" class="mx-auto size-[84px] animate-rise [filter:drop-shadow(0_14px_22px_rgba(30,32,60,0.28))]" />
+      <h1 class="mt-6 animate-rise text-[44px] leading-[1.02] font-bold tracking-[-0.04em] text-balance [animation-delay:60ms] sm:text-[64px]">
+        Get <span class="marker">Bay</span>
+      </h1>
+      <p class="mx-auto mt-5 max-w-md animate-rise text-[17px] leading-relaxed text-pretty text-muted [animation-delay:100ms]">
+        For the Mac and for Linux. We picked your computer; switch if we guessed wrong.
+      </p>
+
+      <div class="relative mx-auto mt-8 w-fit animate-rise [animation-delay:140ms]">
+        <div role="tablist" aria-label="Platform" class="inline-flex gap-1 rounded-full bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)]">
+          <button type="button" role="tab" data-os-tab="mac" aria-controls="mac" class:list={[pill, "flex items-center gap-2 px-5 text-[15px]"]}>
+            <svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true">
+              <path d="M16.4 12.6c0-2.5 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.3.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.8-1-2.8-4.2zM14 5.2c.7-.8 1.1-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.3z"></path>
+            </svg>
+            Mac
+          </button>
+          <button type="button" role="tab" data-os-tab="linux" aria-controls="linux" class:list={[pill, "flex items-center gap-2 px-5 text-[15px]"]}>
+            <svg viewBox="0 0 24 24" class="size-4" fill="none" aria-hidden="true">
+              <rect x="3" y="4.5" width="18" height="15" rx="3" stroke="currentColor" stroke-width="2"></rect>
+              <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+            Linux
+          </button>
+        </div>
+        <p data-detected-note class="hand pointer-events-none absolute top-1/2 left-full ml-4 hidden w-max -translate-y-1/2 rotate-[-4deg] text-[22px] leading-none sm:flex sm:items-center sm:gap-1">
+          <svg viewBox="0 0 40 20" class="h-4 w-8 -scale-x-100" fill="none" aria-hidden="true">
+            <path d="M2 12c10-8 22-9 34-2m0 0l-6-6m6 6l-8 3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span data-detected-text></span>
+        </p>
+      </div>
+    </section>
+
+    <!-- Mac -->
+    <div id="mac" data-panel="mac" role="tabpanel" class="mt-14 scroll-mt-24">
+      <article class={glowCard}>
+        <div class="grid gap-10 lg:grid-cols-[1fr_340px] lg:items-center">
+          <div>
+            <p class="hand text-[24px]">for your Mac</p>
+            <h2 class="mt-1 text-[38px] leading-tight font-bold tracking-[-0.035em] sm:text-[44px]">Bay for Mac</h2>
+            <p class="mt-3 max-w-sm text-[16px] leading-relaxed text-ink-soft text-pretty">
+              For Macs with Apple silicon on {site.requirement}. It keeps itself up to date.
+            </p>
+            <div class="mt-8 flex flex-wrap items-center gap-2">
+              <a href={site.downloadUrl} {...downloadLink} data-download-location="downloads-mac" class="btn px-6 py-3.5 text-[16px]">
+                <svg viewBox="0 0 24 24" class="size-[18px]" fill="none" aria-hidden="true">
+                  <path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+                Download for Mac
+              </a>
+              <a href={notesPath("mac")} class="btn-ghost">What’s new ›</a>
+            </div>
+            <p class="mt-4 text-[13px] text-muted">
+              Want changes first?{" "}
+              <a href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="downloads-mac-nightly" class={link}>Get the Nightly</a>; it may have bugs.
+            </p>
+          </div>
+
+          <ol class="flex flex-col gap-5 rounded-2xl bg-white/90 p-6 shadow-[0_0_0_1px_var(--color-line),0_12px_28px_-18px_rgba(30,32,60,0.35)] backdrop-blur" aria-label="Installing on a Mac">
+            {
+              macSteps.map(([step, detail], i) => (
+                <li class="flex gap-3.5">
+                  <span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-note-yellow text-[14px] font-bold">{i + 1}</span>
+                  <span>
+                    <span class="block text-[15.5px] font-semibold">{step}</span>
+                    <span class="mt-0.5 block text-[14px] leading-relaxed text-muted">{detail}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+      </article>
+
+      <section class="mt-16" aria-labelledby="mac-terminal">
+        <h2 id="mac-terminal" class="text-[26px] font-bold tracking-[-0.02em]">Rather use the <span class="underline-note">terminal</span>?</h2>
+        <p class="mt-2 max-w-xl text-[15px] leading-relaxed text-muted">The same signed, notarized app, copied straight into Applications.</p>
+        <Terminal commands={macCommands} title="zsh" class="mt-5" />
+      </section>
+    </div>
+
+    <!-- Linux -->
+    <div id="linux" data-panel="linux" role="tabpanel" class="mt-14 scroll-mt-24">
+      <article class={glowCard}>
+        <p class="hand text-[24px]">for Linux</p>
+        <h2 class="mt-1 text-[38px] leading-tight font-bold tracking-[-0.035em] sm:text-[44px]">Bay for Linux</h2>
+        <p class="mt-3 max-w-md text-[16px] leading-relaxed text-ink-soft text-pretty">
+          Add Bay’s signed repository and it updates with the rest of your system. For x86_64 distributions with glibc.
+          {hasLinuxNotes && [" ", <a href={notesPath("linux")} class={link}>What’s new ›</a>]}
+        </p>
+
+        <div role="tablist" aria-label="Distribution" class="mt-8 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)]">
+          {
+            distros.map((d) => (
+              <button type="button" role="tab" data-distro-tab={d.id} data-match={d.match} aria-controls={`distro-${d.id}`} class={pill}>
+                {d.name}
+              </button>
+            ))
+          }
+        </div>
+        {
+          distros.map((d) => (
+            <div id={`distro-${d.id}`} role="tabpanel" data-distro-panel={d.id} class="mt-4">
+              <p class="mb-3 pl-2 text-[13px] text-muted">Also for {d.also}.</p>
+              <Terminal commands={d.commands} title={d.name} />
+            </div>
+          ))
+        }
+      </article>
+
+      <section class="mt-16" aria-labelledby="linux-packages">
+        <h2 id="linux-packages" class="text-[26px] font-bold tracking-[-0.02em]">Or download a <span class="underline-note" style="--marker: var(--color-note-blue)">package</span></h2>
+        <p class="mt-2 max-w-xl text-[15px] leading-relaxed text-muted">Installed by hand, each signed beside it on GitHub.</p>
+        <ul class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {
+            linuxPackages.map((p) => (
+              <li class:list={["card relative flex flex-col p-6 transition hover:-translate-y-px hover:shadow-[0_14px_28px_-18px_rgba(30,32,60,0.4)]", p.featured && "release-glow sm:col-span-2"]}>
+                <span class="text-[19px] font-bold">{p.name}</span>
+                {p.featured && <span class="hand absolute top-5 right-6 rotate-[-3deg] text-[21px]">runs anywhere</span>}
+                <span class="mt-2 max-w-sm flex-1 text-[14.5px] leading-relaxed text-muted">{p.body}</span>
+                <span class="mt-5 flex items-center gap-3">
+                  <a
+                    href={p.url}
+                    {...downloadLink}
+                    data-download-location={`downloads-linux-${p.name.replace(/\W/g, "").toLowerCase()}`}
+                    class="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[14px] font-semibold shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)] transition hover:shadow-[0_0_0_1px_#d3d6dc,0_10px_22px_-12px_rgba(30,32,60,0.4)]"
+                  >
+                    <svg viewBox="0 0 24 24" class="size-4" fill="none" aria-hidden="true">
+                      <path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    Download
+                  </a>
+                  {p.readme && <a href={p.readme} class="text-[13px] font-medium text-muted hover:text-ink">README ›</a>}
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="mt-5 max-w-2xl text-[13px] leading-relaxed text-muted">
+          On Ubuntu 23.10 and later, AppArmor blocks the AppImage’s sandbox: start it once from a terminal and run the two
+          commands it prints to install Bay’s profile.
+        </p>
+
+        <details class="reveal group mt-8">
+          <summary class="inline-flex cursor-pointer list-none items-center gap-2 rounded-full bg-white py-2.5 pr-4 pl-5 text-[15px] font-semibold shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)] transition-shadow select-none hover:shadow-[0_0_0_1px_#d3d6dc,0_10px_22px_-12px_rgba(30,32,60,0.4)] [&::-webkit-details-marker]:hidden">
+            Check a download
+            <svg viewBox="0 0 24 24" class="size-4 text-muted transition-transform duration-300 group-open:rotate-180" fill="none" aria-hidden="true">
+              <path d="M6 9.5l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </summary>
+          <div class="pt-5">
+            <p class="max-w-xl text-[14.5px] leading-relaxed text-muted">
+              Put <a href={linuxVerify.key} class={link}>bay.asc</a>, <a href={linuxVerify.sums} class={link}>the checksums</a> and
+              <a href={linuxVerify.signature} class={link}>their signature</a> beside the file, then:
+            </p>
+            <Terminal commands={linuxVerify.commands} title="Checking a download" class="mt-4" />
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <Footer />
+</Layout>
+
+
+<style is:global>
+  #downloads[data-os="mac"] [data-panel="linux"],
+  #downloads[data-os="linux"] [data-panel="mac"] {
+    display: none;
+  }
+  #downloads[data-os] [data-panel] {
+    animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+</style>
+
+<!-- Inline, so the client router runs it again on every visit to the page. -->
+<script is:inline>
+  (() => {
+    const root = document.getElementById("downloads");
+
+    if (!root) return;
+
+    const note = root.querySelector("[data-detected-note]");
+    const osTabs = root.querySelectorAll("[data-os-tab]");
+
+    const show = (os) => {
+      root.dataset.os = os;
+
+      for (const tab of osTabs) tab.setAttribute("aria-selected", String(tab.dataset.osTab === os));
+      note.hidden = root.dataset.detected !== os;
+      note.querySelector("[data-detected-text]").textContent = os === "linux" ? "you’re on Linux" : "you’re on a Mac";
+    };
+
+    show(root.dataset.os);
+
+    for (const tab of osTabs) {
+      tab.addEventListener("click", () => {
+        show(tab.dataset.osTab);
+        history.replaceState(history.state, "", `#${tab.dataset.osTab}`);
+      });
+    }
+
+    const distroTabs = [...root.querySelectorAll("[data-distro-tab]")];
+    const panels = root.querySelectorAll("[data-distro-panel]");
+
+    const pick = (id) => {
+      for (const tab of distroTabs) tab.setAttribute("aria-selected", String(tab.dataset.distroTab === id));
+
+      for (const panel of panels) panel.hidden = panel.dataset.distroPanel !== id;
+    };
+
+    const ua = navigator.userAgent.toLowerCase();
+    const guess = distroTabs.find((tab) => new RegExp(tab.dataset.match).test(ua)) ?? distroTabs[0];
+    pick(guess.dataset.distroTab);
+
+    for (const tab of distroTabs) tab.addEventListener("click", () => pick(tab.dataset.distroTab));
+
+    for (const button of root.querySelectorAll("[data-copy]")) {
+      button.addEventListener("click", async () => {
+        const label = button.querySelector("[data-copy-label]");
+
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy);
+          label.textContent = "Copied";
+        } catch {
+          label.textContent = "Select to copy";
+        }
+
+        setTimeout(() => (label.textContent = "Copy"), 1600);
+      });
+    }
+  })();
+</script>

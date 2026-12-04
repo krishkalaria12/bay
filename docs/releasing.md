@@ -143,6 +143,9 @@ redirect to `linux-repo`, and each package to its release, so `apt`, `dnf` and `
 repositories list only the newest release. The redirects deploy with the site from `main`, so they have to be there
 before the first Linux release. Users set it up with `docs/linux-install.md`.
 
+The site's download page, `baybrowser.in/downloads/`, links each Linux file by version, because a Linux release is never
+GitHub's latest. After publishing, set `linuxVersion` in `apps/web/src/downloads.ts` to the new version and push `main`.
+
 ### One-time setup
 
 1. **Signing key.** Every installed copy trusts this key from then on, so keep it backed up with the other signing files

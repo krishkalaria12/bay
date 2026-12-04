@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: windows-engine-state-2
+  STATE_ARTIFACT: windows-engine-state-3
   ENGINE_ARTIFACT: windows-engine
 defaults:
   run:
