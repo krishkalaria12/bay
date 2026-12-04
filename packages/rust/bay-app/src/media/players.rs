@@ -191,7 +191,9 @@ pub fn sidebar_player(
         .min_w_0()
         .ml(px(8.))
         .child(
-            kit::line(title, 12.)
+            div()
+                .text_size(px(12.))
+                .child(crate::site::fade_text(title))
                 .h(px(16.))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -212,7 +214,11 @@ pub fn sidebar_player(
                     )
                 })
                 .child(
-                    kit::line(subtitle, 11.)
+                    div()
+                        .text_size(px(11.))
+                        .child(crate::site::fade_text(subtitle))
+                        .h(px(14.))
+                        .min_w_0()
                         .flex_1()
                         .line_height(px(14.))
                         .text_color(color(&theme.text_secondary)),

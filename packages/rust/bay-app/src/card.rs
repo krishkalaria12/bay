@@ -157,6 +157,7 @@ pub fn render(
     view: &BrowserWindow,
     theme: &Theme,
     card: &CardLayout,
+    window: &mut gpui::Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let shell = view.shell.read(cx);
@@ -287,6 +288,9 @@ pub fn render(
     }
     // The window's toast (toast.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
+    if crate::site::toolbar::moving(cx) {
+        window.request_animation_frame();
+    }
     root.into_any_element()
 }
 
@@ -370,11 +374,46 @@ fn pane(
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
     let find = b.find.get(tab_id).cloned().filter(|f| f.open && !blank);
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
+    let auto_hide = toolbar
+        && card.tab_layout_top
+        && !card.small
+        && !developer
+        && !blank
+        && internal.is_none()
+        && b.settings
+            .value("hideToolbarWhileScrolling")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    let needs_bar = b.window_ui.get(&view.id).is_some_and(|ui| ui.panel.open)
+        || b.find.get(tab_id).is_some_and(|find| find.open)
+        || crate::site::tab(tab_id, cx).popover.is_some();
     // A share's bar is over the page, which it pushes down.
     let share_bar = (!elsewhere && !blank && internal.is_none() && !fullscreen)
         .then(|| crate::media::share_bar(view, theme, tab_id, cx))
         .flatten();
-    let mut body = div().id("pane-body").relative().flex_1().min_h_0();
+    let auto_layout = auto_hide && share_bar.is_none();
+    let toolbar_frame = crate::site::toolbar::frame(tab_id, &tab.url, auto_layout, needs_bar, cx);
+    let page_height = rect.height
+        - if auto_layout && toolbar_frame.tall {
+            f64::from(crate::site::toolbar::STRIP_HEIGHT)
+        } else if toolbar {
+            f64::from(TOOLBAR_HEIGHT)
+        } else {
+            0.
+        };
+    let page_top = TOOLBAR_HEIGHT
+        - (TOOLBAR_HEIGHT - crate::site::toolbar::STRIP_HEIGHT) * toolbar_frame.page as f32;
+    let body_base = div().id("pane-body").min_h_0();
+    let mut body = if auto_layout {
+        body_base
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(page_top))
+            .h(px(page_height as f32))
+    } else {
+        body_base.relative().flex_1()
+    };
     if elsewhere {
         body = body.child(open_elsewhere(view, theme, tab_id));
     } else if blank {
@@ -411,7 +450,18 @@ fn pane(
             body = body.child(swipe_capsule(theme, swipe, &swipe_icons));
         }
         if !facts.status.is_empty() {
-            body = body.child(status_bubble(theme, &facts.status, rect.width as f32 / 2.));
+            let hidden_bottom = if auto_layout {
+                (f64::from(page_top) + page_height - rect.height).max(0.) as f32
+            } else {
+                0.
+            };
+            body = body.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .mb(px(hidden_bottom))
+                    .child(status_bubble(theme, &facts.status, rect.width as f32 / 2.)),
+            );
         }
         if facts.crashed {
             body = body.child(sad_tab(view, theme, tab_id));
@@ -424,12 +474,6 @@ fn pane(
     }
     // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
     if !elsewhere && !blank && internal.is_none() {
-        let page_height = rect.height
-            - if toolbar {
-                f64::from(TOOLBAR_HEIGHT)
-            } else {
-                0.
-            };
         let side = crate::site::PopoverSide {
             right: toolbar.then_some(
                 8. + if geometry.sidebar_button_end {
@@ -470,12 +514,6 @@ fn pane(
     }
     // A capture over the page (capture/layer.rs), under the toolbar.
     if !elsewhere && !blank && internal.is_none() {
-        let page_height = rect.height
-            - if toolbar {
-                f64::from(TOOLBAR_HEIGHT)
-            } else {
-                0.
-            };
         body = body.children(crate::capture::layer(
             view,
             tab_id,
@@ -514,7 +552,7 @@ fn pane(
                 update_store(&activate, cx, |b| b.activate(&id, None));
             })
         })
-        .when(toolbar, |p| {
+        .when(toolbar && !auto_layout, |p| {
             p.child(toolbar_bar(
                 view, theme, &geometry, &tab, in_split, focused, cx,
             ))
@@ -524,6 +562,17 @@ fn pane(
         })
         .children(share_bar)
         .child(body)
+        .when(auto_layout, |p| {
+            p.child(crate::site::toolbar::layer(
+                view,
+                theme,
+                tab_id,
+                toolbar_frame,
+                TOOLBAR_HEIGHT,
+                toolbar_bar(view, theme, &geometry, &tab, in_split, focused, cx),
+                cx,
+            ))
+        })
         .into_any_element()
 }
 

@@ -62,6 +62,7 @@ pub mod site_previews;
 pub mod theme_controls;
 pub mod tidy;
 pub mod tidy_tabs;
+pub mod toolbar_auto_hide;
 pub mod translate;
 pub mod unread;
 pub mod windows;

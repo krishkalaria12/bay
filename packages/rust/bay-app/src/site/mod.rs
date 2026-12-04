@@ -9,6 +9,7 @@ mod fade;
 pub mod popover;
 mod preview;
 mod selection;
+pub mod toolbar;
 mod zoom;
 
 use std::time::Duration;
@@ -26,6 +27,7 @@ use crate::window::BrowserWindow;
 
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
 pub use controls::sidebar_controls;
+pub use fade::fade_text;
 pub use selection::{copy_link_to_selection, quoted};
 
 /// Every tab's site chrome.
@@ -43,6 +45,7 @@ impl Global for SiteState {}
 /// (startSelectionTools).
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     state(cx).shell = Some(shell.clone());
+    toolbar::start(shell, cx);
     let mut named = String::new();
     let mut name_engine = move |shell: &Entity<Shell>, cx: &App| {
         let name = shell.read(cx).store.settings.search_engine().name;
@@ -547,6 +550,10 @@ pub fn page_event(
     payload: &Value,
     cx: &mut Context<Shell>,
 ) {
+    if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("scroll") {
+        toolbar::scroll(tab_id, payload.get("data").unwrap_or(&Value::Null), cx);
+        return;
+    }
     if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("devMode") {
         developer::message(
             shell,
@@ -642,6 +649,12 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
             set_blocking(shell, &tab_id, on, cx)
         }
+        "toolbarReveal" => toolbar::reveal(&tab_id, cx),
+        "toolbarPeek" => toolbar::peek(
+            &tab_id,
+            command.get("on").and_then(Value::as_bool).unwrap_or(false),
+            cx,
+        ),
         "developer" => developer::toggle(shell, &tab_id, cx),
         "inspect" => developer::set_inspecting(
             shell,
@@ -724,6 +737,7 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "blocker": t.blocker.map(|b| json!({ "enabled": b.enabled, "allowed": b.allowed })),
         "selection": t.shown_selection().map(|s| s.text.clone()),
         "quoting": t.quoting,
+        "toolbar": toolbar::describe(tab_id, cx),
         "developerOffer": cx.try_global::<SiteState>().and_then(|s| s.developer.offer(tab_id)),
         "inspecting": cx.try_global::<SiteState>().is_some_and(|s| s.developer.inspecting(tab_id)),
         "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),

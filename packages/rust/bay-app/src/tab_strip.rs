@@ -36,9 +36,111 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let width = f32::from(window.viewport_size().width);
+    let left = LIGHTS_ROOM + 8.;
+    let right = DOWNLOADS_BOX + 16.;
+    let page_width = (width - left - right).max(1.);
+    let items = page_items(view, theme, None, window, cx);
+    let offset = view.motion.pager_offset();
+    let row = |items: Vec<AnyElement>| {
+        div()
+            .id("strip-page-items")
+            .size_full()
+            .flex()
+            .gap(px(GAP))
+            .overflow_x_scroll()
+            .children(items)
+    };
+    let mut pages = div().relative().size_full().overflow_hidden().child(
+        div()
+            .id("strip-current")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(page_width))
+            .left(px(-offset as f32 * page_width))
+            .child(row(items)),
+    );
+    if offset.abs() > 0.001 {
+        let neighbours: Vec<(isize, String)> = {
+            let b = &view.shell.read(cx).store;
+            [-1isize, 1]
+                .into_iter()
+                .filter(|d| (offset - *d as f64).abs() < 1.)
+                .filter_map(|d| {
+                    view.motion
+                        .pager
+                        .selected
+                        .checked_add_signed(d)
+                        .and_then(|i| b.space_order.get(i))
+                        .map(|id| (d, id.clone()))
+                })
+                .collect()
+        };
+        for (d, space) in neighbours {
+            let neighbour_theme = view.space_theme(&space, window, cx);
+            let items = page_items(view, &neighbour_theme, Some(&space), window, cx);
+            pages = pages.child(
+                div()
+                    .id(SharedString::from(format!("strip-page-{space}")))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(page_width))
+                    .left(px((d as f32 - offset as f32) * page_width))
+                    .child(row(items)),
+            );
+        }
+    }
+    let library = crate::library::library_button(&view.shell, &view.id, theme, cx);
+    div()
+        .id("tab-strip")
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(layout::TOP_STRIP_HEIGHT))
+        .role(Role::TabList)
+        .aria_label("Tabs")
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
+        .child(
+            div()
+                .id("strip-items")
+                .absolute()
+                .left(px(left))
+                .right(px(right))
+                .top_0()
+                .bottom_0()
+                .child(pages),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(8.))
+                .top(px(STRIP_MID - 14.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(library),
+        )
+        .into_any_element()
+}
+
+fn page_items(
+    view: &BrowserWindow,
+    theme: &Theme,
+    space: Option<&str>,
+    window: &mut Window,
+    cx: &mut Context<BrowserWindow>,
+) -> Vec<AnyElement> {
     let (entries, active, split_names) = {
         let b = &view.shell.read(cx).store;
-        let entries = b.strip_entries(&view.id, None);
+        let entries = b.strip_entries(&view.id, space);
         let names: Vec<String> = entries
             .iter()
             .map(|e| match e {
@@ -53,7 +155,7 @@ pub fn render(
             .collect();
         (
             entries,
-            b.active_tab_id(&view.id, None).unwrap_or_default(),
+            b.active_tab_id(&view.id, space).unwrap_or_default(),
             names,
         )
     };
@@ -176,46 +278,7 @@ pub fn render(
             })
             .into_any_element(),
     );
-    let library = crate::library::library_button(&view.shell, &view.id, theme, cx);
-    div()
-        .id("tab-strip")
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(layout::TOP_STRIP_HEIGHT))
-        .role(Role::TabList)
-        .aria_label("Tabs")
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
-        .child(
-            div()
-                .id("strip-items")
-                .absolute()
-                .left(px(left))
-                .right(px(right))
-                .top_0()
-                .bottom_0()
-                .flex()
-                .gap(px(GAP))
-                .overflow_x_scroll()
-                .children(items),
-        )
-        .child(
-            div()
-                .absolute()
-                .right(px(8.))
-                .top(px(STRIP_MID - 14.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(library),
-        )
-        .into_any_element()
+    items
 }
 
 fn favicon(

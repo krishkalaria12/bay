@@ -12,7 +12,7 @@ use crate::window::BrowserWindow;
 /// `list` (the shown space's rows) in its page, with the pages either side while the pager is off its space.
 pub fn paged(
     view: &BrowserWindow,
-    theme: &Theme,
+    _theme: &Theme,
     width: f32,
     list: AnyElement,
     window: &mut Window,
@@ -48,7 +48,8 @@ pub fn paged(
             .child(list),
     );
     for (d, space) in neighbours {
-        let rows = neighbour_rows(view, theme, width, &space, window, cx);
+        let neighbour_theme = view.space_theme(&space, window, cx);
+        let rows = neighbour_rows(view, &neighbour_theme, width, &space, window, cx);
         pages = pages.child(
             div()
                 .id(gpui::SharedString::from(format!("sidebar-page-{space}")))
