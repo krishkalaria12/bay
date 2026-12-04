@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod app;
+#[cfg(target_os = "macos")]
 mod ask;
 #[cfg(target_os = "macos")]
 mod calendar;
@@ -74,6 +75,7 @@ mod tab_strip;
 mod tidy;
 #[cfg(target_os = "macos")]
 mod tokens;
+#[cfg(target_os = "macos")]
 mod translate;
 #[cfg(target_os = "macos")]
 mod window;
