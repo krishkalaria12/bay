@@ -387,6 +387,7 @@ unsafe extern "C" fn perform_key_equivalent_hook(
 
 pub mod capture;
 pub mod extensions;
+pub mod mac;
 pub mod media;
 pub mod prompts;
 pub mod shell;

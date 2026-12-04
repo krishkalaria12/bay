@@ -368,12 +368,27 @@ pub fn follow(shell: &Shell, cx: &mut App) {
 
 /// Allow, Don't Allow or the ✕ for the prompt the person saw (answerPermission).
 pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResult, cx: &mut App) {
+    // A site allowed to notify: the app makes sure macOS lets it (permissions.ts answerPermission).
+    let notify = with_state(cx, |s| {
+        s.prompts.permissions.showing(tab_id).is_some_and(|r| {
+            r.id == request_id
+                && result == PermissionResult::Accept
+                && r.permissions.iter().any(|p| p == "notifications")
+        })
+    });
     let Some(answer) = with_state(cx, |s| {
         s.prompts.permissions.answer(tab_id, request_id, result)
     }) else {
         return;
     };
     send_permission(answer, cx);
+    if notify {
+        let window = shell_of(cx).and_then(|shell| {
+            let b = &shell.read(cx).store;
+            b.tabs.get(tab_id).map(|t| t.window_id.clone())
+        });
+        crate::mac::notifications::permission_accepted(window, cx);
+    }
     refresh(cx);
 }
 

@@ -56,6 +56,8 @@ pub enum RowKind {
     NewTab,
     /// A live folder's block (sidebar/LiveFolderBlock.tsx), after the pinned groups.
     Live(String),
+    /// A Finder file or folder pinned in the space, or the line under one (sidebar/LocalFiles.tsx).
+    File(crate::local_files::FileRow),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,6 +274,20 @@ pub fn sidebar_layout_with(
     field_shown: bool,
     live: &[(String, f64)],
 ) -> SidebarLayout {
+    sidebar_layout_files(b, window_id, space_id, inner_width, field_shown, live, &[])
+}
+
+/// The rows with the space's Finder files (`files`: local_files::FileTree's) at the end of its Pinned section, over the
+/// line.
+pub fn sidebar_layout_files(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+    live: &[(String, f64)],
+    files: &[crate::local_files::FileRow],
+) -> SidebarLayout {
     let Some(w) = b.windows.get(window_id) else {
         return SidebarLayout::default();
     };
@@ -333,8 +349,26 @@ pub fn sidebar_layout_with(
         for entry in &entries.pinned {
             s.entry(entry, Section::Pinned, None, 0.);
         }
+        for (i, file) in files.iter().enumerate() {
+            s.push(
+                file.key.clone(),
+                RowKind::File(file.clone()),
+                None,
+                None,
+                0.,
+                file.height(),
+                Vec::new(),
+            );
+            // A pin's own rows touch; the list's gap is between pins.
+            if files
+                .get(i + 1)
+                .is_some_and(|next| next.pin_id == file.pin_id)
+            {
+                s.y -= ROW_GAP;
+            }
+        }
     }
-    let pinned_shown = !folded && !entries.pinned.is_empty();
+    let pinned_shown = !folded && !(entries.pinned.is_empty() && files.is_empty());
     let listed = !entries.list.is_empty() || (!folded && !entries.pinned_groups.is_empty());
     if pinned_shown || listed {
         s.push(

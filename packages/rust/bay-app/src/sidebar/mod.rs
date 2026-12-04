@@ -17,8 +17,8 @@ use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::{Icon, ListItem, color, virtual_list};
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, KeyBinding, MouseButton, Pixels,
-    Point, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
+    AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ExternalPaths, KeyBinding,
+    MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
 };
 
 use crate::app::update_store;
@@ -130,6 +130,8 @@ pub struct SidebarState {
     /// The card beside a hovered row, and the count that ends a pending show or hide.
     pub hover: Option<hover::HoverCard>,
     pub hover_ticket: u64,
+    /// Files from the Finder are over the Pinned section.
+    pub files_over: bool,
 }
 
 /// The window's rows, its space's live folders among them (crate::live).
@@ -141,13 +143,15 @@ pub fn sidebar_layout(
     field_shown: bool,
 ) -> SidebarLayout {
     let live = crate::live::sidebar_blocks(b, window_id, space_id);
-    bay_runtime::sidebar::sidebar_layout_with(
+    let files = crate::mac::files::rows(b, window_id, space_id);
+    bay_runtime::sidebar::sidebar_layout_files(
         b,
         window_id,
         space_id,
         inner_width,
         field_shown,
         &live,
+        &files,
     )
 }
 
@@ -528,6 +532,11 @@ fn list(
     let inner = inner_width(width) as f64;
     let layout_for_drag = layout_rows.clone();
     let scroll = view.sidebar.scroll.clone();
+    let zone =
+        bay_runtime::local_files::drop_zone(&view.shell.read(cx).store, &view.id, layout_rows);
+    let (file_shell, file_window) = (view.shell.clone(), view.id.clone());
+    let files_over = zone.filter(|_| view.sidebar.files_over);
+    let scrolled = f32::from(view.sidebar.scroll.offset().y);
     div()
         .id("sidebar-rows")
         .size_full()
@@ -562,6 +571,45 @@ fn list(
                 update_store(&shell, cx, |b| apply_drop(b, &w, &source, &target.drop));
             }
         }))
+        // Files from the Finder over the Pinned section are pinned there (dnd.tsx FinderDropZone).
+        .on_drag_move::<ExternalPaths>(cx.listener(
+            move |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let pos = event.event.position;
+                let y = f32::from(pos.y - event.bounds.origin.y - this.sidebar.scroll.offset().y);
+                let over = event.bounds.contains(&pos)
+                    && zone.is_some_and(|(top, bottom)| (top..bottom).contains(&(y as f64)));
+                if over != this.sidebar.files_over {
+                    if over {
+                        crate::mac::files::drag_over(&this.id);
+                    }
+                    this.sidebar.files_over = over;
+                    cx.notify();
+                }
+            },
+        ))
+        .on_drop::<ExternalPaths>(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+            if std::mem::take(&mut this.sidebar.files_over) {
+                let paths = paths.paths().iter();
+                let paths = paths.map(|p| p.to_string_lossy().into_owned()).collect();
+                crate::mac::files::dropped(&file_shell, &file_window, paths, cx);
+                cx.notify();
+            }
+        }))
+        .when_some(
+            files_over.filter(|_| cx.has_active_drag()),
+            |d, (top, bottom)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(layout::SIDEBAR_INSET))
+                        .right(px(layout::SIDEBAR_INSET))
+                        .top(px(top as f32 + scrolled))
+                        .h(px((bottom - top) as f32))
+                        .rounded(px(8.))
+                        .bg(color(&theme.tab_hover)),
+                )
+            },
+        )
         .on_any_mouse_down(cx.listener(|this, _, _, cx| this.dismiss_hover(cx)))
         .on_scroll(cx.listener(|this, _, _, cx| this.dismiss_hover(cx)))
         .on_mouse_down(MouseButton::Right, {
@@ -835,6 +883,7 @@ fn keyboard_rows(
                 r.parent.clone().map(|p| parent_key(b, &p)),
                 Some(*collapsed),
             )),
+            RowKind::File(file) => out.extend(file.keyboard()),
             _ => {}
         }
     }
@@ -1027,7 +1076,27 @@ impl BrowserWindow {
         rows.into_iter().find(|(r, _, _)| r == key)
     }
 
-    fn fold(&mut self, key: &str, collapsed: bool, cx: &mut Context<Self>) {
+    /// A key on a Finder file's row; false when `key` isn't one.
+    fn file_key(
+        &mut self,
+        key: &str,
+        pressed: crate::mac::files::Key,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let place = crate::mac::files::Place {
+            shell: self.shell.clone(),
+            view: cx.entity().downgrade(),
+            window: window.window_handle(),
+            window_id: self.id.clone(),
+        };
+        crate::mac::files::key(&place, key, pressed, cx)
+    }
+
+    fn fold(&mut self, key: &str, collapsed: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.file_key(key, crate::mac::files::Key::Fold(collapsed), window, cx) {
+            return;
+        }
         let (kind, id) = key
             .split_once(':')
             .map(|(k, i)| (k.to_owned(), i.to_owned()))
@@ -1049,24 +1118,24 @@ impl BrowserWindow {
         });
     }
 
-    fn sidebar_left(&mut self, _: &KeyLeft, _: &mut Window, cx: &mut Context<Self>) {
+    fn sidebar_left(&mut self, _: &KeyLeft, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, parent, collapsed)) = self.keyboard_entry(cx) else {
             return;
         };
         if collapsed == Some(false) {
-            self.fold(&key, true, cx);
+            self.fold(&key, true, window, cx);
         } else if let Some(parent) = parent {
             self.sidebar.keyboard_row = Some(parent);
             cx.notify();
         }
     }
 
-    fn sidebar_right(&mut self, _: &KeyRight, _: &mut Window, cx: &mut Context<Self>) {
+    fn sidebar_right(&mut self, _: &KeyRight, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, _, collapsed)) = self.keyboard_entry(cx) else {
             return;
         };
         if collapsed == Some(true) {
-            self.fold(&key, false, cx);
+            self.fold(&key, false, window, cx);
         } else if collapsed == Some(false) {
             self.keyboard_step(1, cx);
         }
@@ -1077,7 +1146,10 @@ impl BrowserWindow {
             return;
         };
         if let Some(collapsed) = collapsed {
-            return self.fold(&key, !collapsed, cx);
+            return self.fold(&key, !collapsed, window, cx);
+        }
+        if self.file_key(&key, crate::mac::files::Key::Enter, window, cx) {
+            return;
         }
         let tab = self.row_tab(&key, cx);
         if let Some(tab) = tab {
@@ -1099,10 +1171,13 @@ impl BrowserWindow {
     }
 
     /// Space: the row's page in a peek over the shown tab.
-    fn sidebar_space(&mut self, _: &KeySpace, _: &mut Window, cx: &mut Context<Self>) {
+    fn sidebar_space(&mut self, _: &KeySpace, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, _, _)) = self.keyboard_entry(cx) else {
             return;
         };
+        if self.file_key(&key, crate::mac::files::Key::Space, window, cx) {
+            return;
+        }
         let Some(tab) = self.row_tab(&key, cx) else {
             return;
         };
@@ -1120,11 +1195,17 @@ impl BrowserWindow {
         });
     }
 
-    fn sidebar_close(&mut self, _: &KeyClose, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((key, _, _)) = self.keyboard_entry(cx) else {
+    fn sidebar_close(&mut self, _: &KeyClose, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, parent, _)) = self.keyboard_entry(cx) else {
             return;
         };
-        self.keyboard_step(1, cx);
+        // A file in a pinned folder only closes its page: its row stays.
+        if parent.is_none() || !bay_runtime::local_files::is_file_row(&key) {
+            self.keyboard_step(1, cx);
+        }
+        if self.file_key(&key, crate::mac::files::Key::Close, window, cx) {
+            return;
+        }
         let (shell, w) = (self.shell.clone(), self.id.clone());
         update_store(&shell, cx, |b| {
             b.record_sidebar_edit(Some(&w), |b| match key.split_once(':') {
