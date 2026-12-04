@@ -72,6 +72,7 @@ const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(30
 
 pub enum Inbound {
     Window(WindowEvent),
+    TabStrip(serde_json::Value),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
@@ -157,6 +158,7 @@ fn launch() {
         crate::site::start(&shell, cx);
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
+        crate::chrome_tabs::start(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -1323,6 +1325,7 @@ impl Shell {
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
+            Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
             Inbound::Page { token, name, json } => {
                 if crate::extensions::page_event(token, &name, &json, cx) {
                     return;

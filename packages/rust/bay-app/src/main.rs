@@ -11,6 +11,8 @@ mod capture;
 #[cfg(target_os = "macos")]
 mod card;
 #[cfg(target_os = "macos")]
+mod chrome_tabs;
+#[cfg(target_os = "macos")]
 mod cli;
 #[cfg(target_os = "macos")]
 mod command_bar;
