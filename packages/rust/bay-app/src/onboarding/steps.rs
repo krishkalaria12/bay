@@ -138,7 +138,8 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
         Step::Privacy => {
             crate::telemetry::set_sharing(s.share, cx);
             crate::telemetry::dismiss_ask(cx);
-            if s.share {
+            view.steps.share = crate::telemetry::sharing();
+            if view.steps.share {
                 vec!["Sharing anonymous usage stats".to_owned()]
             } else {
                 Vec::new()

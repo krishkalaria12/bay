@@ -67,6 +67,10 @@ pub(super) struct Tour {
 }
 
 pub(super) fn start(window: &str, cx: &mut App) {
+    let shell = cx.default_global::<Onboard>().shell.clone();
+    if !shell.is_some_and(|s| s.read(cx).store.windows.contains_key(window)) {
+        return;
+    }
     let anchors = cx.try_global::<Anchors>();
     let stops = STOPS
         .iter()
