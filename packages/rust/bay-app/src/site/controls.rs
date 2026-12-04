@@ -199,7 +199,15 @@ fn panel(
                 site.copied(now),
                 bookmarked,
             ))
-            .children(extensions(&shell, theme, tab_id, width, cx))
+            .children(
+                if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT {
+                    vec![crate::page_engines::view::protected_media(
+                        &shell, theme, tab_id, &tab.url,
+                    )]
+                } else {
+                    extensions(&shell, theme, tab_id, width, cx)
+                },
+            )
             .children(
                 origin
                     .as_ref()
@@ -522,7 +530,8 @@ fn this_site(
     blocked: u32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let detail = blocker_detail(site.blocker, blocked);
+    let webkit = shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT;
+    let detail = blocker_detail(site.blocker, if webkit { 0 } else { blocked });
     let blocker_toggle = site.blocker.filter(|b| b.enabled).map(|b| {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         toggle("site-blocker", !b.allowed, theme)
@@ -553,6 +562,9 @@ fn this_site(
                 .build(theme)
                 .opacity(0.45),
         );
+    col = col.children(crate::page_engines::view::engine_row(
+        shell, theme, tab_id, cx,
+    ));
     col = col.children(boosts(shell, theme, url, cx));
     col.into_any_element()
 }
@@ -802,6 +814,11 @@ fn details(
     if origin.is_some() {
         let settings = origin.and_then(|o| site.settings_of(o));
         for p in PERMISSIONS {
+            if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT
+                && !matches!(p.kind, "camera" | "microphone")
+            {
+                continue;
+            }
             let (shell, tab) = (shell.clone(), tab_id.to_owned());
             let current = settings.map(|s| s.value(p.kind).to_owned());
             let button = value_button(

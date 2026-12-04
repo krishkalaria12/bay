@@ -233,13 +233,16 @@ impl RowContext {
                 .color(color(&self.theme.icon))
                 .into_any_element(),
         };
+        let mark = crate::page_engines::view::mark(self.shell.read(cx), &self.theme, tab_id, size);
         div()
+            .relative()
             .size(px(size))
             .flex()
             .items_center()
             .justify_center()
             .when(dim, |d| d.opacity(SLEEPING_OPACITY))
             .child(el)
+            .children(mark)
             .into_any_element()
     }
 

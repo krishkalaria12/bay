@@ -260,7 +260,7 @@ fn favicon(
     let image = view.shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    match image {
+    let icon = match image {
         Some(image) => img(image).size(px(size)).rounded(px(3.)).into_any_element(),
         None => Icon::new(if url.is_empty() {
             "plus.square.dashed"
@@ -270,7 +270,20 @@ fn favicon(
         .size(size - 2.)
         .color(color(&theme.icon))
         .into_any_element(),
-    }
+    };
+    let Some(mark) = crate::page_engines::view::mark(view.shell.read(cx), theme, tab_id, size)
+    else {
+        return icon;
+    };
+    div()
+        .relative()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon)
+        .child(mark)
+        .into_any_element()
 }
 
 fn chip_frame(id: SharedString, width: f32, selected: bool, theme: &Theme) -> Stateful<Div> {

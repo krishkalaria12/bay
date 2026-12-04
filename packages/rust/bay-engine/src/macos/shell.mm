@@ -6,6 +6,8 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UserNotifications/UserNotifications.h>
+#import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
 #import "NNChromeWindow.h"
@@ -15,6 +17,12 @@
 #import "NNSwipe.h"
 
 #include "bay_engine_mac.h"
+#import "BayMac-Swift.h"
+#import "bay_page.h"
+
+// Chromium's page view answers everything a page is asked (include/bay_page.h).
+@interface NNCoreWebView (BayPage) <BayPage>
+@end
 
 namespace {
 
@@ -29,6 +37,11 @@ NSString *OptionalText(const char *text) {
 template <typename T>
 T *Object(void *pointer) {
   return (__bridge T *)pointer;
+}
+
+// A page view, of either engine.
+NSView<BayPage> *Page(void *pointer) {
+  return (__bridge NSView<BayPage> *)pointer;
 }
 
 // A report's payload as JSON ("{}" when it holds what JSON can't).
@@ -684,11 +697,16 @@ BayPageEvent gPageHandler;
 
 @interface BayPageDelegate : NSObject <NNCoreWebViewDelegate>
 @property(nonatomic) uint64_t token;
+- (void)event:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload;
 @end
 
 @implementation BayPageDelegate
 
 - (void)webView:(NNCoreWebView *)view event:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload {
+  [self event:name payload:payload];
+}
+
+- (void)event:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload {
   if (gPageHandler) gPageHandler(_token, name.UTF8String, Json(payload).UTF8String);
 }
 
@@ -758,7 +776,7 @@ const void *const kSwipeCleanupKey = &kSwipeCleanupKey;
 
 // Which ways the page can be swiped now; the area comes with the first call. GPUI's view is over the pages and routes
 // their input, so NNSwipe hits it: the area sits in the window's content view, over the page's frame, and follows it.
-static void PlaceSwipeArea(NNCoreWebView *view, BaySwipeArea *area) {
+static void PlaceSwipeArea(NSView *view, BaySwipeArea *area) {
   NSView *root = view.window.contentView;
   if (!root || view.isHiddenOrHasHiddenAncestor) {
     area.hidden = YES;
@@ -770,14 +788,14 @@ static void PlaceSwipeArea(NNCoreWebView *view, BaySwipeArea *area) {
 }
 
 extern "C" void bay_shell_page_set_swipe(void *page, bool back, bool forward, bool vertical) {
-  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSView<BayPage> *view = Page(page);
   BaySwipeArea *area = objc_getAssociatedObject(view, kSwipeKey);
   if (!area) {
     area = [[BaySwipeArea alloc] initWithFrame:NSZeroRect];
     area.token = [(BayPageDelegate *)objc_getAssociatedObject(view, kDelegateKey) token];
     objc_setAssociatedObject(view, kSwipeKey, area, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     view.postsFrameChangedNotifications = YES;
-    __weak NNCoreWebView *weakView = view;
+    __weak NSView *weakView = view;
     __weak BaySwipeArea *weakArea = area;
     id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSViewFrameDidChangeNotification
                                                                   object:view
@@ -930,11 +948,22 @@ extern "C" void bay_shell_set_page_handler(BayPageEvent handler) {
   gPageHandler = handler;
 }
 
-extern "C" void *bay_shell_page_new(uint64_t token, const char *profile, const char *url, const char *adopt_id,
+extern "C" void *bay_shell_page_new(uint64_t token, bool webkit, const char *profile, const char *url, const char *adopt_id,
                                     const char *transfer_key, bool peek_links) {
-  NNCoreWebView *view = [[NNCoreWebView alloc] initWithFrame:NSZeroRect];
   BayPageDelegate *delegate = [[BayPageDelegate alloc] init];
   delegate.token = token;
+  if (webkit) {
+    BayWebKitPage *page = [[BayWebKitPage alloc] initWithProfile:Text(profile)
+                                                             url:OptionalText(url)
+                                                         adoptId:OptionalText(adopt_id)
+                                                     transferKey:OptionalText(transfer_key)
+                                                         onEvent:^(NSString *name, NSDictionary<NSString *, id> *payload) {
+                                                           [delegate event:name payload:payload];
+                                                         }];
+    objc_setAssociatedObject(page, kDelegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return (__bridge_retained void *)page;
+  }
+  NNCoreWebView *view = [[NNCoreWebView alloc] initWithFrame:NSZeroRect];
   // The view's delegate is weak: the view keeps it.
   objc_setAssociatedObject(view, kDelegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   view.delegate = delegate;
@@ -948,31 +977,31 @@ extern "C" void *bay_shell_page_new(uint64_t token, const char *profile, const c
 }
 
 extern "C" void bay_shell_page_set_visible(void *page, bool visible) {
-  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSView<BayPage> *view = Page(page);
   if (view.visible != visible) view.visible = visible;
 }
 
 extern "C" void bay_shell_page_set_warm(void *page, bool warm) {
-  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSView<BayPage> *view = Page(page);
   if (view.warm != warm) view.warm = warm;
 }
 
 extern "C" void bay_shell_page_set_peek_links(void *page, bool peek_links) {
-  Object<NNCoreWebView>(page).peekLinks = peek_links;
+  Page(page).peekLinks = peek_links;
 }
 
 extern "C" void bay_shell_page_set_muted(void *page, bool muted) {
-  [Object<NNCoreWebView>(page) setMuted:muted];
+  [Page(page) setMuted:muted];
 }
 
 extern "C" void bay_shell_page_load(void *page, const char *url, bool user_initiated) {
-  [Object<NNCoreWebView>(page) loadURL:Text(url) userInitiated:user_initiated];
+  [Page(page) loadURL:Text(url) userInitiated:user_initiated];
 }
 
 // The page's commands that take nothing: "back", "forward", "reload", "reloadIgnoringCache", "stop", "focus",
 // "print", "devTools", "close".
 extern "C" void bay_shell_page_command(void *page, const char *command) {
-  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSView<BayPage> *view = Page(page);
   NSString *name = Text(command);
   if ([name isEqualToString:@"back"]) [view goBack];
   else if ([name isEqualToString:@"forward"]) [view goForward];
@@ -986,54 +1015,54 @@ extern "C" void bay_shell_page_command(void *page, const char *command) {
 }
 
 extern "C" void bay_shell_page_zoom(void *page, int direction) {
-  [Object<NNCoreWebView>(page) zoomStep:direction];
+  [Page(page) zoomStep:direction];
 }
 
 extern "C" void bay_shell_page_find(void *page, const char *text, bool forward, bool find_next) {
-  [Object<NNCoreWebView>(page) find:Text(text) forward:forward findNext:find_next];
+  [Page(page) find:Text(text) forward:forward findNext:find_next];
 }
 
 extern "C" void bay_shell_page_stop_finding(void *page, bool clear_selection) {
-  [Object<NNCoreWebView>(page) stopFinding:clear_selection];
+  [Page(page) stopFinding:clear_selection];
 }
 
 extern "C" void bay_shell_page_go_to_offset(void *page, int offset) {
-  [Object<NNCoreWebView>(page) goToHistoryOffset:offset];
+  [Page(page) goToHistoryOffset:offset];
 }
 
 extern "C" void bay_shell_page_run_command(void *page, const char *name) {
-  [Object<NNCoreWebView>(page) runPageCommand:Text(name)];
+  [Page(page) runPageCommand:Text(name)];
 }
 
 extern "C" void bay_shell_page_dev_tools(void *page, const char *panel) {
-  [Object<NNCoreWebView>(page) showDevToolsPanel:OptionalText(panel)];
+  [Page(page) showDevToolsPanel:OptionalText(panel)];
 }
 
 extern "C" void bay_shell_page_set_zoom(void *page, double factor) {
-  [Object<NNCoreWebView>(page) setZoomFactor:factor];
+  [Page(page) setZoomFactor:factor];
 }
 
 extern "C" void bay_shell_page_resolve_unresponsive(void *page, bool terminate) {
-  [Object<NNCoreWebView>(page) resolveUnresponsive:terminate];
+  [Page(page) resolveUnresponsive:terminate];
 }
 
 extern "C" void bay_shell_page_set_frozen(void *page, bool frozen) {
-  NNCoreWebView *view = Object<NNCoreWebView>(page);
+  NSView<BayPage> *view = Page(page);
   if (view.frozen != frozen) view.frozen = frozen;
 }
 
 // Discards the page, keeping its tab (unload: Chrome's tab discarding frees it entirely).
 extern "C" void bay_shell_page_discard(void *page, bool unload) {
-  [Object<NNCoreWebView>(page) discard:unload];
+  [Page(page) discard:unload];
 }
 
 extern "C" bool bay_shell_page_is_discarded(void *page) {
-  return Object<NNCoreWebView>(page).discarded;
+  return Page(page).discarded;
 }
 
 // Runs `code` in the page; `done` gets its JSON result (NULL on failure) on the main thread, once.
 extern "C" void bay_shell_page_evaluate(void *page, const char *code, void *context, void (*done)(void *, const char *)) {
-  [Object<NNCoreWebView>(page) evaluate:Text(code)
+  [Page(page) evaluate:Text(code)
                              completion:^(NSString *json) {
                                done(context, json.UTF8String);
                              }];
@@ -1042,7 +1071,7 @@ extern "C" void bay_shell_page_evaluate(void *page, const char *code, void *cont
 // The page as painted (capturePicture at `scale`, a JPEG): JSON {data, frame} to `done` on the main thread, once; NULL
 // when the page is hidden, unpainted or hung.
 extern "C" void bay_shell_page_capture_picture(void *page, double scale, void *context, void (*done)(void *, const char *)) {
-  [Object<NNCoreWebView>(page) capturePicture:scale
+  [Page(page) capturePicture:scale
                                    completion:^(NSDictionary<NSString *, id> *picture) {
                                      done(context, picture ? Json(picture).UTF8String : nullptr);
                                    }];
@@ -1050,8 +1079,19 @@ extern "C" void bay_shell_page_capture_picture(void *page, double scale, void *c
 
 // The page's connection (securityInfo: level, certificate, protocol): JSON to `done` on the main thread, once.
 extern "C" void bay_shell_page_security_info(void *page, void *context, void (*done)(void *, const char *)) {
-  [Object<NNCoreWebView>(page) securityInfo:^(NSDictionary<NSString *, id> *info) {
+  [Page(page) securityInfo:^(NSDictionary<NSString *, id> *info) {
     NSString *json = Json(info);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(context, json.UTF8String);
+    });
+  }];
+}
+
+// Clears the cookies and site data the page's engine holds for its site (clearSiteData): JSON {cookies, storage} to
+// `done`, once.
+extern "C" void bay_shell_page_clear_site_data(void *page, void *context, void (*done)(void *, const char *)) {
+  [Page(page) clearSiteData:^(NSDictionary<NSString *, id> *result) {
+    NSString *json = Json(result);
     dispatch_async(dispatch_get_main_queue(), ^{
       done(context, json.UTF8String);
     });
@@ -1060,7 +1100,7 @@ extern "C" void bay_shell_page_security_info(void *page, void *context, void (*d
 
 // The page's back and forward list: JSON [{url, title, offset}], to `done` on the main thread, once.
 extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(void *, const char *)) {
-  [Object<NNCoreWebView>(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {
+  [Page(page) navigationEntries:^(NSArray<NSDictionary<NSString *, id> *> *entries) {
     done(context, Json(entries).UTF8String);
   }];
 }
@@ -1222,11 +1262,14 @@ extern "C" void bay_shell_export_passwords(const char *profile, void *context, v
 }
 
 extern "C" void bay_shell_page_prepare_transfer(const char *transfer_key) {
+  // Whichever engine's view has the page parks it.
   [NNCoreWebView prepareTransfer:Text(transfer_key)];
+  [BayWebKitPage prepareTransfer:Text(transfer_key)];
 }
 
 extern "C" void bay_shell_page_release_transfer(const char *transfer_key) {
   [NNCoreWebView releaseTransfer:Text(transfer_key)];
+  [BayWebKitPage releaseTransfer:Text(transfer_key)];
 }
 
 extern "C" void bay_shell_release(void *object) {

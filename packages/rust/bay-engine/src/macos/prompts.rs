@@ -129,6 +129,9 @@ pub fn on_host_event(handler: impl Fn(&str, &str) + 'static) {
 
 /// A permission request answered: "accept", "deny" or "dismiss"; `remember` keeps it for the site.
 pub fn resolve_permission(id: &str, result: &str, remember: bool) {
+    if super::webkit::is_permission(id) {
+        return super::webkit::resolve_permission(id, result, remember);
+    }
     let (id, result) = (c(id), c(result));
     // SAFETY: main thread; the strings live through the call.
     unsafe { bay_prompts_resolve_permission(id.as_ptr(), result.as_ptr(), remember) }
@@ -136,6 +139,9 @@ pub fn resolve_permission(id: &str, result: &str, remember: bool) {
 
 /// An open-app prompt answered: Open or not, and whether to allow the site's links of that kind from now on.
 pub fn resolve_external_app(id: &str, open: bool, remember: bool) {
+    if super::webkit::is_external_app(id) {
+        return super::webkit::resolve_external_app(id, open, remember);
+    }
     let id = c(id);
     // SAFETY: as resolve_permission.
     unsafe { bay_prompts_resolve_external_app(id.as_ptr(), open, remember) }

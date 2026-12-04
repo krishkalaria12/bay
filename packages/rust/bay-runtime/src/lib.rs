@@ -36,6 +36,7 @@ pub mod new_tab;
 pub mod notifications;
 pub mod onboarding;
 pub mod open;
+pub mod page_engines;
 pub mod pages;
 pub mod palette_menu;
 pub mod plugins_pane;

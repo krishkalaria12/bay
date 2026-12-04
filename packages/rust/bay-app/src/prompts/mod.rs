@@ -8,7 +8,7 @@
 
 mod dev;
 mod dialog;
-mod view;
+pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -125,7 +125,7 @@ fn tab_for_browser(shell: &Shell, browser_id: i64) -> Option<String> {
 }
 
 /// A host glue event: permission requests and their dismissals, device choosers.
-fn host_event(shell: &mut Shell, name: &str, json: &str, cx: &mut Context<Shell>) {
+pub fn host_event(shell: &mut Shell, name: &str, json: &str, cx: &mut Context<Shell>) {
     let payload: Value = serde_json::from_str(json).unwrap_or_default();
     match name {
         "permission" => {

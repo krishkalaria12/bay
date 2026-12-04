@@ -8,6 +8,8 @@
 #import "NNCoreTabStrip.h"
 #import "NNCoreWebView.h"
 
+#import "bay_page.h"
+
 namespace {
 
 typedef void (*BayHostEvent)(const char *name, const char *json);
@@ -78,21 +80,21 @@ extern "C" bool bay_prompts_show_autofill_suggestions(int browser_id, bool passw
 }
 
 extern "C" void bay_prompts_page_resolve_password(void *page, const char *action, const char *username) {
-  [(__bridge NNCoreWebView *)page resolvePasswordPrompt:Text(action) username:OptionalText(username) password:nil];
+  [(__bridge NSView<BayPage> *)page resolvePasswordPrompt:Text(action) username:OptionalText(username) password:nil];
 }
 
 extern "C" void bay_prompts_page_resolve_autofill(void *page, long prompt_id, const char *action) {
-  [(__bridge NNCoreWebView *)page resolveAutofillPrompt:prompt_id action:Text(action)];
+  [(__bridge NSView<BayPage> *)page resolveAutofillPrompt:prompt_id action:Text(action)];
 }
 
 extern "C" void bay_prompts_page_open_blocked_popup(void *page, const char *popup_id, bool always) {
-  [(__bridge NNCoreWebView *)page openBlockedPopup:Text(popup_id) always:always];
+  [(__bridge NSView<BayPage> *)page openBlockedPopup:Text(popup_id) always:always];
 }
 
 // The page's tab made the active one of its Chrome window, as the app's own change (no "activateRequest" follows): Chrome
 // opens its bubbles (save password) for that tab only, so the one the app shows must be it. False before it has a tab.
 extern "C" bool bay_prompts_page_make_active(void *page) {
-  NNCoreWebView *view = (__bridge NNCoreWebView *)page;
+  NSView<BayPage> *view = (__bridge NSView<BayPage> *)page;
   NNCoreTab *tab = nncore_host::TabWithBrowserId(view.browserId);
   NNCoreWindowController *window = tab ? [NNCoreWindowController holding:tab] : nil;
   if (!window || window.standalone || !view.transferKey.length) return false;

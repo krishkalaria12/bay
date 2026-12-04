@@ -158,6 +158,7 @@ fn launch() {
         crate::prompts::start(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
+        crate::page_engines::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -348,7 +349,7 @@ impl Shell {
         crate::settings::restore_app_icon();
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
-            back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
+            back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
         };
         self.menu.install(&self.store, &app);
@@ -654,9 +655,7 @@ impl Shell {
     /// The tab's (back, forward) availability, a New Tab page Back can show again counted.
     pub fn history_state(&self, tab_id: &str) -> (bool, bool) {
         self.store.tabs.get(tab_id).map_or((false, false), |t| {
-            crate::commands::history_state(&self.store, t, &|id| {
-                self.pages.facts(id).back_to_new_tab
-            })
+            crate::commands::history_state(&self.store, t, &|id| self.pages.facts(id).leads_back())
         })
     }
 
@@ -680,6 +679,9 @@ impl Shell {
         }
         if self.store.live.get(tab_id).is_some_and(|l| l.can_go_back) {
             self.tab_command(tab_id, "back");
+            return false;
+        }
+        if crate::page_engines::go_back_across(self, tab_id) {
             return false;
         }
         if self.pages.facts(tab_id).back_to_new_tab {
@@ -889,6 +891,7 @@ impl Shell {
             self.app_effect(effect);
         }
         self.engine.follow_profiles(&self.store);
+        crate::page_engines::follow(self, cx);
         if self.engine.follow_bookmarks(&mut self.store) {
             cx.spawn(async move |shell, cx| {
                 cx.background_executor()
@@ -968,7 +971,7 @@ impl Shell {
         self.lifecycle.track_shown(&self.store, &loaded, now);
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
-            back_to_new_tab: &|id| pages.facts(id).back_to_new_tab,
+            back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
         };
         self.menu.refresh(&self.store, &app);
@@ -1033,8 +1036,10 @@ impl Shell {
         };
         let token = self.next_token;
         self.next_token += 1;
+        self.store.keep_engine(&spec.tab_id, &spec.engine);
         let page = PageView::new(
             token,
+            spec.engine == bay_state::store::WEBKIT,
             &spec.profile,
             spec.url.as_deref(),
             spec.adopt_id.as_deref(),
@@ -1046,7 +1051,7 @@ impl Shell {
             return;
         };
         let view = page.view();
-        // SAFETY: a fresh NNCoreWebView in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
+        // SAFETY: a fresh page view in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
         let native = open.handle.update(cx, |_, window, cx| unsafe {
             NativeView::new(view, window, cx)
         });
@@ -1081,8 +1086,14 @@ impl Shell {
             {
                 self.store.open_new_tab_panel(&window_id, None);
             }
+            Effect::CancelDownload { id } if bay_engine::macos::webkit::is_download(&id) => {
+                bay_engine::macos::webkit::download_command("cancel", &id)
+            }
             Effect::CancelDownload { id } => {
                 self.engine.download_command(&self.store, "cancel", &id)
+            }
+            Effect::EndPrivateSession { space_id } => {
+                crate::page_engines::end_private_session(self, &space_id)
             }
             other => log_unhandled(&other),
         }
@@ -1350,6 +1361,7 @@ impl Shell {
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
+                crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
                 if let PageEvent::Swipe {
                     phase,
                     back,
@@ -1507,6 +1519,7 @@ impl Shell {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        crate::page_engines::tick(self, cx);
         let now = self.store.now();
         if now >= self.next_sweep && !self.quitting {
             self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
@@ -1553,6 +1566,7 @@ impl Shell {
         let mut media: Option<serde_json::Value> = None;
         let queue = self.queue();
         let media_state = &self.media;
+        let page_facts = &self.pages;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -1769,6 +1783,25 @@ impl Shell {
                             eprintln!("bay-dev mac: {answer}");
                         });
                         Some(Ok(serde_json::Value::Null))
+                    }
+                    // Engine choice (page_engines::dev), run once this poll is done: `{"app": "engines", "do": …,
+                    // "tab": id}`; it answers with the tab's engine facts as they are now.
+                    "engines" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| {
+                            entity.update(cx, |shell, cx| {
+                                crate::page_engines::dev(&request, shell, cx)
+                            })
+                        });
+                        let tab = command
+                            .get("tab")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let facts = page_facts.facts(tab);
+                        Some(Ok(serde_json::json!({
+                            "engineBack": facts.engine_back,
+                            "engineOffer": facts.engine_offer,
+                        })))
                     }
                     // Site Controls, zoom, the link preview and the selection popover (site::dev), run once this poll
                     // is done: `{"app": "site", "do": …, "tab": id}`.
