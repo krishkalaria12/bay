@@ -27,6 +27,7 @@ use crate::window::BrowserWindow;
 
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
 pub use controls::sidebar_controls;
+pub use fade::fade_text;
 pub use selection::{copy_link_to_selection, quoted};
 
 /// Every tab's site chrome.
