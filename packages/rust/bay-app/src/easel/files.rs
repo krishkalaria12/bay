@@ -65,6 +65,16 @@ pub fn export_png(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Share PNG…: the picture in a temporary file for the share sheet, which shares it under the Easel's name.
+pub fn share_png(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
+    let (png, ..) = render_png(doc, window).ok_or("Try again after the images finish loading.")?;
+    let dir = std::env::temp_dir().join("Bay Easel Shares");
+    std::fs::create_dir_all(&dir).map_err(|_| "Bay couldn't prepare the image.".to_owned())?;
+    let path = dir.join(format!("{}.png", super::fresh_id()));
+    std::fs::write(&path, png).map_err(|_| "Bay couldn't prepare the image.".to_owned())?;
+    Ok(path)
+}
+
 /// The picture as a share or an HTML page carries it; none for an empty canvas.
 pub fn embedded_png(doc: &Easel, window: &Window) -> Result<Option<Png>, String> {
     if doc.items.is_empty() {

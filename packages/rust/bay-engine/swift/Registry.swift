@@ -8,4 +8,5 @@ func registerMacServices() {
   registerTranslateServices()
   registerSyncServices()
   registerProfileServices()
+  registerSharingServices()
 }

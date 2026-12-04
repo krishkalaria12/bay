@@ -284,8 +284,8 @@ pub fn render(
     {
         root = root.child(peek_layer(view, theme, &peek, *rect, cx));
     }
-    // The window's toast (capture/toast.rs), at the card's foot.
-    root = root.children(crate::capture::toast_layer(view, theme, cx));
+    // The window's toast (toast.rs), at the card's foot.
+    root = root.children(crate::toast::toast_layer(view, theme, cx));
     root.into_any_element()
 }
 

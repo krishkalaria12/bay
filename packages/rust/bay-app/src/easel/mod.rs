@@ -20,15 +20,16 @@ use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClipboardEntry, ClipboardItem, Context,
-    CursorStyle, DispatchPhase, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, actions, canvas, div,
+    CursorStyle, DispatchPhase, Entity, ExternalItems, ExternalPaths, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, actions, canvas, div,
     prelude::FluentBuilder, px,
 };
 
 use crate::app::Shell;
 use crate::pages::{button, page_theme};
+use crate::toast::{Toast, show};
 
 actions!(
     easel,
@@ -120,14 +121,6 @@ fn now_ms() -> f64 {
         .map_or(0., |d| d.as_secs_f64() * 1000.)
 }
 
-/// What the page tells the person after an export or when something fails (the toast React shows).
-struct Notice {
-    title: String,
-    message: String,
-    reveal: Option<PathBuf>,
-    error: bool,
-}
-
 pub struct EaselPage {
     shell: Entity<Shell>,
     window_id: String,
@@ -140,7 +133,6 @@ pub struct EaselPage {
     focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     saved: u64,
-    notice: Option<Notice>,
     handle: AnyWindowHandle,
     /// Where the keyboard was when the page last drew, for the dev harness: "field", "canvas" or "".
     focused: &'static str,
@@ -203,7 +195,6 @@ impl EaselPage {
             focus: cx.focus_handle(),
             bounds: Rc::new(Cell::new(Bounds::default())),
             saved: 0,
-            notice: None,
             handle: window.window_handle(),
             focused: "",
         };
@@ -410,6 +401,10 @@ impl EaselPage {
     /// The selection's items for another canvas, and their links or text for other apps.
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some((items, plain)) = self.editor.copy_selection() {
+            // A check notes the copy in BAY_DEV_CLIPBOARD's log, off the clipboard.
+            if std::env::var_os("BAY_DEV_CLIPBOARD").is_some() {
+                return crate::site::copy_text(&plain, cx);
+            }
             let value: serde_json::Value = serde_json::from_str(&items).unwrap_or_default();
             cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(plain, value));
         }
@@ -451,7 +446,49 @@ impl EaselPage {
                     }
                     break;
                 }
-                _ => {}
+                ClipboardEntry::ExternalPaths(paths) => {
+                    let paths: Vec<String> = paths
+                        .paths()
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect();
+                    let images = files::retain(&paths);
+                    if !images.is_empty() {
+                        self.editor.insert_images(&images, None);
+                        break;
+                    }
+                }
+            }
+        }
+        self.sync(window, cx);
+    }
+
+    /// Where a drop lands on the canvas, in its own coordinates.
+    fn drop_point(&self, window: &Window) -> Point {
+        self.editor.world(self.local(window.mouse_position()))
+    }
+
+    /// Images, links or text dropped on the canvas, where they're dropped (performDragOperation).
+    fn dropped(&mut self, items: &ExternalItems, window: &mut Window, cx: &mut Context<Self>) {
+        let at = Some(self.drop_point(window));
+        let paths: Vec<String> = items
+            .paths()
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let images = files::retain(&paths);
+        if !images.is_empty() {
+            self.editor.insert_images(&images, at);
+        } else if let Some(text) = items.urls().first().map(String::as_str).or(items.text()) {
+            let trimmed = text.trim();
+            let local = bay_runtime::library::doc::local_path(trimmed)
+                .then(|| files::retain(&[trimmed.to_owned()]))
+                .filter(|images| !images.is_empty());
+            match local {
+                Some(images) => self.editor.insert_images(&images, at),
+                None => {
+                    self.editor.paste_text(text, at);
+                }
             }
         }
         self.sync(window, cx);
@@ -536,55 +573,58 @@ impl EaselPage {
     /// Add Link: a web address on the canvas (addLink).
     fn add_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !web_link(url) {
-            self.notify(
-                "Enter a Web Address",
-                "Links must start with https:// or http://.",
-                None,
-                true,
+            return show(
+                cx,
+                &self.window_id,
+                Toast::plain("Enter a Web Address")
+                    .message("Links must start with https:// or http://."),
             );
-            return cx.notify();
         }
         self.editor.add_link(url, url, None);
         self.sync(window, cx);
     }
 
-    fn notify(&mut self, title: &str, message: &str, reveal: Option<PathBuf>, error: bool) {
-        self.notice = Some(Notice {
-            title: title.to_owned(),
-            message: message.to_owned(),
-            reveal,
-            error,
-        });
+    /// An export's outcome, in a toast (export.ts exported, EaselPage fail).
+    fn exported(&self, done: Result<PathBuf, String>, message: &str, cx: &mut App) {
+        let toast = match done {
+            Ok(path) => Toast::new("arrow.down.circle", "Exported Easel")
+                .message(message)
+                .reveal(path.to_string_lossy().into_owned()),
+            Err(e) => Toast::new("scribble.variable", "Couldn't Export Easel").message(e),
+        };
+        show(cx, &self.window_id, toast);
     }
 
     fn export_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.commit_text();
         self.sync(window, cx);
-        match files::export_png(&self.editor.document, window) {
-            Ok(path) => self.notify(
-                "Exported Easel",
-                "Saved a PNG to Downloads.",
-                Some(path),
-                false,
-            ),
-            Err(e) => self.notify("Couldn't Export Easel", &e, None, true),
-        }
-        cx.notify();
+        let done = files::export_png(&self.editor.document, window);
+        self.exported(done, "Saved a PNG to Downloads.", cx);
     }
 
     fn export_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.commit_text();
         self.sync(window, cx);
-        match files::export_html(&self.editor.document, window) {
-            Ok(path) => self.notify(
-                "Exported Easel",
-                "Saved a self-contained HTML file to Downloads.",
-                Some(path),
-                false,
-            ),
-            Err(e) => self.notify("Couldn't Export Easel", &e, None, true),
+        let done = files::export_html(&self.editor.document, window);
+        self.exported(done, "Saved a self-contained HTML file to Downloads.", cx);
+    }
+
+    /// Share PNG…: the picture in the share sheet, under the Easel's name (writeEaselPNG with share).
+    fn share_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.commit_text();
+        self.sync(window, cx);
+        match files::share_png(&self.editor.document, window) {
+            Ok(path) => {
+                let title = self.editor.document.title.clone();
+                crate::sharing::sheet::share_file(
+                    &path.to_string_lossy(),
+                    &title,
+                    None,
+                    &self.window_id,
+                );
+            }
+            Err(e) => self.exported(Err(e), "", cx),
         }
-        cx.notify();
     }
 
     /// The Easel actions menu (more): rename, the canvas's colour, the selection's commands, export, delete.
@@ -610,6 +650,7 @@ impl EaselPage {
             MenuItem::action("deleteSelection", "Delete Selection").enabled(selected),
             MenuItem::separator(),
             MenuItem::action("html", "Export as HTML…"),
+            MenuItem::action("share", "Share PNG…"),
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Easel…"),
         ];
@@ -633,6 +674,7 @@ impl EaselPage {
             "back" => self.editor.reorder(false),
             "deleteSelection" => self.editor.delete_selection(),
             "html" => return self.export_html(window, cx),
+            "share" => return self.share_png(window, cx),
             "delete" => {
                 crate::library::remove_easel(&self.shell, &self.window_id, &id, cx);
                 return;
@@ -1114,86 +1156,6 @@ impl EaselPage {
         )
     }
 
-    fn notice(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notice = self.notice.as_ref()?;
-        let form = bay_theme::form::form_colors(theme.dark);
-        let reveal = notice.reveal.clone();
-        Some(
-            div()
-                .absolute()
-                .top(px(12.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("easel-notice")
-                        .max_w(px(460.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded(px(10.))
-                        .bg(color(&theme.panel))
-                        .border(px(0.5))
-                        .border_color(hairline(theme))
-                        .child(
-                            Icon::new(if notice.error {
-                                "scribble.variable"
-                            } else {
-                                "arrow.down.circle"
-                            })
-                            .size(14.)
-                            .color(color(&theme.icon)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(if notice.error {
-                                            color(form.destructive)
-                                        } else {
-                                            color(&theme.text_primary)
-                                        })
-                                        .child(SharedString::from(notice.title.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(color(&theme.text_secondary))
-                                        .child(SharedString::from(notice.message.clone())),
-                                ),
-                        )
-                        .when_some(reveal, |d, path| {
-                            d.child(
-                                button("easel-reveal", "Show in Finder", false, theme).on_click(
-                                    move |_, _, _| {
-                                        bay_engine::macos::shell::file_action(
-                                            bay_engine::macos::shell::FileAction::Reveal,
-                                            &path.to_string_lossy(),
-                                        );
-                                    },
-                                ),
-                            )
-                        })
-                        .child(
-                            icon_button("easel-notice-close", "xmark", 10., 22., "Close", theme)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.notice = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn canvas_area(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
         let painted = cx.entity();
@@ -1289,7 +1251,13 @@ impl EaselPage {
                     .iter()
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
-                this.add_images(&paths, window, cx);
+                let images = files::retain(&paths);
+                let at = Some(this.drop_point(window));
+                this.editor.insert_images(&images, at);
+                this.sync(window, cx);
+            }))
+            .on_drop(cx.listener(|this, items: &ExternalItems, window, cx| {
+                this.dropped(items, window, cx)
             }))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.key_up(e, cx)))
@@ -1373,7 +1341,6 @@ impl EaselPage {
             .children(self.item_field(theme, cx))
             .child(self.zoom_controls(theme, cx))
             .children(self.source_bar(theme, cx))
-            .children(self.notice(theme, cx))
             .into_any_element()
     }
 }
@@ -1432,7 +1399,7 @@ pub fn new_easel_in(b: &mut bay_state::Browser, window_id: &str, cx: &mut App) {
 /// The dev harness's Easel commands (`{"app": "easel", …}`), for what a person does through menus and dialogs the
 /// harness can't answer: `"do"` is "state" (the default), "tool", "menu" (the Easel actions menu's id), "canvasMenu",
 /// "addLink" (`url`), "addImages" (`paths`), "paste" (`text`), "type" (`text` into the open field), "exportPng",
-/// "exportHtml"; `tab` picks the page (else the first open one). Commands run once the harness's update is over.
+/// "exportHtml", "sharePng", "drop" (`paths`, `urls`, `text`, at the pointer); `tab` picks the page (else the first open one). Commands run once the harness's update is over.
 pub fn dev(command: &serde_json::Value, cx: &mut App) -> serde_json::Value {
     let tab = command
         .get("tab")
@@ -1525,6 +1492,29 @@ fn run_dev(
         "live" => page.toggle_live(cx),
         "exportPng" => page.export_png(window, cx),
         "exportHtml" => page.export_html(window, cx),
+        "sharePng" => page.share_png(window, cx),
+        "drop" => {
+            let list = |k: &str| -> Vec<String> {
+                command
+                    .get(k)
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let items = ExternalItems {
+                paths: list("paths").into_iter().map(PathBuf::from).collect(),
+                urls: list("urls"),
+                text: command
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+            };
+            page.dropped(&items, window, cx);
+        }
         _ => {}
     }
 }

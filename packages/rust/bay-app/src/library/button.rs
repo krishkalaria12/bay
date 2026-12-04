@@ -1,5 +1,6 @@
 //! The sidebar's Library button (components/library/LibraryButton.tsx): shows the Library, or puts it away from the
-//! sidebar; its menu opens it either way and picks where it opens; a bar under it shows downloads in progress.
+//! sidebar; its menu opens it either way and picks where it opens; a bar under it shows downloads in progress. Resting
+//! on it shows the newest media and finished downloads over it (recent.rs).
 
 use bay_theme::Theme;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
@@ -8,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
 };
 
+use super::recent;
 use crate::app::{Shell, update_store};
 
 /// The button, 28 points square, for the sidebar's foot to place.
@@ -15,8 +17,9 @@ pub fn library_button(
     shell: &Entity<Shell>,
     window_id: &str,
     theme: &Theme,
-    cx: &App,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    let preview = recent::preview(shell, window_id, theme, cx);
     let (private, running, fraction, all_paused) = {
         let b = &shell.read(cx).store;
         let private = !bay_runtime::library::lists::public_window(b, window_id);
@@ -48,6 +51,8 @@ pub fn library_button(
     };
     let (click_shell, click_w) = (shell.clone(), window_id.to_owned());
     let (menu_shell, menu_w) = (shell.clone(), window_id.to_owned());
+    let hover_w = window_id.to_owned();
+    let open = preview.is_some();
     div()
         .id("sidebar-library")
         .relative()
@@ -58,16 +63,30 @@ pub fn library_button(
         .rounded(px(7.))
         .role(gpui::Role::Button)
         .aria_label("Library")
-        .tooltip(bay_widgets::tooltip(tooltip))
+        .when(!open, |d| d.tooltip(bay_widgets::tooltip(tooltip)))
+        .on_hover(move |hovered, _, cx| {
+            if private {
+                return;
+            }
+            if *hovered {
+                recent::enter(&hover_w, cx);
+            } else {
+                recent::leave(&hover_w, cx);
+            }
+        })
         .hover(|b| b.bg(color(&theme.toolbar_hover)))
         .child(
             Icon::new("books.vertical")
                 .size(15.)
                 .color(color(&theme.icon)),
         )
-        .on_click(move |_, _, cx| super::toggle_library(&click_shell, &click_w, cx))
+        .on_click(move |_, _, cx| {
+            recent::close(&click_w, cx);
+            super::toggle_library(&click_shell, &click_w, cx);
+        })
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             cx.stop_propagation();
+            recent::close(&menu_w, cx);
             if private {
                 super::open_library(&menu_shell, Some(&menu_w), None, cx);
             } else {
@@ -97,12 +116,17 @@ pub fn library_button(
                     ),
             )
         })
+        .children(preview)
 }
 
-/// The button's menu (LibraryButton preferences): open it here or as a page, and where it opens.
+/// The button's menu (LibraryButton preferences): what its preview shows, open it here or as a page, and where it opens.
 fn preferences(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
     let in_page = shell.read(cx).store.settings.str("libraryIn") == Some("page");
+    let types = recent::types(window_id, cx);
     let items = [
+        MenuItem::action("media", "Show Recent Media").checked(types.media),
+        MenuItem::action("downloads", "Show Recent Downloads").checked(types.downloads),
+        MenuItem::separator(),
         MenuItem::action("library", "Open Library"),
         MenuItem::action("libraryPage", "Open Library as Page"),
         MenuItem::submenu(
@@ -114,6 +138,22 @@ fn preferences(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         ),
     ];
     match show_menu(&items).as_deref() {
+        Some("media") => recent::set_types(
+            window_id,
+            recent::Types {
+                media: !types.media,
+                ..types
+            },
+            cx,
+        ),
+        Some("downloads") => recent::set_types(
+            window_id,
+            recent::Types {
+                downloads: !types.downloads,
+                ..types
+            },
+            cx,
+        ),
         Some("library") => super::open_library(shell, Some(window_id), None, cx),
         Some("libraryPage") => super::open_library_page(shell, Some(window_id), None, cx),
         Some(choice @ ("in:sidebar" | "in:page")) => {

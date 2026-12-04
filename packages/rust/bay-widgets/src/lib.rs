@@ -24,7 +24,8 @@ pub use glass::{GlassPanel, glass_tint};
 pub use icon::{Icon, SymbolPixels, draw_symbol};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
 pub use menu::{
-    MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, show_menu, update_menu_bar,
+    MenuItem, MenuState, describe_menu, describe_menu_bar, set_menu_bar, set_menu_choice,
+    show_menu, update_menu_bar,
 };
 #[cfg(target_os = "macos")]
 pub use tooltip::{Tooltip, tooltip};

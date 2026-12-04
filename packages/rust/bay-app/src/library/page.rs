@@ -232,7 +232,6 @@ impl Render for LibraryPage {
             div().flex_1().min_h_0().child(downloads).into_any_element()
         } else {
             let this = cx.entity();
-            let reporter = this.clone();
             let b = Body {
                 shell: self.shell.clone(),
                 window_id: self.window_id.clone(),
@@ -244,12 +243,6 @@ impl Render for LibraryPage {
                 set_only_small: Rc::new(move |on, cx| {
                     this.update(cx, |page, cx| {
                         page.only_small = on;
-                        cx.notify();
-                    });
-                }),
-                report: Rc::new(move |error, cx| {
-                    reporter.update(cx, |page, cx| {
-                        page.error = error;
                         cx.notify();
                     });
                 }),

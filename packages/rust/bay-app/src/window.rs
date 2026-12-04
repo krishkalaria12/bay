@@ -916,8 +916,10 @@ impl Render for BrowserWindow {
         if !can_peek {
             self.peek_out = false;
         }
-        let peek = (can_peek && self.peek_out)
-            .then(|| sidebar::render(self, &theme, sidebar_width, window, cx));
+        let peek = (can_peek && self.peek_out).then(|| match &library {
+            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            None => sidebar::render(self, &theme, sidebar_width, window, cx),
+        });
         let strip = (tab_layout_top && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let little_bay_bar =

@@ -80,6 +80,7 @@ fn main() {
     sources.push(manifest.join("src/macos/system.mm"));
     sources.push(manifest.join("src/macos/little_bay.mm"));
     sources.push(manifest.join("src/macos/capture.mm"));
+    sources.push(manifest.join("src/macos/boosts.mm"));
     sources.push(manifest.join("src/macos/extensions.mm"));
     sources.push(manifest.join("src/macos/media.mm"));
     sources.push(manifest.join("src/macos/site.mm"));
