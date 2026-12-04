@@ -151,6 +151,16 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
 
 /// Opens a searched setting through the same navigation and scroll path as the Settings search.
 pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+    if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
+        open(shell, Some("privacy"), None, cx);
+        if let Some(handle) = shell.read(cx).settings_window {
+            let _ = handle.update(cx, |view, _, cx| {
+                view.data.sheet = Some(panes::data::Sheet::WhatsSent);
+                cx.notify();
+            });
+        }
+        return;
+    }
     let entry = request
         .get("setting")
         .and_then(serde_json::Value::as_str)

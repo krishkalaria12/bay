@@ -47,11 +47,19 @@ fn submit(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
             return true;
         }
         Some(Sheet::Password(_)) => {
-            passwords::save(view, cx);
+            passwords::submit(view, cx);
             return true;
         }
-        Some(_) => return false,
+        Some(Sheet::FilterLists | Sheet::Site(_) | Sheet::WhatsSent) => {
+            view.data.sheet = None;
+            return true;
+        }
+        Some(Sheet::MyFilters(_)) => return false,
         None => {}
+    }
+    if view.pane_state.engine_differences {
+        view.pane_state.engine_differences = false;
+        return true;
     }
     if view.pane_state.rule_sheet.is_some() {
         links::save_rule(view, cx);
@@ -72,16 +80,16 @@ fn submit(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
 }
 
 /// Closes a sheet whose fields close it on Escape.
-fn escape(view: &mut SettingsWindow, _: &mut Context<SettingsWindow>) -> bool {
+fn escape(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
     if view.engine_sheet.take().is_some() || view.pane_state.rule_sheet.take().is_some() {
         return true;
     }
-    if matches!(
-        view.data.sheet,
-        Some(Sheet::AddList(_) | Sheet::DnsTemplate(_))
-    ) {
-        view.data.sheet = None;
+    if matches!(view.data.sheet, Some(Sheet::Password(_))) {
+        passwords::escape(view, cx);
         return true;
     }
-    false
+    if view.data.sheet.take().is_some() {
+        return true;
+    }
+    std::mem::take(&mut view.pane_state.engine_differences)
 }
