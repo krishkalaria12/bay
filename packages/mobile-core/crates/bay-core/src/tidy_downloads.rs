@@ -471,6 +471,54 @@ fn named(stem: &str, original_filename: &str, basis: TidyBasis) -> Option<TidyNa
     })
 }
 
+/// A model's answer as a name with the download's own extension, or None when it can't be one (tidyNameFor). It
+/// already reads like a person's ("DM with Sara"), so it only loses what a file name can't hold; the page's title is in
+/// the model's prompt, so an answer is never trusted to be safe.
+pub fn tidy_name_for(answer: &str, original_filename: &str, basis: TidyBasis) -> Option<TidyName> {
+    re!(UNSAFE, r#"[/\\:*?"<>|\p{Cc}]+"#);
+    let quotes = |c: char| "\"'“”‘’`".contains(c);
+    let dots = |c: char| c.is_whitespace() || c == '.';
+    // No hidden files: the leading dots go before ".hidden" could be taken for an extension.
+    let mut proposed = answer
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(quotes)
+        .trim_start_matches(dots);
+    // The ".30" of "Cra 0.1.30" is part of the name, not an extension to swap out.
+    if let Some(caps) = SIMPLE_EXTENSION.captures(proposed) {
+        let (whole, ext) = (caps.get(0)?, caps.get(1)?.as_str());
+        if whole.start() > 0 && !ext.chars().all(|c| c.is_ascii_digit()) {
+            proposed = &proposed[..whole.start()];
+        }
+    }
+    let spaced = UNSAFE.replace_all(proposed, " ");
+    let spaced = SPACES.replace_all(&spaced, " ");
+    let stem = limit_stem(spaced.trim_start_matches(dots).trim_end_matches(dots), 64);
+    let words: Vec<String> = stem
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if is_generic(&words) {
+        return None;
+    }
+    named(&stem, original_filename, basis)
+}
+
+/// tidy_name_for for an answer that has to keep the file's subject (modelTidyName). The model leans hard on the page's
+/// title, and a file isn't always what its page is about: Cra-0.1.30.dmg from "Q3 2026 Report" came back as "Acme Q3
+/// 2026 Report". When the file's own name says something, the answer shares a word with it (or spells one out); a name
+/// that says nothing (IMG_8812, 387494875) leaves the model free.
+pub fn model_tidy_name(answer: &str, original_filename: &str) -> Option<TidyName> {
+    let file_words = clean_words(&split_filename(&decoded(original_filename)).stem, false);
+    if !is_generic(&file_words) && !shares_word(&file_words, &clean_words(answer, true)) {
+        return None;
+    }
+    tidy_name_for(answer, original_filename, TidyBasis::Page)
+}
+
 /// A readable name for a download, or None when the name is already a person's or there's nothing better.
 pub fn tidy_download_name(input: &TidyNameInput) -> Option<TidyName> {
     let filename = decoded(base_name(&input.filename));
@@ -696,5 +744,83 @@ mod tests {
             Some("invoice.pdf")
         ));
         assert!(!is_user_named_download("invoice.pdf", None));
+    }
+
+    #[test]
+    fn a_model_answer_becomes_a_safe_name() {
+        let name = |a: &str, f: &str| tidy_name_for(a, f, TidyBasis::Page).map(|t| t.filename);
+        assert_eq!(
+            name("Cra 0.1.30", "Cra-0.1.30.dmg").as_deref(),
+            Some("Cra 0.1.30.dmg")
+        );
+        assert_eq!(
+            name("DM with Sara", "Screenshot 2026-09-26.png").as_deref(),
+            Some("DM with Sara.png")
+        );
+        assert_eq!(
+            name("Fly.io Invoice Nov 3", "invoice_771100.pdf").as_deref(),
+            Some("Fly.io Invoice Nov 3.pdf")
+        );
+        assert_eq!(
+            name("“Q3 Report.PDF”\nHope that helps", "x_1.pdf").as_deref(),
+            Some("Q3 Report.pdf")
+        );
+        assert_eq!(
+            name("../../etc/passwd: a/b", "x_1.pdf").as_deref(),
+            Some("etc passwd a b.pdf")
+        );
+        assert_eq!(name("...hidden", "x_1.pdf").as_deref(), Some("hidden.pdf"));
+        assert_eq!(name("Report.app", "x_1.pdf").as_deref(), Some("Report.pdf"));
+        assert_eq!(name("download", "x_1.pdf"), None);
+        assert_eq!(name("Same", "Same.pdf"), None);
+        assert_eq!(
+            name("Close Up Astronaut Floating", "midjourney.png").as_deref(),
+            Some("Close Up Astronaut Floating.png")
+        );
+        assert_eq!(
+            name("Huracan S 02.webp", "gw.webp").as_deref(),
+            Some("Huracan S 02.webp")
+        );
+        assert_eq!(name("  ", "gw.webp"), None);
+        assert_eq!(name("image", "gw.webp"), None);
+    }
+
+    #[test]
+    fn a_model_answer_keeps_the_files_subject() {
+        let name = |a: &str, f: &str| model_tidy_name(a, f).map(|t| t.filename);
+        assert_eq!(name("Acme Q3 2026 Report", "Cra-0.1.30.dmg"), None);
+        assert_eq!(name("CV", "resume_final_v2.docx"), None);
+        assert_eq!(
+            name("Cra 0.1.30", "Cra-0.1.30.dmg").as_deref(),
+            Some("Cra 0.1.30.dmg")
+        );
+        assert_eq!(
+            name("Fly.io Invoice Nov 3", "invoice_771100_2026-11-03.pdf").as_deref(),
+            Some("Fly.io Invoice Nov 3.pdf")
+        );
+        assert_eq!(
+            name("Hello World", "Hello-World-master.zip").as_deref(),
+            Some("Hello World.zip")
+        );
+        assert_eq!(
+            name("Huracan S 02", "gw_hura_s_02.webp").as_deref(),
+            Some("Huracan S 02.webp")
+        );
+        assert_eq!(
+            name("Navan Lisbon Trip", "387494875.pdf").as_deref(),
+            Some("Navan Lisbon Trip.pdf")
+        );
+        assert_eq!(
+            name("Acme Q3 Report", "IMG_20261024_8812.pdf").as_deref(),
+            Some("Acme Q3 Report.pdf")
+        );
+        assert_eq!(
+            name("DM with Sara", "Screenshot 2026-09-26 at 11.12.18 PM.png").as_deref(),
+            Some("DM with Sara.png")
+        );
+        assert_eq!(
+            name("Stripe Payments", "data_export_1730000000.csv").as_deref(),
+            Some("Stripe Payments.csv")
+        );
     }
 }
