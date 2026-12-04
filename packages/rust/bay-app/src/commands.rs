@@ -124,6 +124,7 @@ const RUNS: &[&str] = &[
     "share",
     "clearCookiesAndCache",
     "siteControls",
+    "sendFeedback",
     "toggleDeveloperMode",
     "autofill",
     "reopenInEngine",
@@ -689,6 +690,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 .is_some_and(|ui| ui.downloads_open);
             b.set_downloads_open(&window_id, !open);
         }
+        "sendFeedback" => crate::feedback::open(shell, &window_id, cx),
         "openLibrary" => crate::library::open_library_in(b, &window_id, arg, cx),
         "undoPinnedFolderMove" => {
             let _ = b.undo_sidebar_edit(&window_id);
