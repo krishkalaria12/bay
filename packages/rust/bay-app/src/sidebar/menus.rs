@@ -5,7 +5,7 @@
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, GroupPatch, OpenPane, TabPlacement};
 use bay_widgets::{MenuItem, show_menu};
-use gpui::{App, ClipboardItem, Entity};
+use gpui::{App, Entity};
 
 use super::tab_title;
 use crate::app::{Shell, update_store};
@@ -310,9 +310,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         "copy" | "copyMd" => {
             let b = &shell.read(cx).store;
             let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
-            return cx.write_to_clipboard(ClipboardItem::new_string(
-                text.trim_start_matches("- ").to_owned(),
-            ));
+            return crate::site::copy_text(text.trim_start_matches("- "), cx);
         }
         "siteControls" => {
             let (window, id) = (window_id.to_owned(), tab.clone());
@@ -510,7 +508,7 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
     };
     if choice == "copy" {
         let text = links(&shell.read(cx).store, &ids, false);
-        return cx.write_to_clipboard(ClipboardItem::new_string(text));
+        return crate::site::copy_text(&text, cx);
     }
     if choice == "share" {
         return crate::sharing::share_collection(
@@ -613,7 +611,7 @@ pub fn group_menu(shell: &Entity<Shell>, window_id: &str, group_id: &str, cx: &m
                 .map(|g| g.tab_ids.clone())
                 .unwrap_or_default();
             let text = links(b, &ids, choice == "copyMd");
-            return cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return crate::site::copy_text(&text, cx);
         }
         "newTab" => {
             let w = window_id.to_owned();
@@ -736,7 +734,7 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
         "copy" | "copyMd" => {
             let b = &shell.read(cx).store;
             let text = links(b, &b.folder_tab_ids(&folder, true), choice == "copyMd");
-            return cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return crate::site::copy_text(&text, cx);
         }
         _ => {}
     }
