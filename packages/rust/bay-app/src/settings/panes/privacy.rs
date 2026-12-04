@@ -861,8 +861,22 @@ fn open_my_filters(
         if sheet.input != input {
             return;
         }
+        let Some(text) = answer
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|_| answer.get("error").is_none())
+        else {
+            sheet.status = Some(
+                answer
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The filters couldn't be read. Close this sheet and try again.")
+                    .to_owned(),
+            );
+            return;
+        };
         sheet.loaded = true;
-        let text = answer["text"].as_str().unwrap_or_default().to_owned();
+        let text = text.to_owned();
         input.update(cx, |field, cx| {
             field.set_text(text, cx);
             field.move_to_end(cx);

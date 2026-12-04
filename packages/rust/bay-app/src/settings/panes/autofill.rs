@@ -460,7 +460,7 @@ fn delete_entry(
     });
 }
 
-fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Card(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
