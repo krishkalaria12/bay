@@ -76,6 +76,7 @@ pub struct Editor {
     focus: FocusHandle,
     focused: bool,
     backing: f64,
+    controls: super::probe::Controls,
 }
 
 fn hsla(hex: &str, alpha: f32) -> Hsla {
@@ -119,6 +120,7 @@ impl Editor {
             focus: cx.focus_handle(),
             focused: false,
             backing: 1.,
+            controls: super::probe::Controls::default(),
         }
     }
 
@@ -132,7 +134,7 @@ impl Editor {
 
     pub(super) fn describe(&self) -> serde_json::Value {
         let rect = image_rect(self.marks.pixels, self.canvas_size(), self.backing);
-        serde_json::json!({"imageRect":self.bounds.get().map(|b| [f64::from(f32::from(b.origin.x)) + rect[0], f64::from(f32::from(b.origin.y)) + rect[1], rect[2], rect[3]]), "tool":format!("{:?}",self.tool), "draftReady":self.draft.is_some(), "draftPainted":self.marks.current.as_ref().is_some_and(|m| m.highlighter) && self.draft.as_ref().is_some_and(|d| d.image.is_some()), "viewport":self.draft_size, "current":self.marks.current.is_some(), "marks":self.marks.marks.len()})
+        serde_json::json!({"imageRect":self.bounds.get().map(|b| [f64::from(f32::from(b.origin.x)) + rect[0], f64::from(f32::from(b.origin.y)) + rect[1], rect[2], rect[3]]), "tool":format!("{:?}",self.tool), "draftReady":self.draft.is_some(), "draftPainted":self.marks.current.as_ref().is_some_and(|m| m.highlighter) && self.draft.as_ref().is_some_and(|d| d.image.is_some()), "viewport":self.draft_size, "current":self.marks.current.is_some(), "marks":self.marks.marks.len(), "canUndo":self.marks.can_undo(), "canRedo":self.marks.can_redo(), "color":self.color, "width":self.width, "typing":self.typing.is_some(), "controls":self.controls.describe()})
     }
 
     pub(super) fn dev(&mut self, args: &serde_json::Value, cx: &mut Context<Self>) {
@@ -189,11 +191,11 @@ impl Editor {
         ((p.0 - rect[0]) * ppp, (p.1 - rect[1]) * ppp)
     }
 
-    fn commit_text(&mut self, cx: &mut Context<Self>) {
+    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = self.typing.take() {
             let text = t.field.read(cx).text().to_owned();
             self.marks.add_text(t.at, &text, t.size, &t.color);
-            window_focus_later(&self.focus, cx);
+            window.focus(&self.focus, cx);
             cx.notify();
         }
     }
@@ -201,9 +203,9 @@ impl Editor {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (rect, ppp) = self.fit(window);
         let Some(p) = self.local(event.position, rect) else {
-            return self.commit_text(cx);
+            return self.commit_text(window, cx);
         };
-        self.commit_text(cx);
+        self.commit_text(window, cx);
         if self.tool == Tool::Text {
             let points = text_points(self.width);
             let field = cx.new(|cx| TextInput::new("Text", cx));
@@ -322,11 +324,11 @@ impl Editor {
         draft.image.clone()
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         if self.typing.is_some() {
             if matches!(k.key.as_str(), "enter" | "escape") {
-                self.commit_text(cx);
+                self.commit_text(window, cx);
                 cx.stop_propagation();
             }
             return;
@@ -343,7 +345,7 @@ impl Editor {
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_text(cx);
+        self.commit_text(window, cx);
         if self.marks.marks.is_empty() {
             return super::set_markup(&self.tab_id, false, cx);
         }
@@ -353,35 +355,39 @@ impl Editor {
 
     fn icon_button(
         &self,
-        id: impl Into<gpui::ElementId>,
+        id: impl Into<SharedString>,
         icon: &'static str,
         tooltip: &'static str,
         enabled: bool,
         selected: bool,
         theme: &Theme,
     ) -> Stateful<Div> {
-        div()
-            .id(id.into())
-            .size(px(30.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .role(Role::Button)
-            .aria_label(tooltip)
-            .tooltip(bay_widgets::tooltip(tooltip))
-            .when(selected, |b| b.bg(color(&theme.toolbar_pressed)))
-            .when(enabled, |b| {
-                b.hover(|b| b.bg(color(&theme.toolbar_hover)))
-                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
-            })
-            .child(Icon::new(icon).size(13.).color(color(if selected {
-                &theme.accent
-            } else if enabled {
-                &theme.icon
-            } else {
-                &theme.icon_disabled
-            })))
+        let id: SharedString = id.into();
+        self.controls.track(
+            id.to_string(),
+            div()
+                .id(id)
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .role(Role::Button)
+                .aria_label(tooltip)
+                .tooltip(bay_widgets::tooltip(tooltip))
+                .when(selected, |b| b.bg(color(&theme.toolbar_pressed)))
+                .when(enabled, |b| {
+                    b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+                })
+                .child(Icon::new(icon).size(13.).color(color(if selected {
+                    &theme.accent
+                } else if enabled {
+                    &theme.icon
+                } else {
+                    &theme.icon_disabled
+                }))),
+        )
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -408,9 +414,9 @@ impl Editor {
                     self.tool == tool,
                     theme,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if tool != Tool::Text {
-                        this.commit_text(cx);
+                        this.commit_text(window, cx);
                     }
                     this.tool = tool;
                     cx.notify();
@@ -421,55 +427,61 @@ impl Editor {
         for c in MARKUP_COLORS {
             let selected = self.color == c;
             row = row.child(
-                div()
-                    .id(SharedString::from(format!("markup-color-{c}")))
-                    .size(px(22.))
-                    .mx(px(1.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border(px(2.))
-                    .border_color(if selected {
-                        color(&theme.text_primary).into()
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .role(Role::Button)
-                    .aria_label(c)
-                    .child(
-                        div()
-                            .size(px(14.))
-                            .rounded_full()
-                            .bg(color(c))
-                            .border(px(0.5))
-                            .border_color(gpui::hsla(0., 0., 0., 0.2)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.color = c;
-                        cx.notify();
-                    })),
+                self.controls.track(
+                    format!("markup-color-{c}"),
+                    div()
+                        .id(SharedString::from(format!("markup-color-{c}")))
+                        .size(px(22.))
+                        .mx(px(1.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border(px(2.))
+                        .border_color(if selected {
+                            color(&theme.text_primary).into()
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .role(Role::Button)
+                        .aria_label(c)
+                        .child(
+                            div()
+                                .size(px(14.))
+                                .rounded_full()
+                                .bg(color(c))
+                                .border(px(0.5))
+                                .border_color(gpui::hsla(0., 0., 0., 0.2)),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.color = c;
+                            cx.notify();
+                        })),
+                ),
             );
         }
         row = row.child(divider());
         for w in MARKUP_WIDTHS {
             let dot = w as f32 + 3.;
             row = row.child(
-                div()
-                    .id(SharedString::from(format!("markup-width-{w}")))
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!("Width {w}")))
-                    .when(self.width == w, |b| b.bg(color(&theme.toolbar_pressed)))
-                    .child(div().size(px(dot)).rounded_full().bg(color(&theme.icon)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.width = w;
-                        cx.notify();
-                    })),
+                self.controls.track(
+                    format!("markup-width-{w}"),
+                    div()
+                        .id(SharedString::from(format!("markup-width-{w}")))
+                        .size(px(26.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(format!("Width {w}")))
+                        .when(self.width == w, |b| b.bg(color(&theme.toolbar_pressed)))
+                        .child(div().size(px(dot)).rounded_full().bg(color(&theme.icon)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.width = w;
+                            cx.notify();
+                        })),
+                ),
             );
         }
         let (undo, redo, clear) = (
@@ -488,8 +500,8 @@ impl Editor {
                     theme,
                 )
                 .when(undo, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| {
-                        this.commit_text(cx);
+                    b.on_click(cx.listener(|this, _, window, cx| {
+                        this.commit_text(window, cx);
                         this.marks.undo();
                         cx.notify();
                     }))
@@ -514,8 +526,8 @@ impl Editor {
             .child(
                 self.icon_button("markup-clear", "trash", "Clear Marks", clear, false, theme)
                     .when(clear, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| {
-                            this.commit_text(cx);
+                        b.on_click(cx.listener(|this, _, window, cx| {
+                            this.commit_text(window, cx);
                             this.marks.clear();
                             cx.notify();
                         }))
@@ -527,28 +539,25 @@ impl Editor {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        prompt_button("markup-cancel", "Cancel", false, theme).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        self.controls
+                            .track(
+                                "markup-cancel",
+                                prompt_button("markup-cancel", "Cancel", false, theme),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 super::set_markup(&this.tab_id, false, cx)
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        prompt_button("markup-done", "Done", true, theme)
+                        self.controls
+                            .track(
+                                "markup-done",
+                                prompt_button("markup-done", "Done", true, theme),
+                            )
                             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                     ),
             )
     }
-}
-
-/// The editor's own keys back once its text field goes.
-fn window_focus_later(focus: &FocusHandle, cx: &mut Context<Editor>) {
-    let focus = focus.clone();
-    cx.defer(move |cx| {
-        if let Some(window) = cx.active_window() {
-            let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
-        }
-    });
 }
 
 /// Cancel and Done (toolbar/buttons.tsx PromptButton).
@@ -875,7 +884,9 @@ impl Render for Editor {
             .inset_0()
             .track_focus(&self.focus)
             .key_context("MarkUp")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key_down(event, window, cx)
+            }))
             .child(div().absolute().inset_0().occlude().bg(if theme.dark {
                 gpui::hsla(0., 0., 0., 0.55)
             } else {

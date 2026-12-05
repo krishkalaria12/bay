@@ -95,9 +95,14 @@ pub struct CaptureLayer {
     editor: Option<Entity<Editor>>,
     /// The bar's width as last laid out (onLayout), to centre it under the picture.
     measured: Rc<Cell<f32>>,
+    controls: super::probe::Controls,
 }
 
 impl CaptureLayer {
+    pub(super) fn describe_controls(&self) -> serde_json::Value {
+        self.controls.describe()
+    }
+
     pub(super) fn describe_editor(&self, cx: &App) -> Option<serde_json::Value> {
         self.editor.as_ref().map(|e| e.read(cx).describe())
     }
@@ -135,6 +140,7 @@ pub fn layer(
                 focus: cx.focus_handle(),
                 focused: None,
                 measured: Rc::new(Cell::new(0.)),
+                controls: super::probe::Controls::default(),
                 editor: None,
             });
             super::state(cx)
@@ -350,7 +356,9 @@ impl CaptureLayer {
         for b in &BUTTONS {
             let (shell, tab, run) = (self.shell.clone(), self.tab_id.clone(), b.run);
             row = row.child(
-                bar_button(theme, b, compact).on_click(move |_, _, cx| run(&shell, &tab, cx)),
+                self.controls
+                    .track(b.id, bar_button(theme, b, compact))
+                    .on_click(move |_, _, cx| run(&shell, &tab, cx)),
             );
         }
         let close = (self.shell.clone(), self.tab_id.clone());
@@ -481,7 +489,9 @@ impl Render for CaptureLayer {
             editor.update(cx, |e, cx| e.set_pane(self.pane, theme.clone(), cx));
             return div().absolute().inset_0().child(editor).into_any_element();
         }
-        self.editor = None;
+        if self.editor.take().is_some() {
+            self.focused = None;
+        }
         self.result(&session, &theme, window, cx)
     }
 }

@@ -8,6 +8,7 @@
 
 mod layer;
 mod markup;
+mod probe;
 mod quote;
 
 use std::collections::HashMap;
@@ -754,11 +755,13 @@ pub fn describe(cx: &App) -> Value {
         .filter_map(|tab| {
             let session = s.captures.session(&tab)?;
             let editor = s.layers.get(&tab).and_then(|layer| layer.read(cx).describe_editor(cx));
+            let controls = s.layers.get(&tab).map(|layer| layer.read(cx).describe_controls());
             Some((
                 tab,
                 serde_json::json!({
                     "phase": format!("{:?}", session.phase).to_lowercase(),
                     "editor": editor,
+                    "controls":controls,
                     "url": session.url,
                     "name": session.name,
                     "image": session.image.as_ref().map(|i| serde_json::json!({
