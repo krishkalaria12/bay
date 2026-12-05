@@ -685,10 +685,14 @@ impl BrowserWindow {
     }
 
     fn plain_theme(&self, space: Option<&str>, window: &Window, cx: &App) -> Theme {
-        let dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        let dark = match self.shell.read(cx).store.settings.str("appearance") {
+            Some("dark") => true,
+            Some("light") => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
         let look = LookInputs {
             app_dark: dark,
             ..Default::default()
