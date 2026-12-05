@@ -13,7 +13,8 @@ mod run;
 
 use bay_runtime::import_apply;
 use bay_runtime::import_flow::{
-    self as logic, BrowserSource, Counts, DONE_DELAY_MS, DiaTabs, Failure, Locked, Status, Step,
+    self as logic, BrowserSource, Counts, DONE_DELAY_MS, DiaStatus, DiaTabs, Failure, Locked,
+    Status, Step,
 };
 use gpui::{Context, Entity};
 use serde_json::Value;
@@ -36,6 +37,9 @@ pub struct ImportFlow {
     pub preparing: usize,
     pub error: Option<String>,
     pub unlocking: bool,
+    pub dia_status: DiaStatus,
+    pub full_disk_access: bool,
+    pub safari_cookies: bool,
     pub ask_primary_password: bool,
     /// What was left behind, shown at the end.
     pub notes: Vec<String>,
@@ -68,6 +72,9 @@ impl ImportFlow {
             preparing: 1,
             error: None,
             unlocking: false,
+            dia_status: DiaStatus::Checking,
+            full_disk_access: false,
+            safari_cookies: true,
             ask_primary_password: true,
             notes: Vec::new(),
             requested,
@@ -119,6 +126,11 @@ impl ImportFlow {
         self.source_profiles = logic::default_profiles(&b);
         self.spaces = b.all_spaces().into_iter().map(|(s, _)| s.id).collect();
         self.kinds = logic::available_kinds(&b);
+        if b.is_safari() {
+            self.full_disk_access =
+                bay_engine::macos::swift::ask("import.safariAccess", &serde_json::json!({}))
+                    == true;
+        }
         self.source = Some(b);
         self.notes.clear();
         self.error = None;
@@ -162,6 +174,10 @@ impl ImportFlow {
             return;
         };
         self.error = None;
+        if self.step == Step::Choose && source.is_dia_tabs() {
+            self.step = Step::Dia;
+            return run::dia(self, false, cx);
+        }
         if self.step == Step::Choose
             && let Some(step) = logic::after_choose(&source)
         {
@@ -221,7 +237,54 @@ impl ImportFlow {
     }
 
     pub fn dia(&mut self, cx: &mut Context<Self>) {
-        run::dia(self, cx);
+        run::dia(self, true, cx);
+    }
+
+    pub fn refresh_dia(&mut self, cx: &mut Context<Self>) {
+        run::dia(self, false, cx);
+    }
+
+    pub fn recheck_access(&mut self, cx: &mut Context<Self>) {
+        if self.step == Step::Safari {
+            self.full_disk_access =
+                bay_engine::macos::swift::ask("import.safariAccess", &serde_json::json!({}))
+                    == true;
+            cx.notify();
+            return;
+        }
+        let places = super::places();
+        let choice = self.choice;
+        cx.spawn(async move |this, cx| {
+            let list = cx
+                .background_executor()
+                .spawn(async move { places.map(|p| p.list()).unwrap_or_default() })
+                .await;
+            let _ = this.update(cx, |flow, cx| {
+                if flow.choice != choice || flow.step != Step::Access {
+                    return;
+                }
+                flow.browsers = list
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect();
+                if let Some(id) = flow.source.as_ref().map(|s| s.id.clone())
+                    && flow
+                        .browsers
+                        .iter()
+                        .any(|b| b.id == id && !b.needs_full_disk_access)
+                {
+                    flow.choose(&id, cx);
+                    flow.set_step(Step::Choose, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_dia(&mut self, cx: &mut Context<Self>) {
+        bay_engine::macos::swift::call("import.openDia", &serde_json::json!({}), |_| {});
+        self.refresh_dia(cx);
     }
 
     /// Without the sealed kinds (addresses need no key).
@@ -382,6 +445,45 @@ impl ImportFlow {
             "primaryPassword" => self.unlock_primary(arg("password"), cx),
             "safari" => self.safari(command["path"].as_str().map(str::to_owned), cx),
             "dia" => self.dia(cx),
+            "refreshDia" => self.refresh_dia(cx),
+            "recheckAccess" => self.recheck_access(cx),
+            "fixture" => {
+                if std::env::var_os("BAY_BACKGROUND").is_none() {
+                    return Err("fixtures require background mode".into());
+                }
+                if let Some(status) = command["diaStatus"].as_str() {
+                    self.dia_status = match status {
+                        "checking" => DiaStatus::Checking,
+                        "reading" => DiaStatus::Reading,
+                        other => DiaStatus::parse(other),
+                    };
+                }
+                if let Some(access) = command["fullDiskAccess"].as_bool() {
+                    self.full_disk_access = access;
+                }
+                if let Some(status) = command["status"].as_object() {
+                    self.status = status
+                        .iter()
+                        .filter_map(|(kind, state)| {
+                            Some((
+                                kind.clone(),
+                                match state.as_str()? {
+                                    "pending" => Status::Pending,
+                                    "active" => Status::Active,
+                                    "done" => Status::Done,
+                                    "failed" => Status::Failed,
+                                    _ => return None,
+                                },
+                            ))
+                        })
+                        .collect();
+                }
+                if let Some(browsers) = command.get("browsers") {
+                    self.browsers =
+                        serde_json::from_value(browsers.clone()).map_err(|e| e.to_string())?;
+                }
+                cx.notify();
+            }
             "cancel" => self.cancel(),
             "step" => {
                 let step = match arg("step") {
@@ -393,6 +495,8 @@ impl ImportFlow {
                     "dia" => Step::Dia,
                     "primaryPassword" => Step::PrimaryPassword,
                     "done" => Step::Done,
+                    "progress" => Step::Progress,
+                    "loading" => Step::Loading,
                     other => return Err(format!("no step called {other}")),
                 };
                 self.set_step(step, cx);
@@ -419,6 +523,9 @@ impl ImportFlow {
             "notes": self.notes,
             "error": self.error,
             "unlocking": self.unlocking,
+            "diaStatus": format!("{:?}", self.dia_status),
+            "fullDiskAccess": self.full_disk_access,
+            "safariCookies": self.safari_cookies,
             "job": self.job,
         })
     }
