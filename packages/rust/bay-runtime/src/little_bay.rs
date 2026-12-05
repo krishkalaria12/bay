@@ -9,6 +9,25 @@ use bay_state::store::{
 
 const HOUR_MS: f64 = 60. * 60_000.;
 
+/// PageField's File label or breadcrumb host, including non-hierarchical addresses.
+pub fn page_host(url: &str) -> String {
+    use bay_core::input::{app_urls::app_url_origin, idn::display_host, url::parse_url};
+
+    if url.starts_with("file:") {
+        "File".to_owned()
+    } else {
+        app_url_origin(url).unwrap_or_else(|| {
+            parse_url(url).map_or_else(
+                || url.to_owned(),
+                |parsed| {
+                    let host = display_host(&parsed.host);
+                    host.strip_prefix("www.").unwrap_or(&host).to_owned()
+                },
+            )
+        })
+    }
+}
+
 /// LittleBayWindow.tsx Progress: a width eased out over 200 ms, retargeted from its displayed width.
 #[derive(Clone, Copy, Debug)]
 pub struct Progress {
@@ -383,6 +402,19 @@ pub fn open_new(b: &mut Browser) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_host_keeps_blank_addresses_and_uses_display_hosts() {
+        assert_eq!(super::page_host("about:blank"), "about:blank");
+        assert_eq!(super::page_host(""), "");
+        assert_eq!(
+            super::page_host("https://www.example.com/page"),
+            "example.com"
+        );
+        assert_eq!(super::page_host("https://xn--bcher-kva.de/"), "bücher.de");
+        assert_eq!(super::page_host("chrome://flags/"), "bay://flags");
+        assert_eq!(super::page_host("file:///tmp/fixture.html"), "File");
+    }
+
     #[test]
     fn progress_eases_out_and_retargets_without_jumping() {
         let mut progress = super::Progress::new(0.);

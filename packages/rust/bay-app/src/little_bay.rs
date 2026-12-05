@@ -203,13 +203,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             None => crate::sidebar::tab_icon::fallback(&url, 16., theme),
         }
     };
-    let host = if url.starts_with("file:") {
-        "File".to_owned()
-    } else {
-        bay_core::input::url::parse_url(&url).map_or_else(String::new, |p| {
-            p.host.strip_prefix("www.").unwrap_or(&p.host).to_owned()
-        })
-    };
+    let host = bay_runtime::little_bay::page_host(&url);
     let title = tab
         .as_ref()
         .map(|t| t.custom_title.clone().unwrap_or_else(|| t.title.clone()))
@@ -247,6 +241,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                         .text_size(px(13.))
                         .text_color(color(&theme.text_secondary))
                         .h(px(18.))
+                        .pl(px(2.))
                         .child(crate::site::fade_text_over(format!("  {title}"), 14.)),
                 )
             })
