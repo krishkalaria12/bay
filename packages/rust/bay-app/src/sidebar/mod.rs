@@ -394,6 +394,7 @@ fn header_tools(
         let middle = (view.shell.clone(), tab_id.clone());
         let click_window = view.id.clone();
         let middle_window = view.id.clone();
+        let holding = (view.shell.clone(), view.id.clone(), tab_id.clone());
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
             .tooltip(bay_widgets::tooltip(match run {
@@ -402,7 +403,20 @@ fn header_tools(
                 "stop" => "Stop Loading This Page",
                 _ => "Refresh (⌘R)",
             }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .map(|d| {
+                if let ("back" | "forward", Some(tab)) = (run, holding.2.as_ref()) {
+                    crate::toolbar_actions::hold_button(
+                        d,
+                        &holding.0,
+                        &holding.1,
+                        tab,
+                        run == "back",
+                        enabled,
+                    )
+                } else {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+            })
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 // Back's and Forward's lists.
                 if enabled && let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
@@ -432,6 +446,11 @@ fn header_tools(
                 let Some(tab) = tab.clone() else {
                     return;
                 };
+                if matches!(run, "back" | "forward")
+                    && crate::toolbar_actions::held(&click_window, &tab, run == "back", cx)
+                {
+                    return;
+                }
                 shell.update(cx, |shell, cx| match run {
                     "back" | "forward" => shell.toolbar_history(
                         &tab,

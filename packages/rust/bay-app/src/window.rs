@@ -329,7 +329,7 @@ impl BrowserWindow {
         if self.pager_scroll(event, cx) || event.gesture_phase != gpui::ScrollPhase::None {
             return;
         }
-        let delta = event.delta.pixel_delta(px(20.));
+        let delta = event.delta.pixel_delta(px(1.));
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if dx.abs() <= dy.abs() {
             return;
@@ -1178,6 +1178,7 @@ impl Render for BrowserWindow {
                 }),
             )
             .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                crate::toolbar_actions::release_holds(&this.id, cx);
                 let inserted = crate::tab_strip::drag::incoming::release_external(this, window, cx)
                     || crate::tab_strip::drag::incoming::release(this, event, window, cx);
                 if inserted {

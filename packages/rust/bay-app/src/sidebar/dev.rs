@@ -43,6 +43,27 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
                     gpui::px(command["y"].as_f64().unwrap_or(0.) as f32),
                 );
                 let modifiers = gpui::Modifiers::default();
+                if command["event"] == "wheel" {
+                    let dx = command["dx"].as_f64().unwrap_or(0.) as f32;
+                    let dy = command["dy"].as_f64().unwrap_or(0.) as f32;
+                    let delta = if command["lines"].as_bool().unwrap_or(false) {
+                        gpui::ScrollDelta::Lines(gpui::point(dx, dy))
+                    } else {
+                        gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(dy)))
+                    };
+                    for _ in 0..command["repeat"].as_u64().unwrap_or(1).clamp(1, 8) {
+                        window.dispatch_event(
+                            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                                position,
+                                modifiers,
+                                delta,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                    }
+                    return;
+                }
                 let event = if command["event"] == "up" {
                     gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
                         position,

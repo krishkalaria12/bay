@@ -730,6 +730,16 @@ fn toolbar_bar(
                 })
                 .child(
                     toolbar_button("toolbar-back", "chevron.left", theme, history.0, g.back)
+                        .map(|d| {
+                            crate::toolbar_actions::hold_button(
+                                d,
+                                &view.shell,
+                                &view.id,
+                                &tab.id,
+                                true,
+                                history.0,
+                            )
+                        })
                         .tooltip(bay_widgets::tooltip("Go Back (⌘[)"))
                         .on_mouse_down(MouseButton::Right, {
                             let (shell, tab) = (view.shell.clone(), tab.id.clone());
@@ -759,6 +769,9 @@ fn toolbar_bar(
                         })
                         .on_click(move |event, _, cx| {
                             cx.stop_propagation();
+                            if crate::toolbar_actions::held(&back_window, &t1, true, cx) {
+                                return;
+                            }
                             s2.update(cx, |shell, cx| {
                                 shell.toolbar_history(
                                     &t1,
@@ -779,6 +792,16 @@ fn toolbar_bar(
                         history.1,
                         g.forward,
                     )
+                    .map(|d| {
+                        crate::toolbar_actions::hold_button(
+                            d,
+                            &view.shell,
+                            &view.id,
+                            &tab.id,
+                            false,
+                            history.1,
+                        )
+                    })
                     .tooltip(bay_widgets::tooltip("Go Forward (⌘])"))
                     .on_mouse_down(MouseButton::Right, {
                         let (shell, tab) = (view.shell.clone(), tab.id.clone());
@@ -808,6 +831,9 @@ fn toolbar_bar(
                     })
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
+                        if crate::toolbar_actions::held(&forward_window, &t2, false, cx) {
+                            return;
+                        }
                         s3.update(cx, |shell, cx| {
                             shell.toolbar_history(
                                 &t2,
@@ -856,16 +882,17 @@ fn toolbar_bar(
                         .h(px(30.))
                         .flex()
                         .items_center()
-                        .pl(px(url_start))
-                        .pr(px(url_end))
+                        .pl(px(if has_page { url_start } else { 8. }))
+                        .pr(px(if has_page { url_end } else { 0. }))
                         .group("toolbar-url")
                         .rounded(px(8.))
-                        .bg(color(&theme.url_pill))
+                        .when(has_page || theme.glass, |d| d.bg(color(&theme.url_pill)))
+                        .when(!has_page, |d| d.hover(|d| d.bg(color(&theme.url_pill))))
                         .text_size(px(13.))
                         .text_color(color(if has_page {
                             &theme.text_primary
                         } else {
-                            &theme.placeholder
+                            &theme.text_secondary
                         }))
                         .overflow_hidden()
                         .whitespace_nowrap()
