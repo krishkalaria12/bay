@@ -979,8 +979,7 @@ fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App
 }
 
 struct GroupRun {
-    open: bay_runtime::motion::Animated,
-    width: bay_runtime::motion::Animated,
+    geometry: bay_runtime::tab_strip::GroupMotion,
     /// Each member's own fade as the shown one (STRIP_TUCK_FADE_MS, out-quad).
     shown: HashMap<String, bay_runtime::motion::Tween>,
 }
@@ -996,10 +995,7 @@ pub fn moving(window: &str) -> bool {
     let now = crate::motion::now();
     GROUPS.with_borrow(|runs| {
         runs.iter().any(|((w, _), run)| {
-            w == window
-                && (run.open.moving(now)
-                    || run.width.moving(now)
-                    || run.shown.values().any(|t| !t.done(now)))
+            w == window && (run.geometry.moving(now) || run.shown.values().any(|t| !t.done(now)))
         })
     })
 }
@@ -1057,28 +1053,21 @@ fn group_container(
     let target =
         bay_runtime::tab_strip::group_width(f64::from(chip_size), &widths, !collapsed, shown);
     let now = crate::motion::now();
+    let shown_key = shown.and_then(|index| match members[index] {
+        StripEntry::Tab { id, .. } | StripEntry::Split { id, .. } => Some(id.as_str()),
+        _ => None,
+    });
     let (open, width, moving) = GROUPS.with_borrow_mut(|runs| {
         let run = runs
             .entry((view.id.clone(), id.to_owned()))
             .or_insert_with(|| GroupRun {
-                open: bay_runtime::motion::Animated::at_rest(if collapsed { 0. } else { 1. }),
-                width: bay_runtime::motion::Animated::at_rest(target),
+                geometry: bay_runtime::tab_strip::GroupMotion::new(!collapsed, shown_key, target),
                 shown: HashMap::new(),
             });
-        if cx.reduce_motion() {
-            run.open.set(if collapsed { 0. } else { 1. });
-            run.width.set(target);
-        } else {
-            let spring = bay_runtime::motion::Spring::response(0.3, 0.82);
-            run.open
-                .spring_to(if collapsed { 0. } else { 1. }, spring, now);
-            run.width.spring_to(target, spring, now);
-        }
-        (
-            run.open.value(now) as f32,
-            run.width.value(now) as f32,
-            run.open.moving(now) || run.width.moving(now),
-        )
+        let frame = run
+            .geometry
+            .follow(!collapsed, shown_key, target, now, cx.reduce_motion());
+        (frame.open as f32, frame.width as f32, frame.moving)
     });
     crate::sidebar::dev::record(
         serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),

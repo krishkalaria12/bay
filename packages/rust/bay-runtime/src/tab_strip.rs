@@ -95,3 +95,94 @@ mod fade_tests {
         assert!(fade.done(1.1801));
     }
 }
+
+/// Group width and member positions (TabStrip.tsx GroupBlock). Resizing a settled group is immediate;
+/// an expansion, collapse or shown-member change springs, and a width change during that spring retargets it.
+pub struct GroupMotion {
+    expanded: bool,
+    shown: Option<String>,
+    open: crate::motion::Animated,
+    width: crate::motion::Animated,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GroupFrame {
+    pub open: f64,
+    pub width: f64,
+    pub moving: bool,
+}
+
+impl GroupMotion {
+    pub fn new(expanded: bool, shown: Option<&str>, width: f64) -> Self {
+        Self {
+            expanded,
+            shown: shown.map(str::to_owned),
+            open: crate::motion::Animated::at_rest(if expanded { 1. } else { 0. }),
+            width: crate::motion::Animated::at_rest(width),
+        }
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.open.moving(now) || self.width.moving(now)
+    }
+
+    pub fn follow(
+        &mut self,
+        expanded: bool,
+        shown: Option<&str>,
+        width: f64,
+        now: f64,
+        reduced: bool,
+    ) -> GroupFrame {
+        let changed = expanded != self.expanded || self.shown.as_deref() != shown;
+        let spring = crate::motion::Spring::response(0.3, 0.82);
+        if reduced {
+            self.open.set(if expanded { 1. } else { 0. });
+            self.width.set(width);
+        } else if changed {
+            self.open
+                .spring_to(if expanded { 1. } else { 0. }, spring, now);
+            self.width.spring_to(width, spring, now);
+        } else if self.moving(now) {
+            self.width.spring_to(width, spring, now);
+        } else {
+            self.width.set(width);
+        }
+        if changed {
+            self.expanded = expanded;
+            self.shown = shown.map(str::to_owned);
+        }
+        GroupFrame {
+            open: self.open.value(now),
+            width: self.width.value(now),
+            moving: self.moving(now),
+        }
+    }
+}
+
+#[cfg(test)]
+mod group_motion_tests {
+    use super::*;
+
+    #[test]
+    fn settled_resize_is_immediate_but_an_inflight_resize_preserves_the_displayed_width() {
+        let mut group = GroupMotion::new(false, None, 100.);
+        let resized = group.follow(false, None, 140., 1., false);
+        assert_eq!(resized.width, 140.);
+        assert!(!resized.moving);
+        group.follow(true, None, 300., 2., false);
+        let opening = group.follow(true, None, 300., 2.04, false);
+        assert!(opening.width > 140. && opening.width < 300.);
+        let resized = group.follow(true, None, 360., 2.04, false);
+        assert_eq!(resized.width, opening.width);
+        assert_eq!(resized.open, opening.open);
+        assert!(resized.moving);
+        let reversed = group.follow(false, Some("a"), 160., 2.04, false);
+        assert_eq!(reversed.width, opening.width);
+        assert_eq!(reversed.open, opening.open);
+        let settled = group.follow(true, None, 400., 2.05, true);
+        assert_eq!(settled.width, 400.);
+        assert_eq!(settled.open, 1.);
+        assert!(!settled.moving);
+    }
+}
