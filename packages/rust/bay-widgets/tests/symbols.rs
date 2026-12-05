@@ -37,3 +37,28 @@ fn heavier_weights_cover_more_and_unknown_names_draw_nothing() {
         None
     );
 }
+
+#[test]
+fn translucent_ink_multiplies_the_shape_alpha() {
+    let symbol = draw_symbol("circle.fill", 16., 400, 2., [0., 0., 0., 0.25]).unwrap();
+    let max_alpha = symbol
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3])
+        .max()
+        .unwrap();
+    assert!(
+        (63..=64).contains(&max_alpha),
+        "requested quarter-opacity, got {max_alpha}"
+    );
+    assert!(
+        symbol
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..3] == [0, 0, 0])
+    );
+}
