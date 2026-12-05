@@ -246,7 +246,10 @@ pub async fn test(request: TestRequest) -> i32 {
 
             if report.ok() { 0 } else { 1 }
         }
-        Err(error) => fail(2, &format!("bay: {}", error.0)).status,
+        Err(crate::scripts_test::TestFailure::Interrupted) => 130,
+        Err(crate::scripts_test::TestFailure::Message(message)) => {
+            fail(2, &format!("bay: {message}")).status
+        }
     }
 }
 

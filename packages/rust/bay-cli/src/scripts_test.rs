@@ -5,6 +5,7 @@
 //! the source through the build's source map.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -253,9 +254,12 @@ fn exception_dict(entry: &ExceptionEntry) -> Value {
     Value::Object(map)
 }
 
-/// A test that can't run at all: Bay is unreachable, as its command sees it.
+/// A test that can't run at all, or was interrupted after its resources were cleaned up.
 #[derive(Debug, Clone)]
-pub struct TestFailure(pub String);
+pub enum TestFailure {
+    Message(String),
+    Interrupted,
+}
 
 /// The script's source with the test's prelude and postlude around it, its source URL, and how many lines come first.
 pub fn wrap(build: &Build, mark: &str) -> (String, String, usize) {
@@ -953,6 +957,7 @@ pub async fn run_test(
     }
 
     let mark = random_hex(12);
+    let initial_url = format!("about:blank#bay-script-test-{mark}");
     let (source, source_url, offset) = wrap(build, &mark);
     let body_lines =
         build.js.matches('\n').count() as i64 + if build.js.ends_with('\n') { 0 } else { 1 };
@@ -980,15 +985,27 @@ pub async fn run_test(
     }));
 
     let cdp = Cdp::new();
-
-    if let Err(error) = cdp.open(&endpoint.ws, CONNECT_TIMEOUT).await {
+    let interrupt = crate::signals::interrupted();
+    tokio::pin!(interrupt);
+    let opened = tokio::select! {
+        result = cdp.open(&endpoint.ws, CONNECT_TIMEOUT) => result,
+        result = &mut interrupt => {
+            cdp.close().await;
+            return Err(match result {
+                Ok(()) => TestFailure::Interrupted,
+                Err(error) => TestFailure::Message(format!("couldn't listen for termination signals: {error}")),
+            });
+        },
+    };
+    if let Err(error) = opened {
         let message = if endpoint.explicit {
             redact(&format!("can't connect to {} ({error})", endpoint.source))
         } else {
             NOT_REACHABLE.to_owned()
         };
 
-        return Err(TestFailure(message));
+        cdp.close().await;
+        return Err(TestFailure::Message(message));
     }
 
     let pump_cdp = cdp.clone();
@@ -1016,11 +1033,14 @@ pub async fn run_test(
     let mut script_id: Option<String> = None;
     let mut kept = false;
 
-    let steps = async {
+    let cancelled = AtomicBool::new(false);
+    let acquiring = AtomicBool::new(false);
+    let mut steps = Box::pin(async {
+        acquiring.store(true, Ordering::SeqCst);
         let created = cdp
             .call(
                 "Target.createTarget",
-                &json!({"url": "about:blank", "background": true}),
+                &json!({"url": initial_url, "background": true}),
                 None,
                 15_000,
             )
@@ -1029,13 +1049,20 @@ pub async fn run_test(
             .get("targetId")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| CdpFailure::Cdp("Target.createTarget returned no targetId".to_owned()))?;
+            .ok_or_else(|| {
+                CdpFailure::Cdp("Target.createTarget returned no targetId".to_owned())
+            })?;
         target = Some(target_id.clone());
+        acquiring.store(false, Ordering::SeqCst);
         state
             .lock()
             .expect("the run's state is never poisoned")
             .target_id = Some(target_id.clone());
+        if cancelled.load(Ordering::SeqCst) {
+            return Ok(());
+        }
 
+        acquiring.store(true, Ordering::SeqCst);
         let attached = cdp
             .call(
                 "Target.attachToTarget",
@@ -1048,8 +1075,14 @@ pub async fn run_test(
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| CdpFailure::Cdp("Target.attachToTarget returned no sessionId".to_owned()))?;
+            .ok_or_else(|| {
+                CdpFailure::Cdp("Target.attachToTarget returned no sessionId".to_owned())
+            })?;
         session = Some(session_id.clone());
+        acquiring.store(false, Ordering::SeqCst);
+        if cancelled.load(Ordering::SeqCst) {
+            return Ok(());
+        }
 
         cdp.call("Runtime.enable", &json!({}), Some(&session_id), 15_000)
             .await?;
@@ -1061,6 +1094,7 @@ pub async fn run_test(
             .expect("the run's state is never poisoned")
             .top_session = Some(session_id.clone());
 
+        acquiring.store(true, Ordering::SeqCst);
         let added = cdp
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -1074,6 +1108,10 @@ pub async fn run_test(
             .and_then(Value::as_str)
             .filter(|identifier| !identifier.is_empty())
             .map(str::to_owned);
+        acquiring.store(false, Ordering::SeqCst);
+        if cancelled.load(Ordering::SeqCst) {
+            return Ok(());
+        }
 
         if !build.meta.noframes {
             cdp.call(
@@ -1094,7 +1132,11 @@ pub async fn run_test(
             )
             .await?;
 
-        if let Some(error) = navigated.get("errorText").and_then(Value::as_str).filter(|error| !error.is_empty()) {
+        if let Some(error) = navigated
+            .get("errorText")
+            .and_then(Value::as_str)
+            .filter(|error| !error.is_empty())
+        {
             state
                 .lock()
                 .expect("the run's state is never poisoned")
@@ -1152,7 +1194,8 @@ pub async fn run_test(
                 .final_url = final_url;
         }
 
-        let expect = listen_expect(&cdp, &session_id, options.expect.as_deref(), options.wait).await?;
+        let expect =
+            listen_expect(&cdp, &session_id, options.expect.as_deref(), options.wait).await?;
 
         state
             .lock()
@@ -1179,11 +1222,11 @@ pub async fn run_test(
 
             if frames > reported {
                 state.report.warnings.push(format!(
-                    "{} of the page's {frames} iframes never reported back: they hadn't loaded, or they show \
-                     an extension's or the browser's own page, which Bay's control connection never reaches (a \
-                     --port test server does)",
-                    frames - reported
-                ));
+                "{} of the page's {frames} iframes never reported back: they hadn't loaded, or they show \
+                 an extension's or the browser's own page, which Bay's control connection never reaches (a \
+                 --port test server does)",
+                frames - reported
+            ));
             }
         }
 
@@ -1198,8 +1241,56 @@ pub async fn run_test(
         }
 
         Ok::<(), CdpFailure>(())
+    });
+    let (steps_result, interrupted) = tokio::select! {
+        result = &mut steps => (result, None),
+        result = &mut interrupt => {
+            cancelled.store(true, Ordering::SeqCst);
+            // A registration already sent to Bay must finish so cleanup knows its target or script id.
+            if acquiring.load(Ordering::SeqCst) {
+                let _ = tokio::time::timeout(Duration::from_millis(CLEANUP_TIMEOUT), &mut steps).await;
+            }
+            (Ok(()), Some(result))
+        },
+    };
+    drop(steps);
+    let steps = steps_result;
+
+    if let Some(interrupted) = interrupted {
+        pump.abort();
+        let _ = pump.await;
+        // If creation's reply never arrived, identify only the tab this run asked Bay to create.
+        if target.is_none()
+            && !options.keep
+            && let Ok(targets) = cdp
+                .call("Target.getTargets", &json!({}), None, CLEANUP_TIMEOUT)
+                .await
+        {
+            target = targets
+                .get("targetInfos")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|info| info["url"] == initial_url && info["type"] == "page")
+                .and_then(|info| info["targetId"].as_str())
+                .map(str::to_owned);
+        }
+        cleanup(
+            &cdp,
+            target.as_deref(),
+            script_id.as_deref(),
+            session.as_deref(),
+            options.keep,
+        )
+        .await;
+        cdp.close().await;
+        return Err(match interrupted {
+            Ok(()) => TestFailure::Interrupted,
+            Err(error) => {
+                TestFailure::Message(format!("couldn't listen for termination signals: {error}"))
+            }
+        });
     }
-    .await;
 
     match steps {
         Ok(()) => {}
@@ -1215,7 +1306,7 @@ pub async fn run_test(
             pump.abort();
             let _ = cdp.close().await;
 
-            return Err(TestFailure(if endpoint.explicit {
+            return Err(TestFailure::Message(if endpoint.explicit {
                 redact(&format!("lost the connection to {}", endpoint.source))
             } else {
                 NOT_REACHABLE.to_owned()

@@ -58,18 +58,20 @@ pub struct Cdp {
     outbound: Arc<Mutex<mpsc::UnboundedSender<String>>>,
     pending: Arc<Mutex<HashMap<u64, Pending>>>,
     events: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>>,
+    event_sender: Arc<Mutex<mpsc::UnboundedSender<Value>>>,
     event_queue_enabled: Arc<AtomicBool>,
     listeners: EventListeners,
     closed: Arc<AtomicBool>,
     opened: Arc<AtomicBool>,
     notify: Arc<Notify>,
+    tasks: Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Cdp {
     /// A connection that is not open yet. `open` starts its tasks.
     pub fn new() -> Self {
         let (outbound, _outbound_receiver) = mpsc::unbounded_channel();
-        let (_events, events_receiver) = mpsc::unbounded_channel();
+        let (events, events_receiver) = mpsc::unbounded_channel();
 
         Self {
             next_id: Arc::new(AtomicU64::new(1)),
@@ -77,11 +79,13 @@ impl Cdp {
             outbound: Arc::new(Mutex::new(outbound)),
             pending: Arc::new(Mutex::new(HashMap::new())),
             events: Arc::new(tokio::sync::Mutex::new(events_receiver)),
+            event_sender: Arc::new(Mutex::new(events)),
             event_queue_enabled: Arc::new(AtomicBool::new(true)),
             listeners: Arc::new(Mutex::new(Vec::new())),
             closed: Arc::new(AtomicBool::new(false)),
             opened: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(Notify::new()),
+            tasks: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         }
     }
 
@@ -115,22 +119,12 @@ impl Cdp {
 
     /// Resolves when the connection ends, however it ends.
     pub async fn closed(&self) {
-        if self.is_closed() {
-            return;
-        }
-
-        let notified = self.notify.notified();
-        tokio::pin!(notified);
-
-        if self.is_closed() {
-            return;
-        }
-
-        notified.await;
+        wait_closed(&self.closed, &self.notify).await;
     }
 
     /// Opens the WebSocket and starts the reader and writer tasks.
     pub async fn open(&self, url: &str, timeout_ms: u64) -> Result<(), String> {
+        let mut tasks = self.tasks.lock().await;
         if self.is_closed() {
             return Err("the connection closed".to_owned());
         }
@@ -145,6 +139,7 @@ impl Cdp {
         let socket = tokio::select! {
             result = tokio_tungstenite::connect_async(url) => result.map_err(|error| format!("the connection failed ({error})"))?,
             () = &mut timer => return Err(format!("no answer in {}", format_seconds(timeout_ms))),
+            () = self.closed() => return Err("the connection closed".to_owned()),
         };
 
         let (mut write, mut read) = socket.0.split();
@@ -155,15 +150,45 @@ impl Cdp {
             .lock()
             .expect("the outbound channel is never poisoned") = outbound;
         *self.events.lock().await = events_receiver;
+        *self
+            .event_sender
+            .lock()
+            .expect("the event channel is never poisoned") = events.clone();
         self.opened.store(true, Ordering::SeqCst);
 
-        tokio::spawn(async move {
-            while let Some(text) = outbound_receiver.recv().await {
-                if write.send(Message::Text(text.into())).await.is_err() {
+        let pending = self.pending.clone();
+        let closed = self.closed.clone();
+        let notify = self.notify.clone();
+        let writer_events = events.clone();
+        let event_queue_enabled = self.event_queue_enabled.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                let text = tokio::select! {
+                    biased;
+                    () = wait_closed(&closed, &notify) => break,
+                    text = outbound_receiver.recv() => match text {
+                        Some(text) => text,
+                        None => break,
+                    },
+                };
+                let sent = tokio::select! {
+                    biased;
+                    () = wait_closed(&closed, &notify) => break,
+                    sent = write.send(Message::Text(text.into())) => sent,
+                };
+                if sent.is_err() {
                     break;
                 }
             }
-        });
+            mark_closed(
+                &closed,
+                &pending,
+                &notify,
+                &writer_events,
+                &event_queue_enabled,
+            );
+            let _ = tokio::time::timeout(Duration::from_millis(250), write.close()).await;
+        }));
 
         let pending = self.pending.clone();
         let closed = self.closed.clone();
@@ -171,8 +196,16 @@ impl Cdp {
         let listeners = self.listeners.clone();
         let event_queue_enabled = self.event_queue_enabled.clone();
 
-        tokio::spawn(async move {
-            while let Some(message) = read.next().await {
+        tasks.push(tokio::spawn(async move {
+            loop {
+                let message = tokio::select! {
+                    biased;
+                    () = wait_closed(&closed, &notify) => break,
+                    message = read.next() => match message {
+                        Some(message) => message,
+                        None => break,
+                    },
+                };
                 match message {
                     Ok(Message::Text(text)) => {
                         on_message(
@@ -193,20 +226,8 @@ impl Cdp {
                 }
             }
 
-            if !closed.swap(true, Ordering::SeqCst) {
-                let mut waiting = pending.lock().expect("the pending map is never poisoned");
-
-                for (_, waiting) in waiting.drain() {
-                    let _ = waiting.reply.send(Err(CdpFailure::Lost));
-                }
-
-                drop(waiting);
-                if event_queue_enabled.load(Ordering::SeqCst) {
-                    let _ = events.send(json!({"closed": true}));
-                }
-                notify.notify_waiters();
-            }
-        });
+            mark_closed(&closed, &pending, &notify, &events, &event_queue_enabled);
+        }));
 
         Ok(())
     }
@@ -237,10 +258,16 @@ impl Cdp {
 
         let (reply, answer) = oneshot::channel();
 
-        self.pending
-            .lock()
-            .expect("the pending map is never poisoned")
-            .insert(id, Pending { reply });
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .expect("the pending map is never poisoned");
+            if self.is_closed() {
+                return Err(CdpFailure::Lost);
+            }
+            pending.insert(id, Pending { reply });
+        }
 
         if self
             .outbound
@@ -310,19 +337,72 @@ impl Cdp {
 
     /// The next event, as one JSON line for the prelude's event loop.
     pub async fn next_event(&self) -> Value {
-        self.events
-            .lock()
-            .await
+        let mut events = self.events.lock().await;
+        if self.is_closed() {
+            return events
+                .try_recv()
+                .unwrap_or_else(|_| json!({"closed": true}));
+        }
+        events
             .recv()
             .await
             .unwrap_or_else(|| json!({"closed": true}))
     }
 
     pub async fn close(&self) {
-        if !self.closed.swap(true, Ordering::SeqCst) {
-            self.notify.notify_waiters();
+        mark_closed(
+            &self.closed,
+            &self.pending,
+            &self.notify,
+            &self
+                .event_sender
+                .lock()
+                .expect("the event channel is never poisoned"),
+            &self.event_queue_enabled,
+        );
+        let mut tasks = self.tasks.lock().await;
+        for mut task in tasks.drain(..) {
+            if tokio::time::timeout(Duration::from_millis(500), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
         }
     }
+}
+
+async fn wait_closed(closed: &AtomicBool, notify: &Notify) {
+    let notified = notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if !closed.load(Ordering::SeqCst) {
+        notified.await;
+    }
+}
+
+fn mark_closed(
+    closed: &AtomicBool,
+    pending: &Mutex<HashMap<u64, Pending>>,
+    notify: &Notify,
+    events: &mpsc::UnboundedSender<Value>,
+    event_queue_enabled: &AtomicBool,
+) {
+    if closed.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    for (_, waiting) in pending
+        .lock()
+        .expect("the pending map is never poisoned")
+        .drain()
+    {
+        let _ = waiting.reply.send(Err(CdpFailure::Lost));
+    }
+    if event_queue_enabled.load(Ordering::SeqCst) {
+        let _ = events.send(json!({"closed": true}));
+    }
+    notify.notify_waiters();
 }
 
 impl Default for Cdp {
