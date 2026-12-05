@@ -8,6 +8,14 @@ pub struct SidebarTokens {
     pub new_tab_icon: Rgba,
     pub new_tab_hover: Rgba,
     pub new_tab_label_hover: Rgba,
+    pub new_tab_icon_hover: Rgba,
+    pub new_tab_pressed: Rgba,
+    pub multi_selected: Rgba,
+    pub multi_selected_stroke: Rgba,
+    pub group_title: Rgba,
+    pub drag_border: Rgba,
+    pub badge: Rgba,
+    pub badge_glyph: Rgba,
 }
 
 pub fn sidebar_tokens(dark: bool) -> SidebarTokens {
@@ -18,6 +26,14 @@ pub fn sidebar_tokens(dark: bool) -> SidebarTokens {
             new_tab_icon: rgba(0xffffff40),
             new_tab_hover: rgba(0xffffff12),
             new_tab_label_hover: rgba(0xffffffc7),
+            new_tab_icon_hover: rgba(0xffffff8c),
+            new_tab_pressed: rgba(0xffffff1c),
+            multi_selected: rgba(0xffffff1a),
+            multi_selected_stroke: rgba(0xffffff24),
+            group_title: rgba(0xffffffff),
+            drag_border: rgba(0xffffff54),
+            badge: rgba(0xffffffe6),
+            badge_glyph: rgba(0x1b1618ff),
         }
     } else {
         SidebarTokens {
@@ -26,6 +42,14 @@ pub fn sidebar_tokens(dark: bool) -> SidebarTokens {
             new_tab_icon: rgba(0x00000042),
             new_tab_hover: rgba(0xffffff59),
             new_tab_label_hover: rgba(0x000000b3),
+            new_tab_icon_hover: rgba(0x00000073),
+            new_tab_pressed: rgba(0xffffff80),
+            multi_selected: rgba(0x0000001a),
+            multi_selected_stroke: rgba(0x00000014),
+            group_title: rgba(0x000000d9),
+            drag_border: rgba(0x00000047),
+            badge: rgba(0x000000bf),
+            badge_glyph: rgba(0xffffffff),
         }
     }
 }

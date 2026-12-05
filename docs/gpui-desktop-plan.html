@@ -551,8 +551,8 @@
                     <code>glassTint</code>, else the theme's panel), native context menus built from the Mac app's item description (<code>contextMenu</code>),
                     and a keyed virtual list (rows by key and height, only the visible ones and their overscan drawn). The dev harness (<code>bay-dev</code>)
                     answers test scripts through <code>dev-eval.js</code> and <code>dev-eval-result.json</code> in the data folder, as the React Native app's
-                    does, with JSON commands for the store. The spike uses all of it: checked 28 Nov, solid and, switched through the harness, glass. Phase 1 is
-                    done but for Sparkle, which waits for a signed app.
+                    does, with JSON commands for the store. The spike uses all of it: checked 28 Nov, solid and, switched through the harness, glass. Phase 1
+                    primitives and the optional Sparkle service bridge are implemented; signed update acceptance remains open.
                   </td>
                 </tr>
                 <tr>
@@ -758,6 +758,11 @@
             and Live Folders. Checks use isolated background app copies, fake profiles and loopback services. Hardening, signed distribution and Windows/Linux
             UI work remain separate phases.
           </p>
+          <p class="prose">
+            6 Dec 2026: the UI and motion pass covers pages, onboarding and flows, Settings, overlays, and window/sidebar controls. Source measurements,
+            inspected light/dark pairs, local pointer and keyboard checks, reversal and Reduce Motion tests are recorded with their limits. These checks do not
+            establish foreground or release acceptance.
+          </p>
           <h3 id="gaps">Known gaps</h3>
           <p class="prose">
             Capability limits, unverified acceptance checks and later release work are listed separately in the status descriptions. A feature marked
@@ -770,13 +775,14 @@
               versioned documents in <code>BAY_DATA_DIR</code>.
             </li>
             <li id="gap-updates">
-              Updates (Sparkle) are excluded from this pass. General's update controls need the framework, channel and deferral handling, and a signed candidate
-              before they can work. Phase 5 has not started.
+              The native updater bridge, General controls, sidebar update row and New menu action are implemented. Builds can link the existing Sparkle
+              framework optionally; background fixtures replace all updater calls with local state and action logs. Real feed checks, download/install, channel
+              changes and a signed Sparkle candidate still need distribution acceptance. Phase 5 has not started.
             </li>
             <li id="gap-telemetry">
               Usage telemetry now has shared consent, cancellation, persistence errors and durable opt-out handling. Crash reports, error logs and performance
-              telemetry from the React Native client remain unported. Consent and receipts describe only the implemented usage fields; checks never send to the
-              production collector.
+              telemetry from the React Native client remain unported. Settings now matches the current disclosure copy and its five groups; that copy does not
+              establish collection of crash or speed data by the older native collector. Checks never send to the production collector.
             </li>
             <li id="gap-clearing">
               History's Clear Browsing Data reports unavailable profiles, but the engine's completion callback cannot report internal failures for each selected
@@ -817,10 +823,22 @@
               tested through code and stand-ins only. They can reach the person's screen, speakers or network. Real Apple events, cross-device Handoff, global
               shortcuts, the menu bar button and Dock tile persistence remain unverified.
             </li>
+            <li id="gap-ui-rendering">
+              Ask answers and certificate details still use non-selectable display text. Picker spokes approximate AppKit's private spinner tint, phase and
+              cadence. Onboarding uses a colour approximation for backdrop blur; postcard/handoff image rotation, rounded clipping during the fold and a few
+              text-wrap positions still differ. Native materials, inactive traffic lights and outside shadows are not established by view snapshots.
+            </li>
+            <li id="gap-ui-proof">
+              Reference AppDialog, password/sharing callbacks and some Advanced, Coding Agents and conditional Search fixtures terminated or hung, so those
+              comparisons remain unverified. Blank reference ExpoImage results and the absent reference canvas stroke-input API also limit comparisons. Live
+              sub-160 ms toggle reversal is inconclusive; retained-value tests pass. Two-window reduced cancellation and a fresh dark empty-toolbar capture
+              stopped on placement guards and are not counted as passes. OS-delivered wheel events and physical native-menu routing remain unverified.
+            </li>
             <li id="gap-foreground-acceptance">
               Resize tearing, marked text in page fields, VoiceOver navigation, a measured 500-row frame budget and retained real sign-ins remain Phase 0
-              acceptance checks. Hidden test windows draw about every 30 ms; visible frame timing and real gesture routing need foreground validation. Space
-              paging intentionally stops at the last space, matching the current React Native pager.
+              acceptance checks. Test windows are held below the desktop and stationary, so their sampled paint cadence does not establish foreground timing,
+              native key-window focus, Spaces or normal stacking. Visible frame timing and real gesture routing need foreground validation. Space paging
+              intentionally stops at the last space, matching the current React Native pager.
             </li>
             <li id="gap-cli-acceptance">
               The bay command reads its saved install path and distinguishes release builds from scratch instances. Development bundles without
@@ -1764,7 +1782,7 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
                   <td>Updates</td>
                   <td><code>Updater.swift</code> (Sparkle)</td>
                   <td>1, 4</td>
-                  <td>Not started</td>
+                  <td>Implemented with optional Sparkle linkage; <a href="#gap-updates">signed update acceptance pending</a>.</td>
                 </tr>
               </tbody>
             </table>

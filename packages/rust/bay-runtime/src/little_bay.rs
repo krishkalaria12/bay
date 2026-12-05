@@ -9,6 +9,63 @@ use bay_state::store::{
 
 const HOUR_MS: f64 = 60. * 60_000.;
 
+/// PageField's File label or breadcrumb host, including non-hierarchical addresses.
+pub fn page_host(url: &str) -> String {
+    use bay_core::input::{app_urls::app_url_origin, idn::display_host, url::parse_url};
+
+    if url.starts_with("file:") {
+        "File".to_owned()
+    } else {
+        app_url_origin(url).unwrap_or_else(|| {
+            parse_url(url).map_or_else(
+                || url.to_owned(),
+                |parsed| {
+                    let host = display_host(&parsed.host);
+                    host.strip_prefix("www.").unwrap_or(&host).to_owned()
+                },
+            )
+        })
+    }
+}
+
+/// LittleBayWindow.tsx Progress: a width eased out over 200 ms, retargeted from its displayed width.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    from: f64,
+    to: f64,
+    at: f64,
+}
+
+impl Progress {
+    pub fn new(progress: f64) -> Self {
+        Self {
+            from: progress.max(0.08),
+            to: progress.max(0.08),
+            at: 0.,
+        }
+    }
+
+    pub fn retarget(&mut self, progress: f64, now: f64, reduced: bool) {
+        let progress = progress.max(0.08);
+        if reduced {
+            *self = Self::new(progress);
+        } else if progress != self.to {
+            self.from = self.value(now);
+            self.to = progress;
+            self.at = now;
+        }
+    }
+
+    pub fn value(&self, now: f64) -> f64 {
+        let t = ((now - self.at) / 0.2).clamp(0., 1.);
+        self.from + (self.to - self.from) * (1. - (1. - t).powi(2))
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.from != self.to && now < self.at + 0.2
+    }
+}
+
 /// Where links open when no rule matches (defaultLinkDestination): the saved choice, else Little Bay when "open links
 /// in Little Bay" is on, else the space last shown.
 pub fn default_destination(b: &Browser) -> LinkDestination {
@@ -345,6 +402,37 @@ pub fn open_new(b: &mut Browser) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_host_keeps_blank_addresses_and_uses_display_hosts() {
+        assert_eq!(super::page_host("about:blank"), "about:blank");
+        assert_eq!(super::page_host(""), "");
+        assert_eq!(
+            super::page_host("https://www.example.com/page"),
+            "example.com"
+        );
+        assert_eq!(super::page_host("https://xn--bcher-kva.de/"), "bücher.de");
+        assert_eq!(super::page_host("chrome://flags/"), "bay://flags");
+        assert_eq!(super::page_host("file:///tmp/fixture.html"), "File");
+    }
+
+    #[test]
+    fn progress_eases_out_and_retargets_without_jumping() {
+        let mut progress = super::Progress::new(0.);
+        progress.retarget(0.8, 1., false);
+        assert!((progress.value(1.1) - 0.62).abs() < 1e-9);
+        progress.retarget(1., 1.1, false);
+        assert!((progress.value(1.1) - 0.62).abs() < 1e-9);
+        assert!((progress.value(1.3) - 1.).abs() < 1e-9);
+        assert!(!progress.moving(1.3));
+    }
+
+    #[test]
+    fn progress_settles_immediately_with_reduced_motion() {
+        let mut progress = super::Progress::new(0.);
+        progress.retarget(0.8, 1., true);
+        assert_eq!(progress.value(1.), 0.8);
+        assert!(!progress.moving(1.));
+    }
     use super::*;
     use bay_state::store::Clock;
     use serde_json::json;

@@ -25,7 +25,7 @@ use crate::prompts::{ConfirmOptions, PromptOptions, prompt, when_confirmed};
 
 pub use button::library_button;
 pub use page::LibraryPage;
-pub use sidebar::{LibrarySidebar, sidebar_section, slide, slide_layers};
+pub use sidebar::{LibrarySidebar, shown as shown_sidebar, sidebar_section};
 
 /// The Library's documents as the app has them, and the section each window's sidebar shows it at (sidebarState.ts):
 /// a window without one shows its tabs.
@@ -40,8 +40,6 @@ pub struct LibraryState {
     pub sidebars: HashMap<String, Section>,
     /// Each window's Library sidebar view, made the first time it shows.
     views: HashMap<String, Entity<LibrarySidebar>>,
-    /// The width each window's Library had when last shown, kept while it slides away.
-    leaving: HashMap<String, f32>,
 }
 
 impl Global for LibraryState {}

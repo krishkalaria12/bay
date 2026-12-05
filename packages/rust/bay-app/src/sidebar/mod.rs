@@ -3,13 +3,22 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
+pub(crate) mod dev;
+pub(crate) mod drag_motion;
 pub(crate) mod hover;
+pub(crate) mod library_slide;
 pub(crate) mod menus;
 pub(crate) mod new_menu;
+mod overflow;
 mod pager;
-mod rows;
+mod row_motion;
+pub(crate) mod rows;
 pub mod site_preview;
+pub(crate) mod space_switcher;
+pub mod tab_icon;
 pub mod tab_pictures;
+mod tiles;
+mod update_row;
 
 use std::time::{Duration, Instant};
 
@@ -33,12 +42,7 @@ actions!(
     ]
 );
 
-/// The sidebar's narrowest and widest (sidebar/constants.ts).
-pub const MIN_WIDTH: f32 = 160.;
-pub const MAX_WIDTH: f32 = 400.;
 pub(crate) const FIELD_TOP: f32 = 48.;
-pub(crate) const FIELD_HEIGHT: f32 = 32.;
-const HEADER_WITH_FIELD: f32 = FIELD_TOP + FIELD_HEIGHT;
 const BUTTON: f32 = 30.;
 const LIGHTS_Y: f32 = 26.75;
 const TOGGLE_X: f32 = 70.75 + 27.;
@@ -89,36 +93,16 @@ pub struct SidebarDrag {
     pub window_id: String,
 }
 
-/// The card that follows the pointer while dragging.
-pub struct DragGhost {
-    title: SharedString,
-    fill: gpui::Rgba,
-    text: gpui::Rgba,
-}
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(layout::ROW_HEIGHT))
-            .w(px(200.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(px(10.))
-            .bg(self.fill)
-            .shadow_lg()
-            .text_size(px(13.))
-            .text_color(self.text)
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(self.title.clone())
-    }
-}
-
 /// The sidebar's own state in its window.
 #[derive(Default)]
 pub struct SidebarState {
+    pub rows: bay_runtime::sidebar_rows::Rows,
+    pub drag: drag_motion::State,
+    pub spaces: bay_runtime::space_switcher::Switcher,
+    pub badges: bay_runtime::sidebar_tiles::Badges,
+    pub hovered_tile: Option<String>,
+    pub pressed_tile: Option<String>,
+    new_menu_turn: Option<bay_runtime::sidebar_motion::Slide>,
     pub scroll: gpui::ScrollHandle,
     /// Where a drag over the rows lands now.
     pub target: Option<DropTarget>,
@@ -126,6 +110,8 @@ pub struct SidebarState {
     /// The row ⌘. put the keyboard on, while the sidebar has it.
     pub keyboard_row: Option<String>,
     pub resize_from: Option<(f32, f32)>,
+    pub live_width: Option<f64>,
+    pub resize_settle: Option<bay_runtime::sidebar_motion::Resize>,
     /// The row being renamed in place.
     pub renaming: Option<String>,
     /// The card beside a hovered row, and the count that ends a pending show or hide.
@@ -165,12 +151,20 @@ pub fn inner_width(width: f32) -> f32 {
 }
 
 /// Whether the address field is in the sidebar (window/layout.ts addressBarInSidebar).
+pub fn field_height(b: &Browser) -> f32 {
+    bay_runtime::sidebar::metrics(b).address as f32
+}
+
 pub fn field_shown(b: &Browser, window_id: &str) -> bool {
     let Some(w) = b.windows.get(window_id) else {
         return false;
     };
     b.settings.str("addressBar") == Some("sidebar")
         && w.tab_layout.as_deref().or(b.settings.str("tabLayout")) != Some("top")
+        && !b
+            .active_tab_id(window_id, None)
+            .and_then(|id| b.tabs.get(&id))
+            .is_some_and(|t| bay_runtime::site::developer::is_developer_url(&b.settings, &t.url))
 }
 
 pub fn render(
@@ -195,7 +189,7 @@ pub fn render(
             rows,
             field,
             if field {
-                HEADER_WITH_FIELD
+                FIELD_TOP + field_height(b)
             } else {
                 layout::SIDEBAR_HEADER
             },
@@ -204,8 +198,12 @@ pub fn render(
             url,
         )
     };
+    if view.sidebar.resize_settle.is_some() {
+        window.request_animation_frame();
+    }
     view.motion.page_width = width;
     view.sync_pager(cx);
+    tiles::follow(view, cx);
     let list = list(view, theme, width, &layout_rows, window, cx);
     let list = pager::paged(view, theme, width, list, window, cx);
     let header_el = header_tools(view, theme, width, right, cx);
@@ -222,13 +220,20 @@ pub fn render(
             Some(tab) => crate::site::label(view, theme, tab, cx),
             None => "Search or enter address".into_any_element(),
         };
-        address_field(view, theme, &active_url, label, site)
+        address_field(view, theme, &active_url, label, site, cx)
     });
-    let footer = footer(view, theme, width, has_spaces, cx);
+    let footer = footer(view, theme, width, has_spaces, window, cx);
     let resize = resize_handle(right, cx);
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
     let keyboard_on = view.sidebar.keyboard_row.is_some();
+    let footer_height = FOOTER
+        + if update_row::shown(cx) {
+            update_row::HEIGHT
+        } else {
+            0.
+        };
+    let update_row = update_row::render(view, theme, window, cx);
     div()
         .id("sidebar")
         .relative()
@@ -284,7 +289,7 @@ pub fn render(
                 .top(px(header))
                 .left_0()
                 .right_0()
-                .bottom(px(FOOTER + player_room))
+                .bottom(px(footer_height + player_room))
                 .when(keyboard_on, |d| d.border_l(px(0.)))
                 .child(list),
         )
@@ -294,15 +299,24 @@ pub fn render(
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(px(FOOTER))
-                .child(footer),
+                .h(px(footer_height))
+                .children(update_row)
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(FOOTER))
+                        .child(footer),
+                ),
         )
         .children(player.map(|(_, player)| {
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(FOOTER + 8.))
+                .bottom(px(footer_height + 8.))
                 .h(px(player_room))
                 .child(player)
         }))
@@ -317,6 +331,9 @@ fn header_tools(
     right: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
+    if view.shell.read(cx).store.settings.str("addressBar") != Some("sidebar") {
+        return Vec::new();
+    }
     let (live, has_page, tab_id, history) = {
         let shell = view.shell.read(cx);
         let b = &shell.store;
@@ -356,6 +373,7 @@ fn header_tools(
             .top(px(top))
             .left(px(toggle_x - BUTTON / 2.))
             .aria_label("Auto-Hide Tabs")
+            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
             .child(crate::onboarding::tour::anchor(&view.id, "sidebarButton"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
@@ -373,30 +391,77 @@ fn header_tools(
         let shell = view.shell.clone();
         let tab = tab_id.clone();
         let menu = (view.shell.clone(), tab_id.clone());
+        let middle = (view.shell.clone(), tab_id.clone());
+        let click_window = view.id.clone();
+        let middle_window = view.id.clone();
+        let holding = (view.shell.clone(), view.id.clone(), tab_id.clone());
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(bay_widgets::tooltip(match run {
+                "back" => "Go Back (⌘[)",
+                "forward" => "Go Forward (⌘])",
+                "stop" => "Stop Loading This Page",
+                _ => "Refresh (⌘R)",
+            }))
+            .map(|d| {
+                if let ("back" | "forward", Some(tab)) = (run, holding.2.as_ref()) {
+                    crate::toolbar_actions::hold_button(
+                        d,
+                        &holding.0,
+                        &holding.1,
+                        tab,
+                        run == "back",
+                        enabled,
+                    )
+                } else {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+            })
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 // Back's and Forward's lists.
-                if let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
+                if enabled && let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
                     cx.stop_propagation();
                     menu.0.read(cx).history_menu(tab, run == "back");
                 }
             })
+            .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
+                if enabled && let ("back" | "forward", Some(tab)) = (run, middle.1.as_ref()) {
+                    cx.stop_propagation();
+                    middle.0.update(cx, |shell, cx| {
+                        shell.toolbar_history(
+                            tab,
+                            run == "back",
+                            &middle_window,
+                            event.modifiers,
+                            true,
+                            cx,
+                        )
+                    });
+                }
+            })
             .on_click(move |event, _, cx| {
+                if !enabled {
+                    return;
+                }
                 let Some(tab) = tab.clone() else {
                     return;
                 };
-                let run = if run == "reload" && event.modifiers().shift {
-                    "reloadIgnoringCache"
-                } else {
-                    run
-                };
+                if matches!(run, "back" | "forward")
+                    && crate::toolbar_actions::held(&click_window, &tab, run == "back", cx)
+                {
+                    return;
+                }
                 shell.update(cx, |shell, cx| match run {
-                    "back" | "forward" => {
-                        if shell.go(&tab, run == "back") {
-                            shell.changed(cx);
-                        }
+                    "back" | "forward" => shell.toolbar_history(
+                        &tab,
+                        run == "back",
+                        &click_window,
+                        event.modifiers(),
+                        false,
+                        cx,
+                    ),
+                    "reload" | "stop" => {
+                        shell.toolbar_reload(&tab, &click_window, event.modifiers(), cx)
                     }
                     _ => shell.tab_command(&tab, run),
                 });
@@ -439,25 +504,28 @@ fn header_tools(
     out
 }
 
+/// toolbar/buttons.tsx ToolbarButton: a 30 pt button, radius 7; the toggle's glyph is 15 pt, Back's, Forward's and
+/// Reload's 14.
 fn tool_button(
     id: &'static str,
     symbol: &'static str,
     enabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    let size = if id == "sidebar-toggle" { 15. } else { 14. };
     div()
         .id(id)
         .size(px(BUTTON))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(7.))
         .role(Role::Button)
         .when(enabled, |b| {
             b.hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
-        .child(Icon::new(symbol).size(15.).color(color(if enabled {
+        .child(Icon::new(symbol).size(size).color(color(if enabled {
             &theme.icon
         } else {
             &theme.icon_disabled
@@ -471,6 +539,7 @@ fn address_field(
     url: &str,
     label: AnyElement,
     (site, (start, end)): (Vec<AnyElement>, (f32, f32)),
+    cx: &gpui::App,
 ) -> AnyElement {
     let (shell, w) = (view.shell.clone(), view.id.clone());
     let page = url.to_owned();
@@ -482,7 +551,7 @@ fn address_field(
         .left(px(layout::SIDEBAR_INSET))
         .right(px(layout::SIDEBAR_INSET))
         .top(px(FIELD_TOP))
-        .h(px(FIELD_HEIGHT))
+        .h(px(field_height(&view.shell.read(cx).store)))
         .pl(px(start))
         .pr(px(end))
         .flex()
@@ -522,22 +591,36 @@ fn list(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let rows = layout_rows.rows.clone();
-    let items: Vec<ListItem> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let next = rows.get(i + 1).map_or(r.y + r.height + 24., |n| n.y);
-            ListItem::new(r.key.clone(), (next - r.y) as f32)
-        })
+    let (frames, animated_layout) = row_motion::sample(view, width, window, cx);
+    // The room over the first row (window/layout.ts listTopGap) scrolls with the rows: an item of its own.
+    let top_gap = layout_rows.rows.first().map_or(0., |r| r.y as f32);
+    let items: Vec<ListItem> = (top_gap > 0.)
+        .then(|| ListItem::new("top-gap".to_owned(), top_gap))
+        .into_iter()
+        .chain(frames.iter().map(|frame| {
+            ListItem::new(
+                frame.key.clone(),
+                (frame.height + frame.gap + frame.lead) as f32,
+            )
+        }))
+        .chain(std::iter::once(ListItem::new("bottom-gap", 24.)))
         .collect();
     let ctx = rows::RowContext::new(view, theme, width, cx);
-    let elements: Vec<AnyElement> = rows.iter().map(|r| ctx.row(r, window, cx)).collect();
+    let elements: Vec<AnyElement> = (top_gap > 0.)
+        .then(|| div().h(px(top_gap)).into_any_element())
+        .into_iter()
+        .chain(
+            frames
+                .iter()
+                .map(|frame| row_motion::render(frame, &ctx, window, cx)),
+        )
+        .chain(std::iter::once(div().h(px(24.)).into_any_element()))
+        .collect();
     let mut elements = elements.into_iter().map(Some).collect::<Vec<_>>();
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let inner = inner_width(width) as f64;
-    let layout_for_drag = layout_rows.clone();
+    let layout_for_drag = animated_layout;
     let scroll = view.sidebar.scroll.clone();
     let zone =
         bay_runtime::local_files::drop_zone(&view.shell.read(cx).store, &view.id, layout_rows);
@@ -554,8 +637,10 @@ fn list(
             move |this, event: &DragMoveEvent<SidebarDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
                 let pos = event.event.position;
+                drag_motion::scroll(this, pos, event.bounds);
                 if !event.bounds.contains(&pos) || drag.window_id != this.id {
                     if this.sidebar.target.take().is_some() {
+                        drag_motion::retarget(this, &layout_for_drag, cx);
                         cx.notify();
                     }
                     return;
@@ -640,90 +725,32 @@ fn list(
 
 /// The footer (Sidebar.tsx): the Library button, the spaces' icons (dots past those that fit) and + for a new space.
 fn footer(
-    view: &BrowserWindow,
+    view: &mut BrowserWindow,
     theme: &Theme,
     width: f32,
     has_spaces: bool,
+    window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (spaces, current) = {
-        let b = &view.shell.read(cx).store;
-        let spaces: Vec<(String, String, Option<String>)> = b
-            .space_order
-            .iter()
-            .filter_map(|id| b.spaces.get(id))
-            .map(|s| (s.id.clone(), s.name.clone(), s.icon.clone()))
-            .collect();
-        (
-            spaces,
-            b.windows
-                .get(&view.id)
-                .map(|w| w.space_id.clone())
-                .unwrap_or_default(),
-        )
-    };
-    let room = width - 2. * (layout::SIDEBAR_INSET + SPACE_PLUS + 4.);
-    let at = spaces.iter().position(|(id, _, _)| *id == current);
-    let icons = icon_window(spaces.len(), at, room);
-    let ink = if theme.dark {
-        gpui::rgb(0xffffff)
-    } else {
-        gpui::rgb(0x000000)
-    };
-    let cells: Vec<AnyElement> = spaces
-        .iter()
-        .zip(&icons)
-        .map(|((id, name, icon), shows_icon)| {
-            let selected = *id == current;
-            let (shell, w, space) = (view.shell.clone(), view.id.clone(), id.clone());
-            let cell = div()
-                .id(SharedString::from(format!("space:{id}")))
-                .h(px(SPACE_CELL))
-                .w(px(if *shows_icon {
-                    SPACE_CELL + SPACE_GAP
-                } else {
-                    DOTS_CELL
-                }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .group("space-cell")
-                .role(Role::Button)
-                .aria_label(SharedString::from(name.clone()))
-                .on_click(move |_, _, cx| {
-                    let (w, s) = (w.clone(), space.clone());
-                    update_store(&shell, cx, |b| b.switch_space(&w, &s));
-                });
-            if *shows_icon {
-                cell.child(
-                    div()
-                        .opacity(if selected { 0.95 } else { 0.38 })
-                        .group_hover("space-cell", |d| {
-                            d.opacity(if selected { 0.95 } else { 0.6 })
-                        })
-                        .child(space_glyph(icon.as_deref(), name, 15., theme)),
-                )
-                .into_any_element()
-            } else {
-                cell.child(
-                    div()
-                        .size(px(DOT))
-                        .rounded_full()
-                        .bg(ink)
-                        .opacity(if selected { 0.85 } else { 0.2 })
-                        .group_hover("space-cell", |d| {
-                            d.opacity(if selected { 0.85 } else { 0.4 })
-                        }),
-                )
-                .into_any_element()
-            }
-        })
-        .collect();
     // The Library button (LibraryButton.tsx) where the Downloads button was.
     let downloads = crate::library::library_button(&view.shell, &view.id, theme, cx)
         .absolute()
         .left(px(layout::SIDEBAR_INSET))
         .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
+    let menu_present = new_menu::is_open(&view.id, cx);
+    let now = crate::motion::now();
+    let turn = view
+        .sidebar
+        .new_menu_turn
+        .get_or_insert_with(bay_runtime::space_switcher::new_button_turn);
+    turn.set_target(if menu_present { 1. } else { 0. }, now, cx.reduce_motion());
+    let angle = turn.value(now) as f32 * std::f32::consts::FRAC_PI_4;
+    if turn.moving(now) {
+        window.request_animation_frame();
+    }
+    dev::record(
+        serde_json::json!({"kind":"newButton", "window":view.id, "at":now,"angle":angle,"present":menu_present,"reduced":cx.reduce_motion()}),
+    );
     let plus = {
         let (shell, w) = (view.shell.clone(), view.id.clone());
         div()
@@ -737,26 +764,25 @@ fn footer(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.))
             .role(Role::Button)
             .aria_label("New")
-            .hover(|b| b.bg(color(&theme.toolbar_hover)))
-            .child(Icon::new("plus").size(14.).color(color(&theme.icon)))
+            .when(!menu_present, |d| d.tooltip(bay_widgets::tooltip("New")))
+            // Just the +: no hover or press fill behind it (SpaceSwitcher.tsx NewButton).
+            .active(|b| b.opacity(0.6))
+            .child(
+                Icon::new("plus")
+                    .size(14.)
+                    .rotated(angle)
+                    .color(color(&theme.icon)),
+            )
             .on_click(move |_, _, cx| menus::new_menu(&shell, &w, cx))
     };
     div()
         .size_full()
         .relative()
         .when(has_spaces, |f| {
-            f.child(
-                div()
-                    .h(px(FOOTER - 3.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(cells),
-            )
-            .child(plus)
+            f.child(space_switcher::render(view, theme, width, window, cx))
+                .child(plus)
         })
         .child(downloads)
         .into_any_element()
@@ -835,7 +861,12 @@ fn resize_handle(right: bool, cx: &mut Context<BrowserWindow>) -> AnyElement {
                     .value("sidebarWidth")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(layout::SIDEBAR_WIDTH as f64) as f32;
-                this.sidebar.resize_from = Some((f32::from(event.position.x), width));
+                let width = this.sidebar.live_width.unwrap_or(f64::from(width));
+                this.sidebar.resize_settle = None;
+                this.sidebar.resize_from = Some((
+                    f32::from(event.position.x),
+                    bay_runtime::sidebar_motion::unstretch(width) as f32,
+                ));
             }),
         )
         .on_drag(ResizeDrag { right }, |_, _, _, cx| {
@@ -848,16 +879,44 @@ fn resize_handle(right: bool, cx: &mut Context<BrowserWindow>) -> AnyElement {
                 };
                 let right = event.drag(cx).right;
                 let dx = f32::from(event.event.position.x) - from;
-                let next = (if right { width - dx } else { width + dx })
-                    .clamp(MIN_WIDTH, MAX_WIDTH)
-                    .round();
-                let shell = this.shell.clone();
-                update_store(&shell, cx, |b| {
-                    b.update_settings([("sidebarWidth".to_owned(), serde_json::json!(next))])
-                });
+                let next = if right { width - dx } else { width + dx };
+                this.sidebar.live_width =
+                    Some(bay_runtime::sidebar_motion::rubber_band(f64::from(next)));
+                cx.notify();
             },
         ))
         .into_any_element()
+}
+
+/// Releasing the edge outside its range settles before saving its clamped width.
+pub fn finish_resize(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    if view.sidebar.resize_from.take().is_none() {
+        return;
+    }
+    if let Some(width) = view.sidebar.live_width {
+        view.sidebar.resize_settle = Some(bay_runtime::sidebar_motion::Resize::new(
+            width,
+            crate::motion::now(),
+        ));
+        cx.notify();
+    }
+}
+
+/// The displayed width is local until the edge has finished settling.
+pub fn settle_resize(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    let Some(run) = view.sidebar.resize_settle else {
+        return;
+    };
+    let now = crate::motion::now();
+    if run.moving(now) && !cx.reduce_motion() {
+        view.sidebar.live_width = Some(run.value(now));
+    } else {
+        view.sidebar.resize_settle = None;
+        view.sidebar.live_width = None;
+        update_store(&view.shell, cx, |b| {
+            b.update_settings([("sidebarWidth".to_owned(), serde_json::json!(run.target()))]);
+        });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -976,6 +1035,8 @@ impl BrowserWindow {
         resting: bool,
         cx: &mut Context<Self>,
     ) {
+        let original = drag_motion::original_layout(self).cloned();
+        let layout = original.as_ref().unwrap_or(layout);
         let target = drop_at(
             layout,
             &self.shell.read(cx).store,
@@ -987,6 +1048,7 @@ impl BrowserWindow {
         );
         if self.sidebar.target.as_ref() != Some(&target) {
             self.sidebar.target = Some(target);
+            drag_motion::retarget(self, layout, cx);
             cx.notify();
         }
     }
@@ -1086,7 +1148,9 @@ impl BrowserWindow {
             return;
         }
         if let Some(i) = layout.rows.iter().position(|r| r.key == key || matches!(&r.kind, RowKind::Tiles { ids, .. } if ids.iter().any(|id| format!("t:{id}") == key))) {
-            self.sidebar.scroll.scroll_to_item(i);
+            // The list's first item is the room over the rows, when there is some.
+            let gap = usize::from(layout.rows.first().is_some_and(|r| r.y > 0.));
+            self.sidebar.scroll.scroll_to_item(i + gap);
         }
     }
 
@@ -1286,6 +1350,7 @@ impl BrowserWindow {
     }
 
     fn sidebar_escape(&mut self, _: &KeyEscape, window: &mut Window, cx: &mut Context<Self>) {
+        space_switcher::release(self, false, cx);
         self.sidebar.keyboard_row = None;
         let (shell, w) = (self.shell.clone(), self.id.clone());
         update_store(&shell, cx, |b| b.close_peek(&w));

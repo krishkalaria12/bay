@@ -31,9 +31,10 @@ const SYSTEM_FRAMEWORKS: [&str; 14] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 21] = [
+const SHARED_SWIFT: [&str; 22] = [
     "desktop/ios/AskPage.swift",
     "desktop/ios/DockTile.swift",
+    "desktop/ios/DockSelectionView.swift",
     "desktop/ios/IntroMusic.swift",
     "shaders/ios/MetalSurface.swift",
     "shaders/ios/PowerUpView.swift",

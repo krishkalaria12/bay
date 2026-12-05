@@ -16,6 +16,7 @@ func registerMacServices() {
   registerPluginServices()
   registerImportServices()
   registerOnboardingServices()
+  registerPinnedTileServices()
   registerUpdaterServices()
   registerSwitcherServices()
 }

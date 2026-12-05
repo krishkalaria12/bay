@@ -96,6 +96,7 @@ pub enum Inbound {
         back: bool,
         json: Option<String>,
     },
+    ToolbarHistory(crate::toolbar_actions::HistoryReply),
     /// The page's history for a held swipe's list.
     SwipeList {
         tab_id: String,
@@ -1427,6 +1428,7 @@ impl Shell {
                 crate::commands::run(self, &id, cx)
             }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::ToolbarHistory(reply) => self.toolbar_history_read(reply),
             Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
             Inbound::Media(reply) => crate::media::reply(self, reply, cx),
             Inbound::HistoryMenu { tab_id, back, json } => {
@@ -1613,6 +1615,7 @@ impl Shell {
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
         let mut mouse_in_settings = false;
+        let mut mouse_window = None;
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
@@ -1717,6 +1720,7 @@ impl Shell {
                     "mouse" => {
                         mouse_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
+                        mouse_window=command.get("window").and_then(|v|v.as_str()).filter(|id|*id!="settings").map(str::to_owned);
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
@@ -1939,6 +1943,11 @@ impl Shell {
                         })))
                     }
                     // A tear-off's private picture and pager state, without system input.
+                    "windowParity" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| crate::sidebar::dev::dev(&request, &entity, cx));
+                        Some(Ok(crate::sidebar::dev::describe()))
+                    }
                     "motion" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {
@@ -2041,11 +2050,9 @@ impl Shell {
             mouse = None;
         }
         if let Some(steps) = mouse
-            && let Some(open) = self
-                .store
-                .ui
-                .focused_window_id
+            && let Some(open) = mouse_window
                 .as_ref()
+                .or(self.store.ui.focused_window_id.as_ref())
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
