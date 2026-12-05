@@ -17,6 +17,10 @@ use crate::card::{self, CardLayout};
 use crate::command_bar::CommandBar;
 use crate::sidebar;
 
+#[path = "tab_switcher.rs"]
+mod switcher;
+pub(crate) use switcher::app_resigned;
+
 actions!(
     bay_window,
     [
@@ -77,6 +81,7 @@ pub struct BrowserWindow {
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
     switcher_generation: u64,
+    switcher_focus: Option<FocusHandle>,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
@@ -170,6 +175,7 @@ impl BrowserWindow {
             swipe: (0., None),
             switcher: None,
             switcher_generation: 0,
+            switcher_focus: None,
             drag_out: None,
             peek_out: false,
             pointer_in_peek: false,
@@ -216,7 +222,13 @@ impl BrowserWindow {
                 .map(|(_, back)| back)
         });
         if let Some(backward) = switch {
+            if self.switcher.is_none() {
+                self.switcher_focus = window.focused(cx);
+            }
             self.step_switcher(backward, cx);
+            if self.switcher.is_some() {
+                window.focus(&self.focus, cx);
+            }
         }
         // The space panel this window shows, if any.
         let wanted = self
@@ -506,11 +518,11 @@ impl BrowserWindow {
                     }))
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
                             if let Some((_, index, _)) = this.switcher.as_mut() {
                                 *index = i;
                             }
-                            this.finish_switcher(cx);
+                            this.commit_switcher(window, cx);
                         }),
                     )
                     .into_any_element()
@@ -1195,6 +1207,10 @@ impl Render for BrowserWindow {
                 }),
             )
             .on_action(cx.listener(Self::on_close_find))
+            .on_key_down(
+                cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
+            )
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::undo_edit))
@@ -1321,7 +1337,8 @@ impl Render for BrowserWindow {
                 )
             })
             .on_modifiers_changed(cx.listener(
-                move |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                move |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                    this.switcher_modifiers(event, window, cx);
                     let option_shows = this
                         .shell
                         .read(cx)

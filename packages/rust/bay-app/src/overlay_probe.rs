@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Entity, Global};
+use gpui::{App, AppContext, Entity, Global};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
@@ -28,6 +28,13 @@ fn snapshot(shell: &Entity<Shell>, id: &str, cx: &mut App) -> Value {
     })
 }
 
+fn input(shell: &Entity<Shell>, id: &str, event: gpui::PlatformInput, cx: &mut App) {
+    let handle = shell.read(cx).window_view(id, cx).map(|w| w.0);
+    if let Some(handle) = handle {
+        let _ = cx.update_window(handle, |_, window, cx| window.dispatch_event(event, cx));
+    }
+}
+
 /// `snapshot` samples after the shell's lease ends; `trace` records 400 ms at 16 ms intervals.
 /// `reduceMotion` changes this test process alone. Read with a later request without `do`.
 pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
@@ -37,6 +44,31 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     let id = command["window"].as_str().unwrap_or("w1").to_owned();
     match command["do"].as_str() {
         Some("reduceMotion") => cx.set_reduce_motion(command["value"] == true),
+        Some("modifiers") => {
+            let shell = shell.clone();
+            let modifiers = gpui::Modifiers {
+                control: command["control"] == true,
+                shift: command["shift"] == true,
+                alt: command["alt"] == true,
+                platform: command["platform"] == true,
+                ..Default::default()
+            };
+            cx.defer(move |cx| {
+                input(
+                    &shell,
+                    &id,
+                    gpui::PlatformInput::ModifiersChanged(gpui::ModifiersChangedEvent {
+                        modifiers,
+                        capslock: Default::default(),
+                    }),
+                    cx,
+                )
+            });
+        }
+        Some("resign") => {
+            let shell = shell.clone();
+            cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
+        }
         Some("snapshot") => {
             let shell = shell.clone();
             cx.defer(move |cx| {
@@ -44,8 +76,9 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
                 cx.default_global::<Evidence>().snapshot = value;
             });
         }
-        Some("trace") | Some("newMenuTrace") => {
+        Some("trace") | Some("newMenuTrace") | Some("switcherTrace") => {
             let menu_trace = command["do"] == "newMenuTrace";
+            let switcher_trace = command["do"] == "switcherTrace";
             let close_at = command["closeAt"].as_u64();
             let shell = shell.clone();
             let state = cx.default_global::<Evidence>();
@@ -60,6 +93,24 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
                         }
                         if menu_trace && (frame == 0 || close_at == Some(frame)) {
                             crate::sidebar::new_menu::toggle(&shell, &id, cx);
+                        }
+                        if switcher_trace && (frame == 0 || frame == 3) {
+                            shell.update(cx, |shell, cx| {
+                                shell.switcher_request = Some((id.clone(), false));
+                                shell.changed(cx);
+                            });
+                        }
+                        if switcher_trace && frame == 2 {
+                            input(
+                                &shell,
+                                &id,
+                                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                    keystroke: gpui::Keystroke::parse("escape").unwrap_or_default(),
+                                    is_held: false,
+                                    prefer_character_input: false,
+                                }),
+                                cx,
+                            );
                         }
                         let value = snapshot(&shell, &id, cx);
                         cx.default_global::<Evidence>().trace.push(value);

@@ -1443,6 +1443,10 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::mac::set_active(active);
+                if !active {
+                    let shell = cx.entity();
+                    cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
+                }
                 cx.defer(move |cx| crate::extensions::set_active(active, cx));
             }
             Inbound::App(AppEvent::Pressure(level)) => {
