@@ -12,6 +12,7 @@ mod pager;
 mod row_motion;
 pub(crate) mod rows;
 pub mod site_preview;
+pub(crate) mod space_switcher;
 pub mod tab_icon;
 pub mod tab_pictures;
 
@@ -119,6 +120,7 @@ impl Render for DragGhost {
 #[derive(Default)]
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
+    pub spaces: bay_runtime::space_switcher::Switcher,
     pub scroll: gpui::ScrollHandle,
     /// Where a drag over the rows lands now.
     pub target: Option<DropTarget>,
@@ -237,7 +239,7 @@ pub fn render(
         };
         address_field(view, theme, &active_url, label, site, cx)
     });
-    let footer = footer(view, theme, width, has_spaces, cx);
+    let footer = footer(view, theme, width, has_spaces, window, cx);
     let resize = resize_handle(right, cx);
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
@@ -684,86 +686,13 @@ fn list(
 
 /// The footer (Sidebar.tsx): the Library button, the spaces' icons (dots past those that fit) and + for a new space.
 fn footer(
-    view: &BrowserWindow,
+    view: &mut BrowserWindow,
     theme: &Theme,
     width: f32,
     has_spaces: bool,
+    window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (spaces, current) = {
-        let b = &view.shell.read(cx).store;
-        let spaces: Vec<(String, String, Option<String>)> = b
-            .space_order
-            .iter()
-            .filter_map(|id| b.spaces.get(id))
-            .map(|s| (s.id.clone(), s.name.clone(), s.icon.clone()))
-            .collect();
-        (
-            spaces,
-            b.windows
-                .get(&view.id)
-                .map(|w| w.space_id.clone())
-                .unwrap_or_default(),
-        )
-    };
-    let room = width - 2. * (layout::SIDEBAR_INSET + SPACE_PLUS + 4.);
-    let at = spaces.iter().position(|(id, _, _)| *id == current);
-    let icons = icon_window(spaces.len(), at, room);
-    let ink = if theme.dark {
-        gpui::rgb(0xffffff)
-    } else {
-        gpui::rgb(0x000000)
-    };
-    let cells: Vec<AnyElement> = spaces
-        .iter()
-        .zip(&icons)
-        .map(|((id, name, icon), shows_icon)| {
-            let selected = *id == current;
-            let (shell, w, space) = (view.shell.clone(), view.id.clone(), id.clone());
-            let cell = div()
-                .id(SharedString::from(format!("space:{id}")))
-                .h(px(SPACE_CELL))
-                .w(px(if *shows_icon {
-                    SPACE_CELL + SPACE_GAP
-                } else {
-                    DOTS_CELL
-                }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .group("space-cell")
-                .role(Role::Button)
-                .aria_label(SharedString::from(name.clone()))
-                .tooltip(bay_widgets::tooltip(name.clone()))
-                .on_click(move |_, _, cx| {
-                    let (w, s) = (w.clone(), space.clone());
-                    update_store(&shell, cx, |b| b.switch_space(&w, &s));
-                });
-            if *shows_icon {
-                cell.child(
-                    div()
-                        .opacity(if selected { 0.95 } else { 0.38 })
-                        .group_hover("space-cell", |d| {
-                            d.opacity(if selected { 0.95 } else { 0.6 })
-                        })
-                        .child(space_glyph(icon.as_deref(), name, 15., theme)),
-                )
-                .into_any_element()
-            } else {
-                cell.child(
-                    div()
-                        .size(px(DOT))
-                        .rounded_full()
-                        .bg(ink)
-                        .opacity(if selected { 0.85 } else { 0.2 })
-                        .group_hover("space-cell", |d| {
-                            d.opacity(if selected { 0.85 } else { 0.4 })
-                        }),
-                )
-                .into_any_element()
-            }
-        })
-        .collect();
     // The Library button (LibraryButton.tsx) where the Downloads button was.
     let downloads = crate::library::library_button(&view.shell, &view.id, theme, cx)
         .absolute()
@@ -792,15 +721,8 @@ fn footer(
         .size_full()
         .relative()
         .when(has_spaces, |f| {
-            f.child(
-                div()
-                    .h(px(FOOTER - 3.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(cells),
-            )
-            .child(plus)
+            f.child(space_switcher::render(view, theme, width, window, cx))
+                .child(plus)
         })
         .child(downloads)
         .into_any_element()
@@ -1365,6 +1287,7 @@ impl BrowserWindow {
     }
 
     fn sidebar_escape(&mut self, _: &KeyEscape, window: &mut Window, cx: &mut Context<Self>) {
+        space_switcher::release(self, false, cx);
         self.sidebar.keyboard_row = None;
         let (shell, w) = (self.shell.clone(), self.id.clone());
         update_store(&shell, cx, |b| b.close_peek(&w));

@@ -1080,6 +1080,9 @@ fn group_container(
             run.open.moving(now) || run.width.moving(now),
         )
     });
+    crate::sidebar::dev::record(
+        serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),
+    );
     let alpha = open.clamp(0., 1.);
     let title_color = tint.map_or(
         color(if shown.is_some() {

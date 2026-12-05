@@ -259,7 +259,9 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                 .or_insert_with(|| bay_runtime::little_bay::Progress::new(l.progress));
             let now = crate::motion::now();
             run.retarget(l.progress, now, cx.reduce_motion());
-            run.value(now)
+            let progress = run.value(now);
+            crate::sidebar::dev::record(serde_json::json!({"kind":"little", "at":now, "window":id, "progress":progress, "reduced":cx.reduce_motion()}));
+            progress
         })
     });
     if loading.is_none() {

@@ -85,6 +85,7 @@ impl crate::window::BrowserWindow {
         let shell = self.shell.read(cx);
         crate::tab_strip::moving(&self.id)
             || self.sidebar.rows.moving(now)
+            || self.sidebar.spaces.moving(now)
             || crate::little_bay::moving(&self.id)
             || self.motion.pager.moving()
             || self.motion.flight.is_some()
@@ -177,6 +178,13 @@ impl crate::window::BrowserWindow {
             ScrollPhase::None => {}
         }
         self.motion.travel.is_some()
+    }
+
+    /// Selects a footer icon with the same pager spring used by the trackpad.
+    pub fn pager_select(&mut self, target: usize, cx: &mut gpui::Context<Self>) {
+        self.motion.pager.step_to(target, now());
+        self.page_to(target, cx);
+        cx.notify();
     }
 
     /// A wheel's step between spaces: the pages settle on the next one, which the window then shows.

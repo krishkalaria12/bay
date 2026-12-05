@@ -83,7 +83,7 @@ pub struct BrowserWindow {
     pointer_in_peek: bool,
     peek_hide: Option<gpui::Task<()>>,
     /// Horizontal scroll gathered toward a swipe between spaces, and when the last one switched.
-    swipe: (f32, Option<std::time::Instant>),
+    swipe: bay_runtime::space_switcher::Wheel,
     /// The sidebar's scroll, drag, keyboard and rename state.
     pub sidebar: sidebar::SidebarState,
     pub sidebar_focus: FocusHandle,
@@ -153,7 +153,7 @@ impl BrowserWindow {
             live_icon: None,
             bookmark_dialog: None,
             pages: crate::pages::Pages::default(),
-            swipe: (0., None),
+            swipe: Default::default(),
             switcher: None,
             drag_out: None,
             peek_out: false,
@@ -325,34 +325,19 @@ impl BrowserWindow {
         }
     }
 
-    /// Two fingers sideways over the sidebar or strip page between spaces (spaces/SpaceSwipe.tsx): past 60 points one
-    /// way, the next or the previous space, once a gesture, a quarter second apart (Dia's cooldown).
+    /// Trackpad paging, or the mouse wheel's 1 pt threshold, 49 ms burst and 250 ms cooldown.
     pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
-        if self.pager_scroll(event, cx) {
+        if self.pager_scroll(event, cx) || event.gesture_phase != gpui::ScrollPhase::None {
             return;
         }
-        let delta = match event.delta {
-            gpui::ScrollDelta::Pixels(p) => p,
-            gpui::ScrollDelta::Lines(l) => gpui::point(px(l.x * 20.), px(l.y * 20.)),
-        };
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        if event.touch_phase == gpui::TouchPhase::Started {
-            self.swipe.0 = 0.;
-        }
+        let delta = event.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if dx.abs() <= dy.abs() {
             return;
         }
-        self.swipe.0 += dx;
-        let cooling = self
-            .swipe
-            .1
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250));
-        if self.swipe.0.abs() < 60. || cooling {
-            return;
+        if let Some(step) = self.swipe.push(-dx, crate::motion::now()) {
+            self.pager_step(step, cx);
         }
-        let step = if self.swipe.0 < 0. { 1 } else { -1 };
-        self.swipe = (0., Some(std::time::Instant::now()));
-        self.pager_step(step, cx);
     }
 
     /// ⌃⇥ (spaceSwitcher.ts switcherStep): the first press picks the previous tab and shows the list a moment later;
@@ -524,6 +509,35 @@ impl BrowserWindow {
                 self.hide_peek(cx);
             }
             Some("focus") => self.focus_sidebar(window, cx),
+            Some("reduceMotion") => {
+                cx.set_reduce_motion(command["enabled"].as_bool().unwrap_or(false));
+                cx.notify();
+            }
+            Some("cancelSpaceDrag") => sidebar::space_switcher::release(self, false, cx),
+            Some("resize") => {
+                if let (Some(width), Some(height)) =
+                    (command["width"].as_f64(), command["height"].as_f64())
+                {
+                    window.resize(gpui::size(px(width as f32), px(height as f32)));
+                }
+            }
+            Some("live") => {
+                let id = self.id.clone();
+                crate::app::update_store(&self.shell, cx, |b| {
+                    if let Some(tab) = b.active_tab_id(&id, None) {
+                        b.update_live(
+                            &tab,
+                            bay_state::store::LivePatch {
+                                is_loading: command["loading"].as_bool(),
+                                progress: command["progress"].as_f64(),
+                                can_go_back: command["back"].as_bool(),
+                                can_go_forward: command["forward"].as_bool(),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                });
+            }
             Some("snapshot") => {
                 if let Some(path) = command["path"].as_str() {
                     match window
@@ -1135,7 +1149,11 @@ impl Render for BrowserWindow {
                     };
                 },
             ))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                sidebar::space_switcher::pointer_move(this, event, cx);
+            }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                sidebar::space_switcher::release(this, true, cx);
                 this.drag_out = None;
                 sidebar::finish_resize(this, cx);
                 crate::motion::end_drag(cx);

@@ -63,6 +63,7 @@ pub mod sidebar_rows;
 pub mod site;
 pub mod site_icons;
 pub mod site_previews;
+pub mod space_switcher;
 pub mod tab_icon;
 pub mod tab_strip;
 pub mod theme_controls;
