@@ -1152,6 +1152,14 @@ impl Render for BrowserWindow {
             .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<sidebar::SidebarDrag>, window, cx| {
                     let drag = event.drag(cx).clone();
+                    crate::tab_strip::drag::incoming::pointer(this, &drag, &event.event, cx);
+                    crate::tab_strip::drag::incoming::external(
+                        this,
+                        &drag,
+                        &event.event,
+                        window,
+                        cx,
+                    );
                     crate::tab_strip::drag::pointer_move(this, &event.event, window, cx);
                     this.drag_out = match &drag.source {
                         bay_runtime::sidebar::DragSource::Tabs { ids, .. }
@@ -1170,7 +1178,14 @@ impl Render for BrowserWindow {
                 }),
             )
             .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
-                sidebar::drag_motion::end(this, event.position, true, cx);
+                let inserted = crate::tab_strip::drag::incoming::release_external(this, window, cx)
+                    || crate::tab_strip::drag::incoming::release(this, event, window, cx);
+                if inserted {
+                    this.drag_out = None;
+                }
+                if !inserted {
+                    sidebar::drag_motion::end(this, event.position, true, cx);
+                }
                 crate::tab_strip::drag::release(this, event, cx);
                 sidebar::space_switcher::release(this, true, cx);
                 this.sidebar.pressed_tile = None;

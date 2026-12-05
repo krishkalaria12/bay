@@ -35,6 +35,31 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
     let target = shell.read(cx).window_view(id, cx);
     if let Some((handle, view)) = target {
         let _ = handle.update(cx, |_, window, cx| {
+            if command["do"] == "targetPointer"
+                && std::env::var("BAY_BACKGROUND").as_deref() == Ok("1")
+            {
+                let position = gpui::point(
+                    gpui::px(command["x"].as_f64().unwrap_or(0.) as f32),
+                    gpui::px(command["y"].as_f64().unwrap_or(0.) as f32),
+                );
+                let modifiers = gpui::Modifiers::default();
+                let event = if command["event"] == "up" {
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        modifiers,
+                        button: gpui::MouseButton::Left,
+                        click_count: 1,
+                    })
+                } else {
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position,
+                        modifiers,
+                        pressed_button: Some(gpui::MouseButton::Left),
+                    })
+                };
+                window.dispatch_event(event, cx);
+                return;
+            }
             let _ = view.update(cx, |view, cx| view.parity_dev(command, window, cx));
         });
     }

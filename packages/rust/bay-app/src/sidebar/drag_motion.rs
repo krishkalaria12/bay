@@ -60,6 +60,7 @@ struct Run {
     source: DragSource,
     scroll: Option<(Point<Pixels>, Bounds<Pixels>)>,
     scrolled_at: f64,
+    layout: SidebarLayout,
 }
 struct Landing {
     key: String,
@@ -291,6 +292,13 @@ pub fn begin(
                 source,
                 scroll: None,
                 scrolled_at: now,
+                layout: super::sidebar_layout(
+                    &view.shell.read(cx).store,
+                    window_id,
+                    None,
+                    super::inner_width(view.sidebar_width(cx)) as f64,
+                    super::field_shown(&view.shell.read(cx).store, window_id),
+                ),
             });
             view.sidebar.drag.landing = None;
             cx.notify();
@@ -468,6 +476,9 @@ pub fn sample(
     cx: &mut Context<BrowserWindow>,
 ) {
     let now = crate::motion::now();
+    if view.sidebar.drag.run.is_some() && !cx.has_active_drag() {
+        finish_in_strip(view);
+    }
     let mut changed = false;
     if let Some(run) = &mut view.sidebar.drag.run
         && let Some((point, bounds)) = run.scroll
@@ -549,4 +560,13 @@ pub fn landing(view: &BrowserWindow) -> Option<AnyElement> {
             .child(l.ghost.clone())
             .into_any_element()
     })
+}
+
+pub fn finish_in_strip(view: &mut BrowserWindow) {
+    view.sidebar.drag = State::default();
+    view.sidebar.target = None;
+}
+
+pub fn original_layout(view: &BrowserWindow) -> Option<&SidebarLayout> {
+    view.sidebar.drag.run.as_ref().map(|run| &run.layout)
 }

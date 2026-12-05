@@ -1,5 +1,7 @@
 //! The strip's pointer ownership and retained reorder landing.
 
+pub(crate) mod incoming;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -26,6 +28,7 @@ struct Item {
     pinned: bool,
     group: Option<String>,
     local: bool,
+    pane: bool,
 }
 #[derive(Clone)]
 struct Entry {
@@ -35,6 +38,7 @@ struct Entry {
     top: f64,
     height: f64,
 }
+#[derive(Clone)]
 struct Press {
     item: Item,
     x: f64,
@@ -49,6 +53,7 @@ struct Run {
 struct State {
     entries: HashMap<String, Entry>,
     press: Option<Press>,
+    pane_press: Option<Press>,
     run: Option<Run>,
     suppress: bool,
 }
@@ -95,6 +100,7 @@ pub fn tab(
         pinned,
         group,
         local: false,
+        pane: false,
     };
     wrap(view, item, body, cx)
 }
@@ -126,6 +132,7 @@ pub fn group(
             .is_some_and(|g| g.pinned),
         group: Some(id.to_owned()),
         local: true,
+        pane: false,
     };
     wrap(view, item, body, cx)
 }
@@ -156,14 +163,17 @@ fn wrap(
             .and_then(|s| s.entries.get(&item.key))
             .map_or(0., |entry| entry.width)
     });
+    let (incoming_before, incoming_after) = incoming::margins(&view.id, &item.key);
     let element = div()
         .id(gpui::SharedString::from(format!("strip-drag:{}", item.key)))
         .relative()
         .flex_none()
         .left(gpui::px(frame.offset as f32))
+        .ml(gpui::px(incoming_before as f32))
         .opacity((1. - frame.lift) as f32)
         .mr(gpui::px(
-            -(width + if item.pinned { 2. } else { 4. }) as f32 * frame.lift as f32,
+            incoming_after as f32
+                - (width + if item.pinned { 2. } else { 4. }) as f32 * frame.lift as f32,
         ))
         .child(body)
         .child(
@@ -231,6 +241,14 @@ pub fn pointer_move(
         let Some(state) = windows.get_mut(&view.id) else {
             return false;
         };
+        if state.run.is_none()
+            && let Some(pane) = state.pane_press.as_ref()
+        {
+            let (dx, dy) = (x - pane.x, y - pane.y);
+            if dy.abs() > 6. && dy.abs() > dx.abs() {
+                state.press = Some(pane.clone());
+            }
+        }
         let Some(press) = state.press.as_ref() else {
             return false;
         };
@@ -267,7 +285,7 @@ pub fn pointer_move(
                 })
                 .collect();
             let mut item = press.item.clone();
-            if !item.local && item.ids.len() == 1 {
+            if !item.local && !item.pane && item.ids.len() == 1 {
                 let b = &view.shell.read(cx).store;
                 if let Some(selected) = b
                     .selection
@@ -301,7 +319,7 @@ pub fn pointer_move(
         let lifted = !run.item.local
             && run.item.ids.len() == 1
             && source.is_some_and(|s| y > s.top + 42. + 12.);
-        let range = (!run.item.local && run.item.group.is_none()).then(|| {
+        let range = (!run.item.local && !run.item.pane && run.item.group.is_none()).then(|| {
             let left = state
                 .entries
                 .values()
@@ -356,6 +374,7 @@ pub fn pointer_move(
                     width: source.width as f32,
                     height: source.height as f32,
                     pinned: source.item.pinned,
+                    pane: source.item.pane,
                 };
                 let ghost = cx.new(|_| preview);
                 let payload = crate::sidebar::SidebarDrag {
@@ -396,6 +415,7 @@ pub fn release(view: &mut BrowserWindow, event: &MouseUpEvent, cx: &mut Context<
     WINDOWS.with_borrow_mut(|windows| {
         if let Some(state) = windows.get_mut(&view.id) {
             state.press = None;
+            state.pane_press = None;
             if let Some(run) = state.run.as_mut() {
                 run.motion
                     .release(run.native, crate::motion::now(), cx.reduce_motion());
@@ -426,6 +446,7 @@ pub fn cancel(
             return (false, false);
         }
         state.press = None;
+        state.pane_press = None;
         if let Some(run) = state.run.as_mut() {
             run.native = false;
             run.motion
@@ -443,13 +464,37 @@ pub fn cancel(
 }
 
 pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<BrowserWindow>) {
+    incoming::tick(view, window, cx);
+    let interrupted = WINDOWS.with_borrow(|windows| {
+        windows
+            .get(&view.id)
+            .and_then(|s| s.run.as_ref())
+            .is_some_and(|run| {
+                run.native
+                    && run
+                        .item
+                        .ids
+                        .iter()
+                        .all(|id| !view.shell.read(cx).store.tabs.contains_key(id))
+            })
+    });
+    if interrupted {
+        cx.stop_active_drag(window);
+    }
     WINDOWS.with_borrow_mut(|windows| {
         let Some(state) = windows.get_mut(&view.id) else { return };
+        if state.run.as_ref().is_some_and(|run|run.native && !cx.has_active_drag()) {
+            state.run=None;state.press=None;state.pane_press=None;
+        }
         let b = &view.shell.read(cx).store;
         let visible = b.view_tab_ids(&view.id, None);
         let active = b.active_tab_id(&view.id, None);
         state.entries.retain(|_, entry| {
             if !entry.item.ids.iter().any(|id| visible.contains(id)) { return false; }
+            if entry.item.local && entry.item.group.as_ref().is_none_or(|id|!b.groups.contains_key(id)){return false;}
+            let split=b.splits.values().find(|s|entry.item.ids.first().is_some_and(|id|s.tab_ids.contains(id)));
+            if entry.item.pane && split.is_none(){return false;}
+            if !entry.item.local && !entry.item.pane && (entry.item.ids.len()>1 && split.is_none_or(|s|s.tab_ids!=entry.item.ids) || entry.item.ids.len()==1 && split.is_some()){return false;}
             if !entry.item.local && let Some(group) = entry.item.group.as_ref().and_then(|id| b.groups.get(id)) {
                 return !group.collapsed || active.as_ref().is_some_and(|id| entry.item.ids.contains(id));
             }
@@ -458,6 +503,7 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
         if state.run.as_ref().is_some_and(|run| run.item.ids.iter().all(|id| !b.tabs.contains_key(id))) {
             state.run = None;
             state.press = None;
+        state.pane_press = None;
         }
         crate::sidebar::dev::record(serde_json::json!({"kind":"stripSlots","window":view.id,"at":crate::motion::now(),"slots":state.entries.values().map(|e|serde_json::json!({"key":e.item.key,"row":e.item.row,"left":e.left,"top":e.top,"width":e.width,"height":e.height})).collect::<Vec<_>>()}));
     });
@@ -567,6 +613,7 @@ struct Lifted {
     width: f32,
     height: f32,
     pinned: bool,
+    pane: bool,
 }
 impl gpui::Render for Lifted {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -575,7 +622,31 @@ impl gpui::Render for Lifted {
             .view
             .update(cx, |view, cx| {
                 let theme = view.theme(window, cx);
-                if self.pinned {
+                if self.pane {
+                    let id = &self.ids[0];
+                    let title = view
+                        .shell
+                        .read(cx)
+                        .store
+                        .tabs
+                        .get(id)
+                        .map(crate::sidebar::tab_title)
+                        .unwrap_or_default();
+                    div()
+                        .flex()
+                        .items_center()
+                        .size_full()
+                        .child(super::favicon(view, &theme, id, 14., cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .ml(gpui::px(7.))
+                                .text_size(gpui::px(12.))
+                                .child(crate::site::fade_text_over(title, 24.)),
+                        )
+                        .into_any_element()
+                } else if self.pinned {
                     super::pinned_cell(view, &theme, &self.ids[0], true, cx)
                 } else if self.ids.len() == 1 {
                     super::tab_chip(view, &theme, &self.ids[0], self.width, true, None, cx)
@@ -598,7 +669,12 @@ fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> b
     let placement = WINDOWS.with_borrow_mut(|windows| {
         let state = windows.get_mut(&view.id)?;
         let run = state.run.as_ref()?;
-        if run.motion.settling || run.native || run.item.local || run.item.group.is_some() {
+        if run.motion.settling
+            || run.native
+            || run.item.local
+            || run.item.pane
+            || run.item.group.is_some()
+        {
             return None;
         }
         let source = &run.motion.slots[run.motion.from];
@@ -641,6 +717,7 @@ fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> b
         let ids = run.item.ids.clone();
         state.run = None;
         state.press = None;
+        state.pane_press = None;
         Some((
             ids,
             TabPlacement {
@@ -656,4 +733,78 @@ fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> b
     } else {
         false
     }
+}
+
+/// SplitPart claims a vertical gesture while its parent keeps horizontal split reordering.
+pub fn pane(
+    view: &BrowserWindow,
+    id: &str,
+    body: AnyElement,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    if PREVIEW.get() {
+        return body;
+    }
+    let key = format!("pane:{id}");
+    let window_id = view.id.clone();
+    let item = Item {
+        key: key.clone(),
+        row: format!("pane:{id}"),
+        ids: vec![id.to_owned()],
+        pinned: false,
+        group: None,
+        local: false,
+        pane: true,
+    };
+    let probe = item.clone();
+    let press = item;
+    let lift = WINDOWS.with_borrow(|windows| {
+        windows
+            .get(&view.id)
+            .and_then(|s| s.run.as_ref())
+            .map_or(0., |r| r.motion.frame(&key, crate::motion::now()).lift)
+    });
+    crate::sidebar::dev::record(
+        serde_json::json!({"kind":"stripPane","window":view.id,"key":key,"at":crate::motion::now(),"lift":lift}),
+    );
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .opacity((1. - lift) as f32)
+        .child(body)
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    WINDOWS.with_borrow_mut(|windows| {
+                        windows.entry(window_id).or_default().entries.insert(
+                            probe.key.clone(),
+                            Entry {
+                                item: probe,
+                                left: f64::from(f32::from(bounds.origin.x)),
+                                width: f64::from(f32::from(bounds.size.width)),
+                                top: f64::from(f32::from(bounds.origin.y)),
+                                height: f64::from(f32::from(bounds.size.height)),
+                            },
+                        );
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
+                WINDOWS.with_borrow_mut(|windows| {
+                    windows.entry(view.id.clone()).or_default().pane_press = Some(Press {
+                        item: press.clone(),
+                        x: f64::from(f32::from(event.position.x)),
+                        y: f64::from(f32::from(event.position.y)),
+                    })
+                });
+            }),
+        )
+        .into_any_element()
 }

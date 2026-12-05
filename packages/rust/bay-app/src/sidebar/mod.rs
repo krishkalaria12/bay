@@ -1016,6 +1016,8 @@ impl BrowserWindow {
         resting: bool,
         cx: &mut Context<Self>,
     ) {
+        let original = drag_motion::original_layout(self).cloned();
+        let layout = original.as_ref().unwrap_or(layout);
         let target = drop_at(
             layout,
             &self.shell.read(cx).store,

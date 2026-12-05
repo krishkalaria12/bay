@@ -9,6 +9,21 @@ const SLIDE: Spring = Spring {
 };
 const OUT_CUBIC: [f64; 4] = [1. / 3., 1., 2. / 3., 1.];
 
+/// TabStrip.tsx incomingIndex keeps a foreign drop after pinned groups, with24pt slack below the strip.
+pub fn incoming_index(slots: &[(f64, f64, bool)], x: f64, y: f64) -> Option<usize> {
+    if !(0. ..=66.).contains(&y) {
+        return None;
+    }
+    let mut index = slots
+        .iter()
+        .filter(|(left, width, _)| left + width / 2. < x)
+        .count();
+    while index < slots.len() && slots[index].2 {
+        index += 1;
+    }
+    Some(index)
+}
+
 #[derive(Clone, Debug)]
 pub struct Slot {
     pub key: String,
@@ -227,6 +242,27 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn incoming_pointer_passes_the_centre_then_skips_pinned_groups() {
+        let slots = [(100., 100., false), (204., 100., true), (308., 100., false)];
+        assert_eq!(incoming_index(&slots, 150., 66.), Some(0));
+        assert_eq!(incoming_index(&slots, 150.01, 21.), Some(2));
+        assert_eq!(incoming_index(&slots, 400., 21.), Some(3));
+        assert_eq!(incoming_index(&slots, 100., 66.01), None);
+        assert_eq!(incoming_index(&[], 100., 21.), Some(0));
+    }
+    #[test]
+    fn incoming_gap_reverses_the120ms_cubic_timing_from_its_displayed_width() {
+        let mut room = Tween::still(0.);
+        room.to(177., 0.12, OUT_CUBIC, 1., 0.);
+        let mid = room.value(1.06);
+        assert!((mid - 154.875).abs() < 0.01);
+        room.to(0., 0.12, OUT_CUBIC, 1.06, 0.);
+        assert_eq!(room.value(1.06), mid);
+        assert!(room.value(1.09) < mid);
+        assert_eq!(room.value(1.18), 0.);
+    }
+
     #[test]
     fn a_tab_can_cross_the_dock_boundary_without_losing_its_row_geometry() {
         let mut drag = Reorder::new(slots(), 0);

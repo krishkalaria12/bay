@@ -1603,6 +1603,7 @@ impl Shell {
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
         let mut mouse_in_settings = false;
+        let mut mouse_window = None;
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
@@ -1702,6 +1703,7 @@ impl Shell {
                     "mouse" => {
                         mouse_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
+                        mouse_window=command.get("window").and_then(|v|v.as_str()).filter(|id|*id!="settings").map(str::to_owned);
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
@@ -2013,11 +2015,9 @@ impl Shell {
             mouse = None;
         }
         if let Some(steps) = mouse
-            && let Some(open) = self
-                .store
-                .ui
-                .focused_window_id
+            && let Some(open) = mouse_window
                 .as_ref()
+                .or(self.store.ui.focused_window_id.as_ref())
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);

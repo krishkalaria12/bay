@@ -337,7 +337,9 @@ fn page_items(
             .justify_center()
             .rounded(px(10.))
             .role(Role::Button)
-            .ml(px(0.5))
+            .ml(px(
+                0.5 + drag::incoming::margins(&view.id, "tail:empty").0 as f32
+            ))
             .aria_label("New Tab")
             .tooltip(bay_widgets::tooltip(
                 "New Tab (⌘T) — ⌥-click to open in Split View",
@@ -715,59 +717,58 @@ fn split_chip(
     for (i, (tab, title, icon)) in parts.into_iter().enumerate() {
         let focused = tab == active;
         let (shell, w, t) = (view.shell.clone(), view.id.clone(), tab.clone());
-        chip = chip.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .when(i > 0, |d| {
-                    d.child(
-                        div()
-                            .w(px(0.5))
-                            .h(px(16.))
-                            .mx(px(6.))
-                            .flex_none()
-                            .bg(color(&theme.text_tertiary)),
-                    )
-                })
-                .child(
+        let pane = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .when(i > 0, |d| {
+                d.child(
                     div()
-                        .id(SharedString::from(format!("strip-split-part:{tab}")))
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .tooltip(bay_widgets::tooltip(title.clone()))
-                        .child(div().flex_none().child(icon))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(16.))
-                                .ml(px(7.))
-                                .text_color(color(if focused {
-                                    &theme.tab_selected_text
-                                } else {
-                                    &theme.text_tab
-                                }))
-                                .child(crate::site::fade_text_over(title, 24.)),
-                        )
-                        .on_mouse_down(MouseButton::Right, {
-                            let (shell, w, t) = (shell.clone(), w.clone(), t.clone());
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                crate::sidebar::menus::tab_menu(&shell, &w, &t, cx);
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
+                        .w(px(0.5))
+                        .h(px(16.))
+                        .mx(px(6.))
+                        .flex_none()
+                        .bg(color(&theme.text_tertiary)),
+                )
+            })
+            .child(
+                div()
+                    .id(SharedString::from(format!("strip-split-part:{tab}")))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .tooltip(bay_widgets::tooltip(title.clone()))
+                    .child(div().flex_none().child(icon))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(16.))
+                            .ml(px(7.))
+                            .text_color(color(if focused {
+                                &theme.tab_selected_text
+                            } else {
+                                &theme.text_tab
+                            }))
+                            .child(crate::site::fade_text_over(title, 24.)),
+                    )
+                    .on_mouse_down(MouseButton::Right, {
+                        let (shell, w, t) = (shell.clone(), w.clone(), t.clone());
+                        move |_, _, cx| {
                             cx.stop_propagation();
-                            if !drag::suppress_click(&w) {
-                                update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
-                            }
-                        }),
-                ),
-        );
+                            crate::sidebar::menus::tab_menu(&shell, &w, &t, cx);
+                        }
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if !drag::suppress_click(&w) {
+                            update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+                        }
+                    }),
+            );
+        chip = chip.child(drag::pane(view, &tab, pane.into_any_element(), cx));
     }
     drag::tab(view, tab_ids, false, chip.into_any_element(), cx)
 }
