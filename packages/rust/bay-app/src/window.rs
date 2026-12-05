@@ -76,6 +76,7 @@ pub struct BrowserWindow {
     pub pages: crate::pages::Pages,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
+    switcher_generation: u64,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
@@ -156,6 +157,7 @@ impl BrowserWindow {
             pages: crate::pages::Pages::default(),
             swipe: (0., None),
             switcher: None,
+            switcher_generation: 0,
             drag_out: None,
             peek_out: false,
             pointer_in_peek: false,
@@ -374,12 +376,16 @@ impl BrowserWindow {
         }
         let index = if backward { ids.len() - 1 } else { 1 };
         self.switcher = Some((ids, index, false));
+        self.switcher_generation += 1;
+        let generation = self.switcher_generation;
         cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(140))
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if let Some((_, _, visible)) = this.switcher.as_mut() {
+                if this.switcher_generation == generation
+                    && let Some((_, _, visible)) = this.switcher.as_mut()
+                {
                     *visible = true;
                     cx.notify();
                 }
