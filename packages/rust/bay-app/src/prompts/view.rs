@@ -817,7 +817,7 @@ fn device_chooser(theme: &Theme, tab_id: &str, state: &ChooserState) -> Div {
         true,
         move |cx| super::choose_device(&connect_tab, None, cx),
     )
-    .when(!can_connect, |b| b.opacity(0.4));
+    .when(!can_connect, |b| b.opacity(0.4).pointer_events_none());
     div()
         .p(px(14.))
         .flex()

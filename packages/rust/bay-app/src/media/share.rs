@@ -260,7 +260,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                 )
                 .child(
                     kit::prompt_button("share-share", "Share", true, &theme)
-                        .when(choice.is_none(), |b| b.opacity(0.4))
+                        .when(choice.is_none(), |b| b.opacity(0.4).pointer_events_none())
                         .when_some(choice, |b, choice| {
                             b.on_click(move |_, _, cx| share.answer(Some(&choice), cx))
                         }),
