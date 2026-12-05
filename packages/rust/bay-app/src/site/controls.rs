@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use super::popover::{
-    arrow, heading, row, separator, surface, tile, tile_icon, toggle, value_button,
+    heading, row, separator, surface_with_arrow, tile, tile_icon, toggle, value_button,
 };
 use super::{PopoverSide, copy_text, state};
 use crate::app::{Shell, update_store};
@@ -331,14 +331,11 @@ fn panel(
                     ),
             )
     };
-    let mut card = surface(theme, width)
+    let card = surface_with_arrow(theme, width, arrow_at)
         .relative()
         .child(scroll)
         .child(separator(theme))
         .child(footer);
-    if let Some(at) = arrow_at {
-        card = card.child(arrow(theme, at));
-    }
     Some(card.into_any_element())
 }
 

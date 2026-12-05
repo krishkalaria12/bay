@@ -14,12 +14,19 @@ pub fn fill(theme: &Theme) -> &'static str {
 
 /// The popover's card: its fill, a hairline and a shadow.
 pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
+    surface_with_arrow(theme, width, None)
+}
+
+/// The card as React's Popover stacks it: a near-opaque fill, the menu material, a tint, then the arrow over them
+/// (the arrow's lower half matches the fill, so only the part above the card shows).
+pub fn surface_with_arrow(theme: &Theme, width: f32, arrow_at: Option<f32>) -> gpui::VisualEffect {
     gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
         .blending(gpui::VisualEffectBlending::WithinWindow)
         .state(gpui::VisualEffectState::Active)
         .w(px(width))
         .relative()
-        .line_height(gpui::relative(1.2))
+        // AppKit lays a 13 pt line of the system font out 16 pt high.
+        .line_height(gpui::relative(16. / 13.))
         .flex()
         .flex_col()
         .rounded(px(12.))
@@ -36,19 +43,28 @@ pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
             spread_radius: px(0.),
             inset: false,
         }])
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(12.))
-                .bg(color(if theme.dark {
-                    "rgba(38,36,37,0.72)"
-                } else {
-                    "rgba(252,251,252,0.7)"
-                }))
-                .pointer_events_none(),
-        )
+        .child(layer(if theme.dark {
+            "rgba(38,36,37,0.94)"
+        } else {
+            "rgba(252,251,252,0.96)"
+        }))
+        .child(layer(if theme.dark {
+            "rgba(38,36,37,0.72)"
+        } else {
+            "rgba(252,251,252,0.7)"
+        }))
+        .children(arrow_at.map(|at| arrow(theme, at)))
         .occlude()
+}
+
+/// One of the card's fills, over its whole rounded frame.
+fn layer(fill: &str) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(12.))
+        .bg(color(fill))
+        .pointer_events_none()
 }
 
 /// A row's hover and press fill.
@@ -397,21 +413,48 @@ pub fn step_button(id: impl Into<gpui::ElementId>, theme: &Theme, icon: &str) ->
         )
 }
 
-/// The arrow over a panel opened from the sidebar's field, pointing at its button: a triangle in the panel's fill.
+/// The arrow over a panel opened from the sidebar's field, pointing at its button: React's 12 pt square turned 45°
+/// in the panel's fill, with a hairline on its two upper sides only (GPUI draws every side of a turned box's
+/// border), painted over the card's own hairline as React's sits above the Surface's border.
 pub fn arrow(theme: &Theme, left: f32) -> Div {
+    let fill = color(fill(theme));
+    let line = color(if theme.dark {
+        "rgba(255,255,255,0.14)"
+    } else {
+        "rgba(0,0,0,0.12)"
+    });
+    // Half the square's diagonal, and how far the inset 0.5 pt border's centre line sits below each upper side.
+    let half = 6. * std::f32::consts::SQRT_2;
+    let inset = 0.25 * std::f32::consts::SQRT_2;
     div()
         .absolute()
-        .top(px(-6.))
-        .left(px(left))
-        .size(px(12.))
-        .rotate(gpui::radians(std::f32::consts::FRAC_PI_4))
-        .bg(color(fill(theme)))
-        .border_t(px(0.5))
-        .border_l(px(0.5))
-        .border_color(color(if theme.dark {
-            "rgba(255,255,255,0.14)"
-        } else {
-            "rgba(0,0,0,0.12)"
-        }))
+        .top(px(-9.))
+        .left(px(left - 3.))
+        .size(px(18.))
         .pointer_events_none()
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let at = |x: f32, y: f32| bounds.origin + gpui::point(px(9. + x), px(9. + y));
+                    let mut body = gpui::PathBuilder::fill();
+                    body.move_to(at(-half, 0.));
+                    body.line_to(at(0., -half));
+                    body.line_to(at(half, 0.));
+                    body.line_to(at(0., half));
+                    body.close();
+                    if let Ok(path) = body.build() {
+                        window.paint_path(path, fill);
+                    }
+                    let mut edge = gpui::PathBuilder::stroke(px(0.5));
+                    edge.move_to(at(-half, inset));
+                    edge.line_to(at(0., -half + inset));
+                    edge.line_to(at(half, inset));
+                    if let Ok(path) = edge.build() {
+                        window.paint_path(path, line);
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
