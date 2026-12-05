@@ -16,4 +16,5 @@ func registerMacServices() {
   registerImportServices()
   registerOnboardingServices()
   registerPinnedTileServices()
+  registerUpdaterServices()
 }

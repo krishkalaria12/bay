@@ -174,6 +174,7 @@ fn launch() {
         crate::plugins::start(&shell, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
+        crate::updates::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -1872,6 +1873,7 @@ impl Shell {
                         });
                         Some(Ok(state))
                     }
+                    "updates" => Some(Ok(crate::updates::dev(command, cx))),
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
