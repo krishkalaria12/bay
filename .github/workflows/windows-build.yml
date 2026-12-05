@@ -276,6 +276,9 @@ jobs:
           $checksum = Get-Item dist/engine/*.zip.sha256
           $archive = $checksum.FullName -replace '\.sha256$', ''
           python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine
+      - name: Rust toolchain for bay-cli
+        working-directory: packages/rust
+        run: rustup toolchain install
       - name: Build app
         run: python scripts/windows/build-app.py --engine dist/windows-engine --output dist/windows-app
       - name: Check Bay opens a window

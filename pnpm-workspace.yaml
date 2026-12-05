@@ -3,7 +3,7 @@ packages:
   - packages/*
   # The landing page is a standalone Astro site with its own lockfile (apps/web).
   - "!apps/web"
-  # The CLI is a standalone Bun tool (apps/cli).
+  # The CLI's Cargo workspace is packages/rust; apps/cli keeps its launcher and reference tests.
   - "!apps/cli"
   # The release videos are a standalone Remotion project (apps/videos).
   - "!apps/videos"

@@ -2,16 +2,18 @@
   "name": "@bay/cli",
   "version": "0.1.0",
   "private": true,
-  "description": "The bay command: drive a running Bay from the terminal with TypeScript.",
+  "description": "The Rust bay command: drive a running Bay from the terminal.",
   "bin": {
-    "bay": "./bin/bay.ts"
+    "bay": "./bin/bay.mjs"
   },
   "type": "module",
   "scripts": {
-    "dev": "bun run bin/bay.ts",
+    "dev": "node bin/bay.mjs",
     "build": "bash scripts/build.sh",
-    "test": "bun test tests/",
-    "typecheck": "tsc -p ."
+    "test": "node scripts/cargo.mjs test --locked -p bay-cli",
+    "test:reference": "node scripts/cargo.mjs build --locked -p bay-cli --bin bay && bun test tests/",
+    "typecheck": "node scripts/cargo.mjs check --locked -p bay-cli --all-targets",
+    "typecheck:reference": "tsc -p ."
   },
   "dependencies": {
     "@effect/platform-bun": "4.1.3",
