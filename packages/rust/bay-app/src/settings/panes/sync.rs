@@ -2,6 +2,7 @@
 //! with the recovery phrase, the folder, the status, phones, which spaces and what sync, the devices; the recovery kit,
 //! the phrase, connecting another device, adding a phone, stopping. Sync itself is crate::sync's thread.
 
+mod probe;
 mod sheets;
 
 pub(super) use sheets::sync_sheet;
@@ -86,6 +87,7 @@ fn answered<T: Send + 'static>(
 
 /// Shows a sheet; the ones that draw the key ask for it.
 pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWindow>) {
+    probe::clear();
     let sheet = match name {
         "kit" => SyncSheet::Kit {
             preview: None,
@@ -799,7 +801,7 @@ fn sheet_button(
     cx: &mut Context<SettingsWindow>,
     pressed: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> AnyElement {
-    kit::button(id, title, kind, enabled, theme)
+    probe::track(id, kit::button(id, title, kind, enabled, theme))
         .when(enabled, |b| {
             b.on_click(cx.listener(move |view, _, _, cx| pressed(view, cx)))
         })

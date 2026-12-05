@@ -64,36 +64,39 @@ fn sheet_frame(
     body: Vec<AnyElement>,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let panel = div()
-        .id(SharedString::from(format!("{id}-panel")))
-        .w(px(width))
-        .max_h(gpui::relative(0.9))
-        .p(px(20.))
-        .flex()
-        .flex_col()
-        .rounded(px(14.))
-        .bg(color(&theme.panel))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-            offset: gpui::point(px(0.), px(12.)),
-            blur_radius: px(30.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .line_height(gpui::relative(1.2))
-        .text_color(color(&theme.text_primary))
-        .whitespace_normal()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .children(body)
-        // Surface's border is painted over its content box, outside Yoga's padding calculation.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(14.))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border)),
-        );
+    let panel = probe::track(
+        id,
+        div()
+            .id(SharedString::from(format!("{id}-panel")))
+            .w(px(width))
+            .max_h(gpui::relative(0.9))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .rounded(px(14.))
+            .bg(color(&theme.panel))
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                offset: gpui::point(px(0.), px(12.)),
+                blur_radius: px(30.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .line_height(gpui::relative(1.2))
+            .text_color(color(&theme.text_primary))
+            .whitespace_normal()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(body)
+            // Surface's border is painted over its content box, outside Yoga's padding calculation.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(14.))
+                    .border(px(0.5))
+                    .border_color(color(&theme.panel_border)),
+            ),
+    );
     div()
         .absolute()
         .inset_0()
@@ -884,7 +887,7 @@ fn delete_sheet(
             "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each Mac stays.",
             theme,
         ),
-        check.into_any_element(),
+        probe::track("sync-delete-understood", check).into_any_element(),
         kit::buttons(
             vec![],
             vec![
@@ -929,6 +932,8 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                 "phrase"
             } else if fixture.starts_with("connect") {
                 "connect"
+            } else if fixture.starts_with("delete") {
+                "delete"
             } else {
                 "kit"
             };
@@ -942,20 +947,41 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                     done,
                 }) => {
                     if matches!(fixture, "phoneCode" | "phoneBusy" | "phoneError") {
-                        input.update(cx, |f, cx| f.set_text("ABCD-EFGH", cx));
+                        input.update(cx, |f, cx| {
+                            f.set_text("ABCD-EFGH", cx);
+                            f.move_to_end(cx);
+                        });
                     }
                     *busy = fixture == "phoneBusy";
                     if fixture == "phoneError" {
                         *error = Some(phone_problem(bay_sync_engine::Found::NotFound).into());
                     }
-                    if fixture == "phoneDigits" {
+                    if fixture.starts_with("phoneDigits") {
                         *digits = Some("1234".into());
+                    }
+                    if fixture == "phoneDigitsBusy" {
+                        *busy = true;
+                    }
+                    if fixture == "phoneDigitsError" {
+                        *error = Some(
+                            "Couldn’t reach Bay’s sync. Check your connection and try again."
+                                .into(),
+                        );
                     }
                     *done = fixture == "phoneDone";
                 }
                 Some(SyncSheet::Phrase { input, busy, error }) => {
                     if matches!(fixture, "phraseCount" | "phraseBusy" | "phraseError") {
-                        input.update(cx, |f, cx| f.set_text("abandon ".repeat(24), cx));
+                        input.update(cx, |f, cx| {
+                            f.set_text("abandon ".repeat(24), cx);
+                            f.move_to_end(cx);
+                        });
+                    }
+                    if fixture == "phraseMany" {
+                        input.update(cx, |f, cx| {
+                            f.set_text("abandon ".repeat(25), cx);
+                            f.move_to_end(cx);
+                        });
                     }
                     *busy = fixture == "phraseBusy";
                     if fixture == "phraseError" {
@@ -967,6 +993,10 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                 }
                 Some(SyncSheet::Kit { saved, .. }) if fixture == "kitSaved" => {
                     *saved = Some("/fixture/Bay Recovery Kit.pdf".into());
+                }
+                Some(SyncSheet::Delete { understood, busy }) => {
+                    *understood = fixture != "deleteUnchecked";
+                    *busy = fixture == "deleteBusy";
                 }
                 _ => {}
             }
@@ -1002,12 +1032,14 @@ pub fn check_sheet(shell: &Entity<Shell>, text: Option<&str>, cx: &mut App) -> s
                 field.replace_text_in_range(Some(0..length), text, window, cx);
             });
         }
-        match view.pane_state.sync_sheet.as_ref() {
+        let mut state = match view.pane_state.sync_sheet.as_ref() {
             Some(SyncSheet::Phrase { input, busy, error }) => json!({"sheet":"phrase", "text":input.read(cx).text(), "busy":busy,"error":error,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
             Some(SyncSheet::AddPhone { input, busy, error, digits, done }) => json!({"sheet":"phone", "text":input.read(cx).text(), "busy":busy,"error":error,"digits":digits,"done":done,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
             Some(SyncSheet::Delete { understood, busy }) => json!({"sheet":"delete","understood":understood,"busy":busy}),
             None => serde_json::Value::Null,
             _ => json!({"sheet":"other"}),
-        }
+        };
+        if state.is_object() { state["controls"] = probe::frames(); }
+        state
     }).unwrap_or(serde_json::Value::Null)
 }
