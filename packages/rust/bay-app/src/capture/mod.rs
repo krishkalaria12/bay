@@ -798,7 +798,8 @@ pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
             return;
         }
         let captures = &mut state(cx).captures;
-        let generation = captures.start_selecting(tab, "https://fixture.example/");
+        let url = shell.store.tabs.get(tab).map_or("", |tab| tab.url.as_str());
+        let generation = captures.start_selecting(tab, url);
         captures.installed(tab, generation, false);
         captures.shot(tab, generation, Some(image), None, "Parity Capture".into());
         if fixture["markup"] == true {
