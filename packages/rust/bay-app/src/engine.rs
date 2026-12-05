@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 use crate::app::Inbound;
 
+pub mod bundled;
+
 /// What an engine answer brings back to the app's queue.
 pub enum Answer {
     History {
