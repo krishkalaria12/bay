@@ -82,6 +82,8 @@ pub(super) fn appearance(
                 color(form.group_border)
             })
             .role(gpui::Role::RadioButton)
+            .focusable()
+            .tab_stop(true)
             .on_click(move |_, _, cx| chosen(cx))
             .child(
                 div()

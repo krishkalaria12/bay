@@ -677,11 +677,11 @@ impl SettingsWindow {
                     })
                     .child(div().flex_1())
                     .child(
-                        crate::pages::button("engine-cancel", "Cancel", false, theme)
+                        crate::settings::controls::push_button("engine-cancel", "Cancel", false, theme)
                             .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
                     )
                     .child(
-                        crate::pages::button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
+                        crate::settings::controls::push_button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
                             .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
                     ),
             );
@@ -862,6 +862,8 @@ impl SettingsWindow {
                                     .when(selected, |d| d.bg(selected_fill))
                                     .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
                                     .role(gpui::Role::Button)
+                                    .focusable()
+                                    .tab_stop(true)
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
@@ -924,6 +926,8 @@ impl SettingsWindow {
                                         .rounded(px(8.))
                                         .hover(move |d| d.bg(hover_fill))
                                         .role(gpui::Role::Button)
+                                        .focusable()
+                                        .tab_stop(true)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
@@ -993,7 +997,9 @@ impl SettingsWindow {
                 .items_center()
                 .justify_center()
                 .role(gpui::Role::Button)
-                .when(enabled, |d| d.active(|d| d.opacity(0.6)))
+                .when(enabled, |d| {
+                    d.focusable().tab_stop(true).active(|d| d.opacity(0.6))
+                })
                 .child(
                     Icon::new(icon)
                         .size(13.)

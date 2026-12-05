@@ -131,6 +131,8 @@ pub(super) fn shortcut_field(
             form.control_border
         }))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -170,6 +172,8 @@ pub(super) fn shortcut_field(
             d.child(
                 div()
                     .id(SharedString::from(format!("clear-{field_id}")))
+                    .focusable()
+                    .tab_stop(true)
                     .size(px(14.))
                     .flex()
                     .items_center()

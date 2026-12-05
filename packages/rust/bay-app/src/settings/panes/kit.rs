@@ -72,6 +72,8 @@ pub fn pressable_row(
         .pr(px(12.))
         .hover(|d| d.bg(color(form.selected)))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
         .child(div().flex_1().min_w_0().child(row))
         .child(
             div()
@@ -110,6 +112,8 @@ pub fn icon_button(
         .hover(move |d| d.bg(hover))
         .active(move |d| d.bg(pressed))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
         .aria_label(tip)
         .tooltip(bay_widgets::tooltip(tip))
         .child(Icon::new(icon).size(11.).color(color(&theme.icon)))

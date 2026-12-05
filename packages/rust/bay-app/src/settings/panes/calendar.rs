@@ -151,6 +151,8 @@ fn calendar_list(
         let shown = !settings.hidden_calendar_ids.contains(&id);
         let check = div()
             .id(SharedString::from(format!("calendar-{id}")))
+            .focusable()
+            .tab_stop(true)
             .flex()
             .items_center()
             .gap(px(7.))

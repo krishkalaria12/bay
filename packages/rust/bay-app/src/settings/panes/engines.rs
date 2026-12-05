@@ -402,12 +402,13 @@ pub(super) fn sheet(
             ("DevTools", "DevTools open only on Chromium pages."),
             ("Shared", "Tabs, history, bookmarks, passwords and settings are the same in both engines."),
         ].into_iter().map(|(title,text)| row(theme,title,Some(text),None)).collect();
-        let done = crate::pages::button("engine-differences-done", "Done", true, theme)
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.pane_state.engine_differences = false;
-                cx.notify();
-            }))
-            .into_any_element();
+        let done =
+            crate::settings::controls::push_button("engine-differences-done", "Done", true, theme)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.pane_state.engine_differences = false;
+                    cx.notify();
+                }))
+                .into_any_element();
         return Some(parts::sheet(
             "engine-differences-sheet",
             460.,
@@ -481,15 +482,14 @@ pub(super) fn sheet(
         .justify_end()
         .gap(px(8.))
         .child(
-            crate::pages::button("engine-rule-cancel", "Cancel", false, theme).on_click(
-                cx.listener(|view, _, _, cx| {
+            crate::settings::controls::push_button("engine-rule-cancel", "Cancel", false, theme)
+                .on_click(cx.listener(|view, _, _, cx| {
                     view.pane_state.engine_rule = None;
                     cx.notify();
-                }),
-            ),
+                })),
         )
         .child(
-            crate::pages::button(
+            crate::settings::controls::push_button(
                 "engine-rule-save",
                 if rule.editing.is_some() {
                     "Save"

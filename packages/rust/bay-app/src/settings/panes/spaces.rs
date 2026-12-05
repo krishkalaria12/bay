@@ -9,9 +9,9 @@ use gpui::{
 };
 
 use crate::app::update_store;
-use crate::pages::button;
 use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
@@ -106,6 +106,8 @@ pub(super) fn spaces(
             let offset = view.space_reorder.offset(id, now) as f32;
             let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
+                .focusable()
+                .tab_stop(true)
                 .relative()
                 .top(px(offset))
                 .child(crate::settings::controls::probe(format!("space-row-{id}")))
@@ -290,6 +292,8 @@ pub(super) fn space_details(
             let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());
             div()
                 .id(SharedString::from(format!("swatch-{id}")))
+                .focusable()
+                .tab_stop(true)
                 .size(px(20.))
                 .rounded(px(10.))
                 .p(px(2.))
@@ -364,6 +368,8 @@ pub(super) fn space_details(
             .child(
                 div()
                     .id("space-detail-icon")
+                    .focusable()
+                    .tab_stop(true)
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();

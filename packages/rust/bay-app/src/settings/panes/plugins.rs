@@ -131,7 +131,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     let manifest = &entry.manifest;
     let id = manifest.id.clone();
     let on = entry.enabled;
-    let details = crate::pages::button(
+    let details = crate::settings::controls::push_button(
         SharedString::from(format!("plugin-details-{id}")),
         "Details…",
         false,
@@ -383,7 +383,7 @@ pub(super) fn plugin_sheet(
             .child(remove)
             .child(div().flex_1())
             .child(
-                crate::pages::button("plugin-done", "Done", true, theme)
+                crate::settings::controls::push_button("plugin-done", "Done", true, theme)
                     .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx))),
             )
             .into_any_element(),
@@ -468,7 +468,7 @@ pub(super) fn pane(
     if !problems.is_empty() {
         let again = div()
             .id("plugins-check-again")
-            .child(crate::pages::button(
+            .child(crate::settings::controls::push_button(
                 "plugins-check-again-button",
                 "Check Again",
                 false,

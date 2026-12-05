@@ -111,6 +111,8 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .items_center()
             .gap(px(5.))
             .role(gpui::Role::RadioButton)
+            .focusable()
+            .tab_stop(true)
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
                 system::set_default_string(DEFAULTS_KEY, &id);

@@ -5,14 +5,14 @@ use bay_theme::form::form_colors;
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder, px,
+    Styled, div, px,
 };
 use serde_json::Value;
 
 use super::engine_icons::render as site_icon;
 use crate::app::update_store;
-use crate::pages::button;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::push_button as button;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_toggle,
 };
@@ -132,14 +132,15 @@ pub(super) fn search(
         } else {
             let (shell, id) = (shell.clone(), e.id.clone());
             controls.child(
-                button(
+                crate::settings::controls::button(
                     SharedString::from(format!("engine-default-{}", e.id)),
                     "Make Default",
-                    false,
+                    crate::settings::controls::ButtonKind::Default,
+                    None,
+                    !extensions_default,
                     theme,
                 )
                 .min_w(px(92.))
-                .when(extensions_default, |b| b.opacity(0.45))
                 .on_click(move |_, _, cx| {
                     if !extensions_default {
                         update_store(&shell, cx, |b| b.set_search_engine(&id));

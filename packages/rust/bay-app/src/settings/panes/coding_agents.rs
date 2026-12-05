@@ -11,8 +11,9 @@ use gpui::{
 };
 
 use super::parts::{self, push_button};
-use crate::pages::{button, checkbox};
+use crate::pages::checkbox;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, row};
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
@@ -109,7 +110,11 @@ fn check(
         .gap(px(7.))
         .text_size(px(13.))
         .when(disabled, |d| d.opacity(0.45))
-        .when(!disabled, |d| d.on_click(move |_, _, cx| pressed(cx)))
+        .when(!disabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .on_click(move |_, _, cx| pressed(cx))
+        })
         .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))
         .child(SharedString::from(label.to_owned()))
         .into_any_element()

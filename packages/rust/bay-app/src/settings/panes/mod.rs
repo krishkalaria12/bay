@@ -98,6 +98,8 @@ pub(super) fn choice_card(
         .items_center()
         .gap(px(7.))
         .role(gpui::Role::RadioButton)
+        .focusable()
+        .tab_stop(true)
         .aria_toggled(if selected {
             gpui::Toggled::True
         } else {

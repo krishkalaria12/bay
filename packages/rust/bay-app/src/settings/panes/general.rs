@@ -9,8 +9,8 @@ use gpui::{
 };
 use serde_json::Value;
 
-use crate::pages::button;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::push_button as button;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, toggle,
 };

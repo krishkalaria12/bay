@@ -10,8 +10,8 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::app::update_store;
-use crate::pages::checkbox;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::checkbox;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [

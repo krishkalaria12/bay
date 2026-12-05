@@ -369,7 +369,7 @@ fn own_filters(
         let (id, on, url) = (l.id.clone(), l.enabled, l.url.clone().unwrap_or_default());
         let check = {
             let id = id.clone();
-            crate::pages::checkbox(SharedString::from(format!("own-{id}")), on, theme)
+            crate::settings::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
                 .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)))
         };
         let remove = {
@@ -1112,6 +1112,8 @@ fn filter_lists_sheet(
                     let (id, on) = (l.id.clone(), l.enabled);
                     let check = div()
                         .id(SharedString::from(format!("list-{id}")))
+                        .focusable()
+                        .tab_stop(true)
                         .flex()
                         .items_center()
                         .gap(px(7.))

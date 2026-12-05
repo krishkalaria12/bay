@@ -307,15 +307,14 @@ pub(super) fn rule_sheet(
             })
             .child(div().flex_1())
             .child(
-                crate::pages::button("rule-cancel", "Cancel", false, theme).on_click(cx.listener(
-                    |this, _, _, cx| {
+                crate::settings::controls::push_button("rule-cancel", "Cancel", false, theme)
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.pane_state.rule_sheet = None;
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .child(
-                crate::pages::button(
+                crate::settings::controls::push_button(
                     "rule-save",
                     if editing { "Save" } else { "Add" },
                     true,
@@ -427,7 +426,7 @@ fn link_rules(
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
-                crate::pages::button(
+                crate::settings::controls::push_button(
                     SharedString::from(format!("rule-edit-{id}")),
                     "Edit…",
                     false,

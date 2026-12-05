@@ -136,7 +136,10 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .when(!disabled, |d| {
-            d.hover(move |d| d.bg(hover)).active(move |d| d.bg(pressed))
+            d.focusable()
+                .tab_stop(true)
+                .hover(move |d| d.bg(hover))
+                .active(move |d| d.bg(pressed))
         })
         .role(gpui::Role::Button)
         .tooltip(bay_widgets::tooltip(tip.to_owned()))
@@ -184,7 +187,7 @@ pub fn pop_up_control(
         })
         .unwrap_or_default();
     let current = current.to_owned();
-    crate::settings::controls::pop_up(id.into(), &shown, min_width, theme)
+    crate::settings::controls::pop_up_enabled(id.into(), &shown, min_width, !disabled, theme)
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
             d.on_click(move |_, _, cx| {

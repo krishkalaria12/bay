@@ -313,7 +313,7 @@ pub(super) fn connect_sheet(
             .into_any_element()
     };
     let cancel = || {
-        crate::pages::button("live-sheet-cancel", "Cancel", false, theme)
+        crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
             .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx)))
             .into_any_element()
     };
@@ -341,7 +341,7 @@ pub(super) fn connect_sheet(
                     .into_any_element(),
             );
             body.push(actions(vec![
-                crate::pages::button("live-sheet-cancel", "Cancel", false, theme)
+                crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
                     .on_click(cx.listener(|view, _, _, cx| {
                         live::accounts::cancel_flow(&view.shell, "github", cx);
                         if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
