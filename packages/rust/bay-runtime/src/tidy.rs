@@ -113,7 +113,7 @@ pub fn rename_target(path: &Path, name: &str, exists: impl Fn(&Path) -> bool) ->
         || clean.len() > 200
         || clean.starts_with('.')
         || clean.ends_with('.')
-        || clean.contains(['/', ':'])
+        || clean.contains(['/', '\\', ':'])
     {
         return None;
     }
@@ -133,7 +133,9 @@ pub fn rename_target(path: &Path, name: &str, exists: impl Fn(&Path) -> bool) ->
         return Some(destination);
     }
     // A change of case alone: the "taken" name is the file itself.
-    if destination.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase() {
+    if destination.file_name()?.to_string_lossy().to_lowercase()
+        == path.file_name()?.to_string_lossy().to_lowercase()
+    {
         return Some(destination);
     }
     let mut copy = 1;
@@ -276,6 +278,10 @@ mod tests {
         );
         assert_eq!(
             rename_target(Path::new("/d/a.pdf"), "a/b.pdf", |_| false),
+            None
+        );
+        assert_eq!(
+            rename_target(Path::new("/d/a.pdf"), "a\\b.pdf", |_| false),
             None
         );
         assert_eq!(
