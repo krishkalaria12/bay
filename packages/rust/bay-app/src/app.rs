@@ -1981,8 +1981,9 @@ impl Shell {
             && let Some(handle) = self.settings_window
         {
             let steps = steps.clone();
+            let handle: gpui::AnyWindowHandle = handle.into();
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = cx.update_window(handle, |_, window, _| {
                     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                     if let Ok(h) = HasWindowHandle::window_handle(window)
                         && let RawWindowHandle::AppKit(appkit) = h.as_raw()
