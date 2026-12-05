@@ -3,13 +3,13 @@
 //! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at
 //! once while one already shows, and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
 
-use std::time::Duration;
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Global, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
 };
 
 use super::tab_title;
@@ -22,6 +22,63 @@ const CARD_PAD: f32 = 10.;
 const PEEK_ROWS: usize = 8;
 /// The page picture's tallest (HOVER_CARD_PREVIEW_HEIGHT).
 const PREVIEW_HEIGHT: f32 = 140.;
+type Anchor = (f32, f32, f32, f32);
+
+#[derive(Default)]
+struct TileAnchors(HashMap<(String, String), Anchor>);
+impl Global for TileAnchors {}
+
+/// Records a tile's frame without adding pointer handlers to the renderer that owns it.
+pub fn tile_anchor(window_id: &str, tab_id: &str) -> impl IntoElement {
+    let key = (window_id.to_owned(), tab_id.to_owned());
+    gpui::canvas(
+        move |bounds, _, cx| {
+            cx.default_global::<TileAnchors>().0.insert(
+                key,
+                (
+                    bounds.origin.x.into(),
+                    bounds.origin.y.into(),
+                    bounds.size.width.into(),
+                    bounds.size.height.into(),
+                ),
+            );
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Keeps the row's actual bounds with its pointer handlers, including an individual Essentials tile.
+pub fn watch(
+    row: gpui::Stateful<gpui::Div>,
+    view: gpui::WeakEntity<BrowserWindow>,
+    target: HoverTarget,
+    row_y: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let frame = Rc::new(Cell::new(None));
+    let probe = frame.clone();
+    row.child(
+        gpui::canvas(
+            move |bounds, _, _| {
+                probe.set(Some((
+                    bounds.origin.x.into(),
+                    bounds.origin.y.into(),
+                    bounds.size.width.into(),
+                    bounds.size.height.into(),
+                )));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    )
+    .on_hover(move |hovered, _, cx| {
+        let _ = view.update(cx, |view, cx| {
+            view.row_hover_at(target.clone(), row_y, *hovered, frame.get(), cx)
+        });
+    })
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HoverTarget {
@@ -37,15 +94,44 @@ pub enum HoverTarget {
 pub struct HoverCard {
     pub target: HoverTarget,
     pub top: f32,
+    anchor: Option<Anchor>,
 }
 
 impl BrowserWindow {
+    /// The tile renderer retains its local hover state and gives this scheduler the same transition.
+    pub fn tile_hover(&mut self, tab_id: &str, hovered: bool, cx: &mut Context<Self>) {
+        let anchor = cx
+            .try_global::<TileAnchors>()
+            .and_then(|a| a.0.get(&(self.id.clone(), tab_id.to_owned())))
+            .copied();
+        let y = self.list_row_y(&format!("t:{tab_id}"), cx).unwrap_or(0.);
+        self.row_hover_at(HoverTarget::Tab(tab_id.to_owned()), y, hovered, anchor, cx);
+    }
+
     /// The pointer came onto a row (`row_y`: its top in the list) or left it.
     pub fn row_hover(
         &mut self,
         target: HoverTarget,
         row_y: f32,
         hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor = match &target {
+            HoverTarget::Tab(tab) => cx
+                .try_global::<TileAnchors>()
+                .and_then(|a| a.0.get(&(self.id.clone(), tab.clone())))
+                .copied(),
+            _ => None,
+        };
+        self.row_hover_at(target, row_y, hovered, anchor, cx);
+    }
+
+    fn row_hover_at(
+        &mut self,
+        target: HoverTarget,
+        row_y: f32,
+        hovered: bool,
+        anchor: Option<Anchor>,
         cx: &mut Context<Self>,
     ) {
         if !hovered {
@@ -68,7 +154,11 @@ impl BrowserWindow {
         let scroll = &self.sidebar.scroll;
         let card = HoverCard {
             target,
-            top: f32::from(scroll.bounds().origin.y + scroll.offset().y) + row_y,
+            top: anchor.map_or_else(
+                || f32::from(scroll.bounds().origin.y + scroll.offset().y) + row_y,
+                |a| a.1,
+            ),
+            anchor,
         };
         if self.sidebar.hover.is_some() {
             self.sidebar.hover = Some(card);
@@ -178,6 +268,7 @@ impl BrowserWindow {
             HoverTarget::Tab(id) => crate::media::hover_player(self, theme, id, cx),
             _ => None,
         };
+        let media = player.is_some();
         let body = match &card.target {
             _ if let Some(player) = player => {
                 (width, pad) = (crate::media::HOVER_SIZE.0, 0.);
@@ -230,11 +321,21 @@ impl BrowserWindow {
                 self.peek_card(theme, &label, &ids, cx)
             }
         };
-        let left = if right {
+        let edge = if right {
             (sidebar_left + inset - 8. - width).max(8.)
         } else {
             sidebar_left + sidebar_width - inset + 8.
         };
+        let left = card.anchor.map_or(edge, |(x, _, w, _)| {
+            if right {
+                let beside = (x - 8. - width).max(8.);
+                if media { beside.min(edge) } else { beside }
+            } else {
+                let beside = x + w + 8.;
+                if media { beside.max(edge) } else { beside }
+            }
+        });
+        let tokens = bay_runtime::media::media_tokens(theme.dark);
         let panel = div()
             .id("hover-card")
             .absolute()
@@ -243,10 +344,24 @@ impl BrowserWindow {
             .w(px(width))
             .p(px(pad))
             .rounded(px(12.))
-            .bg(color(&theme.panel))
+            .bg(color(if media {
+                tokens.background
+            } else {
+                &theme.panel
+            }))
             .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow_lg()
+            .border_color(color(if media {
+                tokens.border
+            } else {
+                &theme.panel_border
+            }))
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
+                offset: gpui::point(px(0.), px(6.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -282,7 +397,7 @@ impl BrowserWindow {
         });
         let host = bay_core::input::url::host_of(&tab.url);
         let site = if host.is_empty() {
-            tab.url.clone()
+            bay_core::input::suggest::display_url(&tab.url)
         } else {
             host
         };

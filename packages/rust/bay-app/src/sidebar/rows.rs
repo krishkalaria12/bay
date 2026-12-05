@@ -154,7 +154,7 @@ impl RowContext {
                 ids,
                 columns,
                 tile_width,
-            } => self.tiles(ids, *columns, *tile_width, r.y as f32, window, cx),
+            } => self.tiles(ids, *columns, *tile_width, window, cx),
             RowKind::SpaceTitle => self.space_title(cx),
             RowKind::Tab(id) => self.tab(r, id, cx),
             RowKind::Split { id, tabs } => self.split(r, id, tabs, cx),
@@ -203,14 +203,10 @@ impl RowContext {
             _ => None,
         };
         let row_y = r.y as f32;
-        let view = self.view.clone();
         div()
             .id(SharedString::from(format!("wrap:{}", r.key)))
             .when_some(hover, |d, target| {
-                d.on_hover(move |hovered, _, cx| {
-                    let target = target.clone();
-                    let _ = view.update(cx, |this, cx| this.row_hover(target, row_y, *hovered, cx));
-                })
+                super::hover::watch(d, self.view.clone(), target, row_y)
             })
             .relative()
             .w_full()
@@ -445,7 +441,6 @@ impl RowContext {
         ids: &[String],
         columns: usize,
         tile_width: f64,
-        row_y: f32,
         window: &mut Window,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
@@ -645,11 +640,11 @@ impl RowContext {
                 let hover_id = id.clone();
                 let press_view = self.view.clone();
                 let press_id = id.clone();
-                let tile = tile.on_hover(move |hovered, _, cx| {
+                let tile = tile.child(super::hover::tile_anchor(&self.window_id, id)).on_hover(move |hovered, _, cx| {
                     let _ = tile_view.update(cx, |view, cx| {
                         if *hovered { view.sidebar.hovered_tile = Some(hover_id.clone()); }
                         else if view.sidebar.hovered_tile.as_ref() == Some(&hover_id) { view.sidebar.hovered_tile = None; }
-                        view.row_hover(super::hover::HoverTarget::Tab(hover_id.clone()), row_y, *hovered, cx);
+                        view.tile_hover(&hover_id, *hovered, cx);
                         cx.notify();
                     });
                 }).on_mouse_down(MouseButton::Left, move |_, _, cx| {
