@@ -1570,6 +1570,21 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Activate Enter/Space clicks on key down, with the active style held until key up.
+    fn keyboard_click_on_key_down(mut self) -> Self {
+        self.interactivity().keyboard_click_on_key_down = true;
+        self
+    }
+
+    /// Paint a custom focus indicator after this element when it has keyboard focus.
+    fn on_focus_visible_paint(
+        mut self,
+        paint: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().focus_visible_painter = Some(Box::new(paint));
+        self
+    }
+
     /// Set the overflow x and y to scroll.
     fn overflow_scroll(mut self) -> Self {
         self.interactivity().base_style.overflow.x = Some(Overflow::Scroll);
@@ -2251,6 +2266,8 @@ pub struct Interactivity {
     pub(crate) content_size: Size<Pixels>,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
+    pub(crate) keyboard_click_on_key_down: bool,
+    pub(crate) focus_visible_painter: Option<Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>>,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
@@ -2275,7 +2292,7 @@ pub struct Interactivity {
     /// The scale and turn prepaint drew and hit-tested the element with,
     /// which paint keeps even when a hover or drag over changes the style
     /// in between.
-    pub(crate) prepainted_transform: (Option<(f32, f32)>, Option<crate::Radians>),
+    pub(crate) prepainted_transform: (Option<(f32, f32)>, Option<crate::Radians>, Point<Pixels>),
     pub(crate) mouse_down_listeners: Vec<MouseDownListener>,
     pub(crate) mouse_up_listeners: Vec<MouseUpListener>,
     pub(crate) mouse_pressure_listeners: Vec<MousePressureListener>,
@@ -2470,7 +2487,22 @@ impl Interactivity {
             |element_state, window| {
                 let mut element_state =
                     element_state.map(|element_state| element_state.unwrap_or_default());
-                let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
+                let mut style =
+                    self.compute_style_internal(None, element_state.as_mut(), window, cx);
+
+                if !(window.pointer_events_enabled && style.pointer_events)
+                    && let Some(state) = element_state.as_mut()
+                {
+                    // Suppressed elements do not register mouse-up listeners. Cancel
+                    // their press now, including when an ancestor suppresses input.
+                    if let Some(pending) = state.pending_mouse_down.as_ref() {
+                        pending.borrow_mut().take();
+                    }
+                    if let Some(clicked) = state.clicked_state.as_ref() {
+                        *clicked.borrow_mut() = ElementClickedState::default();
+                    }
+                    style = self.compute_style_internal(None, Some(state), window, cx);
+                }
 
                 if let Some(element_state) = element_state.as_mut() {
                     if let Some(clicked_state) = element_state.clicked_state.as_ref() {
@@ -2507,8 +2539,11 @@ impl Interactivity {
                 }
 
                 let scale = style.scale_per_axis();
-                self.prepainted_transform = (Some(scale), style.rotation);
-                let transform = window.push_transform(bounds.center(), scale, style.rotation);
+                let origin = style.transform_origin_point(bounds);
+                self.prepainted_transform = (Some(scale), style.rotation, origin);
+                let transform = window.push_transform(origin, scale, style.rotation);
+                let pointer_events = window.pointer_events_enabled;
+                window.pointer_events_enabled &= style.pointer_events;
                 let output = window.with_text_style(style.text_style().cloned(), |window| {
                     window.with_content_mask(
                         style.overflow_mask(bounds, window.rem_size()),
@@ -2528,6 +2563,7 @@ impl Interactivity {
                         },
                     )
                 });
+                window.pointer_events_enabled = pointer_events;
                 window.pop_transform(transform);
                 output
             },
@@ -2669,9 +2705,12 @@ impl Interactivity {
                         .record_debug_bounds(debug_selector.clone(), bounds);
                 }
 
+                let pointer_events = window.pointer_events_enabled;
+                window.pointer_events_enabled &= style.pointer_events;
                 self.paint_hover_group_handler(window, cx);
 
                 if style.visibility == Visibility::Hidden {
+                    window.pointer_events_enabled = pointer_events;
                     return ((), element_state);
                 }
 
@@ -2680,9 +2719,8 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
-                let (scale, rotation) = self.prepainted_transform;
-                let transform =
-                    window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
+                let (scale, rotation, origin) = self.prepainted_transform;
+                let transform = window.push_transform(origin, scale.unwrap_or((1., 1.)), rotation);
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
@@ -2755,6 +2793,15 @@ impl Interactivity {
                                         }
 
                                         f(&style, window, cx);
+                                        if window.last_input_was_keyboard()
+                                            && self
+                                                .tracked_focus_handle
+                                                .as_ref()
+                                                .is_some_and(|h| h.is_focused(window))
+                                            && let Some(paint) = &self.focus_visible_painter
+                                        {
+                                            paint(bounds, window, cx);
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -2774,6 +2821,7 @@ impl Interactivity {
                         });
                     });
                 });
+                window.pointer_events_enabled = pointer_events;
                 window.pop_transform(transform);
 
                 ((), element_state)
@@ -3208,6 +3256,7 @@ impl Interactivity {
                 });
 
                 if is_focused {
+                    let activate_on_down = self.keyboard_click_on_key_down;
                     // Record the focus generation at which an enter/space key
                     // down event happened on this element. The next key up
                     // event will be mapped to a click event if both of the
@@ -3219,14 +3268,33 @@ impl Interactivity {
                     // store the focus handle that registered the keypress.
                     window.on_key_event({
                         let pending_keyboard_down = pending_keyboard_down.clone();
-                        move |event: &KeyDownEvent, phase, window, _cx| {
+                        let click_listeners = click_listeners.clone();
+                        let hitbox = hitbox.clone();
+                        move |event: &KeyDownEvent, phase, window, cx| {
                             if phase.bubble() && !window.default_prevented() {
                                 let stroke = &event.keystroke;
                                 let is_activation_key = (stroke.key.eq("enter")
                                     || stroke.key.eq("space"))
-                                    && !stroke.modifiers.modified();
+                                    && (activate_on_down || !stroke.modifiers.modified());
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
+                                if activate_on_down {
+                                    window.refresh();
+                                    if is_activation_key {
+                                        let click_event =
+                                            ClickEvent::Keyboard(KeyboardClickEvent {
+                                                button: if stroke.key == "enter" {
+                                                    KeyboardButton::Enter
+                                                } else {
+                                                    KeyboardButton::Space
+                                                },
+                                                bounds: hitbox.bounds,
+                                            });
+                                        for listener in &click_listeners {
+                                            listener(&click_event, window, cx);
+                                        }
+                                    }
+                                }
                             }
                         }
                     });
@@ -3237,6 +3305,11 @@ impl Interactivity {
                         let hitbox = hitbox.clone();
                         move |event: &KeyUpEvent, phase, window, cx| {
                             if phase.bubble() && !window.default_prevented() {
+                                if activate_on_down {
+                                    *pending_keyboard_down.borrow_mut() = None;
+                                    window.refresh();
+                                    return;
+                                }
                                 let stroke = &event.keystroke;
                                 let keyboard_button = if stroke.key.eq("enter") {
                                     Some(KeyboardButton::Enter)
@@ -3401,7 +3474,7 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let source_bounds = hitbox.bounds;
                     move |window: &Window| {
-                        !window.last_input_was_keyboard()
+                        !window.hover_suppressed()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.contains(&window.mouse_position())
                     }
@@ -3725,7 +3798,16 @@ impl Interactivity {
             }
 
             if let Some(active_style) = self.active_style.as_ref()
-                && clicked_state.element
+                && (clicked_state.element
+                    || (self.keyboard_click_on_key_down
+                        && self
+                            .tracked_focus_handle
+                            .as_ref()
+                            .is_some_and(|h| h.is_focused(window))
+                        && element_state
+                            .pending_keyboard_down
+                            .as_ref()
+                            .is_some_and(|state| *state.borrow() == Some(window.focus_generation))))
             {
                 style.refine(active_style)
             }
@@ -4714,6 +4796,342 @@ mod tests {
         }
     }
 
+    struct PointerPolicyChild {
+        clicks: Rc<Cell<usize>>,
+        drags: Rc<Cell<usize>>,
+        disabled: bool,
+    }
+    impl Render for PointerPolicyChild {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            let drags = self.drags.clone();
+            div()
+                .id("overlay-child")
+                .size_full()
+                .occlude()
+                .when(self.disabled, |d| d.pointer_events_none())
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+                .on_drag((), move |_, _, _, cx| {
+                    drags.set(drags.get() + 1);
+                    cx.new(|_| crate::Empty)
+                })
+        }
+    }
+
+    struct PointerPolicyView {
+        disabled: bool,
+        deferred: bool,
+        child: Entity<PointerPolicyChild>,
+    }
+    impl Render for PointerPolicyView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let child = self
+                .child
+                .clone()
+                .cached(StyleRefinement::default().size(px(100.)));
+            let overlay = div()
+                .absolute()
+                .inset_0()
+                .when(self.disabled, |d| d.pointer_events_none())
+                .child(if self.deferred {
+                    crate::deferred(child).into_any_element()
+                } else {
+                    child.into_any_element()
+                });
+            div()
+                .size_full()
+                .child(div().id("underlay").absolute().size(px(100.)).occlude())
+                .child(overlay)
+        }
+    }
+
+    fn assert_pointer_policy_updates_cached_child(cx: &mut TestAppContext, deferred: bool) {
+        let clicks = Rc::new(Cell::new(0));
+        let child = cx.new(|_| PointerPolicyChild {
+            clicks: clicks.clone(),
+            drags: Rc::default(),
+            disabled: false,
+        });
+        let window = cx.add_window(move |_, _| PointerPolicyView {
+            disabled: false,
+            deferred,
+            child,
+        });
+        for disabled in [false, true, false] {
+            window
+                .update(cx, |view, _, cx| {
+                    view.disabled = disabled;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let hits = window.rendered_frame.hit_test(point(px(10.), px(10.)));
+                let hit = window
+                    .rendered_frame
+                    .hitboxes
+                    .iter()
+                    .find(|h| Some(&h.id) == hits.ids.first())
+                    .unwrap();
+                assert!(hit.pointer_events_enabled);
+                let eligible = window
+                    .rendered_frame
+                    .hitboxes
+                    .iter()
+                    .filter(|h| h.pointer_events_enabled)
+                    .count();
+                assert_eq!(eligible, if disabled { 1 } else { 2 });
+                window.simulate_mouse_move(point(px(10.), px(10.)), cx);
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position: point(px(10.), px(10.)),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position: point(px(10.), px(10.)),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                if disabled {
+                    assert_eq!(clicks.get(), 1);
+                }
+            })
+            .unwrap();
+        }
+        assert_eq!(clicks.get(), 2);
+    }
+
+    #[gpui::test]
+    fn pointer_events_none_updates_cached_children(cx: &mut TestAppContext) {
+        assert_pointer_policy_updates_cached_child(cx, false);
+    }
+
+    #[gpui::test]
+    fn pointer_events_none_reaches_deferred_children(cx: &mut TestAppContext) {
+        assert_pointer_policy_updates_cached_child(cx, true);
+    }
+
+    fn assert_pointer_suppression_cancels_press(
+        cx: &mut TestAppContext,
+        deferred: bool,
+        disable_child: bool,
+    ) {
+        let clicks = Rc::new(Cell::new(0));
+        let drags = Rc::new(Cell::new(0));
+        let child = cx.new(|_| PointerPolicyChild {
+            clicks: clicks.clone(),
+            drags: drags.clone(),
+            disabled: false,
+        });
+        let window = cx.add_window(move |_, _| PointerPolicyView {
+            disabled: false,
+            deferred,
+            child,
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_mouse_move(point(px(10.), px(10.)), cx);
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: point(px(10.), px(10.)),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        for disabled in [true, false] {
+            window
+                .update(cx, |view, _, cx| {
+                    if disable_child {
+                        view.child.update(cx, |child, cx| {
+                            child.disabled = disabled;
+                            cx.notify();
+                        });
+                    } else {
+                        view.disabled = disabled;
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                if disabled {
+                    window.dispatch_event(
+                        MouseUpEvent {
+                            position: point(px(10.), px(10.)),
+                            button: MouseButton::Left,
+                            click_count: 1,
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                }
+            })
+            .unwrap();
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: point(px(30.), px(10.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(drags.get(), 0, "a released press must not start a drag");
+            assert_eq!(clicks.get(), 0, "a suppressed release must not click");
+            let mut checked_states = 0;
+            for state in window.rendered_frame.element_states.values() {
+                if let Some(state) = state
+                    .inner
+                    .downcast_ref::<Option<InteractiveElementState>>()
+                    .and_then(Option::as_ref)
+                {
+                    checked_states += 1;
+                    assert!(
+                        state
+                            .pending_mouse_down
+                            .as_ref()
+                            .is_none_or(|s| s.borrow().is_none())
+                    );
+                    assert!(
+                        state
+                            .clicked_state
+                            .as_ref()
+                            .is_none_or(|s| !s.borrow().is_clicked())
+                    );
+                }
+            }
+            assert!(checked_states > 0);
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: point(px(30.), px(10.)),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    position: point(px(30.), px(10.)),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(clicks.get(), 1, "fresh clicks must still work");
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: point(px(30.), px(10.)),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: point(px(50.), px(10.)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(drags.get(), 1, "fresh drags must still work");
+            window.dispatch_event(
+                MouseUpEvent {
+                    position: point(px(50.), px(10.)),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn pointer_suppression_cancels_own_press(cx: &mut TestAppContext) {
+        assert_pointer_suppression_cancels_press(cx, false, true);
+    }
+
+    #[gpui::test]
+    fn pointer_suppression_cancels_cached_descendant_press(cx: &mut TestAppContext) {
+        assert_pointer_suppression_cancels_press(cx, false, false);
+    }
+
+    #[gpui::test]
+    fn pointer_suppression_cancels_deferred_descendant_press(cx: &mut TestAppContext) {
+        assert_pointer_suppression_cancels_press(cx, true, false);
+    }
+
+    #[gpui::test]
+    fn transform_origin_scales_hitboxes_about_the_requested_corner(cx: &mut TestAppContext) {
+        struct Corner;
+        impl Render for Corner {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("corner")
+                        .size(px(100.))
+                        .scale(0.5)
+                        .transform_origin(point(0., 0.))
+                        .occlude(),
+                )
+            }
+        }
+        let window = cx.add_window(|_, _| Corner);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let hit = window.rendered_frame.hitboxes.last().unwrap();
+            assert_eq!(
+                hit.bounds,
+                Bounds::new(point(px(0.), px(0.)), size(px(50.), px(50.)))
+            );
+            assert_eq!(
+                window
+                    .rendered_frame
+                    .hit_test(point(px(5.), px(5.)))
+                    .ids
+                    .first(),
+                Some(&hit.id)
+            );
+            assert!(
+                window
+                    .rendered_frame
+                    .hit_test(point(px(55.), px(55.)))
+                    .ids
+                    .is_empty()
+            );
+        })
+        .unwrap();
+    }
+
     #[gpui::test]
     fn group_hover_styles_update_only_on_transitions(cx: &mut TestAppContext) {
         let render_count = Rc::new(Cell::new(0));
@@ -5657,6 +6075,7 @@ mod tests {
     /// Two focusable, clickable elements ("a" and "b") used to exercise the
     /// Enter/Space -> synthesized click press/release pairing.
     struct KeyboardActivationTest {
+        activate_on_down: bool,
         focus_a: FocusHandle,
         focus_b: FocusHandle,
         clicks: Rc<RefCell<Vec<&'static str>>>,
@@ -5674,6 +6093,7 @@ mod tests {
                         .w(px(50.))
                         .h(px(50.))
                         .track_focus(&self.focus_a)
+                        .when(self.activate_on_down, |d| d.keyboard_click_on_key_down())
                         .on_click(move |_, _, _| clicks_a.borrow_mut().push("a")),
                 )
                 .child(
@@ -5682,12 +6102,15 @@ mod tests {
                         .w(px(50.))
                         .h(px(50.))
                         .track_focus(&self.focus_b)
+                        .when(self.activate_on_down, |d| d.keyboard_click_on_key_down())
                         .on_click(move |_, _, _| clicks_b.borrow_mut().push("b")),
                 )
         }
     }
 
-    fn setup_keyboard_activation_test() -> (
+    fn setup_keyboard_activation_test(
+        activate_on_down: bool,
+    ) -> (
         TestAppContext,
         AnyWindowHandle,
         Rc<RefCell<Vec<&'static str>>>,
@@ -5702,6 +6125,7 @@ mod tests {
             let focus_b = focus_b.clone();
             let clicks = clicks.clone();
             move |_, _| KeyboardActivationTest {
+                activate_on_down,
                 focus_a,
                 focus_b,
                 clicks,
@@ -5751,7 +6175,7 @@ mod tests {
     /// Pressing and releasing Enter on the same focused element fires a click.
     #[test]
     fn keyboard_activation_fires_click_on_same_element() {
-        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test(false);
 
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "enter");
@@ -5766,7 +6190,7 @@ mod tests {
     /// handler fired unconditionally on whatever was focused at key-up time.
     #[test]
     fn keyboard_activation_does_not_leak_across_focus_change() {
-        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test(false);
 
         // Enter pressed while "a" is focused...
         focus_and_draw(&mut cx, window, &focus_a);
@@ -5787,7 +6211,7 @@ mod tests {
     /// no longer matches, so the stale pending state is ignored.
     #[test]
     fn keyboard_activation_does_not_leak_when_focus_returns() {
-        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test(false);
 
         // Enter pressed on "a"...
         focus_and_draw(&mut cx, window, &focus_a);
@@ -5809,7 +6233,7 @@ mod tests {
     /// escape-up means this isn't a plain space activation, so no click fires.
     #[test]
     fn keyboard_activation_cleared_by_intervening_key_release() {
-        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test(false);
 
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "escape");
@@ -5825,7 +6249,7 @@ mod tests {
     /// element still fires a click.
     #[test]
     fn keyboard_activation_does_not_distinguish_space_and_enter() {
-        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test(false);
 
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "space");
@@ -5838,7 +6262,7 @@ mod tests {
     /// the pending flag, suppressing the click.
     #[test]
     fn keyboard_activation_cleared_by_intervening_keydown() {
-        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test(false);
 
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "enter");
@@ -5852,13 +6276,79 @@ mod tests {
     /// so it neither sets the pending flag nor fires a click on release.
     #[test]
     fn keyboard_activation_ignores_modified_keys() {
-        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test(false);
 
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "cmd-enter");
         key_up(&mut cx, window, "cmd-enter");
 
         assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
+    }
+
+    #[test]
+    fn keyboard_activation_on_key_down_fires_before_release_only_once() {
+        let (mut cx, window, clicks, focus_a, _) = setup_keyboard_activation_test(true);
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "space");
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+        key_up(&mut cx, window, "space");
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    #[test]
+    fn keyboard_activation_on_key_down_does_not_click_a_new_focus_on_release() {
+        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test(true);
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "enter");
+        focus_and_draw(&mut cx, window, &focus_b);
+        key_up(&mut cx, window, "enter");
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    #[test]
+    fn keyboard_activation_on_key_down_allows_unhandled_modified_keys() {
+        let (mut cx, window, clicks, focus_a, _) = setup_keyboard_activation_test(true);
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "cmd-enter");
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    struct FocusPaintTest {
+        focus: FocusHandle,
+        paints: Rc<Cell<usize>>,
+    }
+
+    impl Render for FocusPaintTest {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let paints = self.paints.clone();
+            div()
+                .id("focus-painter")
+                .size(px(40.))
+                .track_focus(&self.focus)
+                .on_focus_visible_paint(move |_, _, _| paints.set(paints.get() + 1))
+        }
+    }
+
+    #[test]
+    fn keyboard_focus_painter_only_runs_for_the_focused_element() {
+        let mut cx = TestAppContext::single();
+        let (focus, other) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let paints = Rc::new(Cell::new(0));
+        let window = cx
+            .add_window({
+                let focus = focus.clone();
+                let paints = paints.clone();
+                move |_, _| FocusPaintTest { focus, paints }
+            })
+            .into();
+        focus_and_draw(&mut cx, window, &focus);
+        assert_eq!(paints.get(), 0);
+        key_down(&mut cx, window, "space");
+        focus_and_draw(&mut cx, window, &focus);
+        assert!(paints.get() > 0);
+        paints.set(0);
+        focus_and_draw(&mut cx, window, &other);
+        assert_eq!(paints.get(), 0);
     }
 
     /// Two sibling tab groups, each a focusable container that is *not* itself a

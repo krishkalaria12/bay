@@ -93,7 +93,7 @@ impl WindowBackdrop {
 }
 
 /// The grain over the whole window: tiles side by side, at the grain's opacity.
-fn grain(opacity: f32, scale: f32, window: &Window) -> Option<gpui::Div> {
+pub fn grain(opacity: f32, scale: f32, window: &Window) -> Option<gpui::Div> {
     if opacity <= 0.0 {
         return None;
     }

@@ -17,6 +17,11 @@ use crate::card::{self, CardLayout};
 use crate::command_bar::CommandBar;
 use crate::sidebar;
 
+#[path = "tab_switcher.rs"]
+mod switcher;
+pub(crate) use switcher::app_resigned;
+pub(crate) use switcher::{start_switcher_capture, switcher_input};
+
 actions!(
     bay_window,
     [
@@ -76,6 +81,8 @@ pub struct BrowserWindow {
     pub pages: crate::pages::Pages,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
+    switcher_generation: u64,
+    switcher_focus: Option<FocusHandle>,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
@@ -94,6 +101,7 @@ pub struct BrowserWindow {
     find_request: Option<(String, u64)>,
     /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
     pub find_note: Option<(String, bool)>,
+    find_note_version: u64,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
     /// The pager's and the download flight's motion.
@@ -104,12 +112,30 @@ pub struct BrowserWindow {
 }
 
 impl BrowserWindow {
+    pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
+        serde_json::json!({
+            "palette": self.command_bar.read(cx).dev_state(cx),
+            "switcher": self.switcher.as_ref().map(|(ids, index, visible)| serde_json::json!({
+                "ids": ids, "index": index, "visible": visible,
+            })),
+            "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
+            "findText": self.find_field.read(cx).text(),
+            "replacement": self.replace_field.read(cx).text(),
+        })
+    }
+
     pub fn new(
         shell: Entity<Shell>,
         id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(|view, _| {
+            if view.switcher.is_some() {
+                switcher::capture(false);
+            }
+        })
+        .detach();
         cx.observe_in(&shell, window, |this, _, window, cx| {
             this.follow(window, cx);
             cx.notify();
@@ -155,6 +181,8 @@ impl BrowserWindow {
             pages: crate::pages::Pages::default(),
             swipe: (0., None),
             switcher: None,
+            switcher_generation: 0,
+            switcher_focus: None,
             drag_out: None,
             peek_out: false,
             pointer_in_peek: false,
@@ -166,6 +194,7 @@ impl BrowserWindow {
             replace_field,
             find_request: None,
             find_note: None,
+            find_note_version: 0,
             divider_origin: None,
             motion: Default::default(),
             launch_tabs,
@@ -200,7 +229,13 @@ impl BrowserWindow {
                 .map(|(_, back)| back)
         });
         if let Some(backward) = switch {
+            if self.switcher.is_none() {
+                self.switcher_focus = window.focused(cx);
+            }
             self.step_switcher(backward, cx);
+            if self.switcher.is_some() {
+                window.focus(&self.focus, cx);
+            }
         }
         // The space panel this window shows, if any.
         let wanted = self
@@ -372,12 +407,17 @@ impl BrowserWindow {
         }
         let index = if backward { ids.len() - 1 } else { 1 };
         self.switcher = Some((ids, index, false));
+        switcher::capture(true);
+        self.switcher_generation += 1;
+        let generation = self.switcher_generation;
         cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(140))
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if let Some((_, _, visible)) = this.switcher.as_mut() {
+                if this.switcher_generation == generation
+                    && let Some((_, _, visible)) = this.switcher.as_mut()
+                {
                     *visible = true;
                     cx.notify();
                 }
@@ -390,6 +430,7 @@ impl BrowserWindow {
         let Some((ids, index, _)) = self.switcher.take() else {
             return;
         };
+        switcher::capture(false);
         if let Some(tab) = ids.get(index).cloned() {
             let (shell, w) = (self.shell.clone(), self.id.clone());
             update_store(&shell, cx, |b| b.activate(&tab, Some(&w)));
@@ -406,7 +447,7 @@ impl BrowserWindow {
             .iter()
             .enumerate()
             .map(|(i, id)| {
-                let (title, profile, url, icon) = {
+                let (title, profile, url, icon, custom) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id);
                     (
@@ -414,6 +455,7 @@ impl BrowserWindow {
                         t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
                         t.map(|t| t.url.clone()).unwrap_or_default(),
                         t.and_then(|t| t.favicon.clone()),
+                        t.and_then(|t| t.custom_icon.clone()),
                     )
                 };
                 let image = self.shell.update(cx, |shell, _| {
@@ -423,35 +465,75 @@ impl BrowserWindow {
                 div()
                     .id(("switcher", i))
                     .h(px(40.))
-                    .px(px(12.))
+                    .px(px(10.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .rounded(px(10.))
-                    .when(selected, |d| d.bg(color(&theme.row_selected)))
-                    .child(match image {
-                        Some(image) => gpui::img(image).size(px(16.)).into_any_element(),
-                        None => bay_widgets::Icon::new("globe")
-                            .size(14.)
-                            .color(color(&theme.icon))
-                            .into_any_element(),
+                    .when(selected, |d| {
+                        d.bg(color(if theme.dark {
+                            "rgba(255,255,255,0.3)"
+                        } else {
+                            "rgba(0,0,0,0.18)"
+                        }))
+                        .border(px(0.5))
+                        .border_color(color(if theme.dark {
+                            "rgba(255,255,255,0.15)"
+                        } else {
+                            "rgba(0,0,0,0.1)"
+                        }))
                     })
+                    .child(crate::command_bar::tab_icon(
+                        custom.as_deref(),
+                        image,
+                        &url,
+                        18.,
+                        theme,
+                    ))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(14.))
-                            .child(gpui::SharedString::from(title)),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(17.))
+                                    .text_size(px(13.))
+                                    .font_weight(if selected {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .child(crate::site::fade_text(title)),
+                            )
+                            .when(!url.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .h(px(14.))
+                                        .text_size(px(11.))
+                                        .text_color(color(&theme.text_secondary))
+                                        .child(crate::site::fade_text(
+                                            bay_core::input::suggest::display_url(&url),
+                                        )),
+                                )
+                            }),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some((_, index, _)) = this.switcher.as_mut() {
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && let Some((_, index, _)) = this.switcher.as_mut() {
                             *index = i;
+                            cx.notify();
                         }
-                        this.finish_switcher(cx);
                     }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some((_, index, _)) = this.switcher.as_mut() {
+                                *index = i;
+                            }
+                            this.commit_switcher(window, cx);
+                        }),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -465,15 +547,42 @@ impl BrowserWindow {
                     .justify_center()
                     .child(
                         div().w(px(400.)).occlude().child(
-                            bay_widgets::GlassPanel::new(theme).radius(16.).child(
-                                div()
-                                    .p(px(8.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .text_color(color(&theme.text_primary))
-                                    .children(rows),
-                            ),
+                            div()
+                                .rounded(px(16.))
+                                .bg(color(&theme.panel))
+                                .border(px(0.5))
+                                .border_color(color(&theme.panel_border))
+                                .shadow(vec![gpui::BoxShadow {
+                                    color: gpui::hsla(
+                                        0.,
+                                        0.,
+                                        0.,
+                                        theme.panel_shadow_opacity as f32,
+                                    ),
+                                    offset: gpui::point(px(0.), px(12.)),
+                                    blur_radius: px(28.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                                .child(
+                                    div()
+                                        .p(px(8.))
+                                        .flex()
+                                        .flex_col()
+                                        .text_color(color(&theme.text_primary))
+                                        .child(
+                                            div()
+                                                .px(px(8.))
+                                                .pb(px(6.))
+                                                .pt(px(2.))
+                                                .text_size(px(11.))
+                                                .line_height(px(13.))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(color(&theme.text_tertiary))
+                                                .child("Recent Tabs"),
+                                        )
+                                        .children(rows),
+                                ),
                         ),
                     ),
             )
@@ -616,10 +725,14 @@ impl BrowserWindow {
     }
 
     fn plain_theme(&self, space: Option<&str>, window: &Window, cx: &App) -> Theme {
-        let dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        let dark = match self.shell.read(cx).store.settings.str("appearance") {
+            Some("dark") => true,
+            Some("light") => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
         let look = LookInputs {
             app_dark: dark,
             ..Default::default()
@@ -767,6 +880,22 @@ impl BrowserWindow {
             };
             let _ = view.update(&mut async_cx.clone(), |this, cx| {
                 this.find_note = note;
+                this.find_note_version += 1;
+                let version = this.find_note_version;
+                if this.find_note.is_some() {
+                    cx.spawn(async move |view, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(2200))
+                            .await;
+                        let _ = view.update(cx, |this, cx| {
+                            if this.find_note_version == version {
+                                this.find_note = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 if let Some(live) = this.shell.read(cx).live(&tab) {
                     live.page().find(&query, true, false);
                 }
@@ -819,7 +948,7 @@ impl Render for BrowserWindow {
         self.rename_field
             .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
-        let library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
+        let library = crate::library::slide(&self.shell, &self.id, window, cx);
         if self.animating(cx) {
             window.request_animation_frame();
         }
@@ -854,7 +983,8 @@ impl Render for BrowserWindow {
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
-        let sidebar_width = library.as_ref().map_or(sidebar_width, |(width, _)| *width);
+        let tabs_width = sidebar_width;
+        let sidebar_width = library.as_ref().map_or(sidebar_width, |slide| slide.slot);
         let slot = if small && !fullscreen_page {
             crate::little_bay::INSET
         } else if sidebar_open {
@@ -941,7 +1071,11 @@ impl Render for BrowserWindow {
             }
         };
         let sidebar = sidebar_open.then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            Some(slide) => {
+                let tabs = (slide.progress < 1.)
+                    .then(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                crate::library::slide_layers(slide, tabs, tabs_width, right)
+            }
             None => sidebar::render(self, &theme, sidebar_width, window, cx),
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
@@ -950,7 +1084,10 @@ impl Render for BrowserWindow {
             self.peek_out = false;
         }
         let peek = (can_peek && self.peek_out).then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            Some(slide) => div()
+                .size_full()
+                .child(slide.view.clone())
+                .into_any_element(),
             None => sidebar::render(self, &theme, sidebar_width, window, cx),
         });
         // Sidebar layout can start a fold after the earlier motion step.
@@ -1087,6 +1224,10 @@ impl Render for BrowserWindow {
                 }),
             )
             .on_action(cx.listener(Self::on_close_find))
+            .on_key_down(
+                cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
+            )
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::undo_edit))
@@ -1213,7 +1354,8 @@ impl Render for BrowserWindow {
                 )
             })
             .on_modifiers_changed(cx.listener(
-                move |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                move |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                    this.switcher_modifiers(event, window, cx);
                     let option_shows = this
                         .shell
                         .read(cx)
@@ -1236,16 +1378,19 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
-            .children(crate::boosts::overlay(self, cx))
             .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .children(media_tabs)
-            .when(panel_open, |root| {
-                self.command_bar
-                    .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
-                root.child(self.command_bar.clone())
-            })
+            .children(crate::sidebar::new_menu::render(self, &theme, cx))
+            .when(
+                panel_open || self.command_bar.read(cx).visible(cx),
+                |root| {
+                    self.command_bar
+                        .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
+                    root.child(self.command_bar.clone())
+                },
+            )
             .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))

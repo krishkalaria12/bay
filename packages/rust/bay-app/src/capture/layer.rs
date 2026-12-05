@@ -15,8 +15,7 @@ use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful, TextRun, Window, div, img,
-    prelude::*, px,
+    KeyDownEvent, Pixels, Role, SharedString, Stateful, TextRun, Window, div, img, prelude::*, px,
 };
 
 use super::markup::Editor;
@@ -96,9 +95,14 @@ pub struct CaptureLayer {
     editor: Option<Entity<Editor>>,
     /// The bar's width as last laid out (onLayout), to centre it under the picture.
     measured: Rc<Cell<f32>>,
+    controls: super::probe::Controls,
 }
 
 impl CaptureLayer {
+    pub(super) fn describe_controls(&self) -> serde_json::Value {
+        self.controls.describe()
+    }
+
     pub(super) fn describe_editor(&self, cx: &App) -> Option<serde_json::Value> {
         self.editor.as_ref().map(|e| e.read(cx).describe())
     }
@@ -136,6 +140,7 @@ pub fn layer(
                 focus: cx.focus_handle(),
                 focused: None,
                 measured: Rc::new(Cell::new(0.)),
+                controls: super::probe::Controls::default(),
                 editor: None,
             });
             super::state(cx)
@@ -286,15 +291,13 @@ impl CaptureLayer {
         } else {
             gpui::hsla(0., 0., 0., 0.3)
         };
-        let lift = Animation::new(Duration::from_millis(420)).with_easing(lift_easing);
+        let lift = Animation::new(Duration::from_millis(900)).with_easing(lift_easing);
         let key = SharedString::from(format!("capture-lift:{}", image.path));
         let shade_click = (self.shell.clone(), self.tab_id.clone());
         let picture = div()
             .id("capture-picture")
             .absolute()
             .rounded(px(6.))
-            .border(px(1.))
-            .border_color(gpui::hsla(0., 0., 1., 0.7))
             .bg(gpui::white())
             .overflow_hidden()
             .shadow(vec![gpui::BoxShadow {
@@ -307,8 +310,17 @@ impl CaptureLayer {
             .occlude()
             .role(Role::Image)
             .aria_label(SharedString::from(session.name.clone()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(6.))
+                    .border(px(1.))
+                    .border_color(gpui::hsla(0., 0., 1., 0.7)),
+            )
             .child(img(PathBuf::from(&image.path)).size_full())
             .with_animation(key.clone(), lift.clone(), move |p, t| {
+                crate::motion::probe::sample("capture-picture", t);
                 let at = |a: f64, b: f64| px((a + (b - a) * f64::from(t)) as f32);
                 p.left(at(from.x, to.x))
                     .top(at(from.y, to.y))
@@ -351,7 +363,9 @@ impl CaptureLayer {
         for b in &BUTTONS {
             let (shell, tab, run) = (self.shell.clone(), self.tab_id.clone(), b.run);
             row = row.child(
-                bar_button(theme, b, compact).on_click(move |_, _, cx| run(&shell, &tab, cx)),
+                self.controls
+                    .track(b.id, bar_button(theme, b, compact))
+                    .on_click(move |_, _, cx| run(&shell, &tab, cx)),
             );
         }
         let close = (self.shell.clone(), self.tab_id.clone());
@@ -362,6 +376,10 @@ impl CaptureLayer {
                     div()
                         .mx(px(4.))
                         .text_size(px(11.))
+                        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                            "tnum".into(),
+                            1,
+                        )])))
                         .text_color(color(&theme.text_secondary))
                         .child(SharedString::from(size_text.clone())),
                 )
@@ -377,6 +395,7 @@ impl CaptureLayer {
                     .role(Role::Button)
                     .aria_label("Close")
                     .hover(|s| s.bg(color(&theme.toolbar_hover)))
+                    .active(|s| s.bg(color(&theme.toolbar_pressed)))
                     .tooltip(bay_widgets::tooltip("Close (esc)"))
                     .child(Icon::new("xmark").size(12.).color(color(&theme.icon)))
                     .on_click(move |_, _, cx| {
@@ -392,10 +411,10 @@ impl CaptureLayer {
             .child(row.child(measure(self.measured.clone(), cx.entity().downgrade())))
             .with_animation(
                 SharedString::from(format!("capture-bar:{}", image.path)),
-                Animation::new(Duration::from_millis(300)).with_easing(gpui::ease_out_quint()),
+                lift.clone(),
                 move |bar, t| {
-                    let t = (t * 1.4).min(1.);
-                    bar.opacity(t)
+                    crate::motion::probe::sample("capture-bar", t);
+                    bar.opacity((t * 1.4).clamp(0., 1.))
                         .mt(px(if above { 6. } else { -6. } * (1. - t)))
                 },
             );
@@ -414,14 +433,17 @@ impl CaptureLayer {
                     .inset_0()
                     .bg(shade)
                     .occlude()
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_click(move |_, _, cx| {
                         let (shell, tab) = shade_click.clone();
                         shell.update(cx, |s, cx| super::close(s, &tab, cx));
                     })
                     .with_animation(
                         SharedString::from(format!("capture-shade:{}", image.path)),
-                        Animation::new(Duration::from_millis(220)),
-                        |shade, t| shade.opacity(t),
+                        lift,
+                        |shade, t| {
+                            crate::motion::probe::sample("capture-shade", t);
+                            shade.opacity(t.clamp(0., 1.))
+                        },
                     ),
             )
             .child(picture)
@@ -450,8 +472,7 @@ fn measure(measured: Rc<Cell<f32>>, layer: gpui::WeakEntity<CaptureLayer>) -> im
 
 /// The lift's spring, as bouncySpring(14, 4): out quickly, a little past, and back.
 fn lift_easing(t: f32) -> f32 {
-    let (c1, u) = (1.2, t.clamp(0., 1.) - 1.);
-    1. + (c1 + 1.) * u.powi(3) + c1 * u.powi(2)
+    bay_runtime::motion::Spring::bouncy(14., 4.).progress(f64::from(t) * 0.9) as f32
 }
 
 impl Render for CaptureLayer {
@@ -479,7 +500,9 @@ impl Render for CaptureLayer {
             editor.update(cx, |e, cx| e.set_pane(self.pane, theme.clone(), cx));
             return div().absolute().inset_0().child(editor).into_any_element();
         }
-        self.editor = None;
+        if self.editor.take().is_some() {
+            self.focused = None;
+        }
         self.result(&session, &theme, window, cx)
     }
 }

@@ -8,6 +8,7 @@
 
 mod layer;
 mod markup;
+mod probe;
 mod quote;
 
 use std::collections::HashMap;
@@ -745,7 +746,7 @@ pub fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut A
 /// What the dev harness reads: each tab's capture and each window's toast.
 pub fn describe(cx: &App) -> Value {
     let Some(s) = cx.try_global::<CaptureState>() else {
-        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx) });
+        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx), "motionTrace":crate::motion::probe::describe() });
     };
     let sessions: serde_json::Map<String, Value> = s
         .captures
@@ -754,11 +755,13 @@ pub fn describe(cx: &App) -> Value {
         .filter_map(|tab| {
             let session = s.captures.session(&tab)?;
             let editor = s.layers.get(&tab).and_then(|layer| layer.read(cx).describe_editor(cx));
+            let controls = s.layers.get(&tab).map(|layer| layer.read(cx).describe_controls());
             Some((
                 tab,
                 serde_json::json!({
                     "phase": format!("{:?}", session.phase).to_lowercase(),
                     "editor": editor,
+                    "controls":controls,
                     "url": session.url,
                     "name": session.name,
                     "image": session.image.as_ref().map(|i| serde_json::json!({
@@ -769,7 +772,7 @@ pub fn describe(cx: &App) -> Value {
             ))
         })
         .collect();
-    serde_json::json!({ "sessions": sessions, "toasts": toast::describe(cx) })
+    serde_json::json!({ "sessions": sessions, "toasts": toast::describe(cx), "motionTrace":crate::motion::probe::describe() })
 }
 
 /// A check's step (`{"app": "capture", "dev": {…}}`): `{"begin": tab}`, `{"message": tab, "data": {…}}` as the page's
@@ -778,6 +781,39 @@ pub fn describe(cx: &App) -> Value {
 /// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
 /// notes what it would share.
 pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
+    if let Some(on) = dev["motionTrace"].as_bool() {
+        crate::motion::probe::enable(on);
+    }
+    if let Some(fixture) = dev
+        .get("fixture")
+        .filter(|_| std::env::var_os("BAY_BACKGROUND").is_some())
+    {
+        let Some(tab) = fixture["tab"]
+            .as_str()
+            .filter(|id| shell.store.tabs.contains_key(*id))
+        else {
+            return;
+        };
+        let Some(image) = CapturedImage::from_json(&fixture["image"]) else {
+            return;
+        };
+        let Some(root) = std::env::var_os("BAY_DATA_DIR") else {
+            return;
+        };
+        if !std::path::Path::new(&image.path).starts_with(root) {
+            return;
+        }
+        let captures = &mut state(cx).captures;
+        let url = shell.store.tabs.get(tab).map_or("", |tab| tab.url.as_str());
+        let generation = captures.start_selecting(tab, url);
+        captures.installed(tab, generation, false);
+        captures.shot(tab, generation, Some(image), None, "Parity Capture".into());
+        if fixture["markup"] == true {
+            captures.set_markup(tab, true);
+        }
+        cx.refresh_windows();
+        return;
+    }
     if let Some(args) = dev.get("editor") {
         if let Some(layer) = args["tab"]
             .as_str()

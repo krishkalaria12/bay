@@ -16,12 +16,12 @@ use bay_state::store::NewTab;
 use bay_theme::Theme;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, SharedString, div, img,
-    prelude::*, px,
+    AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div,
+    img, prelude::*, px,
 };
 
 use super::popover::{
-    arrow, heading, row, separator, surface, tile, tile_icon, toggle, value_button,
+    heading, row, separator, surface_with_arrow, tile, tile_icon, toggle, value_button,
 };
 use super::{PopoverSide, copy_text, state};
 use crate::app::{Shell, update_store};
@@ -33,7 +33,7 @@ const MAX_HEIGHT: f32 = 580.;
 const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
 /// A popover over `tab_id`'s page; a click round it closes it (Popover's modal backdrop).
-fn over(tab_id: &str, card: Div) -> AnyElement {
+fn over(tab_id: &str, card: impl gpui::IntoElement) -> AnyElement {
     let tab = tab_id.to_owned();
     div()
         .absolute()
@@ -62,7 +62,20 @@ pub fn placed(tab_id: &str, side: PopoverSide, body: AnyElement) -> AnyElement {
             None => d.left(px(side.left)),
         })
         .child(body);
-    over(tab_id, card)
+    over(
+        tab_id,
+        card.with_animation(
+            SharedString::from(format!("site-popover:{tab_id}")),
+            gpui::Animation::new(std::time::Duration::from_millis(170))
+                .with_easing(|t| 1. - (1. - t).powi(3)),
+            move |d, t| {
+                d.opacity(t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(if side.right.is_some() { 1. } else { 0. }, 0.))
+                    .mt(px(-4. * (1. - t)))
+            },
+        ),
+    )
 }
 
 /// Site Controls in the page's pane.
@@ -118,7 +131,20 @@ pub fn sidebar_controls(
         cx,
     )?;
     let card = div().absolute().left(px(left)).top(px(top)).child(body);
-    Some(over(&tab_id, card))
+    Some(over(
+        &tab_id,
+        card.with_animation(
+            SharedString::from(format!("sidebar-site-popover:{tab_id}")),
+            gpui::Animation::new(std::time::Duration::from_millis(170))
+                .with_easing(|t| 1. - (1. - t).powi(3)),
+            |d, t| {
+                d.opacity(t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(0., 0.))
+                    .mt(px(-4. * (1. - t)))
+            },
+        ),
+    ))
 }
 
 fn favicon(
@@ -141,13 +167,7 @@ fn favicon(
     let image = view.shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    match image {
-        Some(image) => img(image).size(px(20.)).rounded(px(4.)).into_any_element(),
-        None => Icon::new("globe")
-            .size(17.)
-            .color(color(&theme.icon))
-            .into_any_element(),
-    }
+    crate::command_bar::tab_icon(None, image, &url, 20., theme)
 }
 
 /// The panel itself.
@@ -220,6 +240,7 @@ fn panel(
                 .px(px(14.))
                 .pt(px(5.))
                 .text_size(px(11.))
+                .line_height(px(13.))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(cleared.clone())),
         );
@@ -277,6 +298,7 @@ fn panel(
                     .child(
                         div()
                             .text_size(px(12.))
+                            .line_height(px(15.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(&theme.text_primary))
                             .child(badge_text),
@@ -305,14 +327,11 @@ fn panel(
                     ),
             )
     };
-    let mut card = surface(theme, width)
+    let card = surface_with_arrow(theme, width, arrow_at)
         .relative()
         .child(scroll)
         .child(separator(theme))
         .child(footer);
-    if let Some(at) = arrow_at {
-        card = card.child(arrow(theme, at));
-    }
     Some(card.into_any_element())
 }
 
@@ -480,6 +499,7 @@ fn extensions(
             .child(
                 div()
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_primary))
                     .child("Extensions"),
@@ -488,6 +508,7 @@ fn extensions(
                 div()
                     .id("site-extensions-manage")
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .text_color(color(&theme.text_secondary))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -725,6 +746,7 @@ fn certificate(theme: &Theme, security: &model::SecurityInfo) -> AnyElement {
                 .flex()
                 .gap(px(8.))
                 .text_size(px(11.))
+                .line_height(px(13.))
                 .child(
                     div()
                         .w(px(82.))
@@ -798,6 +820,7 @@ fn details(
                 .child(
                     div()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(&theme.text_primary))
                         .truncate()
@@ -807,6 +830,7 @@ fn details(
                     d.child(
                         div()
                             .text_size(px(11.))
+                            .line_height(px(13.))
                             .text_color(color(&theme.text_secondary))
                             .truncate()
                             .child(SharedString::from(tab.title.clone())),

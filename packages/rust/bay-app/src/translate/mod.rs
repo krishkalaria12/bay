@@ -587,6 +587,21 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab = text("tab");
     match text("do") {
+        "fixture" if std::env::var_os("BAY_BACKGROUND").is_some() => {
+            let source = command["source"].as_str().unwrap_or("es");
+            let target = command["target"].as_str().unwrap_or("en");
+            STATE.with_borrow_mut(|s| {
+                s.tabs.clear(tab);
+                s.tabs.detected(tab, false, Some(source.to_owned()));
+                if command["status"] == "translating" || command["status"] == "translated" {
+                    let token = s.tabs.begin(tab, source, target, 0);
+                    if command["status"] == "translated" {
+                        s.tabs.translated(tab, &token);
+                    }
+                }
+            });
+            cx.refresh_windows();
+        }
         "inspect" => {
             let (shell, tab) = (shell.clone(), tab.to_owned());
             cx.spawn(async move |cx| {

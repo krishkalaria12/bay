@@ -11,7 +11,7 @@ use bay_theme::Theme;
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
-    SharedString, Stateful, Window, div, ease_in_out, prelude::*, px, rgb, rgba,
+    SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::app::update_store;
@@ -25,12 +25,6 @@ const ICON_CENTERS: [f32; 4] = [21., 56., 92., 127.];
 const BREADCRUMB_X: f32 = 153.;
 /// The traffic lights' room in a toolbar.
 pub const TRAFFIC_LIGHTS_OFFSET: f32 = 70.;
-
-const PEEK_INSET_SHARE: f32 = 0.09;
-const PEEK_INSET_MIN: f32 = 48.;
-const PEEK_CARD_GAP: f32 = 8.;
-const PEEK_BUTTON: f32 = 26.;
-const PEEK_FROM_SCALE: f32 = 0.12;
 
 /// Where a pane's toolbar puts its controls (window/geometry.ts ToolbarGeometry).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -284,7 +278,7 @@ pub fn render(
     if let Some(peek) = peek
         && let Some((_, rect)) = panes.iter().find(|(id, _)| *id == peek.from_id)
     {
-        root = root.child(peek_layer(view, theme, &peek, *rect, cx));
+        root = root.child(crate::peek::layer(view, theme, &peek, *rect, window, cx));
     }
     // The window's toast (toast.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
@@ -424,7 +418,12 @@ fn pane(
         });
         // The New Tab page's extras (NewTabExtras.tsx): Personalize.
         if !in_split {
-            body = body.children(crate::new_tab::extras(view, theme, cx));
+            body = body.children(crate::new_tab::extras(
+                view,
+                theme,
+                (rect.width as f32, page_height as f32),
+                cx,
+            ));
         }
     } else if let Some(page_name) = internal {
         body = body.child(internal_page(view, theme, tab_id, page_name));
@@ -493,6 +492,8 @@ fn pane(
             side,
             cx,
         ));
+        // The Boost editor over its page (TabPageCard's BoostEditor).
+        body = body.children(crate::boosts::overlay(view, tab_id, cx));
     }
     // What the page asks, and what Chrome offers for it (prompts/view.rs).
     if !elsewhere && !blank && internal.is_none() {
@@ -577,7 +578,7 @@ fn pane(
 }
 
 /// A page filling its card, with the card's corners at its top and bottom: a div's own clip is square to a native view.
-fn rounded_page(page: gpui::NativeView, top: f32, bottom: f32) -> impl IntoElement {
+pub(crate) fn rounded_page(page: gpui::NativeView, top: f32, bottom: f32) -> impl IntoElement {
     let radii = gpui::Corners {
         top_left: px(top),
         top_right: px(top),
@@ -1160,6 +1161,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
     div()
         .absolute()
         .inset_0()
+        .line_height(gpui::relative(1.23))
         .flex()
         .items_center()
         .justify_center()
@@ -1174,13 +1176,38 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .role(Role::Button)
                 .aria_label("Open search")
                 .child(
-                    Icon::new("plus")
-                        .size(34.)
-                        .weight(300)
-                        .color(color(&theme.text_tertiary)),
+                    div()
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .absolute()
+                                .group_hover("open-search", |d| d.opacity(0.))
+                                .child(
+                                    Icon::new("plus")
+                                        .size(34.)
+                                        .weight(300)
+                                        .color(color(&theme.text_tertiary)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .opacity(0.)
+                                .group_hover("open-search", |d| d.opacity(1.))
+                                .child(
+                                    Icon::new("plus")
+                                        .size(34.)
+                                        .weight(300)
+                                        .color(color(&theme.text_secondary)),
+                                ),
+                        ),
                 )
                 .child(
                     div()
+                        .id("open-search-button")
                         .flex()
                         .items_center()
                         .gap(px(9.))
@@ -1188,10 +1215,18 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         .py(px(10.))
                         .rounded(px(12.))
                         .group_hover("open-search", |b| b.bg(color(&theme.toolbar_hover)))
+                        .group_active("open-search", |b| b.bg(color(&theme.toolbar_pressed)))
                         .child(
-                            Icon::new("magnifyingglass")
-                                .size(14.)
-                                .color(color(&theme.text_secondary)),
+                            div()
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("magnifyingglass")
+                                        .size(14.)
+                                        .color(color(&theme.text_secondary)),
+                                ),
                         )
                         .child(
                             div()
@@ -1337,6 +1372,13 @@ fn find_bar(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let none = find.count == Some(0) && !find.query.is_empty();
+    let ink = (
+        color(&theme.text_primary).into(),
+        color(&theme.selection).into(),
+    );
+    for field in [view.find_field.clone(), view.replace_field.clone()] {
+        field.update(cx, |f, cx| f.set_ink(ink.0, ink.1, cx));
+    }
     let separator = if theme.dark {
         rgba(0xffffff1f)
     } else {
@@ -1359,12 +1401,19 @@ fn find_bar(
             .justify_center()
             .rounded(px(6.))
             .role(Role::Button)
-            .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
-            .child(Icon::new(symbol).size(11.).color(color(if enabled {
-                &theme.icon
-            } else {
-                &theme.icon_disabled
-            })))
+            .when(enabled, |b| {
+                b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
+            })
+            .child(
+                Icon::new(symbol)
+                    .size(if symbol == "xmark" { 11. } else { 12. })
+                    .color(color(if enabled {
+                        &theme.icon
+                    } else {
+                        &theme.icon_disabled
+                    })),
+            )
     };
     let count: AnyElement = if none {
         div()
@@ -1409,11 +1458,19 @@ fn find_bar(
             .items_center()
             .gap(px(4.))
             .child(
-                Icon::new("arrow.triangle.swap")
-                    .size(12.)
-                    .color(color(&theme.text_secondary)),
+                div()
+                    .size(px(16.))
+                    .mr(px(3.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("arrow.triangle.swap")
+                            .size(12.)
+                            .color(color(&theme.text_secondary)),
+                    ),
             )
-            .child(div().flex_1().child(view.replace_field.clone()))
+            .child(div().ml(px(-3.)).flex_1().child(view.replace_field.clone()))
             .when_some(view.find_note.clone(), |row, (text, is_error)| {
                 row.child(
                     div()
@@ -1450,46 +1507,74 @@ fn find_bar(
         .aria_label("Find on Page")
         .with_animation(
             SharedString::from(format!("find-in:{tab_id}")),
-            Animation::new(Duration::from_millis(160)).with_easing(ease_in_out),
+            Animation::new(Duration::from_millis(160)).with_easing(|t| 1. - (1. - t).powi(3)),
             |bar, t| bar.opacity(t).mt(px(-6. * (1. - t))),
         )
         .child(
-            GlassPanel::new(theme).radius(12.).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(40.))
-                            .pl(px(11.))
-                            .pr(px(4.))
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .child(
-                                Icon::new("magnifyingglass")
-                                    .size(13.)
-                                    .color(color(&theme.text_secondary)),
-                            )
-                            .child(div().ml(px(5.)).flex_1().child(view.find_field.clone()))
-                            .child(count)
-                            .child(small("find-up", "chevron.up", has_matches).on_click(
-                                move |_, _, cx| up.update(cx, |v, cx| v.find_step(&t1, false, cx)),
-                            ))
-                            .child(small("find-down", "chevron.down", has_matches).on_click(
-                                move |_, _, cx| down.update(cx, |v, cx| v.find_step(&t2, true, cx)),
-                            ))
-                            .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
-                            .child(
-                                small("find-close", "xmark", true)
-                                    .aria_label("Done")
-                                    .on_click(move |_, window, cx| {
-                                        close.update(cx, |v, cx| v.close_find(&t3, window, cx))
-                                    }),
-                            ),
-                    )
-                    .children(replace_row),
-            ),
+            div()
+                .rounded(px(12.))
+                .bg(color(&theme.panel))
+                .border(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                    offset: gpui::point(px(0.), px(6.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .h(px(40.))
+                                .pl(px(11.))
+                                .pr(px(4.))
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .size(px(16.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new("magnifyingglass")
+                                                .size(13.)
+                                                .color(color(&theme.text_secondary)),
+                                        ),
+                                )
+                                // The shared field pads its text by 4 pt, AppKit's by 1.
+                                .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
+                                .child(count)
+                                .child(small("find-up", "chevron.up", has_matches).on_click(
+                                    move |_, _, cx| {
+                                        if has_matches {
+                                            up.update(cx, |v, cx| v.find_step(&t1, false, cx));
+                                        }
+                                    },
+                                ))
+                                .child(small("find-down", "chevron.down", has_matches).on_click(
+                                    move |_, _, cx| {
+                                        if has_matches {
+                                            down.update(cx, |v, cx| v.find_step(&t2, true, cx));
+                                        }
+                                    },
+                                ))
+                                .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
+                                .child(
+                                    small("find-close", "xmark", true)
+                                        .aria_label("Done")
+                                        .on_click(move |_, window, cx| {
+                                            close.update(cx, |v, cx| v.close_find(&t3, window, cx))
+                                        }),
+                                ),
+                        )
+                        .children(replace_row),
+                ),
         )
         .into_any_element()
 }
@@ -1515,171 +1600,11 @@ fn text_button(
         } else {
             &theme.icon_disabled
         }))
-        .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+        .when(enabled, |b| {
+            b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        })
         .child(title)
-}
-
-// MARK: Peek (linkOverlay/PeekLayer.tsx)
-
-fn peek_layer(
-    view: &BrowserWindow,
-    theme: &Theme,
-    peek: &bay_state::store::Peek,
-    rect: Rect,
-    cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let shell = view.shell.read(cx);
-    let page = shell.live(&peek.tab_id).map(|live| live.native.clone());
-    let width = rect.width as f32;
-    let inset = (width * PEEK_INSET_SHARE).max(PEEK_INSET_MIN).round();
-    let (dim, close, keep, split) = (
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-    );
-    let (w1, w2, w3, w4) = (
-        view.id.clone(),
-        view.id.clone(),
-        view.id.clone(),
-        view.id.clone(),
-    );
-    let button = |id: &'static str, symbol: &'static str, label: &'static str| {
-        div()
-            .id(id)
-            .size(px(PEEK_BUTTON))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow_sm()
-            .role(Role::Button)
-            .aria_label(label)
-            .hover(|b| {
-                b.bg(if theme.dark {
-                    rgb(0x3a3a3d)
-                } else {
-                    rgb(0xf2f2f4)
-                })
-            })
-            .active(|b| b.opacity(0.85))
-            .child(
-                Icon::new(symbol)
-                    .size(11.)
-                    .weight(600)
-                    .color(color(&theme.text_primary)),
-            )
-    };
-    let animation = Animation::new(Duration::from_millis(300)).with_easing(gpui::ease_out_quint());
-    div()
-        .absolute()
-        .left(px(rect.x as f32))
-        .top(px(rect.y as f32))
-        .w(px(width))
-        .h(px(rect.height as f32))
-        .child(
-            div()
-                .id("peek-dim")
-                .absolute()
-                .inset_0()
-                .rounded(px(layout::CARD_RADIUS))
-                .bg(if theme.dark {
-                    rgba(0x161618d6)
-                } else {
-                    rgba(0xeeeef1db)
-                })
-                .role(Role::Button)
-                .aria_label("Close Peek")
-                .on_click(move |_, _, cx| {
-                    let w = w1.clone();
-                    update_store(&dim, cx, |b| b.close_peek(&w));
-                })
-                .with_animation(
-                    SharedString::from(format!("peek-dim:{}", peek.tab_id)),
-                    animation.clone(),
-                    |d, t| d.opacity(t),
-                ),
-        )
-        .child(
-            div()
-                .id("peek-card")
-                .absolute()
-                .left(px(inset))
-                .right(px(inset))
-                .top(px(PEEK_CARD_GAP))
-                .bottom(px(PEEK_CARD_GAP))
-                .rounded(px(layout::CARD_RADIUS + 2.))
-                .overflow_hidden()
-                .bg(if theme.dark {
-                    rgb(0x1e1e20)
-                } else {
-                    rgb(0xffffff)
-                })
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow_lg()
-                .occlude()
-                .children(page.map(|page| {
-                    let radius = layout::CARD_RADIUS + 1.5;
-                    rounded_page(page, radius, radius)
-                }))
-                .with_animation(
-                    SharedString::from(format!("peek-card:{}", peek.tab_id)),
-                    animation.clone(),
-                    |card, t| {
-                        card.opacity((t / 0.3).min(1.))
-                            .scale(PEEK_FROM_SCALE + (1. - PEEK_FROM_SCALE) * t)
-                    },
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(PEEK_CARD_GAP))
-                .left(px(width - inset + 10.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    button("peek-close", "xmark", "Close").on_click(move |_, _, cx| {
-                        let w = w2.clone();
-                        update_store(&close, cx, |b| b.close_peek(&w));
-                    }),
-                )
-                .child(
-                    button(
-                        "peek-keep",
-                        "arrow.up.left.and.arrow.down.right",
-                        "Open as Tab",
-                    )
-                    .on_click(move |_, _, cx| {
-                        let w = w3.clone();
-                        update_store(&keep, cx, |b| {
-                            b.keep_peek(&w);
-                        });
-                    }),
-                )
-                .child(
-                    button("peek-split", "rectangle.split.2x1", "Split View").on_click(
-                        move |_, _, cx| {
-                            let w = w4.clone();
-                            update_store(&split, cx, |b| b.split_peek(&w));
-                        },
-                    ),
-                )
-                .with_animation(
-                    SharedString::from(format!("peek-buttons:{}", peek.tab_id)),
-                    animation,
-                    |d, t| {
-                        let t = ((t - 0.6) / 0.4).clamp(0., 1.);
-                        d.opacity(t).ml(px((1. - t) * -8.))
-                    },
-                ),
-        )
-        .into_any_element()
 }
 
 /// The keys the card's fields take.

@@ -35,6 +35,7 @@ pub fn button(shell: &Entity<Shell>, theme: &Theme, tab: &str) -> Option<AnyElem
             .justify_center()
             .rounded(px(6.))
             .hover(|d| d.bg(color(&theme.toolbar_hover)))
+            .active(|d| d.bg(color(&theme.toolbar_pressed)))
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(tip.clone()))
             .tooltip(bay_widgets::tooltip(tip))
@@ -73,7 +74,11 @@ pub fn menu(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
                 )
             },
         )
-        .symbol("translate"),
+        .symbol(if translated {
+            "arrow.uturn.backward"
+        } else {
+            "translate"
+        }),
         MenuItem::action("choose", "Choose Another Language…").symbol("globe"),
     ];
     if !bay_state::store::is_incognito_space(&t.space_id) {

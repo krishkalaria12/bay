@@ -402,6 +402,8 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
                 .is_some_and(|f| f.open);
             if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) {
                 b.close_panel(&window_id);
+            } else if let Some(peek) = b.shown_peek(&window_id) {
+                crate::peek::dismiss(&window_id, &peek.tab_id, cx);
             } else if let (true, Some(id)) = (find_open, &tab_id) {
                 b.set_find(id, |find| find.open = false);
             } else if let Some(id) = tab_id.clone() {

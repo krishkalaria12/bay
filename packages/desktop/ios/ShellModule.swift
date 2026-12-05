@@ -2,21 +2,6 @@ import AppKit
 import ExpoModulesCore
 import UniformTypeIdentifiers
 
-public enum OpenURLInbox {
-  struct Batch {
-    let urls: [String]
-    let sourceApp: String?
-  }
-
-  static var pending: [Batch] = []
-  static var deliver: ((Batch) -> Void)?
-
-  public static func receive(_ urls: [URL], sourceApp: String? = nil) {
-    let batch = Batch(urls: urls.map(\.absoluteString), sourceApp: sourceApp)
-    if let deliver { deliver(batch) } else { pending.append(batch) }
-  }
-}
-
 /// JS saves (the session and history run to megabytes) land on a background queue instead of blocking the JS
 /// thread for the write. A read sees the newest save of a document even before it's on disk, a save never lands
 /// after a newer one of the same document, and quitting waits for the queue. A save that fails stays staged (reads

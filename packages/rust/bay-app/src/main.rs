@@ -54,14 +54,17 @@ mod new_tab;
 #[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
+mod overlay_probe;
+#[cfg(target_os = "macos")]
 mod page_engines;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
+mod peek;
+#[cfg(target_os = "macos")]
 mod plugins;
 #[cfg(target_os = "macos")]
 mod profile_cleanup;
-#[cfg(target_os = "macos")]
 mod prompts;
 #[cfg(target_os = "macos")]
 mod routes;
@@ -93,6 +96,8 @@ mod toast;
 mod tokens;
 #[cfg(target_os = "macos")]
 mod translate;
+#[cfg(target_os = "macos")]
+mod updates;
 #[cfg(target_os = "macos")]
 mod window;
 

@@ -4,16 +4,18 @@ use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, div, px,
 };
 use serde_json::Value;
 
 use super::engine_icons::render as site_icon;
 use crate::app::update_store;
-use crate::pages::button;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, setting_pop_up, setting_toggle};
+use crate::settings::controls::push_button as button;
+use crate::settings::controls::{
+    group, pop_up_row, row, section_header, set_setting, setting_toggle,
+};
 
 /// Settings › Search (SearchPane): shortcut style, the default engine, custom engines and common shortcuts,
 /// suggestions and the calculator.
@@ -23,45 +25,55 @@ pub(super) fn search(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let shell = view.shell.clone();
-    let (engines, selected, ddg, extensions_default) = {
+    let (engines, selected, ddg, extension_engines) = {
         let s = &shell.read(cx).store.settings;
-        let engines = s.search_engines();
-        // An extension that took over the default search engine holds it.
-        let controlling = s
-            .value("extensionSearchEngines")
-            .and_then(Value::as_array)
-            .and_then(|list| {
-                list.iter()
-                    .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true))
-            })
-            .and_then(|e| e.get("extensionId").and_then(Value::as_str))
-            .map(|id| format!("extension:{id}"));
-        let selected = controlling
-            .clone()
-            .or_else(|| s.str("searchEngine").map(str::to_owned))
-            .unwrap_or_default();
         (
-            engines,
-            selected,
+            s.search_engines(),
+            s.search_engine().id,
             s.str("searchShortcutMode") == Some("duckduckgo"),
-            controlling.is_some(),
+            s.value("extensionSearchEngines")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
         )
     };
+    let controlling = extension_engines
+        .iter()
+        .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true));
+    let extensions_default = controlling.is_some();
     let form = form_colors(theme.dark);
     let engine_row = |e: &bay_core::input::engines::SearchEngine,
                       editable: bool,
                       cx: &mut Context<SettingsWindow>| {
-        let description = if e.custom {
+        let description = if let Some(id) = e.id.strip_prefix("extension:") {
+            let name = extension_engines
+                .iter()
+                .find(|e| e.get("extensionId").and_then(Value::as_str) == Some(id))
+                .and_then(|e| e.get("extensionName"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("an extension");
+            format!(
+                "{}Added by {name}",
+                if e.keyword.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} · ", e.keyword)
+                }
+            )
+        } else if e.custom {
+            let error =
+                bay_core::input::engines::validate_engine(&e.name, &e.keyword, &e.url, &[], None);
             format!(
                 "{}{} · {}",
                 if ddg { "!" } else { "" },
                 e.keyword.trim_start_matches('!'),
-                e.url
+                error.as_deref().unwrap_or(&e.url)
             )
         } else {
             e.keyword.clone()
         };
-        let mut controls = div().flex().items_center().gap(px(8.));
+        let mut controls = div().flex().items_center().gap(px(12.));
         if editable {
             let (id, name, keyword, url) = (
                 e.id.clone(),
@@ -70,29 +82,22 @@ pub(super) fn search(
                 e.url.clone(),
             );
             controls = controls.child(
-                div()
-                    .id(SharedString::from(format!("engine-edit-{}", e.id)))
-                    .tooltip(bay_widgets::tooltip("Edit"))
-                    .size(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .hover(|d| d.bg(color(form.control_hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_engine_sheet(
-                            Some(id.clone()),
-                            false,
-                            (&name, &keyword, &url),
-                            window,
-                            cx,
-                        )
-                    }))
-                    .child(
-                        Icon::new("pencil")
-                            .size(11.)
-                            .color(color(&theme.text_secondary)),
-                    ),
+                super::parts::icon_button(
+                    format!("engine-edit-{}", e.id),
+                    "pencil",
+                    "Edit",
+                    false,
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_engine_sheet(
+                        Some(id.clone()),
+                        false,
+                        (&name, &keyword, &url),
+                        window,
+                        cx,
+                    )
+                })),
             );
         }
         controls = if e.id == selected {
@@ -104,10 +109,18 @@ pub(super) fn search(
                     .justify_end()
                     .gap(px(5.))
                     .child(
-                        Icon::new("checkmark")
-                            .size(11.)
-                            .weight(600)
-                            .color(color(form.accent)),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new("checkmark")
+                                    .size(11.)
+                                    .weight(600)
+                                    .color(color(form.accent)),
+                            ),
                     )
                     .child(
                         div()
@@ -119,13 +132,15 @@ pub(super) fn search(
         } else {
             let (shell, id) = (shell.clone(), e.id.clone());
             controls.child(
-                button(
+                crate::settings::controls::button(
                     SharedString::from(format!("engine-default-{}", e.id)),
                     "Make Default",
-                    false,
+                    crate::settings::controls::ButtonKind::Default,
+                    None,
+                    !extensions_default,
                     theme,
                 )
-                .when(extensions_default, |b| b.opacity(0.45))
+                .min_w(px(92.))
                 .on_click(move |_, _, cx| {
                     if !extensions_default {
                         update_store(&shell, cx, |b| b.set_search_engine(&id));
@@ -146,11 +161,54 @@ pub(super) fn search(
             Some(controls.into_any_element()),
         )
     };
-    let built_in: Vec<AnyElement> = engines
+    let mut built_in: Vec<AnyElement> = engines
         .iter()
         .filter(|e| !e.custom && !e.id.starts_with("extension:"))
         .map(|e| engine_row(e, false, cx))
         .collect();
+    if let Some(controlling) = controlling {
+        let field = |key| {
+            controlling
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let (profile, id, name) = (
+            field("profile"),
+            field("extensionId"),
+            field("extensionName"),
+        );
+        let manage = crate::settings::controls::button(
+            "search-manage-extension",
+            "Manage",
+            crate::settings::controls::ButtonKind::Default,
+            None,
+            true,
+            theme,
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.nav.go("extensions", None);
+            cx.notify();
+        }));
+        let disable = crate::settings::controls::button(
+            "search-disable-extension",
+            "Disable",
+            crate::settings::controls::ButtonKind::Default,
+            None,
+            true,
+            theme,
+        )
+        .on_click(move |_, _, cx| crate::extensions::set_enabled(&profile, &id, false, cx));
+        built_in.insert(0, crate::settings::controls::icon_row(
+            theme,
+            div().size(px(18.)).flex_none().flex().items_center().justify_center()
+                .child(Icon::new("puzzlepiece.extension").size(13.).color(color(form.accent))).into_any_element(),
+            &format!("{} is controlling this setting", if name.is_empty() { "An extension" } else { &name }),
+            Some("To change your default search engine, disable the extension or manage its settings."),
+            Some(div().flex().gap(px(12.)).child(manage).child(disable).into_any_element()),
+        ));
+    }
     let custom: Vec<_> = engines.iter().filter(|e| e.custom).cloned().collect();
     let custom_keywords: Vec<String> = custom.iter().map(|e| e.keyword.to_lowercase()).collect();
     let custom_rows: Vec<AnyElement> = if custom.is_empty() {
@@ -205,41 +263,59 @@ pub(super) fn search(
         section_header(theme, "Search shortcuts", None),
         group(
             theme,
-            vec![setting_pop_up(
-                &shell,
-                theme,
-                "searchShortcutMode",
-                "Shortcut mode",
-                Some(if ddg {
-                    "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
-                } else {
-                    "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
-                }),
-                &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
-                cx,
-            )],
+            vec![{
+                let shell = shell.clone();
+                pop_up_row(
+                    theme,
+                    "Shortcut mode",
+                    Some(if ddg {
+                        "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
+                    } else {
+                        "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
+                    }),
+                    &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
+                    if ddg { "duckduckgo" } else { "arc" },
+                    160.,
+                    move |v, cx| {
+                        set_setting(
+                            &shell,
+                            "searchShortcutMode",
+                            Value::String(v.to_owned()),
+                            cx,
+                        )
+                    },
+                )
+            }],
         ),
-        section_header(theme, "Default search engine", Some("Used by the command bar and the New Tab page.")),
+        section_header(
+            theme,
+            "Default search engine",
+            Some("Used by the command bar and the New Tab page."),
+        ),
         group(theme, built_in),
-        div()
-            .flex()
-            .items_end()
-            .child(div().flex_1().child(section_header(
-                theme,
-                "Other search engines",
-                Some(if ddg {
-                    "Custom shortcuts work as bangs: a shortcut named yt becomes !yt. Custom shortcuts override matching built-in bangs."
-                } else {
-                    "Configure shortcuts here for either mode. Type a shortcut and press Tab to search a site directly."
-                }),
-            )))
-            .child(
-                div().mb(px(8.)).child(
-                    button("engine-add", "Add…", false, theme)
-                        .on_click(cx.listener(|this, _, window, cx| this.open_engine_sheet(None, false, ("", "", ""), window, cx))),
-                ),
-            )
-            .into_any_element(),
+        super::parts::header_with_action(
+            theme,
+            "Other search engines",
+            Some(if ddg {
+                "Custom shortcuts work as bangs: a shortcut named yt becomes !yt. Custom shortcuts override matching built-in bangs."
+            } else {
+                "Configure shortcuts here for either mode. Type a shortcut and press Tab to search a site directly."
+            }),
+            vec![
+                crate::settings::controls::button(
+                    "engine-add",
+                    "Add…",
+                    crate::settings::controls::ButtonKind::Default,
+                    Some("plus"),
+                    true,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_engine_sheet(None, false, ("", "", ""), window, cx)
+                }))
+                .into_any_element(),
+            ],
+        ),
         group(theme, custom_rows),
     ];
     if !common.is_empty() {

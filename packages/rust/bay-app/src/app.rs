@@ -73,6 +73,7 @@ const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(30
 pub enum Inbound {
     Window(WindowEvent),
     TabStrip(serde_json::Value),
+    Switcher(String),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
@@ -166,6 +167,7 @@ fn launch() {
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
         crate::chrome_tabs::start(&shell, cx);
+        crate::window::start_switcher_capture(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -173,6 +175,7 @@ fn launch() {
         crate::plugins::start(&shell, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
+        crate::updates::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -855,6 +858,7 @@ impl Shell {
 
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
         // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
         crate::calendar::follow(&mut self.store, cx);
@@ -1334,9 +1338,14 @@ impl Shell {
     }
 
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
+            Inbound::Switcher(input) => {
+                let shell = cx.entity();
+                cx.defer(move |cx| crate::window::switcher_input(&shell, &input, cx));
+            }
             Inbound::Page { token, name, json } => {
                 if crate::extensions::page_event(token, &name, &json, cx) {
                     return;
@@ -1369,7 +1378,7 @@ impl Shell {
                     && !crate::capture::escape(self, &tab_id, cx)
                     && !crate::boosts::escape(self, &tab_id, cx)
                 {
-                    self.escape_in_page(&tab_id);
+                    self.escape_in_page(&tab_id, cx);
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" {
@@ -1442,6 +1451,10 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::mac::set_active(active);
+                if !active {
+                    let shell = cx.entity();
+                    cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
+                }
                 cx.defer(move |cx| crate::extensions::set_active(active, cx));
             }
             Inbound::App(AppEvent::Pressure(level)) => {
@@ -1487,12 +1500,12 @@ impl Shell {
 
     /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
     /// Bay.
-    fn escape_in_page(&mut self, tab_id: &str) {
+    fn escape_in_page(&mut self, tab_id: &str, cx: &mut App) {
         let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
         };
-        if self.store.shown_peek(&window_id).is_some() {
-            self.store.close_peek(&window_id);
+        if let Some(peek) = self.store.shown_peek(&window_id) {
+            crate::peek::dismiss(&window_id, &peek.tab_id, cx);
         } else if self.store.find.get(tab_id).is_some_and(|f| f.open) {
             self.store.set_find(tab_id, |find| {
                 find.open = false;
@@ -1612,12 +1625,21 @@ impl Shell {
         let media_state = &self.media;
         let page_facts = &self.pages;
         let settings_window = self.settings_window;
+        let space_panel = crate::space_panel::describe(self, cx);
         let live_windows = &self.open;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
             changed = harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
+                    "overlays" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::overlay_probe::dev(&shell, command, cx)))
+                    }
+                    "newMenu" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::sidebar::new_menu::dev(&shell, command, cx)))
+                    }
                     "keys" => {
                         keys_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
@@ -1707,6 +1729,12 @@ impl Shell {
                             crate::boosts::dev(&shell, &args, cx);
                         });
                         Some(Ok(crate::boosts::describe(cx)))
+                    }
+                    "newTab" => {
+                        let window = command["window"].as_str().unwrap_or("w1").to_owned();
+                        let args = command.clone();
+                        cx.defer(move |cx| crate::new_tab::dev(&window, &args, cx));
+                        Some(Ok(crate::new_tab::describe(cx)))
                     }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
@@ -1808,6 +1836,16 @@ impl Shell {
                         });
                         Some(Ok(serde_json::Value::Null))
                     }
+                    "reduceMotion" => {
+                        if let Some(reduce) = command["on"].as_bool() {cx.set_reduce_motion(reduce);}
+                        Some(Ok(serde_json::json!({"reduceMotion":cx.reduce_motion()})))
+                    }
+                    "spacePanel" => {
+                        let request = command.clone();
+                        let shell = cx.entity();
+                        cx.defer(move |cx| crate::space_panel::dev(&request, &shell, cx));
+                        Some(Ok(space_panel.clone()))
+                    }
                     // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
                     // import::dev), answering where they are.
                     kind @ ("onboarding" | "import") => {
@@ -1866,6 +1904,7 @@ impl Shell {
                         });
                         Some(Ok(state))
                     }
+                    "updates" => Some(Ok(crate::updates::dev(command, cx))),
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
@@ -1907,6 +1946,7 @@ impl Shell {
                         });
                         Some(Ok(crate::motion::describe()))
                     }
+                    "peek" => Some(Ok(crate::peek::describe(cx))),
                     // Site Controls, zoom, previews and selection, deferred until this poll ends.
                     "site" => {
                         let (entity, request) = (cx.entity(), command.clone());
@@ -1981,8 +2021,9 @@ impl Shell {
             && let Some(handle) = self.settings_window
         {
             let steps = steps.clone();
+            let handle: gpui::AnyWindowHandle = handle.into();
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = cx.update_window(handle, |_, window, _| {
                     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                     if let Ok(h) = HasWindowHandle::window_handle(window)
                         && let RawWindowHandle::AppKit(appkit) = h.as_raw()
@@ -2083,7 +2124,11 @@ impl Shell {
                                 gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
                                     .ok();
                             if let Some(keystroke) = parsed {
-                                window.dispatch_keystroke(keystroke, cx);
+                                window.dispatch_keystroke(keystroke.clone(), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                                    cx,
+                                );
                             }
                         }
                     });

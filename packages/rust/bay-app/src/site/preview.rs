@@ -105,13 +105,21 @@ fn action(
         .role(Role::Button)
         .hover(move |s| s.bg(hover))
         .child(
-            Icon::new(icon)
-                .size(11.)
-                .color(color(&theme.text_secondary)),
+            div()
+                .size(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(icon)
+                        .size(11.)
+                        .color(color(&theme.text_secondary)),
+                ),
         )
         .child(
             div()
                 .text_size(px(12.))
+                .line_height(px(15.))
                 .text_color(color(&theme.text_primary))
                 .child(label),
         )
@@ -161,12 +169,19 @@ pub fn card(
             .bg(color(&theme.panel))
             .border(px(0.5))
             .border_color(color(&theme.panel_border))
-            .shadow_lg()
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., 0.18),
+                offset: gpui::point(px(0.), px(6.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .occlude()
             .child(
                 div()
                     .mb(px(6.))
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_primary))
                     .line_clamp(2)
@@ -176,6 +191,7 @@ pub fn card(
                 div()
                     .mb(px(8.))
                     .text_size(px(11.5))
+                    .line_height(px(14.))
                     .text_color(color(&theme.text_secondary))
                     .truncate()
                     .child(SharedString::from(preview.link.url.clone())),

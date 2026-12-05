@@ -131,7 +131,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     let manifest = &entry.manifest;
     let id = manifest.id.clone();
     let on = entry.enabled;
-    let details = crate::pages::button(
+    let details = crate::settings::controls::push_button(
         SharedString::from(format!("plugin-details-{id}")),
         "Details…",
         false,
@@ -150,9 +150,16 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     )
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
-    let icon = Icon::new("puzzlepiece.extension")
-        .size(14.)
-        .color(color(&theme.text_secondary))
+    let icon = div()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new("puzzlepiece.extension")
+                .size(14.)
+                .color(color(&theme.text_secondary)),
+        )
         .into_any_element();
     icon_row(
         theme,
@@ -227,7 +234,7 @@ fn setting_row(
                 .map(|o| Choice::Option(o.value.clone(), o.title.clone()))
                 .collect(),
             value.as_str().unwrap_or_default(),
-            150.,
+            120.,
             false,
             theme,
             move |v, cx| set(&pid, &key, json!(v), cx),
@@ -376,7 +383,7 @@ pub(super) fn plugin_sheet(
             .child(remove)
             .child(div().flex_1())
             .child(
-                crate::pages::button("plugin-done", "Done", true, theme)
+                crate::settings::controls::push_button("plugin-done", "Done", true, theme)
                     .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx))),
             )
             .into_any_element(),
@@ -461,7 +468,7 @@ pub(super) fn pane(
     if !problems.is_empty() {
         let again = div()
             .id("plugins-check-again")
-            .child(crate::pages::button(
+            .child(crate::settings::controls::push_button(
                 "plugins-check-again-button",
                 "Check Again",
                 false,

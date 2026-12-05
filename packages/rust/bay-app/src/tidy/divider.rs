@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use bay_runtime::tidy_tabs::Wave;
+use bay_runtime::tidy_tabs::{DividerWave, Wave};
 use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::color;
@@ -26,7 +26,7 @@ const TIDY_WIDTH: f32 = 42.;
 
 thread_local! {
     /// Each space's wave.
-    static WAVES: RefCell<HashMap<String, Wave>> = RefCell::default();
+    static WAVES: RefCell<HashMap<String, DividerWave>> = RefCell::default();
 }
 
 /// Whether the space's divider offers Tidy, and whether its tabs are being sorted.
@@ -55,30 +55,26 @@ pub fn has_buttons(b: &Browser, window_id: &str, space_id: Option<&str>) -> bool
 }
 
 /// Whether the window's divider is moving: it keeps asking for frames.
-pub fn waving(b: &Browser, window_id: &str) -> bool {
+pub fn waving(b: &Browser, window_id: &str, cx: &App) -> bool {
     let now = crate::motion::now();
     b.windows.get(window_id).is_some_and(|w| {
         WAVES.with_borrow(|waves| waves.get(&w.space_id).is_some_and(|wave| wave.shown(now)))
-            || STATE.with_borrow(|s| s.tabs.is_running(&w.space_id))
+            || (!cx.reduce_motion() && STATE.with_borrow(|s| s.tabs.is_running(&w.space_id)))
     })
 }
 
-fn reduce_motion() -> bool {
-    bay_engine::macos::swift::ask("tidyTabs.reduceMotion", &serde_json::json!({})) == true
-}
-
 /// The space's wave as it is now, following whether its tabs are being sorted.
-fn wave(space_id: &str, running: bool) -> Option<Wave> {
+fn wave(space_id: &str, running: bool, reduced: bool) -> Option<Wave> {
     let now = crate::motion::now();
     WAVES.with_borrow_mut(|waves| {
-        let wave = waves.entry(space_id.to_owned()).or_default();
-        wave.set_running(running && !reduce_motion(), now);
-        let out = *wave;
-        if !out.shown(now) {
+        let out = waves
+            .entry(space_id.to_owned())
+            .or_default()
+            .update(running, reduced, now);
+        if out.is_none() {
             waves.remove(space_id);
-            return None;
         }
-        Some(out)
+        out
     })
 }
 
@@ -128,7 +124,7 @@ pub fn divider(
     let (offered, running) = offer(b, window_id, &space);
     let tidy_shown = offered || running;
     let clearable = b.has_clearable_tabs(window_id, Some(&space));
-    let wave = wave(&space, running);
+    let wave = wave(&space, running, cx.reduce_motion());
     let inset = if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
     let label = |id: &'static str, text: &'static str, lit: bool| {
         let hover = color(&theme.text_primary);

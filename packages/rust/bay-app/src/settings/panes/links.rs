@@ -5,7 +5,7 @@ use bay_runtime::links_pane as links;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
@@ -192,7 +192,7 @@ pub(super) fn rule_sheet(
     }
     let kind_pop_up = {
         let set = set.clone();
-        parts::pop_up(
+        parts::pop_up_control(
             "rule-match",
             kinds,
             &sheet.match_type,
@@ -204,6 +204,8 @@ pub(super) fn rule_sheet(
                 set(Box::new(move |s| s.match_type = v.clone()))(cx)
             },
         )
+        .w_full()
+        .into_any_element()
     };
     let missing = sheet
         .destination
@@ -225,7 +227,7 @@ pub(super) fn rule_sheet(
         Choice::Option("littleBay".into(), "Little Bay".into()),
         Choice::Option("newWindow".into(), "New window".into()),
     ]);
-    let target_pop_up = parts::pop_up(
+    let target_pop_up = parts::pop_up_control(
         "rule-destination",
         targets,
         &sheet.destination,
@@ -236,7 +238,9 @@ pub(super) fn rule_sheet(
             let v = v.to_owned();
             set(Box::new(move |s| s.destination = v.clone()))(cx)
         },
-    );
+    )
+    .w_full()
+    .into_any_element();
     let (label, placeholder, help) = match sheet.match_type.as_str() {
         "contains" => (
             "URL or text",
@@ -303,15 +307,14 @@ pub(super) fn rule_sheet(
             })
             .child(div().flex_1())
             .child(
-                crate::pages::button("rule-cancel", "Cancel", false, theme).on_click(cx.listener(
-                    |this, _, _, cx| {
+                crate::settings::controls::push_button("rule-cancel", "Cancel", false, theme)
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.pane_state.rule_sheet = None;
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .child(
-                crate::pages::button(
+                crate::settings::controls::push_button(
                     "rule-save",
                     if editing { "Save" } else { "Add" },
                     true,
@@ -423,7 +426,7 @@ fn link_rules(
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
-                crate::pages::button(
+                crate::settings::controls::push_button(
                     SharedString::from(format!("rule-edit-{id}")),
                     "Edit…",
                     false,
@@ -436,17 +439,16 @@ fn link_rules(
             ],
         ));
     }
-    let add = div()
-        .id("rule-add")
-        .child(
-            crate::pages::button("rule-add-button", "Add…", false, theme).child(
-                bay_widgets::Icon::new("plus")
-                    .size(11.)
-                    .color(bay_widgets::color(&theme.text_primary)),
-            ),
-        )
-        .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
-        .into_any_element();
+    let add = crate::settings::controls::button(
+        "rule-add",
+        "Add…",
+        crate::settings::controls::ButtonKind::Default,
+        Some("plus"),
+        true,
+        theme,
+    )
+    .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
+    .into_any_element();
     vec![
         parts::header_with_action(
             theme,

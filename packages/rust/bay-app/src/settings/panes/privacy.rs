@@ -54,26 +54,54 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-const SHARING_TOGGLE: &str = crate::telemetry::SHARING_TITLE;
-const SHARING_SUMMARY: &str = crate::telemetry::SHARING_SUMMARY;
+const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
+const SHARING_SUMMARY: &str = "Crashes, errors, rough feature counts and speed. Never the sites you visit, anything you type or search, or what's in your tabs.";
 const WHATS_SENT: &str = "What's Sent";
 
-const SENT: [(&str, &[&str]); 3] = [
+pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
+    use gpui::Focusable;
+    match view.data.sheet.as_ref() {
+        Some(Sheet::AddList(sheet)) => [&sheet.url, &sheet.title]
+            .iter()
+            .any(|f| f.focus_handle(cx).is_focused(window)),
+        Some(Sheet::DnsTemplate(sheet)) => sheet.entry.focus_handle(cx).is_focused(window),
+        _ => false,
+    }
+}
+
+const SENT: [(&str, &[&str]); 5] = [
     (
-        "With every event",
+        "With everything",
         &[
-            "A random install ID, made on this computer, replaced each time sharing is turned back on",
-            "App version and build, macOS version, processor architecture, and whether it's a test build",
-            "An event ID and timestamp",
+            "A random install ID, made on this computer (a new one each time sharing is turned back on)",
+            "App version and build, operating system version, processor architecture, engine version",
+            "Whether it's a test build",
+        ],
+    ),
+    (
+        "Crashes and errors",
+        &[
+            "The error's type and message, with web addresses, paths, file names, quoted text and long numbers taken out",
+            "Function names, script file names and line numbers from the stack trace",
+            "After a crash: the exception type and name (never its message), and the function names where it was thrown and on the crashing thread, from this app's crash report",
+            "Warning and error log lines, cleaned the same way",
         ],
     ),
     (
         "Usage",
         &[
-            "Launches and whether the previous session ended cleanly",
-            "Session length in minutes",
-            "Counts of tabs, windows and spaces, once an hour",
-            "Which Settings sections you open",
+            "Launches, updates, and whether the last session ended cleanly",
+            "How many tabs and windows you open (a count, not which)",
+            "Opening split view, switching spaces and opening the command bar",
+            "The kind of command bar row you pick: history, bookmark, tab, address, search, calculator, emoji or action",
+            "Installing an extension, turning sync on or off, translating a page, and which Settings sections you open",
+        ],
+    ),
+    (
+        "Speed",
+        &[
+            "Time to the first window, space switch time, and command bar speed (a sample of keystrokes)",
+            "Memory use and the number of tabs, once an hour",
         ],
     ),
     (
@@ -314,6 +342,7 @@ pub(super) fn pane(
     if let Some(s) = state.as_ref() {
         out.push(
             kit::note(&s.rules_loaded(), 11.5, &theme.text_tertiary)
+                .line_height(px(13.))
                 .mt(px(14.))
                 .into_any_element(),
         );
@@ -330,28 +359,35 @@ fn own_filters(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ready = state.is_some();
-    let add = kit::button("add-list", "Add List…", Kind::Plain, ready, theme)
-        .when(ready, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| {
-                let url = kit::new_field("https://example.com/filters.txt", "", cx);
-                let title = kit::new_field("My list", "", cx);
-                gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
-                this.data.sheet = Some(Sheet::AddList(AddListSheet {
-                    url,
-                    title,
-                    error: None,
-                    adding: false,
-                }));
-                cx.notify();
-            }))
-        })
-        .into_any_element();
+    let add = crate::settings::controls::button(
+        "add-list",
+        "Add List…",
+        crate::settings::controls::ButtonKind::Default,
+        Some("plus"),
+        ready,
+        theme,
+    )
+    .when(ready, |b| {
+        b.on_click(cx.listener(|this, _, window, cx| {
+            let url = kit::new_field("https://example.com/filters.txt", "", cx);
+            let title = kit::new_field("My list", "", cx);
+            gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
+            this.data.sheet = Some(Sheet::AddList(AddListSheet {
+                url,
+                title,
+                error: None,
+                adding: false,
+            }));
+            cx.notify();
+        }))
+    })
+    .into_any_element();
     let mut rows: Vec<AnyElement> = Vec::new();
     for l in state.into_iter().flat_map(|s| s.own_lists()) {
         let (id, on, url) = (l.id.clone(), l.enabled, l.url.clone().unwrap_or_default());
         let check = {
             let id = id.clone();
-            crate::pages::checkbox(SharedString::from(format!("own-{id}")), on, theme)
+            crate::settings::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
                 .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)))
         };
         let remove = {
@@ -511,7 +547,7 @@ fn secure_dns(
         .map_or("", |(_, t, _)| t);
     let this = cx.entity().downgrade();
     let current = dns.templates.clone();
-    let mut control = crate::pages::pop_up("secure-dns", shown, 190., theme);
+    let mut control = crate::settings::controls::pop_up("secure-dns", shown, 190., theme);
     if dns.managed {
         control = control.opacity(0.45);
     } else {
@@ -531,30 +567,7 @@ fn secure_dns(
             let _ = this.update(cx, |this, cx| match next.as_str() {
                 "off" | "automatic" => apply_dns(this, &next, "", cx),
                 "nextdns" | "custom" => {
-                    let nextdns = next == "nextdns";
-                    let text = if nextdns {
-                        model::nextdns_id(current.trim())
-                            .unwrap_or_default()
-                            .to_owned()
-                    } else {
-                        current
-                    };
-                    let entry = kit::new_field(
-                        if nextdns {
-                            "abc123"
-                        } else {
-                            "https://dns.example.com/dns-query{?dns}"
-                        },
-                        &text,
-                        cx,
-                    );
-                    gpui::Focusable::focus_handle(entry.read(cx), cx).focus(window, cx);
-                    this.data.sheet = Some(Sheet::DnsTemplate(DnsSheet {
-                        nextdns,
-                        entry,
-                        error: None,
-                    }));
-                    cx.notify();
+                    open_dns_sheet(this, next == "nextdns", current, window, cx)
                 }
                 provider => {
                     if let Some(t) = model::provider_template(provider) {
@@ -776,7 +789,7 @@ fn zoom_levels(
 /// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
 fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     let mut sections = vec![
-        section_header(theme, "Usage reports", None),
+        section_header(theme, "Crash reports and usage", None),
         group(
             theme,
             vec![
@@ -841,6 +854,39 @@ pub(super) fn sheet(
         Sheet::WhatsSent => whats_sent_sheet(theme, cx),
         _ => return None,
     })
+}
+
+/// The NextDNS or Custom DNS Provider sheet (SecureDns TemplateSheet), its field focused and filled from `current`.
+pub fn open_dns_sheet(
+    view: &mut SettingsWindow,
+    nextdns: bool,
+    current: String,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let text = if nextdns {
+        model::nextdns_id(current.trim())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        current
+    };
+    let entry = kit::new_field(
+        if nextdns {
+            "abc123"
+        } else {
+            "https://dns.example.com/dns-query{?dns}"
+        },
+        &text,
+        cx,
+    );
+    gpui::Focusable::focus_handle(entry.read(cx), cx).focus(window, cx);
+    view.data.sheet = Some(Sheet::DnsTemplate(DnsSheet {
+        nextdns,
+        entry,
+        error: None,
+    }));
+    cx.notify();
 }
 
 /// Opens My Filters, its field focused and filled once the rules are read.
@@ -1094,6 +1140,10 @@ fn filter_lists_sheet(
                     let (id, on) = (l.id.clone(), l.enabled);
                     let check = div()
                         .id(SharedString::from(format!("list-{id}")))
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                         .flex()
                         .items_center()
                         .gap(px(7.))
@@ -1118,6 +1168,7 @@ fn filter_lists_sheet(
                         .child(check)
                         .child(
                             kit::note(&model::list_description(l), 11.5, &theme.text_secondary)
+                                .line_height(px(15.))
                                 .mt(px(2.)),
                         )
                         .into_any_element()
@@ -1134,6 +1185,7 @@ fn filter_lists_sheet(
             &theme.text_secondary,
         )
         .mt(px(4.))
+        .line_height(gpui::relative(1.23))
         .into_any_element(),
         div()
             .id("filter-lists-scroll")
@@ -1147,7 +1199,12 @@ fn filter_lists_sheet(
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(kit::note(&state.footnote(), 11.5, &theme.text_tertiary).flex_1())
+            .child(
+                kit::note(&state.footnote(), 11.5, &theme.text_tertiary)
+                    .line_height(gpui::relative(1.23))
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(kit::close_button("filter-lists-done", "Done", Kind::Primary, theme, cx))
             .into_any_element(),
     ];
@@ -1259,7 +1316,11 @@ fn site_sheet(
             .gap(px(8.))
             .child(reset)
             .child(clear)
-            .child(kit::note(&status, 12., &theme.text_secondary).flex_1())
+            .child(
+                kit::note(&status, 12., &theme.text_secondary)
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(kit::close_button(
                 "site-done",
                 "Done",
@@ -1330,7 +1391,10 @@ fn add_list_sheet(
         kit::sheet_title("Add Filter List"),
         kit::labelled("Address", &sheet.url, theme),
         kit::labelled("Name (optional)", &sheet.title, theme),
-        kit::note(&line, 11.5, &ink).mt(px(10.)).into_any_element(),
+        kit::note(&line, 11.5, &ink)
+            .mt(px(10.))
+            .line_height(px(15.))
+            .into_any_element(),
         kit::buttons(
             Vec::new(),
             vec![
@@ -1416,6 +1480,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
                         .iter()
                         .map(|item| {
                             div()
+                                .min_h(px(40.))
                                 .px(px(12.))
                                 .py(px(9.))
                                 .child(kit::note(item, 12.5, &theme.text_primary))
@@ -1435,6 +1500,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
             12.,
             &theme.text_secondary,
         )
+        .line_height(px(16.))
         .mt(px(4.))
         .into_any_element(),
         div()
@@ -1455,7 +1521,9 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
                     11.5,
                     &theme.text_tertiary,
                 )
-                .flex_1(),
+                .line_height(px(15.))
+                .flex_1()
+                .min_w_0(),
             )
             .child(kit::close_button("whats-sent-done", "Done", Kind::Primary, theme, cx))
             .into_any_element(),

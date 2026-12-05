@@ -141,14 +141,10 @@ impl RowContext {
             _ => None,
         };
         let row_y = r.y as f32;
-        let view = self.view.clone();
         div()
             .id(SharedString::from(format!("wrap:{}", r.key)))
             .when_some(hover, |d, target| {
-                d.on_hover(move |hovered, _, cx| {
-                    let target = target.clone();
-                    let _ = view.update(cx, |this, cx| this.row_hover(target, row_y, *hovered, cx));
-                })
+                super::hover::watch(d, self.view.clone(), target, row_y)
             })
             .relative()
             .w_full()
@@ -420,6 +416,12 @@ impl RowContext {
                                 .w(px(2.))
                                 .bg(accent),
                         )
+                    });
+                let (view, tab) = (self.view.clone(), id.clone());
+                let tile = tile
+                    .child(super::hover::tile_anchor(&self.window_id, id))
+                    .on_hover(move |hovered, _, cx| {
+                        let _ = view.update(cx, |view, cx| view.tile_hover(&tab, *hovered, cx));
                     });
                 self.tab_handlers(tile, id, &title, true).into_any_element()
             })

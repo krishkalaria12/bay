@@ -133,27 +133,13 @@ pub fn popover(
     body: impl IntoElement,
 ) -> AnyElement {
     let key = SharedString::from(key);
-    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
-        .blending(gpui::VisualEffectBlending::WithinWindow)
-        .state(gpui::VisualEffectState::Active)
+    crate::site::popover::surface(theme, width)
         .id(ElementId::from(key.clone()))
         .absolute()
-        .w(px(width))
         .map(|p| match side {
             Side::Left(x) => p.left(px(x)),
             Side::Right(x) => p.right(px(x)),
         })
-        .rounded(px(12.))
-        .border(px(0.5))
-        .border_color(shade(theme, 0.14, 0.12))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.16 }),
-            offset: gpui::point(px(0.), px(8.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .occlude()
         .role(Role::Dialog)
         .child(body)
         .with_animation(
@@ -161,7 +147,15 @@ pub fn popover(
             Animation::new(Duration::from_millis(170)).with_easing(|t| 1. - (1. - t).powi(3)),
             move |p, t| {
                 p.opacity(t)
-                    .scale(0.96 + 0.04 * t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(
+                        if matches!(side, Side::Right(_)) {
+                            1.
+                        } else {
+                            0.
+                        },
+                        0.,
+                    ))
                     .top(px(top - 4. * (1. - t)))
             },
         )
@@ -178,7 +172,14 @@ pub fn icon_tile(theme: &Theme, symbol: &str) -> Div {
         .items_center()
         .justify_center()
         .bg(shade(theme, 0.1, 0.06))
-        .child(Icon::new(symbol).size(14.).color(color(&theme.icon)))
+        .child(
+            div()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(symbol).size(14.).color(color(&theme.icon))),
+        )
 }
 
 /// A prompt's icons, title, message, detail and buttons (PromptBody).
@@ -193,6 +194,7 @@ pub fn prompt_body(
     let message = message.filter(|m| !m.is_empty()).map(|m| {
         div()
             .text_size(px(12.))
+            .line_height(px(15.))
             .text_color(color(&theme.text_secondary))
             .child(SharedString::from(m.to_owned()))
     });
@@ -210,6 +212,7 @@ pub fn prompt_body(
                 .child(
                     div()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(&theme.text_primary))
                         .child(SharedString::from(title.to_owned())),
@@ -268,6 +271,7 @@ pub fn prompt_button(
         .hover(move |b| b.bg(hover))
         .active(move |b| b.bg(pressed))
         .text_size(px(13.))
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(ink))
         .role(Role::Button)
@@ -380,6 +384,7 @@ fn password_prompt(theme: &Theme, tab_id: &str, state: &PasswordState, side: Sid
             .py(px(8.))
             .gap(px(3.))
             .text_size(px(12.))
+            .line_height(px(15.))
             .child(
                 one_line(&state.shown_username())
                     .font_weight(FontWeight::MEDIUM)
@@ -453,6 +458,7 @@ fn username_choice(
         .gap(px(6.))
         .hover(move |r| r.bg(hover))
         .text_size(px(12.))
+        .line_height(px(15.))
         .text_color(color(&theme.text_primary))
         .role(Role::RadioButton)
         .child(
@@ -488,6 +494,7 @@ fn autofill_prompt(theme: &Theme, tab_id: &str, prompt: &AutofillPrompt, side: S
             d.child(
                 div()
                     .text_size(px(11.))
+                    .line_height(px(13.))
                     .text_color(color(&theme.text_secondary))
                     .child(SharedString::from(prompt.footer.clone())),
             )
@@ -532,12 +539,14 @@ fn prompt_lines(theme: &Theme, section: &PromptLines) -> Div {
     let label = section.label.clone().map(|label| {
         div()
             .text_size(px(11.))
+            .line_height(px(13.))
             .text_color(color(&theme.text_secondary))
             .child(SharedString::from(label))
     });
     let lines = section.lines.iter().enumerate().map(|(i, line)| {
         div()
             .text_size(px(12.))
+            .line_height(px(15.))
             .line_clamp(2)
             .when(i == 0 && !labelled, |l| l.font_weight(FontWeight::MEDIUM))
             .text_color(color(if i == 0 || labelled {
@@ -587,6 +596,7 @@ fn external_prompt(
                     .flex_1()
                     .min_w_0()
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .line_height(px(16.))
                     .text_color(color(&theme.text_primary))
                     .child(SharedString::from(label.clone())),
@@ -701,6 +711,7 @@ fn popups_prompt(theme: &Theme, tab_id: &str, state: &PopupsState, side: Side) -
                     .px(px(18.))
                     .pt(px(2.))
                     .text_size(px(11.))
+                    .line_height(px(13.))
                     .text_color(color(&theme.text_secondary))
                     .child(SharedString::from(format!("and {more} more"))),
             )
@@ -747,11 +758,19 @@ pub fn popover_row(
         .hover(move |r| r.bg(hover))
         .active(move |r| r.bg(pressed))
         .role(Role::Button)
-        .child(Icon::new(symbol).size(13.).color(color(&theme.icon)))
+        .child(
+            div()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(symbol).size(13.).color(color(&theme.icon))),
+        )
         .child(
             one_line(title)
                 .flex_1()
                 .text_size(px(13.))
+                .line_height(px(16.))
                 .text_color(color(&theme.text_primary)),
         )
         .on_click(move |_, _, cx| press(cx))
@@ -798,7 +817,7 @@ fn device_chooser(theme: &Theme, tab_id: &str, state: &ChooserState) -> Div {
         true,
         move |cx| super::choose_device(&connect_tab, None, cx),
     )
-    .when(!can_connect, |b| b.opacity(0.4));
+    .when(!can_connect, |b| b.opacity(0.4).pointer_events_none());
     div()
         .p(px(14.))
         .flex()
@@ -822,6 +841,7 @@ fn device_chooser(theme: &Theme, tab_id: &str, state: &ChooserState) -> Div {
                         .flex_1()
                         .min_w_0()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(&theme.text_primary))
                         .child(SharedString::from(chooser.title.clone())),
@@ -876,6 +896,7 @@ fn device_status(
     let note = |text: &str| {
         div()
             .text_size(px(12.))
+            .line_height(px(15.))
             .text_color(color(&theme.text_secondary))
             .child(SharedString::from(text.to_owned()))
     };
@@ -887,7 +908,7 @@ fn device_status(
         .gap(px(7.));
     if chooser.refreshing {
         return line
-            .child(crate::import::spinner(theme, 14.))
+            .child(crate::site::popover::activity_indicator(theme, 14.))
             .child(note(&chooser.scanning_text))
             .into_any_element();
     }
@@ -949,12 +970,14 @@ fn device_row(
         .child(
             one_line(&option.name)
                 .text_size(px(13.))
+                .line_height(px(16.))
                 .text_color(color(&theme.text_primary)),
         )
         .children(option_detail(option).map(|detail| {
             div()
                 .flex_none()
                 .text_size(px(11.5))
+                .line_height(px(14.))
                 .text_color(color(&theme.text_secondary))
                 .child(detail)
         }))
@@ -1003,6 +1026,7 @@ fn notice(
                 .child(
                     div()
                         .text_size(px(12.5))
+                        .line_height(px(15.))
                         .text_color(color(&theme.text_secondary))
                         .child(text),
                 )
@@ -1020,6 +1044,7 @@ fn text_link(
     div()
         .id(id)
         .text_size(px(12.))
+        .line_height(px(15.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(&theme.accent))
         .hover(|l| l.underline())

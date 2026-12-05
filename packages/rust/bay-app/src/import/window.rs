@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use bay_runtime::import_flow::{
-    self as logic, BrowserSource, DIA_NOT_SHARED, KINDS, Status, Step, kind_symbol, plural,
+    self as logic, BrowserSource, DIA_NOT_SHARED, DiaStatus, KINDS, Status, Step, kind_symbol,
+    plural,
 };
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
-use gpui::{AnimationExt, AppContext};
+use gpui::{AnimationExt, AppContext, Focusable};
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
@@ -17,21 +18,44 @@ use gpui::{
 };
 
 use super::flow::ImportFlow;
-use crate::pages::{button, checkbox, pop_up};
+use crate::pages::{checkbox, pop_up};
 
 pub struct ImportWindow {
     pub flow: Entity<ImportFlow>,
     password: Entity<bay_widgets::text_input::TextInput>,
+    last_step: Option<Step>,
     pub scroll: gpui::ScrollHandle,
 }
 
 type Cx<'a> = Context<'a, ImportWindow>;
 
 impl ImportWindow {
+    pub(super) fn password_length(&self, cx: &App) -> usize {
+        self.password.read(cx).text().chars().count()
+    }
+
     pub fn new(flow: Entity<ImportFlow>, window: &mut Window, cx: &mut Cx) -> Self {
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let shell = flow.read(cx).shell().clone();
         cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
+        window
+            .observe_window_appearance(|window, _| window.refresh())
+            .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                return;
+            }
+            this.flow.update(cx, |f, cx| match f.step {
+                Step::Safari if !f.full_disk_access => f.recheck_access(cx),
+                Step::Access => f.recheck_access(cx),
+                Step::Dia if matches!(f.dia_status, DiaStatus::Denied | DiaStatus::NotRunning) => {
+                    f.refresh_dia(cx)
+                }
+                _ => {}
+            });
+        })
+        .detach();
         let close_flow = flow.clone();
         window.on_window_should_close(cx, move |_, cx| {
             close_flow.update(cx, |f, _| f.cancel());
@@ -47,6 +71,7 @@ impl ImportWindow {
         Self {
             flow,
             password,
+            last_step: None,
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -88,10 +113,25 @@ impl Render for ImportWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let theme = self.theme(window, cx);
         let step = self.flow.read(cx).step;
+        if self.last_step != Some(step) {
+            self.password.update(cx, |p, cx| p.set_text("", cx));
+            if step == Step::PrimaryPassword {
+                window.focus(&self.password.focus_handle(cx), cx);
+            }
+            self.last_step = Some(step);
+        }
         let (content, footer) = match step {
             Step::Loading => (
-                vec![spinner(&theme, 18.).mt(px(80.)).into_any_element()],
-                None,
+                vec![
+                    div()
+                        .w_full()
+                        .mt(px(80.))
+                        .flex()
+                        .justify_center()
+                        .child(spinner(&theme, 20.))
+                        .into_any_element(),
+                ],
+                Some(Vec::new()),
             ),
             Step::Choose => self.choose(&theme, cx),
             Step::Profiles => self.profiles(&theme, cx),
@@ -112,14 +152,22 @@ impl Render for ImportWindow {
                 {
                     let text = this.password.read(cx).text().to_owned();
                     this.flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
-                    this.password.update(cx, |p, cx| p.set_text("", cx));
                     cx.stop_propagation();
                 }
             }))
             .flex()
             .flex_col()
+            // React Native's Text takes the font's own line height where a style gives none.
+            .line_height(gpui::relative(1.2))
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
             .text_color(color(&theme.text_primary))
+            .child(
+                gpui::visual_effect(gpui::VisualEffectMaterial::WindowBackground)
+                    .blending(gpui::VisualEffectBlending::BehindWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .absolute()
+                    .inset_0(),
+            )
             .child(
                 div()
                     .id("import-step")
@@ -261,7 +309,7 @@ impl ImportWindow {
                     )
                     .child(div().flex().flex_wrap().gap(px(14.)).children(boxes))
                     .when_some(logic::choose_note(s, &flow.kinds), |d, text| {
-                        d.child(secondary(theme, &text).mt(px(10.)))
+                        d.child(secondary(theme, &text).line_height(px(17.)).mt(px(10.)))
                     })
                     .into_any_element(),
             );
@@ -406,7 +454,7 @@ impl ImportWindow {
                 .flex_col()
                 .items_center()
                 .gap(px(14.))
-                .child(handoff(theme, &source.id, "lock.fill"))
+                .child(handoff(theme, Some(&source), "lock.fill"))
                 .child(centered(theme, &if many {
                     "Some data is encrypted, so macOS will ask for your computer password once for each selected profile.".to_owned()
                 } else {
@@ -431,52 +479,56 @@ impl ImportWindow {
     }
 
     fn safari(&self, theme: &Theme, cx: &mut Cx) -> Screen {
-        let content = vec![
-            title(
-                theme,
-                "Give Bay access to Safari",
-                Some(
-                    "To import Safari's bookmarks, history and tabs directly, Bay needs Full Disk Access.",
+        let content = if self.flow.read(cx).full_disk_access {
+            self.safari_granted(theme, cx)
+        } else {
+            vec![
+                title(
+                    theme,
+                    "Give Bay access to Safari",
+                    Some(
+                        "To import Safari's bookmarks, history and tabs directly, Bay needs Full Disk Access.",
+                    ),
+                    false,
                 ),
-                false,
-            ),
-            settings_steps(
-                theme,
-                &[
-                    "Click “Open Full Disk Access Settings” below",
-                    "Turn on Bay in the list",
-                    "Come back here: we'll continue automatically",
-                ],
-                "Open Full Disk Access Settings",
-            ),
-            button("safari-check", "Check Again", false, theme)
-                .on_click(self.act(|f, cx| f.safari(None, cx)))
-                .into_any_element(),
-            div()
-                .mb(px(8.))
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
-                .child("Or import everything (including passwords) from an export file:")
-                .into_any_element(),
-            div()
-                .mb(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .children(
-                    [
-                        "Open Safari",
-                        "File menu › Export Browsing Data to File",
-                        "Upload the .zip file to Bay",
-                    ]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| secondary(theme, &format!("{}. {t}", i + 1))),
-                )
-                .into_any_element(),
-            file_drop(theme, self.flow.clone()),
-        ];
+                settings_steps(
+                    theme,
+                    &[
+                        "Click “Open Full Disk Access Settings” below",
+                        "Turn on Bay in the list",
+                        "Come back here: we'll continue automatically",
+                    ],
+                    "Open Full Disk Access Settings",
+                    "disk",
+                    button("safari-check", "Check Again", false, theme)
+                        .on_click(self.act(|f, cx| f.recheck_access(cx))),
+                ),
+                div()
+                    .mb(px(8.))
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(color(&theme.text_secondary))
+                    .child("Or import everything (including passwords) from an export file:")
+                    .into_any_element(),
+                div()
+                    .mb(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(
+                        [
+                            "Open Safari",
+                            "File menu › Export Browsing Data to File",
+                            "Upload the .zip file to Bay",
+                        ]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| secondary(theme, &format!("{}. {t}", i + 1))),
+                    )
+                    .into_any_element(),
+                file_drop(theme, self.flow.clone()),
+            ]
+        };
         let footer = vec![
             button("back", "Back", false, theme)
                 .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
@@ -488,6 +540,25 @@ impl ImportWindow {
                 .into_any_element(),
         ];
         (content, Some(footer))
+    }
+
+    fn safari_granted(&self, theme: &Theme, cx: &mut Cx) -> Vec<AnyElement> {
+        let cookies = self.flow.read(cx).safari_cookies;
+        vec![
+            title(theme, "Import from Safari", Some("Bay can read Safari directly. Bring your bookmarks, history, Reading List, open tabs and sign-ins into Bay."), false),
+            div().flex().items_center().gap(px(12.)).mb(px(18.))
+                .when_some(self.flow.read(cx).source.as_ref().filter(|s| s.icon_path.is_some()), |d, source| d.child(source_picture(theme, Some(source), 40.)))
+                .child(div().flex_1().flex().flex_col()
+                    .child(div().text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).child("Bookmarks, history, Reading List and tabs"))
+                    .child(secondary(theme, "Full Disk Access is granted.").mt(px(1.)))
+                    .child(div().mt(px(8.)).child(labelled_checkbox(theme, "safari-cookies".into(), "Cookies (stay signed in)", cookies)
+                        .on_click(self.act(|f, cx| { f.safari_cookies = !f.safari_cookies; cx.notify(); })))))
+                .child(button("safari-direct", "Import from Safari", true, theme).on_click(self.act(|f, cx| f.safari(None, cx))))
+                .into_any_element(),
+            div().text_size(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color(&theme.text_secondary)).mb(px(8.))
+                .child("Passwords and payment cards can't be read directly — import them from an export file:").into_any_element(),
+            file_drop(theme, self.flow.clone()),
+        ]
     }
 
     fn access(&self, theme: &Theme, cx: &mut Cx) -> Screen {
@@ -514,10 +585,10 @@ impl ImportWindow {
                     "Come back here: we'll continue automatically",
                 ],
                 "Open Full Disk Access Settings",
+                "disk",
+                button("safari-check", "Check Again", false, theme)
+                    .on_click(self.act(|f, cx| f.recheck_access(cx))),
             ),
-            button("safari-check", "Check Again", false, theme)
-                .on_click(self.act(|f, cx| f.safari(None, cx)))
-                .into_any_element(),
         ];
         let footer = vec![
             button("back", "Back", false, theme)
@@ -532,18 +603,40 @@ impl ImportWindow {
     }
 
     fn dia(&self, theme: &Theme, cx: &mut Cx) -> Screen {
-        let content = vec![
-            title(theme, "Import tabs from Dia", Some(DIA_NOT_SHARED), false),
-            div()
-                .flex()
-                .child(
-                    button("dia-again", "Try Again", false, theme).on_click(self.act(|f, cx| {
-                        f.dia(cx);
-                    })),
-                )
-                .into_any_element(),
-        ];
-        let footer = vec![
+        let flow = self.flow.read(cx);
+        if flow.source.is_none() {
+            return (Vec::new(), Some(Vec::new()));
+        }
+        let (status, asking) = (flow.dia_status, flow.unlocking);
+        let content = match status {
+            DiaStatus::Checking | DiaStatus::Reading => vec![title(theme, "Reading Dia's tabs", Some("Asking Dia for its profiles, open tabs and pinned tabs..."), true)],
+            DiaStatus::NotInstalled => vec![title(theme, "Dia isn't installed", Some("Install Dia and open it to import its tabs into Bay."), false)],
+            DiaStatus::NotRunning => vec![
+                title(theme, "Open Dia to import its tabs", Some("Bay asks Dia for its tabs, so Dia has to be running. Open it and this continues on its own."), false),
+                div().flex().items_center().gap(px(10.))
+                    .child(button("dia-open", "Open Dia", true, theme).on_click(self.act(|f, cx| f.open_dia(cx))))
+                    .child(button("dia-check", "Check Again", false, theme).on_click(self.act(|f, cx| f.refresh_dia(cx))))
+                    .into_any_element(),
+            ],
+            DiaStatus::NotDetermined => vec![
+                title(theme, "Allow Bay to read Dia's tabs", Some("Dia shares its tabs through AppleScript, and macOS asks you before an app can use it."), false),
+                div().mt(px(10.)).flex().flex_col().items_center().gap(px(14.))
+                    .child(handoff(theme, flow.source.as_ref(), "square.on.square"))
+                    .child(centered(theme, "When you continue, macOS asks whether “Bay” may control “Dia”. Click Allow, and Bay asks Dia for its profiles, open tabs and pinned tabs. It only reads them: nothing in Dia changes.", 13., true).max_w(px(440.)))
+                    .child(centered(theme, DIA_NOT_SHARED, 12., false).max_w(px(440.)))
+                    .into_any_element(),
+            ],
+            DiaStatus::Denied => vec![
+                title(theme, "Bay can't read Dia's tabs", Some("macOS doesn't allow Bay to control Dia. You can allow it in System Settings › Privacy & Security › Automation."), false),
+                settings_steps(theme, &["Click “Open Automation Settings” below", "Under Bay, turn on Dia", "Come back here: we'll continue automatically"], "Open Automation Settings", "automation",
+                    button("dia-check", "Check Again", false, theme).on_click(self.act(|f, cx| f.refresh_dia(cx)))),
+            ],
+            DiaStatus::Granted => vec![
+                title(theme, "Import tabs from Dia", Some(DIA_NOT_SHARED), false),
+                div().flex().child(button("dia-again", "Try Again", false, theme).on_click(self.act(|f, cx| f.refresh_dia(cx)))).into_any_element(),
+            ],
+        };
+        let mut footer = vec![
             button("back", "Back", false, theme)
                 .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
                 .into_any_element(),
@@ -553,6 +646,22 @@ impl ImportWindow {
                 .on_click(Self::close())
                 .into_any_element(),
         ];
+        if status == DiaStatus::NotDetermined {
+            footer.push(
+                primary(
+                    theme,
+                    "dia-allow",
+                    if asking {
+                        "Waiting for macOS..."
+                    } else {
+                        "Continue"
+                    },
+                    asking,
+                )
+                .when(!asking, |d| d.on_click(self.act(|f, cx| f.dia(cx))))
+                .into_any_element(),
+            );
+        }
         (content, Some(footer))
     }
 
@@ -570,10 +679,14 @@ impl ImportWindow {
         } else {
             "Preparing your profile".to_owned()
         };
-        let rows = KINDS.iter().filter_map(|(kind, title, _)| {
-            let status = flow.status.iter().find(|(k, _)| k == kind)?.1;
-            Some(category_row(theme, kind, title, status))
-        });
+        let rows = KINDS
+            .iter()
+            .filter_map(|(kind, title, _)| {
+                let status = flow.status.iter().find(|(k, _)| k == kind)?.1;
+                Some((*kind, *title, status))
+            })
+            .enumerate()
+            .map(|(index, (kind, title, status))| category_row(theme, kind, title, status, index));
         let content = vec![
             title(
                 theme,
@@ -606,6 +719,12 @@ impl ImportWindow {
     }
 
     fn primary_password(&self, theme: &Theme, cx: &mut Cx) -> Screen {
+        self.password.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_selection_color(color(&theme.selection).into(), cx);
+        });
+        let focus = self.password.focus_handle(cx);
         let flow = self.flow.read(cx);
         let Some(source) = flow.source.clone() else {
             return (Vec::new(), Some(Vec::new()));
@@ -615,7 +734,12 @@ impl ImportWindow {
                 theme,
                 &format!("Enter {}'s primary password", source.name),
                 Some(&format!(
-                    "Everything else is in Bay. Its saved passwords are locked with the primary password you set in {}.",
+                    "Everything else from {} is in Bay. Its saved passwords are locked with the primary password you set in {}.",
+                    flow.locked
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     source.name
                 )),
                 false,
@@ -626,19 +750,22 @@ impl ImportWindow {
                 .flex_col()
                 .items_center()
                 .gap(px(14.))
-                .child(handoff(theme, &source.id, "lock.fill"))
+                .child(handoff(theme, Some(&source), "lock.fill"))
                 .child(
                     div()
                         .w(px(280.))
-                        .h(px(26.))
-                        .px(px(8.))
-                        .rounded(px(6.))
+                        .h(px(24.))
+                        .px(px(7.))
+                        .rounded(px(5.))
                         .bg(color(form_colors(theme.dark).field))
                         .border(px(1.))
                         .border_color(color(form_colors(theme.dark).field_border))
                         .flex()
                         .items_center()
                         .text_size(px(13.))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            window.focus(&focus, cx)
+                        })
                         .child(self.password.clone()),
                 )
                 .child(centered(
@@ -658,11 +785,11 @@ impl ImportWindow {
                 theme,
                 "import",
                 if flow.unlocking {
-                    "Importing…"
+                    "Importing..."
                 } else {
                     "Import Passwords"
                 },
-                flow.unlocking,
+                flow.unlocking || self.password.read(cx).text().is_empty(),
             )
             .on_click({
                 let flow = self.flow.clone();
@@ -670,7 +797,6 @@ impl ImportWindow {
                 move |_, _, cx| {
                     let text = password.read(cx).text().to_owned();
                     flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
-                    password.update(cx, |p, cx| p.set_text("", cx));
                 }
             })
             .into_any_element(),
@@ -801,19 +927,57 @@ fn spacer() -> AnyElement {
     div().flex_1().into_any_element()
 }
 
+fn button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    primary: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id)
+        .h(px(22.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.5))
+        .bg(color(if primary { form.accent } else { form.control }))
+        .when(!primary, |d| {
+            d.border(px(1.))
+                .border_color(color(form.control_border))
+                .hover(|s| s.bg(color(form.control_hover)))
+        })
+        .active(move |s| {
+            s.bg(color(if primary {
+                "#0060D0"
+            } else {
+                form.control_pressed
+            }))
+        })
+        .text_size(px(13.))
+        .text_color(if primary {
+            gpui::white().into()
+        } else {
+            color(&theme.text_primary)
+        })
+        .role(gpui::Role::Button)
+        .child(SharedString::from(title.to_owned()))
+}
+
 fn primary(
     theme: &Theme,
     id: &'static str,
     title: &str,
     disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    button(id, title, true, theme).when(disabled, |d| d.opacity(0.5))
+    button(id, title, true, theme).when(disabled, |d| d.opacity(0.45))
 }
 
 fn secondary(theme: &Theme, text: &str) -> gpui::Div {
     div()
         .text_size(px(12.))
-        .line_height(px(17.))
+        .line_height(gpui::relative(1.2))
         .text_color(color(&theme.text_secondary))
         .child(SharedString::from(text.to_owned()))
 }
@@ -913,27 +1077,47 @@ pub fn spinner(theme: &Theme, size: f32) -> gpui::Div {
         }))
 }
 
-fn icon_or_globe(theme: &Theme, id: &str, size: f32) -> AnyElement {
-    match super::browser_icon(id) {
-        Some(image) => img(image).size(px(size)).into_any_element(),
-        None => Icon::new("globe")
-            .size(size * 0.7)
-            .color(color(&theme.icon))
-            .into_any_element(),
+fn source_picture(theme: &Theme, source: Option<&BrowserSource>, size: f32) -> AnyElement {
+    if let Some(path) = source
+        .and_then(|s| s.icon_path.as_deref())
+        .filter(|p| std::path::Path::new(p).is_file())
+    {
+        return img(std::path::PathBuf::from(path))
+            .size(px(size))
+            .into_any_element();
     }
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new("globe")
+                .size((size * 0.7).round())
+                .color(color(&theme.icon)),
+        )
+        .into_any_element()
 }
 
-/// The source browser's icon handing over to what it's asked for (a keychain item, AppleScript).
-fn handoff(theme: &Theme, id: &str, symbol: &str) -> AnyElement {
+/// The browser hands data to the keychain or to AppleScript.
+fn handoff(theme: &Theme, source: Option<&BrowserSource>, symbol: &str) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap(px(16.))
-        .child(icon_or_globe(theme, id, 56.))
+        .child(source_picture(theme, source, 56.))
         .child(
-            Icon::new("arrow.right")
-                .size(16.)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("arrow.right")
+                        .size(16.)
+                        .color(color(&theme.text_tertiary)),
+                ),
         )
         .child(
             div()
@@ -988,7 +1172,7 @@ fn browser_row(theme: &Theme, b: &BrowserSource, selected: bool) -> gpui::Statef
         }))
         .role(gpui::Role::RadioButton)
         .child(radio(theme, selected))
-        .child(icon_or_globe(theme, &b.id, 32.))
+        .child(source_picture(theme, Some(b), 32.))
         .child(
             div()
                 .flex_1()
@@ -1117,10 +1301,17 @@ fn space_icon(tint: Option<&str>, emoji: Option<&str>) -> AnyElement {
         .into_any_element()
 }
 
-fn category_row(theme: &Theme, kind: &str, title: &str, status: Status) -> AnyElement {
+fn category_row(
+    theme: &Theme,
+    kind: &str,
+    title: &str,
+    status: Status,
+    index: usize,
+) -> AnyElement {
     let form = form_colors(theme.dark);
     let active = status == Status::Active;
     let pending = status == Status::Pending;
+    let trace = format!("import-category-{kind}");
     div()
         .h(px(44.))
         .rounded(px(10.))
@@ -1169,17 +1360,49 @@ fn category_row(theme: &Theme, kind: &str, title: &str, status: Status) -> AnyEl
         .map(|d| match status {
             Status::Active => d.child(spinner(theme, 16.)),
             Status::Pending => d,
-            Status::Done => d.child(
-                Icon::new("checkmark.circle.fill")
-                    .size(15.)
-                    .color(color("#30D158")),
-            ),
-            Status::Failed => d.child(
-                Icon::new("exclamationmark.triangle.fill")
-                    .size(15.)
-                    .color(color("#FF9F0A")),
+            Status::Done | Status::Failed => d.child(
+                div()
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(if status == Status::Done {
+                            "checkmark.circle.fill"
+                        } else {
+                            "exclamationmark.triangle.fill"
+                        })
+                        .size(15.)
+                        .color(color(if status == Status::Done {
+                            "#30D158"
+                        } else {
+                            "#FF9F0A"
+                        })),
+                    )
+                    .with_animation(
+                        gpui::ElementId::Name(format!("import-check-{kind}").into()),
+                        gpui::Animation::new(Duration::from_millis(900)).with_easing(|t| {
+                            bay_runtime::motion::Spring::tension(160., 5.)
+                                .progress(f64::from(t) * 0.9) as f32
+                        }),
+                        |d, t| {
+                            crate::motion::probe::sample("import-status", t);
+                            d.scale(t)
+                        },
+                    ),
             ),
         })
+        .with_animation(
+            gpui::ElementId::Name(format!("import-category-{kind}").into()),
+            gpui::Animation::new(Duration::from_millis(index as u64 * 70 + 260)),
+            move |d, t| {
+                let delay = index as f32 * 70.;
+                let progress = ((t * (delay + 260.) - delay) / 260.).clamp(0., 1.);
+                let shown = 1. - (1. - progress).powi(3);
+                crate::motion::probe::sample(&trace, shown);
+                d.opacity(shown).relative().top(px((1. - shown) * 8.))
+            },
+        )
         .into_any_element()
 }
 
@@ -1194,17 +1417,26 @@ fn success_mark() -> AnyElement {
                 .size(46.)
                 .color(color("#30D158")),
         )
+        // Animated's spring (tension 120, friction 5) from 0.4 of its size.
         .with_animation(
             "success-mark",
-            gpui::Animation::new(Duration::from_millis(420)).with_easing(gpui::ease_out_quint()),
-            |d, t| d.opacity(t),
+            gpui::Animation::new(Duration::from_millis(900)).with_easing(|t| {
+                bay_runtime::motion::Spring::tension(120., 5.).progress(f64::from(t) * 0.9) as f32
+            }),
+            |d, t| d.scale(0.4 + 0.6 * t),
         )
         .into_any_element()
 }
 
 /// Numbered steps toward a System Settings pane, with its button and Check Again (SettingsSteps). Opening System
 /// Settings buttons use the guarded native import adapter.
-fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement {
+fn settings_steps(
+    theme: &Theme,
+    steps: &[&str],
+    open_title: &str,
+    pane: &'static str,
+    check_again: gpui::Stateful<gpui::Div>,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -1241,22 +1473,36 @@ fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement
                 .items_center()
                 .gap(px(10.))
                 .child(
-                    button("open-settings", open_title, true, theme).on_click(|_, _, _| {
+                    button("open-settings", open_title, true, theme).on_click(move |_, _, _| {
                         bay_engine::macos::swift::call(
                             "import.settings",
-                            &serde_json::json!({}),
+                            &serde_json::json!({"pane": pane}),
                             |_| {},
                         );
                     }),
                 )
-                .child(button("check-again", "Check Again", false, theme).opacity(0.5)),
+                .child(check_again),
         )
         .into_any_element()
 }
 
 /// Where Safari's export goes (FileDrop).
 fn file_drop(theme: &Theme, flow: Entity<ImportFlow>) -> AnyElement {
+    let form = form_colors(theme.dark);
+    let drop_flow = flow.clone();
     div()
+        .id("safari-file-drop")
+        .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| {
+            s.border_color(color(form.accent))
+                .bg(color(&format!("{}1A", form.accent)))
+        })
+        .on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
+            if let Some(path) = paths.paths().first() {
+                drop_flow.update(cx, |f, cx| {
+                    f.safari(Some(path.to_string_lossy().into_owned()), cx)
+                });
+            }
+        })
         .h(px(130.))
         .rounded(px(12.))
         .border(px(1.5))
@@ -1272,9 +1518,16 @@ fn file_drop(theme: &Theme, flow: Entity<ImportFlow>) -> AnyElement {
         .justify_center()
         .gap(px(10.))
         .child(
-            Icon::new("doc.zipper")
-                .size(24.)
-                .color(color(&theme.text_secondary)),
+            div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("doc.zipper")
+                        .size(24.)
+                        .color(color(&theme.text_secondary)),
+                ),
         )
         .child(secondary(theme, "Choose .zip file or drag it here").text_size(px(13.)))
         .child(

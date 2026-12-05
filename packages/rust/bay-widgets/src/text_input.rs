@@ -67,7 +67,14 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     placeholder_color: Option<gpui::Hsla>,
+    placeholder_offset_y: f32,
+    selection_color: Option<gpui::Hsla>,
+    caret_color: Option<gpui::Hsla>,
+    tab_navigation: bool,
     text_size: f32,
+    metrics: Option<(f32, f32)>,
+    tracking: f32,
+    height_bounds: Option<(f32, f32)>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -85,6 +92,8 @@ pub struct TextInput {
     reveal_cursor: bool,
     /// The column ↑ and ↓ keep while they repeat.
     goal_x: Option<Pixels>,
+    /// The caret's and the selection's colours, when the field takes the theme's (`set_ink`).
+    ink: Option<(gpui::Hsla, gpui::Hsla)>,
 }
 
 impl TextInput {
@@ -94,7 +103,14 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             placeholder_color: None,
+            placeholder_offset_y: 0.,
+            selection_color: None,
+            caret_color: None,
+            tab_navigation: false,
             text_size: 15.,
+            metrics: None,
+            tracking: 0.,
+            height_bounds: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -108,6 +124,15 @@ impl TextInput {
             scroll_y: px(0.),
             reveal_cursor: true,
             goal_x: None,
+            ink: None,
+        }
+    }
+
+    /// The caret's and the selection's colours (a TextInput's caretColor and selectionColor).
+    pub fn set_ink(&mut self, caret: gpui::Hsla, selection: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.ink != Some((caret, selection)) {
+            self.ink = Some((caret, selection));
+            cx.notify();
         }
     }
 
@@ -128,6 +153,10 @@ impl TextInput {
         self.masked
     }
 
+    pub fn is_multiline(&self) -> bool {
+        self.rows > 1
+    }
+
     /// Makes the field `rows` rows tall (at least 2), its text wrapped: ↩ adds a line and ⌘↩ emits TextSubmitted.
     pub fn set_multiline(&mut self, rows: usize, cx: &mut Context<Self>) {
         let rows = rows.max(2);
@@ -139,7 +168,50 @@ impl TextInput {
     }
 
     fn line_height(&self) -> Pixels {
-        px((self.text_size * 1.45).round())
+        px(self
+            .metrics
+            .map_or_else(|| (self.text_size * 1.45).round(), |m| m.0))
+    }
+
+    /// Overrides this field's line height and inset, without changing other fields.
+    pub fn set_metrics(&mut self, line_height: f32, padding: f32, cx: &mut Context<Self>) {
+        let metrics = (line_height.max(1.), padding.max(0.));
+        if self.metrics != Some(metrics) {
+            self.metrics = Some(metrics);
+            self.reveal_cursor = true;
+            cx.notify();
+        }
+    }
+
+    /// Adds spacing after each grapheme in a one-line field.
+    pub fn set_tracking(&mut self, points: f32, cx: &mut Context<Self>) {
+        if self.tracking != points {
+            self.tracking = points;
+            self.reveal_cursor = true;
+            cx.notify();
+        }
+    }
+
+    /// Grows a multiline field with its wrapped rows, then scrolls within these content heights.
+    pub fn set_multiline_height(&mut self, min: f32, max: f32, cx: &mut Context<Self>) {
+        let min = min.max(1.);
+        let bounds = (min, max.max(min));
+        if self.height_bounds != Some(bounds) {
+            self.height_bounds = Some(bounds);
+            self.rows = self.rows.max(2);
+            self.reveal_cursor = true;
+            cx.notify();
+        }
+    }
+
+    /// The visible text area, before this field's inset.
+    pub fn viewport_height(&self) -> Pixels {
+        let line = f32::from(self.line_height());
+        px(self
+            .height_bounds
+            .map_or(line * self.rows as f32, |(min, max)| {
+                (line * self.layout.len() as f32).clamp(min, max)
+            }))
     }
 
     /// The placeholder's colour (the theme's), and the text's size in points.
@@ -155,6 +227,50 @@ impl TextInput {
     pub fn set_text_size(&mut self, text_size: f32, cx: &mut Context<Self>) {
         if self.text_size != text_size {
             self.text_size = text_size;
+            cx.notify();
+        }
+    }
+
+    /// The selected text's fill (TextInput selectionColor), leaving the caret's color unchanged.
+    pub fn set_selection_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.selection_color != Some(color) {
+            self.selection_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The caret's color (an AppKit field's insertion point takes the text's color), blue when unset.
+    pub fn set_caret_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.caret_color != Some(color) {
+            self.caret_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The insertion point's color (TextInput cursorColor).
+    pub fn set_cursor_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        self.set_caret_color(color, cx);
+    }
+
+    pub fn set_placeholder_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.placeholder_color != Some(color) {
+            self.placeholder_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The native placeholder can sit above the editor's baseline without moving its caret.
+    pub fn set_placeholder_offset(&mut self, offset_y: f32, cx: &mut Context<Self>) {
+        if self.placeholder_offset_y != offset_y {
+            self.placeholder_offset_y = offset_y;
+            cx.notify();
+        }
+    }
+
+    pub fn set_tab_navigation(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.tab_navigation != enabled {
+            self.tab_navigation = enabled;
+            self.focus_handle = self.focus_handle.clone().tab_stop(enabled);
             cx.notify();
         }
     }
@@ -323,7 +439,7 @@ impl TextInput {
     /// A multi-line field scrolls its rows; when they all fit, the scroll goes to what holds the field.
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = self.line_height();
-        let most = (line_height * (self.layout.len() as f32 - self.rows as f32)).max(px(0.));
+        let most = (line_height * self.layout.len() as f32 - self.viewport_height()).max(px(0.));
         if self.rows == 1 || most <= px(0.) {
             cx.propagate();
             return;
@@ -843,7 +959,8 @@ impl gpui::EventEmitter<TextSubmitted> for TextInput {}
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let line = (self.text_size * 1.45).round();
+        let line = f32::from(self.line_height());
+        let padding = self.metrics.map_or(4., |m| m.1);
         div()
             .flex()
             .key_context(if self.rows > 1 {
@@ -852,11 +969,27 @@ impl Render for TextInput {
                 "TextInput"
             })
             .track_focus(&self.focus_handle(cx))
+            .when(self.tab_navigation, |d| d.tab_index(0))
             .cursor(CursorStyle::IBeam)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.tab_navigation
+                    && this.rows > 1
+                    && event.keystroke.key == "tab"
+                    && !event.keystroke.modifiers.modified()
+                {
+                    this.replace_text_in_range(None, "\t", window, cx);
+                    cx.stop_propagation();
+                }
                 if this.is_composing() && matches!(event.keystroke.key.as_str(), "enter" | "escape")
                 {
                     cx.stop_propagation();
+                } else if this.rows <= 1
+                    && event.keystroke.key == "enter"
+                    && !event.keystroke.modifiers.modified()
+                {
+                    // Return that no binding took submits a one-line field (TextInput onSubmitEditing); the
+                    // window still hears the key.
+                    cx.emit(TextSubmitted);
                 }
             }))
             .on_action(cx.listener(Self::backspace))
@@ -895,9 +1028,9 @@ impl Render for TextInput {
             .text_size(px(self.text_size))
             .child(
                 div()
-                    .h(px(line * self.rows as f32 + 4. * 2.))
+                    .h(self.viewport_height() + px(padding * 2.))
                     .w_full()
-                    .p(px(4.))
+                    .p(px(padding))
                     .child(element::TextElement { input: cx.entity() }),
             )
     }

@@ -8,6 +8,7 @@ use bay_live::preview;
 use bay_live::{CheckState, LiveItem, Mergeable, PullRequestCheck};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
+use gpui::AnimationExt as _;
 use gpui::{AnyElement, Context, MouseButton, SharedString, div, img, prelude::*, px};
 
 use super::block::{LiveColors, live_colors, site_icon};
@@ -96,7 +97,7 @@ fn tint(name: &str, colors: &LiveColors, theme: &Theme) -> gpui::Rgba {
 }
 
 /// The checks' bar (CIProgressBar): passed, running and failing, each as wide as its count.
-fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
+fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors, reduced: bool) -> AnyElement {
     let count = |f: &dyn Fn(CheckState) -> bool| checks.iter().filter(|c| f(c.state)).count();
     let success = count(&|s| matches!(s, CheckState::Success | CheckState::Neutral));
     let pending = count(&|s| matches!(s, CheckState::Pending | CheckState::Queued));
@@ -111,6 +112,26 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
                 .bg(fill)
         })
     };
+    // Running checks pulse: 700 ms down to 0.45 and back, in-out quad, over and over.
+    let running = part(pending, colors.pending).map(|d| {
+        if reduced {
+            return d.into_any_element();
+        }
+        d.with_animation(
+            "live-checks-pulse",
+            gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+            |d, t| {
+                let leg = if t < 0.5 { t * 2. } else { 2. - t * 2. };
+                let eased = if leg < 0.5 {
+                    2. * leg * leg
+                } else {
+                    1. - (-2. * leg + 2.).powi(2) / 2.
+                };
+                d.opacity(1. - 0.55 * eased)
+            },
+        )
+        .into_any_element()
+    });
     div()
         .h(px(6.))
         .w_full()
@@ -120,7 +141,7 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
         .gap(px(2.))
         .bg(colors.ci_track)
         .children(part(success, colors.success))
-        .children(part(pending, colors.pending))
+        .children(running)
         .children(part(failure, colors.failure))
         .into_any_element()
 }
@@ -197,12 +218,10 @@ fn pull_request(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .h(px(16.))
                         .text_size(px(12.))
                         .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(c.name.clone())),
+                        .child(crate::site::fade_text(c.name.clone())),
                 )
                 .child(
                     div()
@@ -241,7 +260,11 @@ fn pull_request(
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(checks_bar(&pr.checks, &colors))
+            .child(checks_bar(
+                &pr.checks,
+                &colors,
+                crate::new_tab::motion::reduced(cx),
+            ))
             .child(status_line(symbol, tint(tone, &colors, theme), text, theme))
             .children(failing_rows)
             .children(more)
@@ -301,6 +324,7 @@ fn pull_request(
         .flex()
         .flex_col()
         .gap(px(9.))
+        .line_height(gpui::relative(1.2))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
@@ -409,6 +433,7 @@ fn document(
         .flex()
         .flex_col()
         .gap(px(6.))
+        .line_height(gpui::relative(1.2))
         .child(
             div().flex().items_center().gap(px(8.)).child(icon).child(
                 div()

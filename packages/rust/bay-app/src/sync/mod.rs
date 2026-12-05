@@ -467,6 +467,13 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         Some("sheet") => {
             crate::settings::open_sync_sheet(shell, &s("sheet").unwrap_or_default(), cx);
         }
+        Some("sheetProbe" | "sheetInput") if test_instance() => {
+            remember(crate::settings::check_sync_sheet(
+                shell,
+                s("text").as_deref(),
+                cx,
+            ));
+        }
         Some("menu") => {
             let space = s("space").unwrap_or_else(|| "default".into());
             let devices = handle

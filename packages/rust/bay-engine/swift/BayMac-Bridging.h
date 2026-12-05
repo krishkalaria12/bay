@@ -6,6 +6,7 @@
 #import "NNCoreTabStrip.h"
 #import "NNCoreServices.h"
 #import "../../../desktop/ios/NNTryCatch.h"
+#import "../../../desktop/ios/NNIsolation.h"
 // The store's id of a browser window, nil for any other (shell.mm).
 #import <AppKit/AppKit.h>
 #ifdef __cplusplus

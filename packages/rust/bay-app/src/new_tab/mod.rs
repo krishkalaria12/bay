@@ -2,7 +2,10 @@
 //! is drawn by the card (card.rs blank_surface), which also opens the command bar on a new tab; this adds the page's
 //! extras: the Personalize button and its panel, which pick the space's colour and the window's tab layout.
 
+mod banners;
 mod cards;
+pub mod motion;
+mod postcard;
 pub use cards::start;
 
 use bay_runtime::new_tab::{
@@ -36,12 +39,37 @@ fn open_in(cx: &App) -> Option<&str> {
 }
 
 fn set_open(window_id: Option<String>, cx: &mut App) {
+    if let Some(previous) = open_in(cx).map(str::to_owned) {
+        motion::reset(&previous, "personalize-", cx);
+    }
     cx.default_global::<Personalize>().0 = window_id;
     cx.refresh_windows();
 }
 
+/// Dev harness: Personalize and release notes on the test window.
+pub fn dev(window: &str, args: &serde_json::Value, cx: &mut App) {
+    match args["do"].as_str() {
+        Some("personalize") => set_open((args["open"] != false).then(|| window.to_owned()), cx),
+        Some("release") => cards::open_page(window, cx),
+        Some("closeRelease") => cards::close_page(window, cx),
+        Some("queueRelease") => cards::queue(cx),
+        Some("retireRelease") => cards::retire(cx),
+        Some("reduceMotion") => motion::set_reduced(args["reduced"].as_bool(), cx),
+        _ => {}
+    }
+}
+
+pub fn describe(cx: &App) -> serde_json::Value {
+    serde_json::json!({"personalize":open_in(cx),"motion":motion::describe("w1",cx)})
+}
+
 /// The extras over a blank tab (NewTabExtras): the Personalize button, and its panel while open.
-pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+pub fn extras(
+    view: &BrowserWindow,
+    theme: &Theme,
+    size: (f32, f32),
+    cx: &mut App,
+) -> Option<AnyElement> {
     if !shows_personalize(&view.shell.read(cx).store, &view.id) {
         return None;
     }
@@ -50,6 +78,7 @@ pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Option<AnyEl
     let hover = color(&theme.toolbar_hover);
     let button = div()
         .id("personalize")
+        .child(motion::probe(&view.id, "personalize"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET - GLYPH_DROP))
@@ -65,20 +94,39 @@ pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Option<AnyEl
         .group("personalize")
         .when(open, |d| d.bg(hover))
         .hover(move |d| d.bg(hover))
+        .active(|d| d.bg(color(&theme.toolbar_pressed)))
         .on_click(move |_, _, cx| {
             let next = (open_in(cx) != Some(w.as_str())).then(|| w.clone());
             set_open(next, cx);
         })
-        .child(Icon::new("paintpalette").size(14.).color(color(if open {
-            &theme.icon
-        } else {
-            &theme.text_tertiary
-        })));
+        .child(
+            div()
+                .absolute()
+                .opacity(if open { 0. } else { 1. })
+                .group_hover("personalize", |d| d.opacity(0.))
+                .child(
+                    Icon::new("paintpalette")
+                        .size(14.)
+                        .color(color(&theme.text_tertiary)),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .opacity(if open { 1. } else { 0. })
+                .group_hover("personalize", |d| d.opacity(1.))
+                .child(
+                    Icon::new("paintpalette")
+                        .size(14.)
+                        .color(color(&theme.icon)),
+                ),
+        );
     Some(
         div()
             .absolute()
             .inset_0()
-            .children(cards::render(view, theme, cx))
+            .line_height(relative(1.2))
+            .children(cards::render(view, theme, size, cx))
             .when(open, |d| d.children(panel(view, theme, cx)))
             .child(button)
             .into_any_element(),
@@ -86,7 +134,7 @@ pub fn extras(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Option<AnyEl
 }
 
 /// Personalize's panel (PersonalizePanel): the colours and the tab layouts, a click outside closing it.
-fn panel(view: &BrowserWindow, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+fn panel(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Vec<AnyElement> {
     let b = &view.shell.read(cx).store;
     let choice = look_choice(b, &view.id);
     let layout = tab_layout(b, &view.id);
@@ -102,17 +150,38 @@ fn panel(view: &BrowserWindow, theme: &Theme, cx: &App) -> Vec<AnyElement> {
         &BAY_THEME_COLORS,
         LookChoice::Bay,
         choice == Some(LookChoice::Bay),
+        cx,
     )];
-    swatches.extend(bay_theme::look::SPACE_COLORS.iter().map(|(id, name, hex)| {
-        let pick = LookChoice::Color((*id).to_owned());
-        let selected = choice.as_ref() == Some(&pick);
-        swatch(view, name, &[hex], pick, selected)
-    }));
+    let colors = bay_theme::look::SPACE_COLORS;
+    swatches.extend(
+        std::iter::once(&colors[7])
+            .chain(colors.iter().filter(|(id, _, _)| *id != "plum"))
+            .map(|(id, name, hex)| {
+                let pick = LookChoice::Color((*id).to_owned());
+                let selected = choice.as_ref() == Some(&pick);
+                swatch(view, name, &[hex], pick, selected, cx)
+            }),
+    );
+    let appear = motion::spring(
+        &view.id,
+        "personalize-in",
+        0.,
+        1.,
+        bay_runtime::motion::Spring {
+            stiffness: 411.2,
+            damping: 28.,
+            mass: 1.,
+        },
+        cx,
+    );
     let card = div()
         .id("personalize-panel")
+        .child(motion::probe(&view.id, "personalize-panel"))
         .absolute()
         .right(px(INSET))
-        .bottom(px(INSET + BUTTON + 8.))
+        .bottom(px(INSET + BUTTON + 8. - (1. - appear) * 8.))
+        .opacity(appear.clamp(0., 1.))
+        .scale(0.97 + appear * 0.03)
         .w(px(352.))
         .p(px(18.))
         .flex()
@@ -208,80 +277,98 @@ fn swatch(
     colors: &[&str],
     pick: LookChoice,
     selected: bool,
+    cx: &mut App,
 ) -> AnyElement {
     let (shell, w) = (view.shell.clone(), view.id.clone());
     let ring = color(colors[0]);
-    let dot = if selected { SWATCH - 12. } else { SWATCH - 8. };
+    let selected = if selected { 1. } else { 0. };
+    let progress = motion::timing(
+        &view.id,
+        &format!("personalize-swatch-{name}"),
+        selected,
+        selected,
+        (0.16, 0., motion::QUAD_OUT),
+        cx,
+    );
+    let dot = SWATCH - 8. - progress * 4.;
     let group: SharedString = format!("swatch-{name}").into();
     div()
         .id(SharedString::from(format!("personalize-{name}")))
+        .child(motion::probe(&view.id, &format!("personalize-{name}")))
         .group(group.clone())
         .size(px(SWATCH))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(SWATCH / 2.))
-        .when(selected, |d| d.border(px(2.)).border_color(ring))
+        .active(|d| d.scale(0.94))
         .tooltip(bay_widgets::tooltip(name.to_owned()))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(name.to_owned()))
-        .aria_selected(selected)
+        .aria_selected(selected == 1.)
         .on_click(move |_, _, cx| {
             let pick = pick.clone();
             update_store(&shell, cx, |b| pick_look(b, &w, &pick));
         })
         .child(
             div()
-                .size(px(dot))
-                .when(!selected, |d| {
-                    d.group_hover(group, |d| d.size(px(SWATCH - 6.)))
-                        .opacity(0.85)
-                })
+                .absolute()
+                .size(px(SWATCH))
                 .rounded_full()
-                .bg(swatch_fill(colors))
-                .when(colors.len() > 2, |d| d.child(bay_swatch(colors))),
+                .border(px(2.))
+                .border_color(ring)
+                .opacity(progress),
+        )
+        .child(
+            div()
+                .size(px(dot))
+                .group_hover(group, move |d| {
+                    d.size(px(SWATCH - 6. - progress * 6.)).opacity(1.)
+                })
+                .opacity(0.85 + progress * 0.15)
+                .rounded_full()
+                .overflow_hidden()
+                .flex()
+                .child(swatch_ink(colors)),
         )
         .into_any_element()
 }
 
-/// The Bay look's three colours fill wedges of a circle, without relying on child clipping.
-fn bay_swatch(colors: &[&str]) -> impl IntoElement {
+/// GPUI's rounded bounds don't clip children. Draw the colour strips inside the circle.
+fn swatch_ink(colors: &[&str]) -> impl IntoElement {
     let colors: Vec<_> = colors.iter().map(|c| color(c)).collect();
     gpui::canvas(
         |bounds, _, _| bounds,
         move |bounds, _, window, _| {
             let center = bounds.center();
             let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
-            for (index, fill) in colors.iter().enumerate() {
+            for (index, ink) in colors.iter().enumerate() {
+                let lo = -radius + 2. * radius * index as f32 / colors.len() as f32;
+                let hi = -radius + 2. * radius * (index + 1) as f32 / colors.len() as f32;
                 let mut path = gpui::PathBuilder::fill();
-                path.move_to(center);
-                for step in 0..=32 {
-                    let angle = (index as f32 + step as f32 / 32.) / colors.len() as f32
-                        * std::f32::consts::TAU;
-                    path.line_to(
-                        center + gpui::point(px(radius * angle.cos()), px(radius * angle.sin())),
-                    );
+                for step in 0..=64 {
+                    let x = lo + (hi - lo) * step as f32 / 64.;
+                    let y = -(radius * radius - x * x).max(0.).sqrt();
+                    let point = center + gpui::point(px(x), px(y));
+                    if step == 0 {
+                        path.move_to(point);
+                    } else {
+                        path.line_to(point);
+                    }
+                }
+                for step in (0..=64).rev() {
+                    let x = lo + (hi - lo) * step as f32 / 64.;
+                    let y = (radius * radius - x * x).max(0.).sqrt();
+                    path.line_to(center + gpui::point(px(x), px(y)));
                 }
                 path.close();
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, *fill);
+                    window.paint_path(path, *ink);
                 }
             }
         },
     )
     .size_full()
-}
-
-/// A swatch's fill: its colour, or for Bay's look its colours across (GPUI rounds a fill, not its children).
-fn swatch_fill(colors: &[&str]) -> gpui::Background {
-    match colors {
-        [first, .., last] => gpui::linear_gradient(
-            90.,
-            gpui::linear_color_stop(color(first), 0.),
-            gpui::linear_color_stop(color(last), 1.),
-        ),
-        _ => color(colors.first().copied().unwrap_or("#888888")).into(),
-    }
 }
 
 /// The onboarding's colours that the layout cards use (onboarding/ui.tsx onboardingColors).
@@ -396,6 +483,10 @@ fn layout_button(
     let hover = color(c.button);
     div()
         .id(SharedString::from(format!("personalize-layout-{kind}")))
+        .child(motion::probe(
+            &view.id,
+            &format!("personalize-layout-{kind}"),
+        ))
         .flex_1()
         .p(px(10.))
         .flex()
@@ -404,6 +495,7 @@ fn layout_button(
         .rounded(px(12.))
         .bg(color(if selected { c.button } else { c.row }))
         .hover(move |d| d.bg(hover))
+        .active(|d| d.scale(0.98))
         .border(px(if selected { 1.5 } else { 1. }))
         .border_color(color(if selected { c.title } else { c.row_border }))
         .role(gpui::Role::RadioButton)

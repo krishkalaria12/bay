@@ -116,6 +116,14 @@ fn write_live(text: &str) {
     }
 }
 
+/// CalendarPreview's date in the Mac's locale, as toLocaleDateString formats it.
+pub fn short_date(now: f64) -> String {
+    bay_engine::macos::swift::ask("calendar.shortDate", &serde_json::json!({"now": now}))
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| meetings::short_date(now))
+}
+
 /// The calendar's settings (alerts, preview, badge, hidden calendars).
 pub fn settings() -> CalendarSettings {
     live_doc::calendar(live_text().as_deref())

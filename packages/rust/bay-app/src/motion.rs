@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+pub(crate) mod probe;
 mod tear_off;
 pub use tear_off::{describe, dev};
 pub use tear_off::{end_drag, grow_window, prepare_drag};
@@ -80,7 +81,8 @@ impl crate::window::BrowserWindow {
         self.motion.pager.moving()
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
-            || crate::tidy::divider::waving(&shell.store, &self.id)
+            || crate::new_tab::motion::moving(&self.id, cx)
+            || crate::tidy::divider::waving(&shell.store, &self.id, cx)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
                     .nav_swipes

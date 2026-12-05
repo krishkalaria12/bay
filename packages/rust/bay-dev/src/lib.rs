@@ -264,12 +264,15 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             });
             Ok(Value::Null)
         }
-        "openPeek" => Ok(json!(b.open_peek(
-            text(&args, "from")?,
-            text(&args, "url")?,
-            None,
-            None
-        ))),
+        "openPeek" => Ok(json!(
+            b.open_peek(
+                text(&args, "from")?,
+                text(&args, "url")?,
+                None,
+                args.get("point")
+                    .and_then(|point| serde_json::from_value(point.clone()).ok())
+            )
+        )),
         "toggleSidebar" => {
             b.toggle_sidebar(&window.ok_or("no window")?);
             Ok(Value::Null)
