@@ -48,7 +48,7 @@ bool bay_symbol_draw(const char *name, double points, int weight, double pixel_s
     [symbol drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
     // The symbol's shape in the one colour asked for.
     [[NSColor colorWithSRGBRed:r green:g blue:b alpha:a] set];
-    NSRectFillUsingOperation(rect, NSCompositingOperationSourceAtop);
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceIn);
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(context);
     *out = pixels;

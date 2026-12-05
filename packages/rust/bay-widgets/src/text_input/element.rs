@@ -224,7 +224,9 @@ impl Element for TextElement {
                         point(origin.x + left, top),
                         point(origin.x + right, top + line_height),
                     ),
-                    rgba(0x3311ff30),
+                    input
+                        .selection_color
+                        .unwrap_or_else(|| rgba(0x3311ff30).into()),
                 ));
             }
         }
