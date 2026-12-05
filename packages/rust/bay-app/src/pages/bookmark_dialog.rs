@@ -21,6 +21,7 @@ use gpui::{
 
 use super::{button, page_theme};
 use crate::app::{Shell, update_store};
+use crate::prompts::{PromptOptions, prompt};
 
 actions!(bookmark_dialog, [Close, Submit]);
 
@@ -45,7 +46,6 @@ pub struct BookmarkDialogView {
     name: Entity<TextInput>,
     url: Entity<TextInput>,
     /// A new folder's name, while one is being made (the panel's New Folder).
-    new_folder: Option<Entity<TextInput>>,
     space_id: Option<String>,
     folder: Option<String>,
     expanded: HashSet<String>,
@@ -150,7 +150,6 @@ impl BookmarkDialogView {
             request,
             name,
             url,
-            new_folder: None,
             space_id,
             folder,
             expanded,
@@ -173,10 +172,7 @@ impl BookmarkDialogView {
         });
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(field) = self.new_folder.clone() {
-            return self.create_folder(&field, window, cx);
-        }
+    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let (name, url) = (
             self.name.read(cx).text().to_owned(),
             self.url.read(cx).text().to_owned(),
@@ -202,10 +198,6 @@ impl BookmarkDialogView {
     /// The panel's Escape and its backdrop: the page's bookmark as named so far is kept (BookmarkDialog's `done`);
     /// the sheet's cancel.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_folder.take().is_some() {
-            window.focus(&self.name.focus_handle(cx), cx);
-            return cx.notify();
-        }
         match self.request.dialog {
             Dialog::Page { .. } => self.submit(window, cx),
             _ => self.close(cx),
@@ -219,34 +211,33 @@ impl BookmarkDialogView {
         self.close(cx);
     }
 
-    fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| TextInput::new("Folder name", cx));
-        window.focus(&field.focus_handle(cx), cx);
-        self.new_folder = Some(field);
-        cx.notify();
+    /// New Folder asks for the name (BookmarkDialog's `prompt`), then makes it in the chosen folder and chooses it.
+    fn start_folder(&mut self, cx: &mut Context<Self>) {
+        let options = PromptOptions::new("New Folder", "Create")
+            .placeholder("Folder name")
+            .within(&self.request.window_id);
+        let view = cx.entity().downgrade();
+        prompt(options, cx, move |title, cx| {
+            if title.is_empty() {
+                return;
+            }
+            let _ = view.update(cx, |this, cx| this.create_folder(&title, cx));
+        });
     }
 
-    fn create_folder(
-        &mut self,
-        field: &Entity<TextInput>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = field.read(cx).text().trim().to_owned();
-        let Some(space) = self.space_id.clone().filter(|_| !title.is_empty()) else {
+    fn create_folder(&mut self, title: &str, cx: &mut Context<Self>) {
+        let Some(space) = self.space_id.clone() else {
             return;
         };
         let parent = self.folder.clone();
         let mut made = String::new();
         update_store(&self.shell, cx, |b| {
-            made = b.add_bookmark_folder(&space, &title, parent.as_deref(), None)
+            made = b.add_bookmark_folder(&space, title, parent.as_deref(), None)
         });
         if let Some(parent) = parent {
             self.expanded.insert(parent);
         }
         self.folder = Some(made);
-        self.new_folder = None;
-        window.focus(&self.name.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -366,12 +357,13 @@ fn label(theme: &Theme, text: &str) -> impl IntoElement {
 
 fn field(theme: &Theme, input: &Entity<TextInput>) -> impl IntoElement {
     let form = form_colors(theme.dark);
+    // TextField (settings/controls.tsx): 24 high, 5 round, 7 in.
     div()
-        .h(px(28.))
-        .px(px(8.))
+        .h(px(24.))
+        .px(px(7.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(px(5.))
         .bg(color(form.field))
         .border(px(1.))
         .border_color(color(form.field_border))
@@ -382,12 +374,24 @@ fn field(theme: &Theme, input: &Entity<TextInput>) -> impl IntoElement {
 impl Render for BookmarkDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.request.window_id, window, cx);
-        let panel = |d: gpui::Div| {
+        let placeholder = color(&theme.text_tertiary);
+        for input in [&self.name, &self.url] {
+            input.update(cx, |input, cx| input.style(placeholder.into(), 13., cx));
+        }
+        // The page panel's shadow is 24 round, 10 down; the editor sheet's 30 and 12.
+        let panel = |d: gpui::Div, radius: f32, y: f32| {
             d.rounded(px(14.))
                 .bg(color(&theme.panel))
                 .border(px(0.5))
                 .border_color(color(&theme.panel_border))
-                .shadow_lg()
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                    offset: gpui::point(px(0.), px(y)),
+                    blur_radius: px(radius),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .line_height(gpui::relative(1.2))
         };
         let root = div()
             .id("bookmark-dialog")
@@ -416,7 +420,7 @@ impl Render for BookmarkDialogView {
                     self.name.read(cx).text(),
                     self.url.read(cx).text(),
                 );
-                let body = panel(div())
+                let body = panel(div(), 30., 12.)
                     .id("bookmark-sheet")
                     .w(px(420.))
                     .p(px(18.))
@@ -452,7 +456,7 @@ impl Render for BookmarkDialogView {
                             )
                             .child(
                                 button("sheet-save", "Save", true, &theme)
-                                    .when(!valid, |b| b.opacity(0.5))
+                                    .when(!valid, |b| b.opacity(0.45))
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.submit(window, cx)),
                                     ),
@@ -480,7 +484,7 @@ impl Render for BookmarkDialogView {
                     _ => "Bookmark Added".to_owned(),
                 };
                 let anchor = self.anchor;
-                let mut body = panel(div())
+                let mut body = panel(div(), 24., 10.)
                     .id("bookmark-panel")
                     .absolute()
                     .w(px(320.))
@@ -507,57 +511,32 @@ impl Render for BookmarkDialogView {
                         - 2.))
                         .right(px(end))
                 };
-                let footer = match self.new_folder.clone() {
-                    Some(input) => div()
-                        .mt(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().flex_1().child(field(&theme, &input)))
-                        .child(
-                            button("panel-folder-cancel", "Cancel", false, &theme).on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.new_folder = None;
-                                    window.focus(&this.name.focus_handle(cx), cx);
-                                    cx.notify();
-                                }),
-                            ),
+                let footer = div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        button("panel-new-folder", "New Folder", false, &theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.start_folder(cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(if page {
+                        button("panel-remove", "Remove", false, &theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx)))
+                    } else {
+                        button("panel-cancel", "Cancel", false, &theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                    })
+                    .child(
+                        button(
+                            "panel-done",
+                            if page { "Done" } else { "Save" },
+                            true,
+                            &theme,
                         )
-                        .child(
-                            button("panel-folder-create", "Create", true, &theme).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    this.create_folder(&input, window, cx)
-                                }),
-                            ),
-                        ),
-                    None => div()
-                        .mt(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            button("panel-new-folder", "New Folder", false, &theme).on_click(
-                                cx.listener(|this, _, window, cx| this.start_folder(window, cx)),
-                            ),
-                        )
-                        .child(div().flex_1())
-                        .child(if page {
-                            button("panel-remove", "Remove", false, &theme)
-                                .on_click(cx.listener(|this, _, _, cx| this.remove(cx)))
-                        } else {
-                            button("panel-cancel", "Cancel", false, &theme)
-                                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                        })
-                        .child(
-                            button(
-                                "panel-done",
-                                if page { "Done" } else { "Save" },
-                                true,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                        ),
-                };
+                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                    );
                 body = body
                     .child(
                         div()
