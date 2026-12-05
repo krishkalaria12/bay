@@ -46,8 +46,16 @@ impl RenderOnce for PaletteSurface {
             spread_radius: px(0.),
             inset: false,
         }];
-        let edge = color(if t.dark { "#FFFFFF24" } else { "#00000020" });
         let radius = px(self.radius);
+        // The native Surface draws its hairline on a layer over its content without insetting it; a layout border
+        // would push the content down by a whole (rounded) point.
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .border(px(0.5))
+            .border_color(color(if t.dark { "#FFFFFF24" } else { "#00000020" }))
+            .pointer_events_none();
         if t.glass && window.liquid_glass_available() {
             let tint = match (t.dark, self.raised) {
                 (true, true) => "#353238A0",
@@ -59,9 +67,8 @@ impl RenderOnce for PaletteSurface {
                 .corner_radius(radius)
                 .rounded(radius)
                 .shadow(shadow)
-                .border(px(0.5))
-                .border_color(edge)
                 .children(self.children)
+                .child(edge)
                 .into_any_element();
         }
         let fill = match (t.glass, t.dark) {
@@ -72,10 +79,10 @@ impl RenderOnce for PaletteSurface {
         div()
             .rounded(radius)
             .bg(fill)
+            .relative()
             .shadow(shadow)
-            .border(px(0.5))
-            .border_color(edge)
             .children(self.children)
+            .child(edge)
             .into_any_element()
     }
 }
