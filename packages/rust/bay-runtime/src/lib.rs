@@ -58,6 +58,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod sidebar_export;
 pub mod site;
+pub mod site_icons;
 pub mod site_previews;
 pub mod theme_controls;
 pub mod tidy;
