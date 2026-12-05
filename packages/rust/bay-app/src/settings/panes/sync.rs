@@ -119,6 +119,41 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         _ => return,
     };
     let wants_key = matches!(sheet, SyncSheet::Kit { .. } | SyncSheet::Connect { .. });
+    if let SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. } = &sheet {
+        cx.subscribe(
+            input,
+            |view, changed, _: &bay_widgets::text_input::TextChanged, cx| {
+                match view.pane_state.sync_sheet.as_mut() {
+                    Some(SyncSheet::Phrase { input, error, .. }) if *input == changed => {
+                        *error = None
+                    }
+                    Some(SyncSheet::AddPhone { input, error, .. }) if *input == changed => {
+                        *error = None;
+                        input.update(cx, |field, cx| {
+                            let code = bay_sync_engine::normalize_code(field.text());
+                            if bay_sync_engine::is_code(&code) {
+                                let formatted = bay_sync_engine::format_code(&code);
+                                if field.text() != formatted {
+                                    field.set_text(formatted, cx);
+                                    field.move_to_end(cx);
+                                }
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+    }
+    if let SyncSheet::AddPhone { input, .. } = &sheet {
+        cx.subscribe(input, |view, submitted, _: &bay_widgets::text_input::TextSubmitted, cx| {
+            if matches!(view.pane_state.sync_sheet.as_ref(), Some(SyncSheet::AddPhone { input, .. }) if *input == submitted) {
+                sheets::find_phone(view, cx);
+            }
+        }).detach();
+    }
     // The phrase and phone code fields take focus as the sheet opens (autoFocus).
     let field = match &sheet {
         SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. } => {

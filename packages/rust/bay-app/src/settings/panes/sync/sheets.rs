@@ -632,30 +632,6 @@ fn phone_sheet(
     });
     let code = bay_sync_engine::normalize_code(input.read(cx).text());
     let ready = bay_sync_engine::is_code(&code);
-    let find = move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-        let Some(handle) = crate::sync::handle() else {
-            return;
-        };
-        if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.pane_state.sync_sheet.as_mut() {
-            *busy = true;
-            *error = None;
-        }
-        answered(handle.find_phone(&code), cx, |view, found, _| {
-            if let Some(SyncSheet::AddPhone {
-                busy,
-                error,
-                digits,
-                ..
-            }) = view.pane_state.sync_sheet.as_mut()
-            {
-                *busy = false;
-                match found {
-                    Ok(found) => *digits = Some(found),
-                    Err(problem) => *error = Some(phone_problem(problem).into()),
-                }
-            }
-        });
-    };
     let mut out = vec![
         kit::sheet_title("Add a Phone"),
         body(
@@ -664,15 +640,6 @@ fn phone_sheet(
         ),
         div()
             .mt(px(14.))
-            .on_key_down(cx.listener({
-                let find = find.clone();
-                move |view, e: &gpui::KeyDownEvent, _, cx| {
-                    if e.keystroke.key == "enter" && ready && !busy {
-                        cx.stop_propagation();
-                        find(view, cx);
-                    }
-                }
-            }))
             .child(
                 div()
                     .px(px(10.))
@@ -710,11 +677,54 @@ fn phone_sheet(
                 !busy && ready,
                 theme,
                 cx,
-                find,
+                find_phone,
             ),
         ],
     ));
     out
+}
+
+pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(SyncSheet::AddPhone {
+        input,
+        busy: false,
+        digits: None,
+        done: false,
+        ..
+    }) = view.pane_state.sync_sheet.as_ref()
+    else {
+        return;
+    };
+    let code = bay_sync_engine::normalize_code(input.read(cx).text());
+    if !bay_sync_engine::is_code(&code) {
+        return;
+    }
+    let Some(handle) = crate::sync::handle() else {
+        return;
+    };
+    let requested = input.clone();
+    if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.pane_state.sync_sheet.as_mut() {
+        *busy = true;
+        *error = None;
+    }
+    answered(handle.find_phone(&code), cx, move |view, found, _| {
+        if let Some(SyncSheet::AddPhone {
+            input,
+            busy,
+            error,
+            digits,
+            ..
+        }) = view.pane_state.sync_sheet.as_mut()
+            && *input == requested
+        {
+            *busy = false;
+            match found {
+                Ok(found) => *digits = Some(found),
+                Err(problem) => *error = Some(phone_problem(problem).into()),
+            }
+        }
+    });
+    cx.notify();
 }
 
 fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
