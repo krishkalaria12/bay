@@ -2084,7 +2084,11 @@ impl Shell {
                                 gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
                                     .ok();
                             if let Some(keystroke) = parsed {
-                                window.dispatch_keystroke(keystroke, cx);
+                                window.dispatch_keystroke(keystroke.clone(), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                                    cx,
+                                );
                             }
                         }
                     });
