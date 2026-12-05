@@ -15,8 +15,7 @@ use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful, TextRun, Window, div, img,
-    prelude::*, px,
+    KeyDownEvent, Pixels, Role, SharedString, Stateful, TextRun, Window, div, img, prelude::*, px,
 };
 
 use super::markup::Editor;
@@ -362,6 +361,10 @@ impl CaptureLayer {
                     div()
                         .mx(px(4.))
                         .text_size(px(11.))
+                        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                            "tnum".into(),
+                            1,
+                        )])))
                         .text_color(color(&theme.text_secondary))
                         .child(SharedString::from(size_text.clone())),
                 )
@@ -377,6 +380,7 @@ impl CaptureLayer {
                     .role(Role::Button)
                     .aria_label("Close")
                     .hover(|s| s.bg(color(&theme.toolbar_hover)))
+                    .active(|s| s.bg(color(&theme.toolbar_pressed)))
                     .tooltip(bay_widgets::tooltip("Close (esc)"))
                     .child(Icon::new("xmark").size(12.).color(color(&theme.icon)))
                     .on_click(move |_, _, cx| {
@@ -413,7 +417,7 @@ impl CaptureLayer {
                     .inset_0()
                     .bg(shade)
                     .occlude()
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_click(move |_, _, cx| {
                         let (shell, tab) = shade_click.clone();
                         shell.update(cx, |s, cx| super::close(s, &tab, cx));
                     })

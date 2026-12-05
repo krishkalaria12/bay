@@ -371,8 +371,9 @@ impl Editor {
             .aria_label(tooltip)
             .tooltip(bay_widgets::tooltip(tooltip))
             .when(selected, |b| b.bg(color(&theme.toolbar_pressed)))
-            .when(enabled && !selected, |b| {
+            .when(enabled, |b| {
                 b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
             })
             .child(Icon::new(icon).size(13.).color(color(if selected {
                 &theme.accent
@@ -578,13 +579,14 @@ fn prompt_button(
         .when(primary, |b| {
             b.bg(color(&theme.go_button))
                 .text_color(color(&theme.go_button_text))
-                .hover(|b| b.opacity(0.9))
+                .hover(|b| b.bg(color(if theme.dark { "#E6D8E2" } else { "#1B2640" })))
+                .active(|b| b.bg(color(if theme.dark { "#C9B8C5" } else { "#26314A" })))
         })
         .when(!primary, |b| {
             b.bg(plain(0.1))
                 .text_color(color(&theme.text_primary))
-                .hover(|b| b.bg(plain(0.14)))
-                .active(|b| b.bg(plain(0.18)))
+                .hover(|b| b.bg(plain(if theme.dark { 0.14 } else { 0.15 })))
+                .active(|b| b.bg(plain(if theme.dark { 0.18 } else { 0.2 })))
         })
         .child(title)
 }
