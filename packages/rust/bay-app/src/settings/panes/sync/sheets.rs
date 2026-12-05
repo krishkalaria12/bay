@@ -892,14 +892,12 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                     digits,
                     done,
                 }) => {
-                    if fixture == "phoneCode" {
+                    if matches!(fixture, "phoneCode" | "phoneBusy" | "phoneError") {
                         input.update(cx, |f, cx| f.set_text("ABCD-EFGH", cx));
                     }
                     *busy = fixture == "phoneBusy";
                     if fixture == "phoneError" {
-                        *error = Some(
-                            "That code wasn’t found. Check it on your phone and try again.".into(),
-                        );
+                        *error = Some(phone_problem(bay_sync_engine::Found::NotFound).into());
                     }
                     if fixture == "phoneDigits" {
                         *digits = Some("1234".into());
@@ -907,7 +905,7 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                     *done = fixture == "phoneDone";
                 }
                 Some(SyncSheet::Phrase { input, busy, error }) => {
-                    if fixture == "phraseCount" {
+                    if matches!(fixture, "phraseCount" | "phraseBusy" | "phraseError") {
                         input.update(cx, |f, cx| f.set_text("abandon ".repeat(24), cx));
                     }
                     *busy = fixture == "phraseBusy";
