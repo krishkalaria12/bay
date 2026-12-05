@@ -150,6 +150,14 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                     .color(color(&theme.text_secondary))
                     .into_any_element(),
             };
+            let icon = div()
+                .size(px(20.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon)
+                .into_any_element();
             picker.row(&s.id, icon, &title, app.filter(|a| *a != title))
         })
         .collect();
@@ -187,6 +195,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                 div()
                     .p(px(12.))
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .text_center()
                     .text_color(color(&theme.text_secondary))
                     .child("Nothing can be shared right now."),
@@ -227,6 +236,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                     div()
                         .mt(px(1.))
                         .text_size(px(11.5))
+                        .line_height(px(14.))
                         .text_color(color(&theme.text_secondary))
                         .child(picker_note(request.audio, tab_chosen)),
                 ),
@@ -270,6 +280,7 @@ fn section(title: &'static str, theme: &Theme) -> Div {
         .px(px(8.))
         .my(px(6.))
         .text_size(px(11.))
+        .line_height(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(&theme.text_secondary))
         .child(title)
@@ -332,15 +343,7 @@ impl Picker {
             .gap(px(9.))
             .px(px(8.))
             .rounded(px(7.))
-            .child(
-                div()
-                    .size(px(20.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon),
-            )
+            .child(icon)
             .child(kit::line(title.to_owned(), 13.))
             .when_some(note, |d, note| {
                 d.child(
@@ -352,10 +355,18 @@ impl Picker {
             .child(div().flex_1())
             .when(self.selected(id), |d| {
                 d.child(
-                    Icon::new("checkmark")
-                        .size(11.)
-                        .weight(600)
-                        .color(color(&theme.accent)),
+                    div()
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("checkmark")
+                                .size(11.)
+                                .weight(600)
+                                .color(color(&theme.accent)),
+                        ),
                 )
             })
             .into_any_element()
@@ -541,7 +552,7 @@ pub fn share_bar(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(13.))
-                .line_height(gpui::relative(1.2))
+                .line_height(px(16.))
                 .text_color(color(&theme.text_secondary))
                 .child("Sharing\u{a0}")
                 .child(

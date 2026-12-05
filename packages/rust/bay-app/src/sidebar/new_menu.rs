@@ -315,7 +315,7 @@ impl Render for Panel {
                         div()
                             .flex_1()
                             .text_size(px(13.))
-                            .line_height(gpui::relative(1.2))
+                            .line_height(px(16.))
                             .text_color(color(&theme.text_primary))
                             .child(title),
                     )
@@ -326,6 +326,7 @@ impl Render for Panel {
                                 .flex()
                                 .gap(px(1.))
                                 .text_size(px(12.))
+                                .line_height(px(15.))
                                 .text_color(color(&theme.text_tertiary))
                                 .children(
                                     shortcut.chars().map(|c| SharedString::from(c.to_string())),

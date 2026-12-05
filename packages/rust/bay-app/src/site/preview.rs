@@ -119,6 +119,7 @@ fn action(
         .child(
             div()
                 .text_size(px(12.))
+                .line_height(px(15.))
                 .text_color(color(&theme.text_primary))
                 .child(label),
         )
@@ -164,7 +165,6 @@ pub fn card(
             .top(px(top as f32))
             .w(px(CARD_WIDTH as f32))
             .p(px(12.))
-            .line_height(gpui::relative(1.2))
             .rounded(px(12.))
             .bg(color(&theme.panel))
             .border(px(0.5))
@@ -181,6 +181,7 @@ pub fn card(
                 div()
                     .mb(px(6.))
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_primary))
                     .line_clamp(2)
@@ -190,6 +191,7 @@ pub fn card(
                 div()
                     .mb(px(8.))
                     .text_size(px(11.5))
+                    .line_height(px(14.))
                     .text_color(color(&theme.text_secondary))
                     .truncate()
                     .child(SharedString::from(preview.link.url.clone())),

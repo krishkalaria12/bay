@@ -226,7 +226,7 @@ pub fn card(
             .px(px(13.))
             .pb(px(11.))
             .text_size(px(11.5))
-            .line_height(gpui::relative(1.2))
+            .line_height(px(14.))
             .text_color(color(&theme.text_tertiary))
             .child(FOOTER)
     });

@@ -93,6 +93,7 @@ pub fn prompt_button(
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(title.to_owned()))
         .text_size(px(13.))
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .when(primary, |b| {
@@ -122,41 +123,8 @@ pub fn prompt_button(
 
 /// The popover's frame (toolbar/buttons.tsx Popover): its fill, edge and shadow.
 pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<gpui::VisualEffect> {
-    let dark = theme.dark;
-    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
-        .blending(gpui::VisualEffectBlending::WithinWindow)
-        .state(gpui::VisualEffectState::Active)
+    crate::site::popover::surface(theme, width)
         .id(SharedString::from(id.to_owned()))
-        .w(px(width))
-        .relative()
-        .line_height(gpui::relative(1.2))
-        .rounded(px(12.))
-        .border(px(0.5))
-        .border_color(if dark {
-            rgba(0xFFFFFF24)
-        } else {
-            rgba(0x0000001F)
-        })
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if dark { 0.45 } else { 0.16 }),
-            offset: gpui::point(px(0.), px(8.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(12.))
-                .bg(color(if dark {
-                    "rgba(38,36,37,0.72)"
-                } else {
-                    "rgba(252,251,252,0.7)"
-                }))
-                .pointer_events_none(),
-        )
-        .occlude()
         .text_color(color(&theme.text_primary))
 }
 
@@ -177,6 +145,7 @@ pub fn line(text: impl Into<SharedString>, size: f32) -> Div {
         .whitespace_nowrap()
         .text_ellipsis()
         .text_size(px(size))
+        .line_height(px((size * 1.1777344).ceil()))
         .child(text.into())
 }
 

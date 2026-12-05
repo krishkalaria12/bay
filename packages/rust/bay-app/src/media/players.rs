@@ -420,6 +420,7 @@ fn more_button(view: &BrowserWindow, theme: &Theme, count: usize) -> Stateful<Di
         .justify_center()
         .rounded(px(6.))
         .text_size(px(11.))
+        .line_height(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(&theme.text_secondary))
         .hover(|d| d.bg(color(&theme.toolbar_hover)))
@@ -689,6 +690,7 @@ pub fn sessions_panel(
                     div()
                         .flex_1()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Media Tabs"),
                 )
@@ -696,6 +698,7 @@ pub fn sessions_panel(
                     div()
                         .id("media-pause-all")
                         .text_size(px(12.))
+                        .line_height(px(15.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color(if playing {
                             &theme.accent
