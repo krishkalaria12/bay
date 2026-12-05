@@ -107,7 +107,10 @@ pub fn follow(view: &BrowserWindow, window: &mut Window, cx: &mut Context<Browse
     };
     let field = field(&window_id, cx);
     let question = STATE.with_borrow(|s| s.asks.get(&tab).map(|a| a.question.clone()));
-    field.update(cx, |f, cx| f.set_text(question.unwrap_or_default(), cx));
+    field.update(cx, |f, cx| {
+        f.set_text(question.unwrap_or_default(), cx);
+        f.move_to_end(cx);
+    });
     window.focus(&field.focus_handle(cx), cx);
 }
 
