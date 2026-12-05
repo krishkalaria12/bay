@@ -2,16 +2,20 @@
 //!
 //! The TypeScript CLI used Bun's bundler with a plugin that keeps every import inside the script's own folder.
 //! This keeps the same rule, and does the bundling itself: each module becomes a function in a small registry, its
-//! imports become `__bay_require` calls, and its exports are assigned to `module.exports`.
+//! imports become `__bay_require` calls, and its exports are live getters on `module.exports`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{BindingPattern, Declaration, ExportDefaultDeclarationKind, ModuleDeclaration};
-use oxc_codegen::Codegen;
+use oxc_ast::AstKind;
+use oxc_ast::ast::{
+    BindingIdentifier, BindingPattern, Declaration, ExportDefaultDeclarationKind, ModuleDeclaration,
+};
+use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
+use oxc_sourcemap::{ConcatSourceMapBuilder, SourceMap, SourceMapBuilder};
 use oxc_span::GetSpan;
 use oxc_transformer::{TransformOptions, Transformer};
 
@@ -41,11 +45,38 @@ struct Bundler {
     shallow: bool,
     entry: Option<(u64, u64)>,
     seen: HashMap<PathBuf, ()>,
-    modules: Vec<(String, String)>,
+    modules: Vec<Module>,
+    sourcemap: bool,
+}
+
+struct Module {
+    key: String,
+    body: String,
+    map: Option<SourceMap<'static>>,
+}
+
+struct TransformedModule {
+    body: String,
+    map: Option<SourceMap<'static>>,
+    imports: Vec<(String, PathBuf)>,
+}
+
+pub struct Bundle {
+    pub js: String,
+    pub sourcemap: Option<serde_json::Value>,
 }
 
 /// Bundles `entry` into one script, or says why it can't.
 pub fn bundle(entry: &Path, options: &BundleOptions) -> Result<String, BundleError> {
+    Ok(bundle_with_map(entry, options, false)?.js)
+}
+
+/// Keeps original module positions through import rewriting, TypeScript stripping and the bundle wrapper.
+pub fn bundle_with_map(
+    entry: &Path,
+    options: &BundleOptions,
+    sourcemap: bool,
+) -> Result<Bundle, BundleError> {
     let entry = std::fs::canonicalize(entry)
         .map_err(|error| BundleError(format!("{}: {error}", entry.display())))?;
     let mut roots = options.data_dirs.clone();
@@ -64,7 +95,7 @@ pub fn bundle(entry: &Path, options: &BundleOptions) -> Result<String, BundleErr
     let entry_dir = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
     let tree = identity(&entry_dir);
     let home = crate::util::home_dir();
-    let shallow = tree.is_some() && (tree == identity(&home) || tree == identity(Path::new("/")));
+    let shallow = tree.is_some() && (tree == identity(&home) || entry_dir.parent().is_none());
 
     let mut bundler = Bundler {
         forbidden,
@@ -74,12 +105,13 @@ pub fn bundle(entry: &Path, options: &BundleOptions) -> Result<String, BundleErr
         entry: identity(&entry),
         seen: HashMap::new(),
         modules: Vec::new(),
+        sourcemap,
     };
 
     check_file(&entry, &bundler.forbidden, "a script")?;
     bundler.load(&entry)?;
 
-    Ok(bundler.emit(&entry))
+    bundler.emit(&entry)
 }
 
 impl Bundler {
@@ -124,30 +156,42 @@ impl Bundler {
         self.seen.insert(path.to_path_buf(), ());
         let source = std::fs::read_to_string(path)
             .map_err(|error| BundleError(format!("{}: {error}", path.display())))?;
-        let (body, imports) = transform_module(&source, path)?;
+        let transformed = transform_module(&source, path, self.sourcemap)?;
 
-        for (_specifier, dep) in imports {
+        for (_specifier, dep) in transformed.imports {
             self.check_input(&dep)?;
             self.load(&dep)?;
         }
 
         let key = serde_json::to_string(&path.to_string_lossy()).unwrap_or_default();
-        self.modules.push((key, body));
+        self.modules.push(Module {
+            key,
+            body: transformed.body,
+            map: transformed.map,
+        });
 
         Ok(())
     }
 
-    fn emit(&self, entry: &Path) -> String {
+    fn emit(&self, entry: &Path) -> Result<Bundle, BundleError> {
         let mut out = String::from("(function() {\nvar __bay_modules = {\n");
+        let mut line = 2;
+        let mut maps = ConcatSourceMapBuilder::default();
 
-        for (index, (key, body)) in self.modules.iter().enumerate() {
+        for (index, module) in self.modules.iter().enumerate() {
             if index > 0 {
                 out.push_str(",\n");
+                line += 1;
             }
 
-            out.push_str(key);
-            out.push_str(": function(module, exports, __bay_require) {\n");
-            out.push_str(body);
+            out.push_str(&module.key);
+            out.push_str(": function(module, exports, __bay_require) { \"use strict\";\n");
+            line += 1;
+            if let Some(map) = &module.map {
+                maps.add_sourcemap(map, line);
+            }
+            out.push_str(&module.body);
+            line += module.body.bytes().filter(|byte| *byte == b'\n').count() as u32 + 1;
             out.push_str("\n}");
         }
 
@@ -164,15 +208,23 @@ impl Bundler {
         let key = serde_json::to_string(&entry.to_string_lossy()).unwrap_or_default();
 
         out.push_str(&format!("__bay_require({key});\n}})();\n"));
-        out
+        let sourcemap = self
+            .sourcemap
+            .then(|| {
+                serde_json::from_str(&maps.into_sourcemap().to_json_string())
+                    .map_err(|error| BundleError(format!("could not encode source map: {error}")))
+            })
+            .transpose()?;
+        Ok(Bundle { js: out, sourcemap })
     }
 }
 
-/// The module's body with TypeScript stripped, exports assigned, and imports resolved to `__bay_require` calls.
+/// The module's body with TypeScript stripped and imports/exports connected through live bindings.
 fn transform_module(
     source: &str,
     path: &Path,
-) -> Result<(String, Vec<(String, PathBuf)>), BundleError> {
+    sourcemap: bool,
+) -> Result<TransformedModule, BundleError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(&path.to_string_lossy());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -187,6 +239,12 @@ fn transform_module(
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut exports: Vec<(String, String)> = Vec::new();
     let mut imports: Vec<(String, PathBuf)> = Vec::new();
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let mut imported_bindings = HashMap::new();
+    let mut references = Vec::new();
     let dir = path.parent().unwrap_or(Path::new("."));
 
     for statement in &parsed.program.body {
@@ -204,12 +262,6 @@ fn transform_module(
                     continue;
                 }
 
-                let requested = import.source.value.as_str().unwrap_or_default().to_owned();
-                let resolved = resolve_specifier(&requested, dir)?;
-                imports.push((requested.clone(), resolved.clone()));
-                let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
-                let mut code = String::new();
-
                 let specifiers: Vec<_> = import
                     .specifiers
                     .iter()
@@ -221,55 +273,41 @@ fn transform_module(
                         _ => true,
                     })
                     .collect();
+                if specifiers.is_empty()
+                    && import
+                        .specifiers
+                        .as_ref()
+                        .is_some_and(|list| !list.is_empty())
+                {
+                    edits.push((start, end, String::new()));
+                    continue;
+                }
+                let requested = import.source.value.as_str().unwrap_or_default().to_owned();
+                let resolved = resolve_specifier(&requested, dir)?;
+                imports.push((requested, resolved.clone()));
+                let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
 
-                let namespace = specifiers.iter().find_map(|specifier| match specifier {
-                    oxc_ast::ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
-                        namespace,
-                    ) => Some(namespace.local.name.to_string()),
-                    _ => None,
-                });
-
-                if let Some(local) = namespace {
-                    code.push_str(&format!("const {local} = __bay_require({key});"));
-                } else if specifiers.iter().any(|specifier| {
-                    !matches!(
-                        specifier,
-                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(_)
-                    )
-                }) {
-                    let mut fields = Vec::new();
-
-                    for specifier in &specifiers {
-                        match specifier {
-                            oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(
-                                specifier,
-                            ) => {
-                                fields.push(format!(
-                                    "{}: {}",
-                                    json_name(&specifier.imported),
-                                    specifier.local.name
-                                ));
-                            }
-                            oxc_ast::ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(
-                                specifier,
-                            ) => {
-                                fields.push(format!("\"default\": {}", specifier.local.name));
-                            }
-                            oxc_ast::ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
-                                _,
-                            ) => {}
-                        }
-                    }
-
-                    code.push_str(&format!(
-                        "const {{ {} }} = __bay_require({key});",
-                        fields.join(", ")
-                    ));
-                } else {
-                    code.push_str(&format!("__bay_require({key});"));
+                for specifier in &specifiers {
+                    let (local, expression) = match specifier {
+                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) => (
+                            &specifier.local,
+                            format!("__bay_require({key})[{}]", json_name(&specifier.imported)),
+                        ),
+                        oxc_ast::ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(
+                            specifier,
+                        ) => (
+                            &specifier.local,
+                            format!("__bay_require({key})[\"default\"]"),
+                        ),
+                        oxc_ast::ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
+                            specifier,
+                        ) => (&specifier.local, format!("__bay_require({key})")),
+                    };
+                    references.extend(import_reference_edits(local, &expression, &semantic)?);
+                    imported_bindings.insert(local.name.to_string(), expression);
                 }
 
-                edits.push((start, end, code));
+                edits.push((start, end, format!("__bay_require({key});")));
             }
             ModuleDeclaration::ExportDeclaration(declaration) => {
                 let Some(names) = exported_names(&declaration.declaration) else {
@@ -286,7 +324,7 @@ fn transform_module(
             }
             ModuleDeclaration::ExportNamedDeclaration(named) => {
                 for specifier in &named.specifiers {
-                    if specifier.export_kind.is_type() {
+                    if named.export_kind.is_type() || specifier.export_kind.is_type() {
                         continue;
                     }
 
@@ -296,39 +334,54 @@ fn transform_module(
                 edits.push((start, end, String::new()));
             }
             ModuleDeclaration::ExportFromDeclaration(from) => {
+                if from.export_kind.is_type()
+                    || (!from.specifiers.is_empty()
+                        && from
+                            .specifiers
+                            .iter()
+                            .all(|specifier| specifier.export_kind.is_type()))
+                {
+                    edits.push((start, end, String::new()));
+                    continue;
+                }
                 let requested = from.source.value.as_str().unwrap_or_default().to_owned();
                 let resolved = resolve_specifier(&requested, dir)?;
                 imports.push((requested, resolved.clone()));
                 let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
-                let mut code = String::new();
 
                 for specifier in &from.specifiers {
                     if specifier.export_kind.is_type() {
                         continue;
                     }
 
-                    code.push_str(&format!(
-                        "__bay_exports[{}] = __bay_require({key})[{}];",
-                        json_text(&name_text(&specifier.exported)),
-                        json_text(&name_text(&specifier.local))
+                    exports.push((
+                        name_text(&specifier.exported),
+                        format!(
+                            "__bay_require({key})[{}]",
+                            json_text(&name_text(&specifier.local))
+                        ),
                     ));
                 }
 
-                edits.push((start, end, code));
+                edits.push((start, end, format!("__bay_require({key});")));
             }
             ModuleDeclaration::ExportAllDeclaration(all) => {
+                if all.export_kind.is_type() {
+                    edits.push((start, end, String::new()));
+                    continue;
+                }
                 let requested = all.source.value.as_str().unwrap_or_default().to_owned();
                 let resolved = resolve_specifier(&requested, dir)?;
                 imports.push((requested, resolved.clone()));
                 let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
 
                 let code = match &all.exported {
-                    Some(exported) => format!(
-                        "__bay_exports[{}] = __bay_require({key});",
-                        json_text(&name_text(exported))
-                    ),
+                    Some(exported) => {
+                        exports.push((name_text(exported), format!("__bay_require({key})")));
+                        format!("__bay_require({key});")
+                    }
                     None => format!(
-                        "for (const __bay_key in __bay_require({key})) if (__bay_key !== \"default\") __bay_exports[__bay_key] = __bay_require({key})[__bay_key];"
+                        "for (const __bay_key of Object.keys(__bay_require({key}))) if (__bay_key !== \"default\" && !Object.prototype.hasOwnProperty.call(__bay_exports, __bay_key)) Object.defineProperty(__bay_exports, __bay_key, {{ enumerable: true, get: () => __bay_require({key})[__bay_key] }});"
                     ),
                 };
 
@@ -379,33 +432,88 @@ fn transform_module(
         }
     }
 
-    let mut edited = source.to_owned();
-
-    for (start, end, replacement) in edits.into_iter().rev() {
-        let start = start.min(edited.len());
-        let end = end.min(edited.len());
-
-        if start <= end {
-            edited.replace_range(start..end, &replacement);
-        }
-    }
-
-    let code = strip_types(&edited, path)?;
-    let mut body = String::from("var __bay_exports = module.exports;\n");
-
-    body.push_str(&code);
+    references.retain(|(start, end, _)| {
+        !edits
+            .iter()
+            .any(|(edited_start, edited_end, _)| *edited_start <= *start && *end <= *edited_end)
+    });
+    edits.extend(references);
+    edits.sort_by_key(|(start, _, _)| *start);
+    let (edited, spans) = apply_edits(source, &edits);
+    let (code, generated_map) = strip_types(&edited, path, sourcemap)?;
+    let map = generated_map.map(|map| original_map(&map, &edited, &spans, source, path));
+    let mut body = String::from("var __bay_exports = module.exports;");
 
     for (exported, local) in exports {
+        let expression = imported_bindings
+            .get(&local)
+            .map(String::as_str)
+            .unwrap_or(&local);
         body.push_str(&format!(
-            "\n__bay_exports[{}] = {local};",
+            "Object.defineProperty(__bay_exports, {}, {{ enumerable: true, get: () => {expression} }});",
             json_text(&exported)
         ));
     }
+    for (_, dependency) in &imports {
+        body.push_str(&format!(
+            "__bay_require({});",
+            json_text(&dependency.to_string_lossy())
+        ));
+    }
+    body.push('\n');
+    body.push_str(&code);
 
-    Ok((body, imports))
+    Ok(TransformedModule { body, map, imports })
 }
 
-fn strip_types(source: &str, path: &Path) -> Result<String, BundleError> {
+fn import_reference_edits(
+    local: &BindingIdentifier<'_>,
+    expression: &str,
+    semantic: &oxc_semantic::Semantic<'_>,
+) -> Result<Vec<(usize, usize, String)>, BundleError> {
+    let Some(symbol) = local.symbol_id.get() else {
+        return Err(BundleError(format!(
+            "could not resolve imported binding {}",
+            local.name
+        )));
+    };
+    let mut edits = Vec::new();
+    for reference in semantic.scoping().get_resolved_references(symbol) {
+        if !reference.is_value() {
+            continue;
+        }
+        if reference.is_write() {
+            return Err(BundleError(format!(
+                "cannot assign to imported binding {}",
+                local.name
+            )));
+        }
+        let AstKind::IdentifierReference(identifier) = semantic.nodes().kind(reference.node_id())
+        else {
+            continue;
+        };
+        // The comma expression keeps an imported function call's `this` unbound.
+        let value = format!("(0, {expression})");
+        let replacement = match semantic.nodes().parent_kind(reference.node_id()) {
+            AstKind::ObjectProperty(property) if property.shorthand => {
+                format!("{}: {value}", identifier.name)
+            }
+            _ => value,
+        };
+        edits.push((
+            identifier.span.start as usize,
+            identifier.span.end as usize,
+            replacement,
+        ));
+    }
+    Ok(edits)
+}
+
+fn strip_types(
+    source: &str,
+    path: &Path,
+    sourcemap: bool,
+) -> Result<(String, Option<SourceMap<'static>>), BundleError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(&path.to_string_lossy());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -431,7 +539,156 @@ fn strip_types(source: &str, path: &Path) -> Result<String, BundleError> {
         )));
     }
 
-    Ok(Codegen::new().build(&program).code)
+    let generated = Codegen::new()
+        .with_options(CodegenOptions {
+            source_map_path: sourcemap.then(|| path.to_path_buf()),
+            ..Default::default()
+        })
+        .build(&program);
+    Ok((generated.code, generated.map.map(SourceMap::into_owned)))
+}
+
+struct EditSpan {
+    generated: usize,
+    original: usize,
+    copied: bool,
+}
+
+fn apply_edits(source: &str, edits: &[(usize, usize, String)]) -> (String, Vec<EditSpan>) {
+    let mut edited = String::new();
+    let mut spans = Vec::new();
+    let mut previous = 0;
+    for (start, end, replacement) in edits {
+        if previous < *start {
+            spans.push(EditSpan {
+                generated: edited.len(),
+                original: previous,
+                copied: true,
+            });
+            edited.push_str(&source[previous..*start]);
+        }
+        if !replacement.is_empty() {
+            spans.push(EditSpan {
+                generated: edited.len(),
+                original: *start,
+                copied: false,
+            });
+            edited.push_str(replacement);
+        }
+        previous = *end;
+    }
+    if previous < source.len() {
+        spans.push(EditSpan {
+            generated: edited.len(),
+            original: previous,
+            copied: true,
+        });
+        edited.push_str(&source[previous..]);
+    }
+    spans.push(EditSpan {
+        generated: edited.len(),
+        original: source.len(),
+        copied: false,
+    });
+    (edited, spans)
+}
+
+struct Lines<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut starts = vec![0];
+        let mut characters = text.char_indices().peekable();
+        while let Some((offset, character)) = characters.next() {
+            if character == '\r' && characters.peek().is_some_and(|(_, next)| *next == '\n') {
+                characters.next();
+                starts.push(offset + 2);
+            } else if matches!(character, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
+                starts.push(offset + character.len_utf8());
+            }
+        }
+        Self { text, starts }
+    }
+
+    fn offset(&self, line: u32, column: u32) -> Option<usize> {
+        let start = *self.starts.get(line as usize)?;
+        let end = self
+            .starts
+            .get(line as usize + 1)
+            .copied()
+            .unwrap_or(self.text.len());
+        let mut utf16_column = 0;
+        for (offset, character) in self.text[start..end].char_indices() {
+            if utf16_column >= column {
+                return Some(start + offset);
+            }
+            utf16_column += character.len_utf16() as u32;
+        }
+        Some(end)
+    }
+
+    fn position(&self, offset: usize) -> (u32, u32) {
+        let line = self
+            .starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1);
+        (
+            line as u32,
+            self.text[self.starts[line]..offset].encode_utf16().count() as u32,
+        )
+    }
+}
+
+fn original_map(
+    generated: &SourceMap<'_>,
+    edited: &str,
+    spans: &[EditSpan],
+    source: &str,
+    path: &Path,
+) -> SourceMap<'static> {
+    let input = Lines::new(edited);
+    let original = Lines::new(source);
+    let mut builder = SourceMapBuilder::default();
+    let filename = path.to_string_lossy();
+    let id = builder.set_source_and_content(&filename, source);
+    for token in generated.get_tokens() {
+        let destination_line = token.get_dst_line() + 1;
+        let destination_column = token.get_dst_col();
+        let Some(offset) = token
+            .get_source_id()
+            .and_then(|_| input.offset(token.get_src_line(), token.get_src_col()))
+        else {
+            builder.add_token(destination_line, destination_column, 0, 0, None, None);
+            continue;
+        };
+        let index = spans
+            .partition_point(|span| span.generated <= offset)
+            .saturating_sub(1);
+        let span = &spans[index];
+        let original_offset = span.original
+            + if span.copied {
+                offset - span.generated
+            } else {
+                0
+            };
+        let (line, column) = original.position(original_offset);
+        let name = token
+            .get_name_id()
+            .and_then(|id| generated.get_name(id))
+            .map(|name| builder.add_name(name));
+        builder.add_token(
+            destination_line,
+            destination_column,
+            line,
+            column,
+            Some(id),
+            name,
+        );
+    }
+    builder.into_sourcemap().into_owned()
 }
 
 /// The names an exported declaration binds, or `None` when it only declares types.
@@ -543,7 +800,8 @@ fn resolve_specifier(specifier: &str, from: &Path) -> Result<PathBuf, BundleErro
 
         for candidate in candidates {
             if candidate.is_file() {
-                return Ok(candidate);
+                return std::fs::canonicalize(&candidate)
+                    .map_err(|error| BundleError(format!("{}: {error}", candidate.display())));
             }
         }
     }
@@ -564,13 +822,41 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
         Some((metadata.dev(), metadata.ino()))
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let metadata = std::fs::metadata(path).ok()?;
-        let _ = metadata;
-
-        Some((0, 0))
+        let information = windows_file_information(path)?;
+        Some((
+            u64::from(information.dwVolumeSerialNumber),
+            (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+        ))
     }
+
+    #[cfg(not(any(unix, windows)))]
+    None
+}
+
+#[cfg(windows)]
+fn windows_file_information(
+    path: &Path,
+) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::mem::MaybeUninit;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut information = MaybeUninit::uninit();
+    // The file owns a valid handle; the API initializes every field when it succeeds.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    Some(unsafe { information.assume_init() })
 }
 
 fn lineage(path: &Path) -> Result<Vec<(u64, u64)>, BundleError> {
@@ -638,6 +924,22 @@ fn check_file(
         }
     }
 
+    #[cfg(windows)]
+    {
+        let information = windows_file_information(path).ok_or_else(|| {
+            BundleError(format!(
+                "refusing to bundle {}: could not inspect file identity",
+                path.display()
+            ))
+        })?;
+        if information.nNumberOfLinks > 1 {
+            return Err(BundleError(format!(
+                "refusing to bundle {}: it has other hard links",
+                path.display()
+            )));
+        }
+    }
+
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
@@ -681,7 +983,7 @@ mod tests {
         let entry = script.join("a.user.ts");
         std::fs::write(
             &entry,
-            "import { message } from './helper.ts';\nconsole.log(message);\n",
+            "import { message } from './helper.ts';\nglobalThis.result = message;\n",
         )
         .unwrap();
 
@@ -689,6 +991,183 @@ mod tests {
 
         assert!(output.contains("hello"));
         assert!(output.contains("__bay_exports"));
+        assert_eq!(execute(&output), "hello");
+    }
+
+    fn execute(script: &str) -> String {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            ctx.eval::<(), _>(script).unwrap();
+            ctx.globals().get("result").unwrap()
+        })
+    }
+
+    #[test]
+    fn preserves_alias_default_and_namespace_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("helper.ts"),
+            "export const message: string = 'hello';\nexport default 'world';",
+        )
+        .unwrap();
+        let cases = [
+            "import { message as renamed } from './helper'; globalThis.result = renamed;",
+            "import word, { message } from './helper'; globalThis.result = message + ' ' + word;",
+            "import word, * as helper from './helper'; globalThis.result = helper.message + ' ' + word;",
+            "import * as helper from './helper'; globalThis.result = helper.message + ' ' + helper.default;",
+        ];
+        for (index, source) in cases.iter().enumerate() {
+            let entry = dir.path().join(format!("case{index}.ts"));
+            std::fs::write(&entry, source).unwrap();
+            let js = bundle(&entry, &BundleOptions::default()).unwrap();
+            assert_eq!(
+                execute(&js),
+                if index == 0 { "hello" } else { "hello world" }
+            );
+        }
+    }
+
+    #[test]
+    fn imported_bindings_and_namespace_exports_stay_live_after_mutation() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("state.ts"),
+            "export let count = 0; export function inc() { count++; } export { count as default };",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("reexport.ts"),
+            "export { count as renamed, inc } from './state'; export * from './state';",
+        )
+        .unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(&entry, "import current, { count, inc } from './state'; import * as state from './state'; import { renamed } from './reexport'; inc(); const first = { count }; state.inc(); globalThis.result = [first.count, count, state.count, current, renamed].join(',');").unwrap();
+        assert_eq!(
+            execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+            "1,2,2,2,2"
+        );
+    }
+
+    #[test]
+    fn rewriting_import_references_preserves_shadowing_shorthand_and_unbound_calls() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("helper.ts"),
+            "export let value = 'live'; export function receiver() { return this === undefined; }",
+        )
+        .unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(&entry, "import { value, receiver } from './helper'; function shadow(value: string) { return { value }.value; } const copied = { value }; globalThis.result = [copied.value, shadow('local'), receiver(), receiver?.(), receiver``].join(',');").unwrap();
+        assert_eq!(
+            execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+            "live,local,true,true,true"
+        );
+    }
+
+    #[test]
+    fn imported_bindings_reexported_locally_stay_live() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("state.ts"),
+            "export let count = 0; export function inc() { count++; }",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("reexport.ts"),
+            "import { count, inc } from './state'; export { count, inc };",
+        )
+        .unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(
+            &entry,
+            "import { count, inc } from './reexport'; inc(); globalThis.result = String(count);",
+        )
+        .unwrap();
+        assert_eq!(
+            execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+            "1"
+        );
+    }
+
+    #[test]
+    fn imports_evaluate_dependencies_before_the_importers_body() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("state.ts"), "globalThis.events = ['dependency']; export let count = 0; export function inc() { count++; }").unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(&entry, "globalThis.events.push('entry'); state.inc(); import * as state from './state'; globalThis.result = globalThis.events.join(',') + ':' + state.count;").unwrap();
+        assert_eq!(
+            execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+            "dependency,entry:1"
+        );
+    }
+
+    #[test]
+    fn type_only_specifiers_do_not_resolve_modules_or_execute_side_effects() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("types.ts"),
+            "globalThis.typeSideEffect = 'executed'; export type T = string;",
+        )
+        .unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(&entry, "import { type Missing } from './does-not-exist'; import { type T } from './types'; export type { Absent } from './also-missing'; export { type MissingAgain } from './still-missing'; export type * from './missing-star'; globalThis.result = typeof globalThis.typeSideEffect;").unwrap();
+        let js = bundle(&entry, &BundleOptions::default()).unwrap();
+        assert!(!js.contains("executed"));
+        assert_eq!(execute(&js), "undefined");
+    }
+
+    #[test]
+    fn an_existing_data_directory_does_not_reject_unrelated_scripts() {
+        let root = tempfile::tempdir().unwrap();
+        let scripts = root.path().join("scripts");
+        let data = root.path().join("data");
+        std::fs::create_dir(&scripts).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        let entry = scripts.join("entry.ts");
+        std::fs::write(&entry, "globalThis.result = 'outside';").unwrap();
+        let options = BundleOptions {
+            installed_data_dir: Some(data.clone()),
+            ..Default::default()
+        };
+        assert_eq!(execute(&bundle(&entry, &options).unwrap()), "outside");
+
+        let inside = data.join("inside.ts");
+        std::fs::write(&inside, "globalThis.result = 'inside';").unwrap();
+        assert!(
+            bundle(&inside, &options)
+                .unwrap_err()
+                .0
+                .contains("Bay's data folder")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_file_identities_distinguish_files_and_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first.ts");
+        let second = root.path().join("second.ts");
+        std::fs::write(&first, "1").unwrap();
+        std::fs::write(&second, "2").unwrap();
+        let first_id = identity(&first).unwrap();
+        assert_ne!(first_id, identity(&second).unwrap());
+        assert_ne!(first_id, identity(root.path()).unwrap());
+        assert_eq!(first_id, identity(&first.canonicalize().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn refuses_hard_linked_source_files() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = root.path().join("entry.ts");
+        std::fs::write(&entry, "1").unwrap();
+        std::fs::hard_link(&entry, root.path().join("alias.ts")).unwrap();
+        assert!(
+            bundle(&entry, &BundleOptions::default())
+                .unwrap_err()
+                .0
+                .contains("hard links")
+        );
     }
 
     #[test]
@@ -709,6 +1188,7 @@ mod tests {
         assert!(error.0.contains("imports must stay inside"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_symlinks_into_data() {
         let root = tempdir("data");

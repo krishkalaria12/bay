@@ -415,7 +415,8 @@ pub fn build(path: &str, sourcemap: bool, data_dirs: Vec<PathBuf>) -> Result<Bui
         data_dirs,
         installed_data_dir: Some(crate::endpoint::installed_data_dir()),
     };
-    let mut js = bundle::bundle(&resolved, &options)?;
+    let bundled = bundle::bundle_with_map(&resolved, &options, sourcemap)?;
+    let mut js = bundled.js;
 
     if js.ends_with('\n') {
         // Bun keeps the trailing newline it generates; the wrapper adds one when it isn't there.
@@ -423,12 +424,7 @@ pub fn build(path: &str, sourcemap: bool, data_dirs: Vec<PathBuf>) -> Result<Bui
         js.push('\n');
     }
 
-    let sourcemap = sourcemap.then(|| {
-        json!({
-            "sources": [resolved.to_string_lossy()],
-            "mappings": "",
-        })
-    });
+    let sourcemap = bundled.sourcemap;
 
     Ok(Build {
         meta,
@@ -496,6 +492,7 @@ impl SourceMap {
                 let (Some(_), Some(source_delta), Some(line_delta), Some(column_delta)) =
                     (first, values.get(1), values.get(2), values.get(3))
                 else {
+                    row.push([generated, -1, 0, 0]);
                     continue;
                 };
 
@@ -519,15 +516,9 @@ impl SourceMap {
         }
 
         let row = &self.lines[index as usize];
-        let first = row.first()?;
-        let mut best = first;
-
-        for entry in row {
-            if entry[0] > column {
-                break;
-            }
-
-            best = entry;
+        let best = row.iter().take_while(|entry| entry[0] <= column).last()?;
+        if best[1] < 0 {
+            return None;
         }
 
         let source = self.sources.get(best[1] as usize)?;
@@ -633,5 +624,103 @@ mod tests {
         assert!(built.js.contains("console.log"));
         assert!(!built.js.contains("number"));
         assert!(built.sourcemap.is_none());
+    }
+
+    #[test]
+    fn source_maps_trace_entry_and_imported_throws_to_typescript() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = root.path().join("entry.user.ts");
+        let helper = root.path().join("helper.ts");
+        let source = "// ==UserScript==\n// @name Map test\n// @match https://example.com/*\n// ==/UserScript==\nimport { fail } from './helper';\nconst label: string = 'entry'; throw new Error(label);\nfail();\n";
+        let helper_source = "export function fail(): never {\n  const label: string = 'imported';\n  throw new Error(label);\n}\n";
+        std::fs::write(&entry, source).unwrap();
+        std::fs::write(&helper, helper_source).unwrap();
+        let built = build(&entry.to_string_lossy(), true, Vec::new()).unwrap();
+        let map = SourceMap::new(built.sourcemap.as_ref(), 0);
+        let mapped_throws: Vec<_> = built
+            .js
+            .lines()
+            .enumerate()
+            .filter_map(|(line, text)| {
+                let column = text.find("throw new Error")?;
+                Some(
+                    map.lookup(line as i64, text[..column].encode_utf16().count() as i64)
+                        .unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            mapped_throws,
+            vec![
+                (
+                    helper
+                        .canonicalize()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    3,
+                    3
+                ),
+                (
+                    entry.canonicalize().unwrap().to_string_lossy().into_owned(),
+                    6,
+                    32
+                ),
+            ]
+        );
+        let data = built.sourcemap.unwrap();
+        assert!(
+            data["sourcesContent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|content| content == helper_source)
+        );
+        assert!(
+            data["sourcesContent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|content| content == source)
+        );
+    }
+
+    #[test]
+    fn source_map_lookup_does_not_assign_unmapped_generated_code_to_a_source() {
+        let data = json!({"sources": ["entry.ts"], "mappings": "EAAA,K"});
+        let map = SourceMap::new(Some(&data), 0);
+        assert_eq!(map.lookup(0, 0), None);
+        assert_eq!(map.lookup(0, 2), Some(("entry.ts".to_owned(), 1, 1)));
+        assert_eq!(map.lookup(0, 7), None);
+    }
+
+    #[test]
+    fn source_maps_keep_utf16_columns_and_crlf_lines_after_erasing_types() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = root.path().join("unicode.user.ts");
+        let source = "const value: {\r\n  label: string;\r\n} = { label: '😀' }; throw new Error(value.label);\r\n";
+        std::fs::write(&entry, source).unwrap();
+        let built = build(&entry.to_string_lossy(), true, Vec::new()).unwrap();
+        let map = SourceMap::new(built.sourcemap.as_ref(), 0);
+        let (line, text) = built
+            .js
+            .lines()
+            .enumerate()
+            .find(|(_, text)| text.contains("throw new Error"))
+            .unwrap();
+        let generated_column = text[..text.find("throw").unwrap()].encode_utf16().count();
+        let original_line = source.lines().nth(2).unwrap();
+        let original_column = original_line[..original_line.find("throw").unwrap()]
+            .encode_utf16()
+            .count()
+            + 1;
+        assert_eq!(
+            map.lookup(line as i64, generated_column as i64),
+            Some((
+                entry.canonicalize().unwrap().to_string_lossy().into_owned(),
+                3,
+                original_column as i64
+            ))
+        );
     }
 }
