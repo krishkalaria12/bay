@@ -25,7 +25,8 @@ use super::{button, empty_state, open_from_page, page_header, page_theme, search
 use crate::app::{Shell, update_store};
 
 const PAGE_WIDTH: f32 = 880.;
-const CARD: f32 = 76.;
+// DownloadCard's 14 pt inset, 1 pt border, three text lines and two 3 pt gaps.
+const CARD: f32 = 81.;
 const GAP: f32 = 8.;
 const ICON: f32 = 36.;
 
@@ -242,7 +243,7 @@ impl Render for DownloadsPage {
             .chain(
                 downloads
                     .iter()
-                    .map(|d| ListItem::new(d.id.clone(), CARD + GAP)),
+                    .map(|d| ListItem::new(d.id.clone(), card_height(d) + GAP)),
             )
             .chain([ListItem::new("bottom", 40.)])
             .collect();
@@ -263,6 +264,15 @@ impl Render for DownloadsPage {
                 }
             },
         )))
+    }
+}
+
+fn card_height(download: &Download) -> f32 {
+    // Progress adds a 3 pt track, its 3 pt top margin and a third 3 pt gap.
+    CARD + if download.state == "downloading" {
+        9.
+    } else {
+        0.
     }
 }
 
@@ -352,7 +362,7 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
         .group(group)
         .w(px(PAGE_WIDTH - 32.))
         .max_w_full()
-        .h(px(CARD))
+        .h(px(card_height(d)))
         .flex()
         .items_center()
         .gap(px(14.))

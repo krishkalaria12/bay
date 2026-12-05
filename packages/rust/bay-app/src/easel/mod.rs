@@ -1207,6 +1207,7 @@ impl EaselPage {
             .unwrap_or_else(|| self.editor.ink.clone());
         self.field.update(cx, |field, cx| {
             field.style(color(&theme.placeholder).into(), size, cx);
+            field.set_ink(color(&ink).into(), color(&theme.selection).into(), cx);
         });
         Some(
             div()
@@ -1444,6 +1445,15 @@ impl EaselPage {
 impl Render for EaselPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.title.update(cx, |field, cx| {
+            field.style(color(&theme.placeholder).into(), 19., cx);
+            field.set_metrics(23., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         self.focused = if self.field.read(cx).focus_handle(cx).is_focused(window) {
             "field"
         } else if self.focus.is_focused(window) {
