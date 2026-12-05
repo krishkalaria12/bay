@@ -1421,6 +1421,7 @@ impl Render for BrowserWindow {
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .children(media_tabs)
+            .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(panel_open, |root| {
                 self.command_bar
                     .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

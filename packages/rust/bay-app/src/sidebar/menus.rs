@@ -911,30 +911,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
 
 /// The footer's + (sidebar/NewMenu.tsx): a space, a folder, a split, a tab.
 pub fn new_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
-    let items = vec![
-        item("space", "New Space", "plus.square.on.square"),
-        item("folder", "New Folder", "folder.badge.plus"),
-        item("split", "Split View", "rectangle.split.2x1").shortcut("=", &["control", "shift"]),
-        item("tab", "New Tab", "plus").shortcut("t", &["command"]),
-    ];
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    let w = window_id.to_owned();
-    match choice.as_str() {
-        "space" => shell.update(cx, |shell, cx| {
-            shell.edit_space = Some((w, String::new(), false));
-            shell.changed(cx);
-        }),
-        "tab" => update_store(shell, cx, |b| b.open_new_tab_panel(&w, None)),
-        "split" => update_store(shell, cx, |b| {
-            let _ = b.open_split_pane(&w, OpenPane::default());
-        }),
-        "folder" => edit(shell, window_id, cx, |b, w| {
-            b.new_pinned_folder(w, &[], "New Folder", None, None, None);
-        }),
-        _ => {}
-    }
+    super::new_menu::toggle(shell, window_id, cx);
 }
 
 /// Renaming a row from a menu: the window's view starts it.
