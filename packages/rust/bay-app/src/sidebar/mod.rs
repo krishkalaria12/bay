@@ -122,6 +122,7 @@ impl Render for DragGhost {
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
     pub spaces: bay_runtime::space_switcher::Switcher,
+    new_menu_turn: Option<bay_runtime::sidebar_motion::Slide>,
     pub scroll: gpui::ScrollHandle,
     /// Where a drag over the rows lands now.
     pub target: Option<DropTarget>,
@@ -699,6 +700,20 @@ fn footer(
         .absolute()
         .left(px(layout::SIDEBAR_INSET))
         .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
+    let menu_present = new_menu::is_present(&view.id, cx);
+    let now = crate::motion::now();
+    let turn = view
+        .sidebar
+        .new_menu_turn
+        .get_or_insert_with(bay_runtime::space_switcher::new_button_turn);
+    turn.set_target(if menu_present { 1. } else { 0. }, now, cx.reduce_motion());
+    let angle = turn.value(now) as f32 * std::f32::consts::FRAC_PI_4;
+    if turn.moving(now) {
+        window.request_animation_frame();
+    }
+    dev::record(
+        serde_json::json!({"kind":"newButton", "window":view.id, "at":now,"angle":angle,"present":menu_present,"reduced":cx.reduce_motion()}),
+    );
     let plus = {
         let (shell, w) = (view.shell.clone(), view.id.clone());
         div()
@@ -714,10 +729,15 @@ fn footer(
             .justify_center()
             .role(Role::Button)
             .aria_label("New")
-            .tooltip(bay_widgets::tooltip("New"))
+            .when(!menu_present, |d| d.tooltip(bay_widgets::tooltip("New")))
             // Just the +: no hover or press fill behind it (SpaceSwitcher.tsx NewButton).
             .active(|b| b.opacity(0.6))
-            .child(Icon::new("plus").size(14.).color(color(&theme.icon)))
+            .child(
+                Icon::new("plus")
+                    .size(14.)
+                    .rotated(angle)
+                    .color(color(&theme.icon)),
+            )
             .on_click(move |_, _, cx| menus::new_menu(&shell, &w, cx))
     };
     div()

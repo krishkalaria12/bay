@@ -78,6 +78,12 @@ fn frame_probe(key: String) -> impl IntoElement {
     .inset_0()
 }
 
+/// Whether the panel still exists, including its retained exit (SpaceSwitcher.tsx NewButton).
+pub fn is_present(window_id: &str, cx: &App) -> bool {
+    cx.try_global::<State>()
+        .is_some_and(|state| state.menus.contains_key(window_id))
+}
+
 /// Whether the + is opening or showing its menu; false as soon as its close begins.
 pub fn is_open(window_id: &str, cx: &App) -> bool {
     cx.try_global::<State>()

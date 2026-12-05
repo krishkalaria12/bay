@@ -8,6 +8,11 @@ fn timing(value: f64, duration: f64) -> Slide {
     Slide::with_curve(value, duration, [1. / 3., 1., 2. / 3., 1.])
 }
 
+/// The + turns 45 degrees in 170 ms, including an interrupted return.
+pub fn new_button_turn() -> Slide {
+    timing(0., 0.17)
+}
+
 #[derive(Default)]
 pub struct Switcher {
     grown: HashMap<String, Slide>,
@@ -210,6 +215,20 @@ mod tests {
         assert_eq!(wheel.push(-0.8, 0.30), None);
         assert_eq!(wheel.push(-0.8, 0.36), None);
         assert_eq!(wheel.push(-0.3, 0.38), Some(-1));
+    }
+
+    #[test]
+    fn new_button_turn_reverses_and_reduce_motion_settles() {
+        let mut turn = new_button_turn();
+        turn.set_target(1., 1., false);
+        let shown = turn.value(1.085);
+        assert!((shown - 0.875).abs() < 1e-5);
+        turn.set_target(0., 1.085, false);
+        assert_eq!(turn.value(1.085), shown);
+        assert!((turn.value(1.17) - 0.109375).abs() < 1e-5);
+        turn.set_target(1., 1.18, true);
+        assert_eq!(turn.value(1.18), 1.);
+        assert!(!turn.moving(1.18));
     }
 
     #[test]
