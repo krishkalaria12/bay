@@ -53,6 +53,7 @@ pub struct SettingsWindow {
     clear: Option<Entity<crate::pages::clear_data::ClearData>>,
     /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
     scroll_to_mark: bool,
+    scroll_animation: Option<bay_runtime::motion::Tween>,
     marks: u64,
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
@@ -85,8 +86,8 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
                     view.nav.go(pane, space_id);
-                    view.scroll.set_offset(point(px(0.), px(0.)));
                     view.scroll_to_mark = false;
+                    view.scroll_animation = None;
                     view.pane_state.recording = None;
                     controls::set_mark(None);
                 }
@@ -146,7 +147,7 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
         serde_json::json!({
             "pane": view.nav.pane,
             "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
-            "scrolling": view.scroll_to_mark,
+            "scrolling": view.scroll_to_mark || view.scroll_animation.is_some(),
             "scrollY": f32::from(view.scroll.offset().y),
             "sheet": view.data.sheet.is_some(),
             "engineSheet": view.engine_sheet.is_some(),
@@ -263,6 +264,7 @@ impl SettingsWindow {
             space_name: None,
             clear: None,
             scroll_to_mark: false,
+            scroll_animation: None,
             marks: 0,
             icon_grid: None,
             space_reorder: Default::default(),
@@ -464,11 +466,29 @@ impl SettingsWindow {
                 let view = self.scroll.bounds();
                 let offset = self.scroll.offset();
                 let top = f32::from(row.top() - view.top() - offset.y);
-                self.scroll
-                    .set_offset(point(px(0.), px(-(top - 60.).max(0.))));
+                self.scroll_animation = Some(bay_runtime::settings_panes::scroll::to(
+                    f32::from(offset.y) as f64,
+                    -(top - 60.).max(0.) as f64,
+                    crate::motion::now(),
+                    cx.reduce_motion(),
+                ));
                 cx.notify();
             }
             None => cx.on_next_frame(window, |_, _, cx| cx.notify()),
+        }
+    }
+
+    fn animate_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(motion) = self.scroll_animation else {
+            return;
+        };
+        let now = crate::motion::now();
+        self.scroll
+            .set_offset(point(px(0.), px(motion.value(now) as f32)));
+        if motion.done(now) {
+            self.scroll_animation = None;
+        } else {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
     }
 
@@ -717,7 +737,9 @@ impl SettingsWindow {
             .flatten();
         self.nav.go(pane, space.as_deref());
         self.pane_state.recording = None;
-        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.scroll_to_mark = false;
+        self.scroll_animation = None;
+        controls::set_mark(None);
         cx.notify();
     }
 
@@ -1023,6 +1045,7 @@ impl Render for SettingsWindow {
             self.space_reorder.cancel_on_exit(crate::motion::now());
             self.rendered_pane = pane_key;
             self.scroll.set_offset(point(px(0.), px(0.)));
+            self.scroll_animation = None;
             self.pane_state.recording = None;
             self.pane_state.shortcut_query = None;
             self.pane_state.shortcut_filter = Default::default();
@@ -1086,6 +1109,7 @@ impl Render for SettingsWindow {
         };
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
+        self.animate_scroll(window, cx);
         self.ask_engine(cx);
         let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
@@ -1153,6 +1177,10 @@ impl Render for SettingsWindow {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(|this, _, _, cx| {
+                                this.scroll_animation = None;
+                                cx.notify();
+                            }))
                             .flex()
                             .flex_col()
                             .items_center()
