@@ -143,6 +143,9 @@ pub fn page_header(
 
 /// FaviconFallback's host initial tile, while the engine has no icon for the page.
 pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
+    if let Some(image) = crate::engine::bundled::site_icon(url, theme.dark) {
+        return gpui::img(image).size(px(16.)).into_any_element();
+    }
     let initial = bay_runtime::history_page::favicon_initial(url);
     if initial.is_empty() {
         return Icon::new("globe")
