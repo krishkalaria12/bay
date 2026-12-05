@@ -245,6 +245,33 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     }
 }
 
+fn connect_help(theme: &Theme, text: &str) -> AnyElement {
+    div()
+        .mb(px(10.))
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(bay_widgets::color(&theme.text_secondary))
+        .child(SharedString::from(text.to_owned()))
+        .into_any_element()
+}
+
+fn connect_field(theme: &Theme, label: &str, field: &Entity<TextInput>) -> AnyElement {
+    div()
+        .mb(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(bay_widgets::color(&theme.text_primary))
+                .child(SharedString::from(label.to_owned())),
+        )
+        .child(parts::field_box(theme, field))
+        .into_any_element()
+}
+
 /// The Connect sheet over Settings, when one is open.
 pub(super) fn connect_sheet(
     view: &mut SettingsWindow,
@@ -262,11 +289,10 @@ pub(super) fn connect_sheet(
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
     let specs = field_specs(&source);
-    let form = bay_theme::form::form_colors(theme.dark);
     let icon = super::site_icon_size(&view.shell, &info.site, 22., theme, cx);
     let mut body = vec![
         div()
-            .mb(px(4.))
+            .mb(px(12.))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -279,7 +305,7 @@ pub(super) fn connect_sheet(
         .filter(|f| f.source == source);
     let actions = |children: Vec<AnyElement>| {
         div()
-            .mt(px(14.))
+            .mt(px(6.))
             .flex()
             .justify_end()
             .gap(px(8.))
@@ -298,10 +324,9 @@ pub(super) fn connect_sheet(
         ("github", Some(code)) => {
             let uri = flow.and_then(|f| f.verification_uri).unwrap_or_default();
             let shell = view.shell.clone();
-            body.push(parts::note(
+            body.push(connect_help(
                 theme,
                 "Enter this code on GitHub (it's on your clipboard), then approve Bay. This sheet closes when you're signed in.",
-                None,
             ));
             body.push(
                 div()
@@ -316,7 +341,16 @@ pub(super) fn connect_sheet(
                     .into_any_element(),
             );
             body.push(actions(vec![
-                cancel(),
+                crate::pages::button("live-sheet-cancel", "Cancel", false, theme)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        live::accounts::cancel_flow(&view.shell, "github", cx);
+                        if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
+                            sheet.busy = false;
+                            sheet.error = None;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
                 push_button(
                     "live-open-github",
                     "Open GitHub",
@@ -333,16 +367,11 @@ pub(super) fn connect_sheet(
             ]));
         }
         _ => {
-            body.push(parts::note(theme, help(&source), None));
+            body.push(connect_help(theme, help(&source)));
             // GitHub's token is the first field; its device flow's client ID comes after a divider.
             let token_fields = if source == "github" { 1 } else { fields.len() };
             for (i, field) in fields.iter().enumerate().take(token_fields) {
-                body.push(parts::labelled(
-                    theme,
-                    specs[i].0,
-                    parts::field_box(theme, field),
-                    None,
-                ));
+                body.push(connect_field(theme, specs[i].0, field));
             }
             let (primary, ready) = if source == "gdrive" {
                 (
@@ -385,20 +414,14 @@ pub(super) fn connect_sheet(
                     div()
                         .my(px(14.))
                         .h(px(1.))
-                        .bg(gpui::rgba(if theme.dark { 0xffffff1f } else { 0x0000001a }))
+                        .bg(bay_widgets::color(&theme.divider))
                         .into_any_element(),
                 );
-                body.push(parts::note(
+                body.push(connect_help(
                     theme,
                     "Or sign in with your own GitHub OAuth app (Settings › Developer settings › OAuth Apps, with Device Flow enabled).",
-                    None,
                 ));
-                body.push(parts::labelled(
-                    theme,
-                    specs[1].0,
-                    parts::field_box(theme, &fields[1]),
-                    None,
-                ));
+                body.push(connect_field(theme, specs[1].0, &fields[1]));
                 let this = cx.entity().downgrade();
                 body.push(actions(vec![push_button(
                     "live-sheet-device",
@@ -414,7 +437,14 @@ pub(super) fn connect_sheet(
         }
     }
     if let Some(error) = error {
-        body.push(parts::note(theme, error, Some(form.destructive)));
+        body.push(
+            div()
+                .mt(px(10.))
+                .text_size(px(12.))
+                .text_color(bay_widgets::color("#E5534B"))
+                .child(SharedString::from(error))
+                .into_any_element(),
+        );
     }
     Some(parts::sheet(
         "live-connect-sheet",
