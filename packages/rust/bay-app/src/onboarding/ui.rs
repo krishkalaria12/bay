@@ -150,7 +150,7 @@ pub fn progress(colors: &Colors, step: Step, on_color: bool) -> AnyElement {
                 } else {
                     colors.steps
                 })
-                .child(text(step.progress_label())),
+                .child(super::tracked::label(&step.progress_label(), 0.2)),
         )
         .into_any_element()
 }
@@ -166,7 +166,11 @@ pub fn step_title(colors: &Colors, title: &str, subtitle: Option<&str>) -> AnyEl
                 .line_height(px(31.))
                 .font_weight(gpui::FontWeight::LIGHT)
                 .text_color(colors.title)
-                .children(title.split('\n').map(|line| div().child(text(line)))),
+                .children(
+                    title
+                        .split('\n')
+                        .map(|line| div().child(super::tracked::label(line, -0.4))),
+                ),
         )
         .when_some(subtitle, |d, s| {
             d.child(

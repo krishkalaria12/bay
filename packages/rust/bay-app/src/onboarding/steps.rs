@@ -1034,16 +1034,21 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
         .child(
             mono(11.)
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_center()
+                .flex()
+                .justify_center()
                 .text_color(colors.title)
-                .child("BAY"),
+                .child(super::tracked::label("BAY", 1.)),
         )
         .child(
             mono(9.5)
                 .mt(px(3.))
-                .text_center()
+                .flex()
+                .justify_center()
                 .text_color(colors.subtitle)
-                .child("ITEMIZED. UNLIKE SOME EXPENSES."),
+                .child(super::tracked::label(
+                    "ITEMIZED. UNLIKE SOME EXPENSES.",
+                    0.6,
+                )),
         )
         .child(rule())
         .child(
@@ -1090,7 +1095,10 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                     .border_color(stamp)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(stamp)
-                    .child(if on { "THANK YOU" } else { "NOT SHARED" }),
+                    .child(super::tracked::label(
+                        if on { "THANK YOU" } else { "NOT SHARED" },
+                        1.,
+                    )),
             ),
         )
         .into_any_element()

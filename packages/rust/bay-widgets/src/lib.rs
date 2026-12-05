@@ -21,7 +21,7 @@ mod tooltip;
 mod virtual_list;
 
 #[cfg(target_os = "macos")]
-pub use backdrop::{WindowBackdrop, grain_hash, grain_tile};
+pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
 #[cfg(target_os = "macos")]
 pub use color_field::ColorField;
 #[cfg(target_os = "macos")]

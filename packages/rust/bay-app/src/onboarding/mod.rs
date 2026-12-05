@@ -6,6 +6,7 @@ mod handoff;
 mod intro;
 mod steps;
 pub(crate) mod tour;
+mod tracked;
 mod ui;
 
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};

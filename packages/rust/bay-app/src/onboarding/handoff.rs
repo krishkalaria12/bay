@@ -396,7 +396,11 @@ fn headline(title: &str, subtitle: Option<&str>) -> gpui::Div {
                 .line_height(px(34.))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(color("#FFFFFF"))
-                .children(title.split('\n').map(|line| div().child(text(line)))),
+                .children(
+                    title
+                        .split('\n')
+                        .map(|line| div().child(super::tracked::label(line, -0.8))),
+                ),
         )
         .when_some(subtitle, |d, s| {
             d.child(
@@ -496,7 +500,7 @@ pub fn render(
     view: &mut OnboardingView,
     width: f32,
     height: f32,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Cx,
 ) -> AnyElement {
     view.handoff.follow(cx);
@@ -607,6 +611,7 @@ pub fn render(
                     linear_color_stop(color(top_right), 0.),
                     linear_color_stop(color(bottom_left), 1.),
                 ))
+                .children(bay_widgets::grain(0.07, 1., window))
                 .child(glow("#FFFFFF", 0.35, icon_top))
                 .child(
                     div()
