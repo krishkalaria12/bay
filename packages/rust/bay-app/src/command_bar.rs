@@ -640,7 +640,11 @@ impl CommandBar {
                 );
             }
         }
-        let title = labels(&row).0;
+        // An emoji's menu is titled with the emoji itself (CommandBar.tsx openRowMenu).
+        let title = match &row {
+            Suggestion::Emoji { value, .. } => value.clone(),
+            _ => labels(&row).0,
+        };
         self.open_menu(Side::Right, title, actions, Some(row), window, cx);
     }
 
