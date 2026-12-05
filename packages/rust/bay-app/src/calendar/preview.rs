@@ -181,7 +181,7 @@ pub fn card(
                 .ml(px(6.))
                 .text_size(px(12.))
                 .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(meetings::short_date(now))),
+                .child(SharedString::from(super::short_date(now))),
         )
         .child(div().flex_1())
         .children(refresh);

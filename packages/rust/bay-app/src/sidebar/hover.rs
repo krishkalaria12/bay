@@ -205,6 +205,7 @@ impl BrowserWindow {
             HoverTarget::Live(key) => {
                 let (body, w) = crate::live::card::card(self, theme, key, cx)?;
                 width = w;
+                pad = 12.;
                 surface = true;
                 body
             }

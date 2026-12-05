@@ -2,6 +2,7 @@
 func registerMacServices() {
   registerTelemetryServices()
   registerSettingsServices()
+  registerCalendarUIServices()
   registerTabStripServices()
   registerTidyServices()
   registerLocalFileServices()
