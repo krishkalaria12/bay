@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use bay_runtime::tidy_tabs::Wave;
+use bay_runtime::tidy_tabs::{DividerWave, Wave};
 use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::color;
@@ -26,7 +26,7 @@ const TIDY_WIDTH: f32 = 42.;
 
 thread_local! {
     /// Each space's wave.
-    static WAVES: RefCell<HashMap<String, Wave>> = RefCell::default();
+    static WAVES: RefCell<HashMap<String, DividerWave>> = RefCell::default();
 }
 
 /// Whether the space's divider offers Tidy, and whether its tabs are being sorted.
@@ -67,14 +67,14 @@ pub fn waving(b: &Browser, window_id: &str, cx: &App) -> bool {
 fn wave(space_id: &str, running: bool, reduced: bool) -> Option<Wave> {
     let now = crate::motion::now();
     WAVES.with_borrow_mut(|waves| {
-        let wave = waves.entry(space_id.to_owned()).or_default();
-        wave.set_running(running && !reduced, now);
-        let out = *wave;
-        if !out.shown(now) {
+        let out = waves
+            .entry(space_id.to_owned())
+            .or_default()
+            .update(running, reduced, now);
+        if out.is_none() {
             waves.remove(space_id);
-            return None;
         }
-        Some(out)
+        out
     })
 }
 
