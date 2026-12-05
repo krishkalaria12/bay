@@ -17,5 +17,5 @@ pub mod transport;
 
 #[cfg(test)]
 mod scope_tests;
-#[cfg(test)]
-pub(crate) mod stand_in;
+#[cfg(any(test, feature = "stand-in"))]
+pub mod stand_in;

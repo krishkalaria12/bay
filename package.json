@@ -6,6 +6,7 @@
     "prepare": "git config core.hooksPath .githooks",
     "start": "bash scripts/run-app",
     "dev:app": "bash scripts/dev-app",
+    "gpui": "bash scripts/gpui/run.sh",
     "dev": "turbo run dev --filter=@bay/browser",
     "macos": "pnpm --filter @bay/browser macos",
     "pods": "pnpm --filter @bay/browser pods",

@@ -576,11 +576,19 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   func deleteProfileData(_ profile: String, completion: @escaping (Bool) -> Void) {
     guard !Self.isPrivate(profile) else { return completion(true) }
-    let store = dataStore(for: profile)
+    let identifier = Self.storeIdentifier(profile)
+    // WebKit refuses to remove a store while anything holds it: the removal waits until this one has been let go.
+    let remove = {
+      WKWebsiteDataStore.remove(forIdentifier: identifier) { error in
+        if let error { NSLog("[Bay] WebKit kept profile %@'s data: %@", profile, error.localizedDescription) }
+        completion(error == nil)
+      }
+    }
+    // A store this launch never opened is its folder alone: opening it only to empty it would keep it in use.
+    guard let store = persistentStores.removeValue(forKey: profile) else { return remove() }
+    if let host = resumeHosts.removeValue(forKey: profile) { Self.close(host) }
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
-      self.persistentStores.removeValue(forKey: profile)
-      if let host = self.resumeHosts.removeValue(forKey: profile) { Self.close(host) }
-      WKWebsiteDataStore.remove(forIdentifier: Self.storeIdentifier(profile)) { error in completion(error == nil) }
+      DispatchQueue.main.async(execute: remove)
     }
   }
 }
@@ -629,6 +637,10 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     weak var webView: WKWebView?
     let url: String
     let profile: String
+    /// The page it started from and the request's Referer, as Chromium reports them (for Tidy naming and the Library).
+    var tabURL: String?
+    var referrer: String?
+    var suggestedFilename: String?
     var request: URLRequest?
     var phase = Phase.running
     var filename = ""
@@ -657,7 +669,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   private var items: [String: Item] = [:]
   private var byDownload: [ObjectIdentifier: String] = [:]
-  private let fallbackFolder: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+  // BAY_DOWNLOADS_DIR: a check's own folder.
+  private let fallbackFolder: URL = ProcessInfo.processInfo.environment["BAY_DOWNLOADS_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
     ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
 
   // Where Chromium saves too: the Downloads folder, without asking (Bay has no download settings).
@@ -667,6 +681,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   func adopt(_ download: WKDownload, profile: String, webView: WKWebView?) {
     let item = Item(url: download.originalRequest?.url?.absoluteString ?? "", profile: profile)
+    // A download never commits a navigation, so the web view still shows the page it came from.
+    item.tabURL = (webView?.backForwardList.currentItem?.url ?? webView?.url)?.absoluteString
+    item.referrer = download.originalRequest?.value(forHTTPHeaderField: "Referer")
     item.webView = webView
     item.request = download.originalRequest
     attach(download, to: item)
@@ -711,7 +728,8 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       "paused": item.phase == .pausing || item.phase == .paused || item.phase == .resuming,
       "received": Double(item.received), "total": Double(item.total), "speed": item.speed, "mimeType": item.mimeType,
       "profile": item.profile, "offTheRecord": false, "staging": item.staging?.path ?? NSNull(),
-      "destination": item.final?.path ?? NSNull(),
+      "destination": item.final?.path ?? NSNull(), "tabUrl": item.tabURL ?? NSNull(), "referrer": item.referrer ?? NSNull(),
+      "suggestedFilename": item.suggestedFilename ?? NSNull(),
     ])
   }
 
@@ -795,6 +813,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       return completionHandler(file)
     }
     let name = Self.safeName(suggestedFilename.isEmpty ? (response.suggestedFilename ?? "download") : suggestedFilename)
+    item.suggestedFilename = name
     item.mimeType = response.mimeType ?? ""
     item.total = max(0, response.expectedContentLength)
     let accept = { (target: URL?, replacing: Bool) in

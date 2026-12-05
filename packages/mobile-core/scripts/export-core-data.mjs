@@ -1,5 +1,5 @@
-// Writes data/units.json, data/emoji.json and data/bangs.txt from @bay/core's tables (the calculator's units, the
-// emoji list, the bang list), which the core compiles in. Run after any of them changes:
+// Writes data/units.json, data/emoji.json, data/emoji_groups.json and data/bangs.txt from @bay/core's tables (the
+// calculator's units, the emoji list and its categories, the bang list), which the core compiles in. Run after any of them changes:
 //   node packages/mobile-core/scripts/export-core-data.mjs
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,6 +27,11 @@ const units = UNIT_CATEGORIES.map((category) => ({
 writeFileSync(join(here, "../data/units.json"), `${JSON.stringify(units)}\n`);
 
 writeFileSync(join(here, "../data/emoji.json"), `${JSON.stringify(EMOJI_GROUPS.flatMap((group) => group.emoji))}\n`);
+
+// The categories in emoji.json's order, each with how many of the list are its (the icon picker's bar).
+const groups = EMOJI_GROUPS.map(({ id, title, symbol, emoji }) => ({ id, title, symbol, count: emoji.length }));
+
+writeFileSync(join(here, "../data/emoji_groups.json"), `${JSON.stringify(groups)}\n`);
 
 // The two lists joined: a trigger in both keeps its first site, as the desktop's joined tables do.
 writeFileSync(join(here, "../data/bangs.txt"), `${BANG_LIST}\n${BANG_LIST_UNICODE}\n`);

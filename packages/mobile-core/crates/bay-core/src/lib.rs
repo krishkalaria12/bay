@@ -17,8 +17,10 @@ pub mod js;
 pub mod logins;
 pub mod onboarding;
 pub mod settings;
+pub mod shared_collection;
 pub mod store;
 pub mod sync;
+pub mod tidy_downloads;
 
 /// The core's version, as the apps show it in Settings › About and send with crash reports.
 #[uniffi::export]

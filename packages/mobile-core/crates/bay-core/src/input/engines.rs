@@ -174,3 +174,58 @@ pub fn parse_suggestions(body: &Value) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+/// Why a custom engine can't be saved (validateEngine), or None: a name, a shortcut without spaces or !, an http(s)
+/// address with `%s` in its path, query or fragment, and a shortcut no other engine (but `ignore_id`) uses.
+pub fn validate_engine(
+    name: &str,
+    keyword: &str,
+    url: &str,
+    engines: &[SearchEngine],
+    ignore_id: Option<&str>,
+) -> Option<String> {
+    let (name, keyword, url) = (name.trim(), keyword.trim().to_lowercase(), url.trim());
+    if name.is_empty() {
+        return Some("Enter a name.".to_owned());
+    }
+    if keyword.is_empty() {
+        return Some("Enter a shortcut.".to_owned());
+    }
+    if keyword.chars().any(char::is_whitespace) {
+        return Some("The shortcut can't contain spaces.".to_owned());
+    }
+    if keyword.contains('!') {
+        return Some("Enter the shortcut without !, for example yt for !yt.".to_owned());
+    }
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    if !rest
+        .and_then(|r| r.chars().next())
+        .is_some_and(|c| !"/?#".contains(c) && !c.is_whitespace())
+    {
+        return Some("Enter a URL that starts with http:// or https://.".to_owned());
+    }
+    if !url.contains("%s") {
+        return Some("The URL must contain %s where the search terms go.".to_owned());
+    }
+    if !super::bangs::is_valid_bang_template(
+        &url.split("%s")
+            .collect::<Vec<_>>()
+            .join(super::bangs::BANG_PLACEHOLDER),
+    ) {
+        return Some(
+            "Use a fixed website address, with %s only in the path, query or fragment.".to_owned(),
+        );
+    }
+    if engines
+        .iter()
+        .any(|e| Some(e.id.as_str()) != ignore_id && e.keyword.to_lowercase() == keyword)
+    {
+        return Some(format!(
+            "\u{201c}{keyword}\u{201d} is already used by another search engine."
+        ));
+    }
+    None
+}

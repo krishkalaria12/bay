@@ -30,14 +30,23 @@ pub struct Listing {
     pub present: Vec<String>,
 }
 
-/// Where a scope's files live: the relay on the phone.
+/// Why a scope's files couldn't be read or written: the relay's reason, or a folder's.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransportError {
+    #[error(transparent)]
+    Relay(#[from] RelayError),
+    #[error("{0}")]
+    Folder(String),
+}
+
+/// Where a scope's files live: the relay on the phone, a folder (and the relay too) on a computer.
 #[async_trait::async_trait]
 pub trait Transport: Send + Sync {
     /// Writes a file under a new name and returns the name.
-    async fn write(&self, scope: &str, payload: &str) -> Result<String, RelayError>;
+    async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError>;
     /// Reads the files not in `known`.
-    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, RelayError>;
-    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), RelayError>;
+    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError>;
+    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError>;
 }
 
 #[derive(Deserialize)]
@@ -157,13 +166,13 @@ impl RelayTransport {
 
 #[async_trait::async_trait]
 impl Transport for RelayTransport {
-    async fn write(&self, scope: &str, payload: &str) -> Result<String, RelayError> {
+    async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let id = SyncKeys::new_file_id();
         self.write_as(scope, &id, payload).await?;
         Ok(id)
     }
 
-    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, RelayError> {
+    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let auth = [("authorization", self.authorization.as_str())];
         let json = [
             ("authorization", self.authorization.as_str()),
@@ -210,7 +219,7 @@ impl Transport for RelayTransport {
         Ok(listing)
     }
 
-    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), RelayError> {
+    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
         let json = [
             ("authorization", self.authorization.as_str()),
             ("content-type", "application/json"),
@@ -290,7 +299,10 @@ mod tests {
                 authorization: "Bearer forged".into(),
                 ..RelayTransport::new(keys, relay.relay())
             };
-            assert_eq!(forger.read("app", &[]).await.unwrap_err().status(), 403);
+            assert!(matches!(
+                forger.read("app", &[]).await.unwrap_err(),
+                TransportError::Relay(RelayError::Refused { status: 403, .. })
+            ));
 
             // A file sealed under another scope's tag reads as damaged, not as an error.
             let id = SyncKeys::new_file_id();
@@ -320,7 +332,7 @@ mod tests {
         let phone = transport(&relay, 1);
         assert_eq!(
             pollster::block_on(phone.read("app", &[])).unwrap_err(),
-            RelayError::Offline
+            RelayError::Offline.into()
         );
         assert!(!pollster::block_on(phone.answers()));
     }

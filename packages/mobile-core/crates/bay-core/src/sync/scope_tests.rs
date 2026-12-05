@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::hlc::Clock;
 use super::http::RelayError;
 use super::scope::*;
-use super::transport::{Listing, Transport};
+use super::transport::{Listing, Transport, TransportError};
 
 struct Entry {
     payload: String,
@@ -53,10 +53,10 @@ struct FolderTransport {
 
 #[async_trait::async_trait]
 impl Transport for FolderTransport {
-    async fn write(&self, scope: &str, payload: &str) -> Result<String, RelayError> {
+    async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let fail = self.fail_write.lock().unwrap().take();
         if fail == Some("before") {
-            return Err(RelayError::Offline);
+            return Err(RelayError::Offline.into());
         }
         let id = format!(
             "f{}",
@@ -73,12 +73,12 @@ impl Transport for FolderTransport {
             )
         });
         if fail == Some("after") {
-            return Err(RelayError::Offline);
+            return Err(RelayError::Offline.into());
         }
         Ok(id)
     }
 
-    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, RelayError> {
+    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let listing = self.folder.with_scope(scope, |files| {
             let mut listing = Listing::default();
             for (id, entry) in files.iter() {
@@ -102,7 +102,7 @@ impl Transport for FolderTransport {
         Ok(listing)
     }
 
-    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), RelayError> {
+    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
         self.folder.with_scope(scope, |files| {
             for id in ids {
                 files.shift_remove(id);

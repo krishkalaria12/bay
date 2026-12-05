@@ -1,0 +1,10 @@
+[
+  { "id": "people", "title": "Smileys & People", "symbol": "face.smiling", "count": 529 },
+  { "id": "nature", "title": "Animals & Nature", "symbol": "leaf", "count": 152 },
+  { "id": "food", "title": "Food & Drink", "symbol": "cup.and.saucer", "count": 133 },
+  { "id": "activities", "title": "Activities", "symbol": "soccerball", "count": 85 },
+  { "id": "travel", "title": "Travel & Places", "symbol": "car", "count": 218 },
+  { "id": "objects", "title": "Objects", "symbol": "lightbulb", "count": 261 },
+  { "id": "symbols", "title": "Symbols", "symbol": "heart", "count": 223 },
+  { "id": "flags", "title": "Flags", "symbol": "flag", "count": 269 }
+]

@@ -12,9 +12,8 @@ use super::engine::{CycleDeps, SyncDoc, remote_tabs, run_cycle, synced_devices};
 use crate::store::model::{HISTORY_LIMIT, create_tab, initial_browser_data, reduce};
 use crate::store::{Action, BrowserData, BrowserPreferences};
 use crate::sync::hlc::Clock;
-use crate::sync::http::RelayError;
 use crate::sync::scope::{Adapter, Extraction, ScopeOptions, ScopeState, sync_scope, visible};
-use crate::sync::transport::{Listing, Transport};
+use crate::sync::transport::{Listing, Transport, TransportError};
 
 struct MemStore(Mutex<BrowserData>);
 
@@ -44,7 +43,7 @@ struct Chain {
 
 #[async_trait::async_trait]
 impl Transport for Chain {
-    async fn write(&self, scope: &str, payload: &str) -> Result<String, RelayError> {
+    async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let mut counter = self.counter.lock().unwrap();
         *counter += 1;
         let id = format!("f{counter}");
@@ -55,7 +54,7 @@ impl Transport for Chain {
         Ok(id)
     }
 
-    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, RelayError> {
+    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let mut listing = Listing::default();
         for (name, payload) in self.files.lock().unwrap().iter() {
             let Some(id) = name.strip_prefix(&format!("{scope}/")) else {
@@ -69,7 +68,7 @@ impl Transport for Chain {
         Ok(listing)
     }
 
-    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), RelayError> {
+    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
         let mut files = self.files.lock().unwrap();
         for id in ids {
             files.shift_remove(&format!("{scope}/{id}"));

@@ -1,0 +1,494 @@
+//! Settings › Plugins (components/settings/panes/Plugins.tsx): the plugins in Bay's plugins folder, each on or off, its
+//! details and settings, Add Plugin…, and the folders there Bay can't run. crate::plugins runs them and keeps what's on.
+
+use std::collections::BTreeMap;
+
+use bay_engine::macos::shell::{FileAction, file_action};
+use bay_plugins::manifest::Setting;
+use bay_runtime::plugin_host::status_text;
+use bay_runtime::plugins_pane::summary;
+use bay_theme::Theme;
+use bay_widgets::text_input::TextInput;
+use bay_widgets::{Icon, color};
+use gpui::{
+    AnyElement, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+};
+use serde_json::{Value, json};
+
+use super::parts::{self, Choice, push_button, rich_row};
+use crate::plugins::{self, Entry};
+use crate::settings::SettingsWindow;
+use crate::settings::controls::{group, icon_row, row, toggle};
+
+/// A plugin's details while they show: its text and secret settings' fields, by key.
+pub struct PluginSheet {
+    id: String,
+    fields: BTreeMap<String, Entity<TextInput>>,
+    _blurs: Vec<Subscription>,
+}
+
+fn open_sheet(
+    view: &mut SettingsWindow,
+    entry: &Entry,
+    window: &mut Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let id = entry.manifest.id.clone();
+    let mut fields = BTreeMap::new();
+    let mut blurs = Vec::new();
+    for setting in &entry.manifest.settings {
+        match setting.kind.as_str() {
+            "text" => {
+                let value = setting_value(&id, setting);
+                let field = parts::text_field("", value.as_str().unwrap_or_default(), cx);
+                let focus = field.focus_handle(cx);
+                blurs.push(cx.on_blur(&focus, window, |view, _, cx| save_texts(view, cx)));
+                fields.insert(setting.key.clone(), field);
+            }
+            "secret" => {
+                let field = parts::text_field("", "", cx);
+                field.update(cx, |field, cx| field.set_masked(true, cx));
+                fields.insert(setting.key.clone(), field);
+            }
+            _ => {}
+        }
+    }
+    view.pane_state.plugin_sheet = Some(PluginSheet {
+        id,
+        fields,
+        _blurs: blurs,
+    });
+    cx.notify();
+}
+
+pub(super) fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    save_texts(view, cx);
+    view.pane_state.plugin_sheet = None;
+    cx.notify();
+}
+
+/// What a setting is now: what the person set, or its default.
+fn setting_value(id: &str, setting: &Setting) -> Value {
+    plugins::setting(id, &setting.key).unwrap_or_else(|| setting.default.clone())
+}
+
+fn set(id: &str, key: &str, value: Value, cx: &mut gpui::App) {
+    if let Err(error) = plugins::set_setting(id, key, value, cx) {
+        eprintln!("bay: plugin {id}'s {key} wasn't saved: {error}");
+    }
+}
+
+/// Saves the text settings whose fields say something else than what's saved.
+fn save_texts(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(sheet) = &view.pane_state.plugin_sheet else {
+        return;
+    };
+    let Some(entry) = plugins::entries()
+        .into_iter()
+        .find(|e| e.manifest.id == sheet.id)
+    else {
+        return;
+    };
+    let changed: Vec<(String, String)> = entry
+        .manifest
+        .settings
+        .iter()
+        .filter(|s| s.kind == "text")
+        .filter_map(|s| {
+            let text = sheet.fields.get(&s.key)?.read(cx).text().to_owned();
+            (setting_value(&sheet.id, s).as_str() != Some(text.as_str()))
+                .then(|| (s.key.clone(), text))
+        })
+        .collect();
+    for (key, text) in changed {
+        set(&entry.manifest.id, &key, json!(text), cx);
+    }
+}
+
+/// Keeps what a secret setting's field has in the Keychain, and empties the field.
+fn save_secret(view: &mut SettingsWindow, key: &str, cx: &mut Context<SettingsWindow>) {
+    let Some((id, field)) = view
+        .pane_state
+        .plugin_sheet
+        .as_ref()
+        .and_then(|s| Some((s.id.clone(), s.fields.get(key)?.clone())))
+    else {
+        return;
+    };
+    let secret = field.read(cx).text().to_owned();
+    if secret.is_empty() {
+        return;
+    }
+    match plugins::set_secret(&id, key, Some(&secret), cx) {
+        Ok(()) => field.update(cx, |f, cx| f.set_text("", cx)),
+        Err(error) => eprintln!("bay: plugin {id}'s {key} wasn't kept: {error}"),
+    }
+    cx.notify();
+}
+
+fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    let manifest = &entry.manifest;
+    let id = manifest.id.clone();
+    let on = entry.enabled;
+    let details = crate::pages::button(
+        SharedString::from(format!("plugin-details-{id}")),
+        "Details…",
+        false,
+        theme,
+    )
+    .on_click(cx.listener({
+        let entry = entry.clone();
+        move |this, _, window, cx| open_sheet(this, &entry, window, cx)
+    }))
+    .into_any_element();
+    let switch = toggle(
+        SharedString::from(format!("plugin-on-{id}")),
+        on,
+        false,
+        theme,
+    )
+    .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
+    .into_any_element();
+    let icon = Icon::new("puzzlepiece.extension")
+        .size(14.)
+        .color(color(&theme.text_secondary))
+        .into_any_element();
+    icon_row(
+        theme,
+        icon,
+        &format!("{} {}", manifest.name, manifest.version),
+        Some(&status_text(
+            on,
+            entry.status,
+            entry.error.as_deref(),
+            &manifest.description,
+        )),
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(details)
+                .child(switch)
+                .into_any_element(),
+        ),
+    )
+}
+
+/// A setting's field in its row: ↩ saves it.
+fn setting_field(
+    field: &Entity<TextInput>,
+    width: f32,
+    theme: &Theme,
+    save: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    div()
+        .w(px(width))
+        .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "enter" {
+                cx.stop_propagation();
+                save(view, cx);
+            }
+        }))
+        .child(parts::field_box(theme, field))
+        .into_any_element()
+}
+
+/// A setting in a plugin's details (SettingRow): a switch, a pop-up, a text field, or a secret with Forget and Save.
+fn setting_row(
+    id: &str,
+    setting: &Setting,
+    field: Option<&Entity<TextInput>>,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let about = setting.description.as_deref();
+    let value = setting_value(id, setting);
+    let (pid, key) = (id.to_owned(), setting.key.clone());
+    let control = match (setting.kind.as_str(), field) {
+        ("toggle", _) => {
+            let on = value == Value::Bool(true);
+            toggle(
+                SharedString::from(format!("plugin-setting-{id}-{key}")),
+                on,
+                false,
+                theme,
+            )
+            .on_click(move |_, _, cx| set(&pid, &key, json!(!on), cx))
+            .into_any_element()
+        }
+        ("choice", _) => parts::pop_up(
+            format!("plugin-choice-{id}-{key}"),
+            setting
+                .options
+                .iter()
+                .map(|o| Choice::Option(o.value.clone(), o.title.clone()))
+                .collect(),
+            value.as_str().unwrap_or_default(),
+            150.,
+            false,
+            theme,
+            move |v, cx| set(&pid, &key, json!(v), cx),
+        ),
+        ("secret", Some(field)) => {
+            let kept = plugins::secret_set(id, &key);
+            let empty = field.read(cx).text().is_empty();
+            let placeholder = if kept {
+                "••••••••"
+            } else {
+                "Paste it here"
+            };
+            field.update(cx, |f, cx| f.set_placeholder(placeholder, cx));
+            let (k1, k2) = (key.clone(), key.clone());
+            let this = cx.entity().downgrade();
+            let forget = kept.then(|| {
+                push_button(
+                    SharedString::from(format!("plugin-forget-{id}-{key}")),
+                    "Forget",
+                    false,
+                    false,
+                    theme,
+                    move |_, cx| {
+                        let _ = plugins::set_secret(&pid, &k2, None, cx);
+                    },
+                )
+            });
+            let save = push_button(
+                SharedString::from(format!("plugin-save-{id}-{key}")),
+                "Save",
+                false,
+                empty,
+                theme,
+                move |_, cx| {
+                    let _ = this.update(cx, |view, cx| save_secret(view, &key, cx));
+                },
+            );
+            let field = setting_field(
+                field,
+                150.,
+                theme,
+                move |view, cx| save_secret(view, &k1, cx),
+                cx,
+            );
+            let about = about.unwrap_or(if kept {
+                "Kept in the Keychain"
+            } else {
+                "Not set"
+            });
+            let controls = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(field)
+                .children(forget)
+                .child(save)
+                .into_any_element();
+            return row(theme, &setting.title, Some(about), Some(controls));
+        }
+        (_, Some(field)) => setting_field(field, 180., theme, save_texts, cx),
+        (_, None) => return row(theme, &setting.title, about, None),
+    };
+    row(theme, &setting.title, about, Some(control))
+}
+
+/// A plugin's details (PluginSheet), while they show.
+pub(super) fn plugin_sheet(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    let sheet = view.pane_state.plugin_sheet.as_ref()?;
+    let Some(entry) = plugins::entries()
+        .into_iter()
+        .find(|p| p.manifest.id == sheet.id)
+    else {
+        view.pane_state.plugin_sheet = None;
+        return None;
+    };
+    let fields = sheet.fields.clone();
+    let manifest = entry.manifest;
+    let byline = [
+        manifest.description.clone(),
+        manifest
+            .author
+            .as_ref()
+            .map(|a| format!("By {a}"))
+            .unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let small = |text: String, ink: &str, top: f32| {
+        div()
+            .mt(px(top))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(color(ink))
+            .child(SharedString::from(text))
+            .into_any_element()
+    };
+    let mut body = vec![
+        parts::sheet_title(format!("{} {}", manifest.name, manifest.version)),
+        small(byline, &theme.text_secondary, 4.),
+        div()
+            .mt(px(12.))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child("It can")
+            .into_any_element(),
+    ];
+    body.extend(
+        summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
+            .into_iter()
+            .map(|line| small(format!("• {line}"), &theme.text_secondary, 3.)),
+    );
+    let settings: Vec<AnyElement> = manifest
+        .settings
+        .iter()
+        .map(|s| setting_row(&manifest.id, s, fields.get(&s.key), theme, cx))
+        .collect();
+    if !settings.is_empty() {
+        body.push(
+            div()
+                .mt(px(14.))
+                .child(group(theme, settings))
+                .into_any_element(),
+        );
+    }
+    let remove = {
+        let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
+        parts::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
+            let _ = this.update(cx, |view, cx| {
+                view.pane_state.plugin_sheet = None;
+                cx.notify();
+            });
+            plugins::delete(&id, cx);
+        })
+    };
+    body.push(
+        div()
+            .mt(px(18.))
+            .flex()
+            .gap(px(8.))
+            .child(remove)
+            .child(div().flex_1())
+            .child(
+                crate::pages::button("plugin-done", "Done", true, theme)
+                    .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx))),
+            )
+            .into_any_element(),
+    );
+    Some(parts::sheet(
+        "plugin-sheet",
+        460.,
+        theme,
+        body,
+        close_sheet,
+        cx,
+    ))
+}
+
+/// Settings › Plugins (PluginsPane).
+pub(super) fn pane(
+    _view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let (entries, problems) = (plugins::entries(), plugins::problems());
+    let halted = plugins::halted();
+    let actions = vec![
+        push_button(
+            "plugins-reveal",
+            "Show in Finder",
+            false,
+            plugins::root().is_none(),
+            theme,
+            |_, _| {
+                if let Some(root) = plugins::root() {
+                    let _ = std::fs::create_dir_all(&root);
+                    file_action(FileAction::Reveal, &root.to_string_lossy());
+                }
+            },
+        ),
+        push_button(
+            "plugins-add",
+            "Add Plugin…",
+            true,
+            halted || plugins::root().is_none(),
+            theme,
+            |_, cx| plugins::add::choose(cx),
+        ),
+    ];
+    let mut out = vec![parts::header_with_action(
+        theme,
+        "Plugins",
+        Some(
+            "A plugin is a folder with a manifest.json and a script. Bay runs each in a page of its own, apart from your pages, and it reaches only what its manifest asks for.",
+        ),
+        actions,
+    )];
+    if halted {
+        out.push(group(
+            theme,
+            vec![row(
+                theme,
+                "Bay turned plugins off for this release",
+                Some("Settings › Advanced says why. They start again when Bay turns them back on."),
+                None,
+            )],
+        ));
+    }
+    let rows = if entries.is_empty() {
+        vec![row(
+            theme,
+            if plugins::loaded() {
+                "No plugins yet"
+            } else {
+                "Loading…"
+            },
+            Some(
+                "Add a plugin's folder to try it. Bay keeps a copy, so changing the original changes nothing until you add it again.",
+            ),
+            None,
+        )]
+    } else {
+        entries.iter().map(|e| plugin_row(e, theme, cx)).collect()
+    };
+    out.push(group(theme, rows));
+    if !problems.is_empty() {
+        let again = div()
+            .id("plugins-check-again")
+            .child(crate::pages::button(
+                "plugins-check-again-button",
+                "Check Again",
+                false,
+                theme,
+            ))
+            .on_click(|_, _, cx| plugins::reload(cx))
+            .into_any_element();
+        out.push(parts::header_with_action(
+            theme,
+            "Folders Bay Can't Run",
+            Some("These folders in the plugins folder aren't plugins this Bay reads."),
+            vec![again],
+        ));
+        out.push(group(
+            theme,
+            problems
+                .iter()
+                .map(|(folder, error)| {
+                    rich_row(
+                        theme,
+                        SharedString::from(folder.clone()),
+                        Some(parts::description(theme, error.clone(), None)),
+                        Vec::new(),
+                    )
+                })
+                .collect(),
+        ));
+    }
+    out
+}

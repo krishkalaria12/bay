@@ -32,7 +32,10 @@ def link_flags() -> tuple[pathlib.Path, list[str], list[pathlib.Path]]:
     built = subprocess.run(
         ["cargo", "rustc", "--locked", "--package", "bay-desktop", "--lib", "--crate-type", "staticlib", "--",
          "--print", "native-static-libs"],
-        cwd=WORKSPACE, env=env, check=True, capture_output=True, text=True)
+        cwd=WORKSPACE, env=env, capture_output=True, text=True)
+    if built.returncode:
+        sys.stderr.write(built.stderr)
+        raise subprocess.CalledProcessError(built.returncode, built.args, built.stdout, built.stderr)
     directory = WORKSPACE / "target/debug"
     archive = directory / ("bay_desktop.lib" if windows else "libbay_desktop.a")
     remembered = directory / "bay_desktop.native-libs"

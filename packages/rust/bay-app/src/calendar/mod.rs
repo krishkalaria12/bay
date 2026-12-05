@@ -1,0 +1,425 @@
+//! The Mac's calendar in the app (activity/calendar.ts, calendarService.ts, meetingGroups.ts, meetingAlerts.ts): its
+//! events, read at launch, when the calendar changes and every five minutes, only once access was given (the app
+//! never asks here: Settings and the preview's link do); the call groups the store's changes and a half-hourly sweep
+//! keep; and the meeting alert that comes as a meeting is about to start. With `BAY_CALENDAR_FIXTURE=1` the data
+//! folder's calendar-fixture.json stands in for the Mac's calendar.
+
+pub mod alert;
+pub mod preview;
+
+use std::cell::RefCell;
+use std::time::SystemTime;
+
+use bay_engine::macos::system::{self, CalendarAccess};
+use bay_runtime::live_doc::{self, CalendarSettings, MeetingGroups};
+use bay_runtime::meeting_groups::{self, Seen};
+use bay_runtime::meetings::{self, CalendarEvent, SystemCalendar};
+use bay_state::model::Tab;
+use bay_state::store::{Browser, CreateWindow};
+use gpui::{App, Entity};
+
+use crate::app::{Shell, update_store};
+
+/// How often the calendar is read again while nothing says it changed.
+const REFRESH_EVERY_MS: f64 = 5. * 60_000.;
+/// How often access, the calendar's changes, the hidden calendars and the alert are looked at.
+const CHECK_EVERY_MS: f64 = 10_000.;
+
+/// What the app may read of the calendar (CalendarAuthorization, or the fixture).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    #[default]
+    NotAsked,
+    Full,
+    WriteOnly,
+    Denied,
+    Restricted,
+    Fixture,
+}
+
+impl Access {
+    /// The app may read the calendar (calendarConnected).
+    pub fn connected(self) -> bool {
+        matches!(self, Access::Full | Access::Fixture)
+    }
+
+    pub fn denied(self) -> bool {
+        matches!(self, Access::Denied | Access::Restricted)
+    }
+}
+
+/// What the app shows of the calendar (CalendarData), and when it next looks again.
+#[derive(Default)]
+pub struct Calendar {
+    pub access: Access,
+    pub calendars: Vec<SystemCalendar>,
+    pub events: Vec<CalendarEvent>,
+    pub last_fetch: Option<f64>,
+    pub loading: bool,
+    /// The meeting whose alert shows (useMeetingAlert).
+    pub alert: Option<CalendarEvent>,
+    hidden: Vec<String>,
+    launched_at: f64,
+    next_refresh: f64,
+    next_check: f64,
+    next_sweep: f64,
+    minute: i64,
+    /// The meeting Join Meeting would join, as the menu last named it.
+    joinable: Option<String>,
+    seen: Option<Seen>,
+}
+
+thread_local! {
+    static CALENDAR: RefCell<Calendar> = RefCell::new(Calendar::default());
+    /// live.json as last read, by its modification time and length.
+    static LIVE: RefCell<Option<(SystemTime, u64, Option<String>)>> = const { RefCell::new(None) };
+}
+
+/// Reads the calendar's state.
+pub fn with<R>(read: impl FnOnce(&Calendar) -> R) -> R {
+    CALENDAR.with_borrow(read)
+}
+
+fn fixture_mode() -> bool {
+    std::env::var("BAY_CALENDAR_FIXTURE").as_deref() == Ok("1")
+}
+
+fn data_dir() -> Option<bay_state::DataDir> {
+    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+}
+
+/// live.json's text, read again only when the file changed.
+pub fn live_text() -> Option<String> {
+    let dir = data_dir()?;
+    let path = dir.path(live_doc::LIVE_DOC).ok()?;
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return None;
+    };
+    let key = (meta.modified().ok()?, meta.len());
+    if let Some(text) = LIVE.with_borrow(|l| {
+        l.as_ref()
+            .filter(|(at, len, _)| (*at, *len) == key)
+            .map(|(_, _, text)| text.clone())
+    }) {
+        return text;
+    }
+    let text = dir.read(live_doc::LIVE_DOC).ok().flatten();
+    LIVE.with_borrow_mut(|l| *l = Some((key.0, key.1, text.clone())));
+    text
+}
+
+fn write_live(text: &str) {
+    if let Some(dir) = data_dir()
+        && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
+    {
+        eprintln!("bay: live.json couldn't be saved: {error}");
+    }
+}
+
+/// The calendar's settings (alerts, preview, badge, hidden calendars).
+pub fn settings() -> CalendarSettings {
+    live_doc::calendar(live_text().as_deref())
+}
+
+fn access_now() -> Access {
+    if fixture_mode() {
+        return Access::Fixture;
+    }
+    match system::calendar_access() {
+        CalendarAccess::Full => Access::Full,
+        CalendarAccess::WriteOnly => Access::WriteOnly,
+        CalendarAccess::Denied => Access::Denied,
+        CalendarAccess::Restricted => Access::Restricted,
+        CalendarAccess::NotAsked => Access::NotAsked,
+    }
+}
+
+/// Reads the calendar (readCalendar): the fixture, or the Mac's calendars and today's and the next day and a half's
+/// events in the shown ones. Without access it holds nothing.
+fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
+    cal.hidden = hidden.to_vec();
+    cal.loading = false;
+    if fixture_mode() {
+        let text = data_dir().and_then(|d| d.read(meetings::FIXTURE_DOC).ok().flatten());
+        let (calendars, events) = meetings::fixture(text.as_deref(), cal.launched_at);
+        let ids = meetings::visible_calendars(&calendars, hidden);
+        cal.events = events
+            .into_iter()
+            .filter(|e| ids.contains(&e.calendar_id))
+            .collect();
+        cal.calendars = calendars;
+        cal.access = Access::Fixture;
+        cal.last_fetch = Some(now);
+        return;
+    }
+    cal.access = access_now();
+    if cal.access != Access::Full {
+        cal.calendars.clear();
+        cal.events.clear();
+        return;
+    }
+    cal.calendars = system::calendars()
+        .into_iter()
+        .filter_map(|c| serde_json::from_value(c).ok())
+        .collect();
+    let ids = meetings::visible_calendars(&cal.calendars, hidden);
+    let mut events: Vec<CalendarEvent> = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let (start, _) = meetings::day_bounds(now);
+        serde_json::from_str(&system::calendar_events(
+            start,
+            now + meetings::CALENDAR_HORIZON_MS,
+            &ids,
+        ))
+        .unwrap_or_default()
+    };
+    events.sort_by(|a, b| a.start.total_cmp(&b.start));
+    cal.events = events;
+    cal.last_fetch = Some(now);
+}
+
+/// The meeting whose alert is due now (alertEvent), by the alert's lead.
+fn alert_event(events: &[CalendarEvent], now: f64, doc: Option<&str>) -> Option<CalendarEvent> {
+    let lead = meetings::alert_lead_minutes(&live_doc::calendar(doc).alert_lead)?;
+    let dismissed = live_doc::dismissed_alerts(doc);
+    meetings::due_alerts(events, now, lead, &dismissed)
+        .first()
+        .map(|e| (*e).clone())
+}
+
+/// Reads the calendar now (refreshCalendar): the preview's Refresh.
+pub fn refresh(now: f64, cx: &mut App) {
+    CALENDAR.with_borrow_mut(|cal| {
+        cal.loading = cal.access.connected();
+        cal.next_refresh = now;
+    });
+    cx.refresh_windows();
+}
+
+/// The shell's tick: the reads when due, the alert and the badges' minute, and the sweep of the call groups. True
+/// when the store changed, or the meeting Join Meeting joins did (the menu follows the store).
+pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
+    let now = b.now();
+    let mut redraw = false;
+    let mut changed = false;
+    CALENDAR.with_borrow_mut(|cal| {
+        if cal.launched_at == 0. {
+            cal.launched_at = now;
+        }
+        if now < cal.next_check && now < cal.next_refresh && now < cal.next_sweep {
+            return;
+        }
+        let doc = live_text();
+        if now >= cal.next_check {
+            cal.next_check = now + CHECK_EVERY_MS;
+            let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
+            // Access given or taken, the calendar changed, or calendars shown or hidden: read it again.
+            if access_now() != cal.access || system::calendar_changed() || hidden != cal.hidden {
+                cal.next_refresh = now;
+            }
+            let alert = alert_event(&cal.events, now, doc.as_deref());
+            if alert.as_ref().map(|e| &e.occurrence) != cal.alert.as_ref().map(|e| &e.occurrence) {
+                cal.alert = alert;
+                redraw = true;
+            }
+            // The badges' minutes and the preview's times.
+            let minute = (now / 60_000.).floor() as i64;
+            redraw |= minute != cal.minute;
+            cal.minute = minute;
+            // Join Meeting's title and state follow the meeting it would join.
+            let joinable =
+                meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS)
+                    .map(|e| e.occurrence.clone());
+            if joinable != cal.joinable {
+                cal.joinable = joinable;
+                changed = true;
+            }
+        }
+        if now >= cal.next_refresh {
+            let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
+            read(cal, &hidden, now);
+            cal.next_refresh = now + REFRESH_EVERY_MS;
+            cal.alert = alert_event(&cal.events, now, doc.as_deref());
+            redraw = true;
+        }
+        if now >= cal.next_sweep {
+            cal.next_sweep = now + meeting_groups::SWEEP_EVERY_MS;
+            let mut groups = live_doc::meeting_groups(doc.as_deref());
+            if !groups.is_empty() {
+                let out = meeting_groups::sweep(b, &mut groups, now);
+                if out.groups {
+                    write_groups(doc.as_deref(), &groups);
+                }
+                changed |= out.store;
+            }
+        }
+    });
+    if redraw {
+        cx.refresh_windows();
+    }
+    changed
+}
+
+fn write_groups(doc: Option<&str>, groups: &MeetingGroups) {
+    write_live(&live_doc::with_meeting_groups(doc, groups));
+}
+
+/// Whether the tab group is a call's.
+pub fn is_meeting_group(group_id: &str) -> bool {
+    live_doc::meeting_groups(live_text().as_deref()).contains_key(group_id)
+}
+
+/// The store changed (startMeetingGroups' watcher): a call's tab joins its group, the links it opens join it too, and
+/// a calendar just made a favorite offers the alerts.
+pub fn follow(b: &mut Browser, cx: &mut App) {
+    let doc = live_text();
+    let mut groups = live_doc::meeting_groups(doc.as_deref());
+    let prompted = live_doc::calendar(doc.as_deref()).prompted;
+    let out = CALENDAR.with_borrow_mut(|cal| {
+        meeting_groups::follow(b, &mut groups, &mut cal.seen, &cal.events, prompted)
+    });
+    if out.groups {
+        write_groups(doc.as_deref(), &groups);
+    }
+    if out.offer_alerts.is_some() {
+        offer_alerts(cx);
+    }
+}
+
+/// "Would you like to see meeting alerts for this calendar?" (offerAlerts): Show Alerts connects the calendar,
+/// Don't Show These Alerts turns them off. Asked once. A test instance (BAY_BACKGROUND) never shows it.
+fn offer_alerts(cx: &mut App) {
+    if std::env::var_os("BAY_BACKGROUND").is_some() {
+        return;
+    }
+    write_live(&live_doc::with_calendar(
+        live_text().as_deref(),
+        serde_json::json!({ "prompted": true }),
+    ));
+    let mut options = crate::prompts::ConfirmOptions::new(
+        "Would you like to see meeting alerts for this calendar?",
+        "Bay can alert you when a new meeting is about to begin. You can hide these alerts or manage how close to a meeting start they show up.",
+        "Show Alerts",
+    );
+    options.cancel_title = Some("Don't Show These Alerts".to_owned());
+    crate::prompts::confirm(options, cx, |confirmed, _, cx| {
+        if !confirmed {
+            write_live(&live_doc::with_calendar(
+                live_text().as_deref(),
+                serde_json::json!({ "alertLead": "never" }),
+            ));
+            return;
+        }
+        connect(cx);
+    });
+}
+
+/// Asks the Mac for Calendar access (connectCalendar; macOS shows its prompt), then reads the calendar.
+pub fn connect(cx: &mut App) {
+    let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+    system::request_calendar_access(move |granted| {
+        let _ = tx.send(granted);
+    });
+    cx.spawn(async move |cx| {
+        let _ = rx.await;
+        cx.update(|cx| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0., |d| d.as_millis() as f64);
+            refresh(now, cx);
+        });
+    })
+    .detach();
+}
+
+/// The window a call opens in (frontWindow): the focused main window, else the frontmost; never a private window or a
+/// Little Bay.
+fn front_window(b: &Browser) -> Option<String> {
+    let main = |id: &str| {
+        b.windows
+            .get(id)
+            .is_some_and(|w| !w.incognito && !w.is_small())
+    };
+    b.ui.focused_window_id
+        .clone()
+        .filter(|w| main(w))
+        .or_else(|| b.window_order.iter().find(|w| main(w)).cloned())
+}
+
+/// Joins a meeting (joinEvent): its call in `window` (else the front main window), grouped, with the invitation's
+/// other links when `open_all`; its alert goes.
+pub fn join(
+    shell: &Entity<Shell>,
+    window: Option<String>,
+    event: &CalendarEvent,
+    open_all: bool,
+    cx: &mut App,
+) {
+    let Some((url, _)) = meetings::join_link(event) else {
+        return;
+    };
+    let event2 = event.clone();
+    update_store(shell, cx, move |b| {
+        let Some(window) = window.or_else(|| front_window(b)) else {
+            return;
+        };
+        join_in(b, &window, &event2, &url, open_all);
+    });
+    dismiss(event, cx);
+}
+
+fn join_in(b: &mut Browser, window: &str, event: &CalendarEvent, url: &str, open_all: bool) {
+    let doc = live_text();
+    let mut groups = live_doc::meeting_groups(doc.as_deref());
+    meeting_groups::join_meeting(b, &mut groups, window, event, url, open_all);
+    write_groups(doc.as_deref(), &groups);
+}
+
+/// The meeting ⌃⌘J would join now (meetingToJoin).
+pub fn meeting_to_join(now: f64) -> Option<CalendarEvent> {
+    with(|cal| meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS).cloned())
+}
+
+/// ⌃⌘J (joinMeetingNow): joins the meeting on now, or about to start, in the front main window (a new one when there's
+/// none). False when there's no such meeting.
+pub fn join_now(b: &mut Browser, cx: &mut App) -> bool {
+    let now = b.now();
+    let Some(event) = with(|cal| {
+        meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS).cloned()
+    }) else {
+        return false;
+    };
+    let Some((url, _)) = meetings::join_link(&event) else {
+        return false;
+    };
+    let window = front_window(b).unwrap_or_else(|| b.create_window(CreateWindow::default()));
+    join_in(b, &window, &event, &url, false);
+    dismiss(&event, cx);
+    true
+}
+
+/// Dismisses a meeting's alert (dismiss): it doesn't come again.
+pub fn dismiss(event: &CalendarEvent, cx: &mut App) {
+    let doc = live_doc::with_dismissed_alert(live_text().as_deref(), &event.occurrence);
+    write_live(&doc);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_millis() as f64);
+    CALENDAR.with_borrow_mut(|cal| cal.alert = alert_event(&cal.events, now, Some(&doc)));
+    cx.refresh_windows();
+}
+
+/// A favorite on a calendar site (useIsCalendarTab's and NextMeetingBadge's test).
+pub fn is_calendar_favorite(tab: &Tab) -> bool {
+    tab.pinned && meetings::is_calendar_url(tab.pinned_url.as_deref().unwrap_or(&tab.url))
+}
+
+/// The calendar favorite's badge (NextMeetingBadge): "Now", or the time to the next meeting within the hour, when
+/// the setting is on.
+pub fn badge_text(tab: &Tab, now: f64) -> Option<String> {
+    if !is_calendar_favorite(tab) || !settings().show_time_to_next {
+        return None;
+    }
+    with(|cal| meetings::badge_text(&cal.events, now, 60. * 60_000.))
+}

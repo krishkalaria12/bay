@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>NNFeedbackURL</key>
+	<string>https://github.com/krishkalaria12/bay/issues/new?body=%s</string>
+	<key>CFBundleDisplayName</key>
+	<string>Bay GPUI</string>
+	<key>CFBundleExecutable</key>
+	<string>bay</string>
+	<key>CFBundleIdentifier</key>
+	<string>in.krishkalaria.bay.gpui</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Bay GPUI</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.png</string>
+	<key>NSDockTilePlugIn</key>
+	<string>BayDockTile.plugin</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSPrincipalClass</key>
+	<string>BrowserCrApplication</string>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
+	<key>OSAScriptingDefinition</key>
+	<string>Bay.sdef</string>
+	<key>NSUserActivityTypes</key>
+	<array><string>NSUserActivityTypeBrowsingWeb</string></array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Bay shows your upcoming meetings on pinned calendar tabs, alerts you before they start, and groups the tabs you open during a call.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites may ask to use your camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites may ask to use your microphone.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Websites may ask to use your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites may ask to use your location.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Signing in with a passkey from your phone uses Bluetooth, and websites may ask to use Bluetooth devices.</string>
+</dict>
+</plist>

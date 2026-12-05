@@ -46,5 +46,13 @@ jobs:
         run: node scripts/test-native.mjs import
       - name: Sync tests
         run: node scripts/test-native.mjs sync
+      - name: Shared folder watcher recovery
+        run: |
+          swiftc -parse-as-library packages/rust/bay-engine/swift/SharedFolderWatch.swift packages/rust/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"
+          "$RUNNER_TEMP/bay-shared-folder-watch"
+      - name: Markup preview compositor
+        run: |
+          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/ios -I packages/rust/bay-engine/include packages/rust/bay-engine/tests/markup_preview.mm packages/rust/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
+          "$RUNNER_TEMP/bay-markup-preview"
       - name: Shaders compile
         run: node packages/shaders/scripts/check-shaders.mjs

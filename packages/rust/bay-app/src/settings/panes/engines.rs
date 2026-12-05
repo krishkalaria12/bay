@@ -1,0 +1,509 @@
+//! Settings › Engines (components/settings/panes/Engines.tsx): mode, default engine, site rules, protected video,
+//! switching preferences, WebKit warnings and passkey access.
+
+use bay_engine::macos::webkit;
+use bay_state::store::{CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, site_from_input};
+use bay_theme::Theme;
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
+    px,
+};
+use serde_json::{Value, json};
+
+use super::pane_state::EngineRuleSheet;
+use super::parts::{self, Choice};
+use crate::app::{Shell, update_store};
+use crate::settings::SettingsWindow;
+use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+
+const ENGINES: &[(&str, &str)] = &[(CHROMIUM, "Chromium"), (WEBKIT, "WebKit")];
+const MODES: &[(&str, &str)] = &[
+    ("automatic", "Automatic"),
+    (CHROMIUM, "Chromium"),
+    (WEBKIT, "WebKit"),
+];
+const FALLBACKS: &[(&str, &str)] = &[
+    ("move", "Move to WebKit"),
+    ("ask", "Ask"),
+    ("stay", "Stay in Chromium"),
+];
+
+fn choices(options: &[(&str, &str)]) -> Vec<Choice> {
+    options
+        .iter()
+        .map(|(v, t)| Choice::Option((*v).into(), (*t).into()))
+        .collect()
+}
+
+fn setting(
+    shell: &Entity<Shell>,
+    key: &'static str,
+    current: &str,
+    options: &[(&str, &str)],
+    width: f32,
+    off: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let shell = shell.clone();
+    parts::pop_up(
+        format!("setting-{key}"),
+        choices(options),
+        current,
+        width,
+        off,
+        theme,
+        move |value, cx| set_setting(&shell, key, json!(value), cx),
+    )
+}
+
+fn open_rule(
+    view: &mut SettingsWindow,
+    editing: Option<String>,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let engine = editing
+        .as_ref()
+        .and_then(|site| {
+            view.shell
+                .read(cx)
+                .store
+                .settings
+                .value("siteEngines")?
+                .get(site)?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| WEBKIT.into());
+    let site = parts::text_field("figma.com", editing.as_deref().unwrap_or_default(), cx);
+    window.focus(&gpui::Focusable::focus_handle(site.read(cx), cx), cx);
+    view.pane_state.engine_rule = Some(EngineRuleSheet {
+        editing,
+        site,
+        engine,
+        error: None,
+    });
+    cx.notify();
+}
+
+fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(rule) = &view.pane_state.engine_rule else {
+        return;
+    };
+    let Some(site) = site_from_input(rule.site.read(cx).text()) else {
+        if let Some(rule) = view.pane_state.engine_rule.as_mut() {
+            rule.error = Some("Enter a site, like figma.com.".into());
+        }
+        return cx.notify();
+    };
+    let (engine, editing) = (rule.engine.clone(), rule.editing.clone());
+    update_store(&view.shell, cx, |b| {
+        b.set_site_rule(&site, Some(&engine), editing.as_deref())
+    });
+    view.pane_state.engine_rule = None;
+    cx.notify();
+}
+
+pub(super) fn pane(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let shell = view.shell.clone();
+    let (mode, default, fallback, streaming, mut sites) = {
+        let settings = &shell.read(cx).store.settings;
+        (
+            settings.engine_mode().to_owned(),
+            settings.default_engine().to_owned(),
+            settings
+                .str("protectedVideoFallback")
+                .unwrap_or("move")
+                .to_owned(),
+            settings.value("streamingInWebKit") != Some(&Value::Bool(false)),
+            settings
+                .value("siteEngines")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+    };
+    sites.sort_by(|a, b| a.0.cmp(&b.0));
+    let automatic = mode == "automatic";
+    let why = match mode.as_str() {
+        CHROMIUM => {
+            "Every page opens in Chromium. Streaming sites whose video needs FairPlay won't play."
+        }
+        WEBKIT => {
+            "Every page opens in WebKit, except Bay's own pages and extensions' pages. WebKit pages have no extensions, and a few ads get through there."
+        }
+        _ => {
+            "Most pages open in the default engine. Streaming sites open in WebKit to play protected video, and your site rules apply."
+        }
+    };
+    let mut out = vec![
+        section_header(theme, "Engines", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "Pages open in",
+                    Some(why),
+                    Some(setting(
+                        &shell,
+                        "engineMode",
+                        &mode,
+                        MODES,
+                        130.,
+                        false,
+                        theme,
+                    )),
+                ),
+                row(
+                    theme,
+                    "Default engine",
+                    Some(if automatic {
+                        "Pages without a rule open here."
+                    } else {
+                        "Used in Automatic mode."
+                    }),
+                    Some(setting(
+                        &shell,
+                        "defaultEngine",
+                        &default,
+                        &[(CHROMIUM, "Chromium (recommended)"), (WEBKIT, "WebKit")],
+                        180.,
+                        !automatic,
+                        theme,
+                    )),
+                ),
+            ],
+        ),
+    ];
+    let add = crate::pages::button("engine-rule-add", "Add Rule…", false, theme)
+        .when(!automatic, |d| d.opacity(0.45))
+        .when(automatic, |d| {
+            d.on_click(cx.listener(|view, _, window, cx| open_rule(view, None, window, cx)))
+        })
+        .into_any_element();
+    out.push(parts::header_with_action(
+        theme,
+        "Site rules",
+        Some(if automatic {
+            "A rule covers the site's subdomains too."
+        } else {
+            "Rules apply in Automatic mode."
+        }),
+        vec![add],
+    ));
+    let stream_switch = toggle("setting-streamingInWebKit", streaming, !automatic, theme)
+        .when(automatic, |d| {
+            d.on_click({
+                let shell = shell.clone();
+                move |_, _, cx| set_setting(&shell, "streamingInWebKit", json!(!streaming), cx)
+            })
+        })
+        .into_any_element();
+    let streaming_text = format!(
+        "{} and {} more open in WebKit, which has the FairPlay their protected video needs.",
+        PROTECTED_VIDEO_SITES[..3].join(", "),
+        PROTECTED_VIDEO_SITES.len() - 3
+    );
+    let mut rules = vec![row(
+        theme,
+        "Streaming sites",
+        Some(&streaming_text),
+        Some(stream_switch),
+    )];
+    for (site, engine) in sites {
+        let current = engine.as_str().unwrap_or(WEBKIT);
+        let (s, name) = (shell.clone(), site.clone());
+        let picker = parts::pop_up(
+            format!("engine-site-{site}"),
+            choices(ENGINES),
+            current,
+            110.,
+            !automatic,
+            theme,
+            move |value, cx| update_store(&s, cx, |b| b.set_site_rule(&name, Some(value), None)),
+        );
+        let edit_site = site.clone();
+        let edit = parts::icon_button(
+            format!("engine-edit-{site}"),
+            "pencil",
+            "Edit",
+            false,
+            theme,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            open_rule(view, Some(edit_site.clone()), window, cx)
+        }))
+        .into_any_element();
+        let (s, name) = (shell.clone(), site.clone());
+        let remove = parts::icon_button(
+            format!("engine-remove-{site}"),
+            "trash",
+            "Remove",
+            false,
+            theme,
+        )
+        .on_click(move |_, _, cx| update_store(&s, cx, |b| b.set_site_rule(&name, None, None)))
+        .into_any_element();
+        let identity = div()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .child(super::site_icon(
+                &shell,
+                &format!("https://{site}"),
+                theme,
+                cx,
+            ))
+            .child(SharedString::from(site));
+        rules.push(parts::rich_row(
+            theme,
+            identity,
+            Some(parts::description(theme, "And its subdomains", None)),
+            vec![picker, edit, remove],
+        ));
+    }
+    out.push(group(theme, rules));
+    out.extend([section_header(theme,"Protected video",None), group(theme,vec![row(theme,"When protected video won't play",Some("When a Chromium page's DRM video stalls, WebKit can usually play it."),Some(setting(&shell,"protectedVideoFallback",&fallback,FALLBACKS,150.,false,theme)))]),
+        section_header(theme,"Switching engines",None),group(theme,vec![
+            setting_toggle(&shell,theme,"engineSwitchKeepsPage","Keep the page in view while the other engine loads",Some("The page stays on screen until the other engine shows it, at the same scroll position and zoom."),cx),
+            setting_toggle(&shell,theme,"engineSwitchCarriesSignIns","Bring sign-ins along",Some("Copies the site's cookies and storage to the other engine, so you stay signed in. Never in private windows."),cx),
+        ]),section_header(theme,"WebKit pages",None)]);
+    let mut rows = vec![setting_toggle(
+        &shell,
+        theme,
+        "webKitFraudWarnings",
+        "Warn about deceptive sites",
+        Some(
+            "Shows a warning before a page WebKit knows to be deceptive or harmful. WebKit checks with Safe Browsing through Apple.",
+        ),
+        cx,
+    )];
+    rows.extend(passkeys(view, theme, cx));
+    rows.push(row(
+        theme,
+        "How engines differ",
+        None,
+        Some(
+            crate::pages::button("engine-differences", "Learn more…", false, theme)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.pane_state.engine_differences = true;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ),
+    ));
+    out.push(group(theme, rows));
+    out
+}
+
+pub(super) fn passkeys(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    if !view.pane_state.asked_passkeys {
+        view.pane_state.asked_passkeys = true;
+        let access = webkit::passkey_access();
+        view.pane_state.passkey_access = access.is_object().then_some(access);
+    }
+    let access = view.pane_state.passkey_access.as_ref()?;
+    let status = access
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let why = match status {
+        "entitlementRequired" => {
+            "Waiting for Apple to grant Bay its browser passkey entitlement. Sign in another way meanwhile."
+        }
+        "deviceNotConfigured" => {
+            "Passkeys aren't set up on this Mac. Set up iCloud Keychain or another passkey app in System Settings."
+        }
+        "notDetermined" => {
+            "Allow Bay to use the passkeys saved on this Mac, from the Passwords app and other passkey apps, in Chromium and WebKit pages."
+        }
+        "denied" => {
+            "Off. Turn Bay on in System Settings › Privacy & Security › Passkeys Access for Web Browsers."
+        }
+        "authorized" => {
+            "Websites can sign in with the passkeys saved on this Mac, in Chromium and WebKit pages."
+        }
+        _ => return None,
+    };
+    let button = if status == "notDetermined" {
+        let this = cx.entity().downgrade();
+        Some(parts::push_button(
+            "engine-passkeys-allow",
+            "Allow Passkeys…",
+            false,
+            view.pane_state.asking_passkeys,
+            theme,
+            move |_, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    view.pane_state.asking_passkeys = true;
+                    cx.notify();
+                });
+                let this = this.clone();
+                let (to, answer) = futures::channel::oneshot::channel();
+                webkit::request_passkey_access(move |a| {
+                    let _ = to.send(a);
+                });
+                cx.spawn(async move |cx| {
+                    let access = answer.await.ok().filter(Value::is_object);
+                    let _ = this.update(cx, |view, cx| {
+                        if access.is_some() {
+                            view.pane_state.passkey_access = access;
+                        }
+                        view.pane_state.asking_passkeys = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            },
+        ))
+    } else if status == "denied" {
+        Some(parts::push_button(
+            "engine-passkeys-settings",
+            "Open System Settings",
+            false,
+            false,
+            theme,
+            |_, _| {
+                bay_engine::macos::system::open_url(
+                    "x-apple.systempreferences:com.apple.preference.security",
+                );
+            },
+        ))
+    } else {
+        None
+    };
+    Some(row(theme, "Passkeys", Some(why), button))
+}
+
+pub(super) fn sheet(
+    view: &mut SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Option<AnyElement> {
+    if view.pane_state.engine_differences {
+        let rows = [
+            ("Sign-ins", "Each engine keeps its own cookies and site data in every space. With Bring sign-ins along on, a switch copies the site's sign-in to the other engine."),
+            ("Extensions", "Extensions run only in Chromium. Pages they open stay in Chromium in every mode."),
+            ("Ad blocking", "Both engines use your filter lists. WebKit pages get their network and element-hiding rules; script-based filters can't run there, so a few ads get through."),
+            ("DevTools", "DevTools open only on Chromium pages."),
+            ("Shared", "Tabs, history, bookmarks, passwords and settings are the same in both engines."),
+        ].into_iter().map(|(title,text)| row(theme,title,Some(text),None)).collect();
+        let done = crate::pages::button("engine-differences-done", "Done", true, theme)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.pane_state.engine_differences = false;
+                cx.notify();
+            }))
+            .into_any_element();
+        return Some(parts::sheet(
+            "engine-differences-sheet",
+            460.,
+            theme,
+            vec![
+                parts::sheet_title("How Engines Differ"),
+                group(theme, rows),
+                done,
+            ],
+            |view, _| view.pane_state.engine_differences = false,
+            cx,
+        ));
+    }
+    let rule = view.pane_state.engine_rule.as_ref()?;
+    let engine = rule.engine.clone();
+    let this = cx.entity().downgrade();
+    let picker = parts::pop_up(
+        "engine-rule-engine",
+        choices(ENGINES),
+        &engine,
+        110.,
+        false,
+        theme,
+        move |value, cx| {
+            let _ = this.update(cx, |view, cx| {
+                if let Some(rule) = view.pane_state.engine_rule.as_mut() {
+                    rule.engine = value.into();
+                }
+                cx.notify();
+            });
+        },
+    );
+    let error = rule.error.clone();
+    let mut body = vec![
+        parts::sheet_title(if rule.editing.is_some() {
+            "Edit Site Rule"
+        } else {
+            "Add Site Rule"
+        }),
+        parts::labelled(theme, "Site", parts::field_box(theme, &rule.site), None),
+        parts::labelled(theme, "Opens in", picker, None),
+    ];
+    if let Some(error) = error {
+        body.push(parts::description(theme, error, Some("#FF453A")));
+    }
+    let actions = div()
+        .mt(px(18.))
+        .flex()
+        .justify_end()
+        .gap(px(8.))
+        .child(
+            crate::pages::button("engine-rule-cancel", "Cancel", false, theme).on_click(
+                cx.listener(|view, _, _, cx| {
+                    view.pane_state.engine_rule = None;
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            crate::pages::button(
+                "engine-rule-save",
+                if rule.editing.is_some() {
+                    "Save"
+                } else {
+                    "Add"
+                },
+                true,
+                theme,
+            )
+            .on_click(cx.listener(|view, _, _, cx| save_rule(view, cx))),
+        );
+    body.push(actions.into_any_element());
+    let sheet = parts::sheet(
+        "engine-rule-sheet",
+        400.,
+        theme,
+        body,
+        |view, _| view.pane_state.engine_rule = None,
+        cx,
+    );
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => {
+                        cx.stop_propagation();
+                        save_rule(view, cx);
+                    }
+                    "escape" => {
+                        cx.stop_propagation();
+                        view.pane_state.engine_rule = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }))
+            .child(sheet)
+            .into_any_element(),
+    )
+}

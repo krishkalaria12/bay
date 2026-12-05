@@ -1,0 +1,319 @@
+//! The app's own pages, shown in a tab in place of a web page (components/pages): History, Bookmarks and
+//! Downloads so far; the Library follows. Each tab showing one keeps its page view, with its search and selection, while
+//! the window lives.
+
+pub mod bookmark_dialog;
+mod bookmarks;
+pub mod clear_data;
+pub mod downloads;
+pub mod downloads_panel;
+mod history;
+pub mod tidy_name;
+
+use std::collections::HashMap;
+
+use bay_theme::Theme;
+use bay_theme::form::form_colors;
+use bay_widgets::{Icon, color};
+use gpui::{
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
+};
+
+use crate::app::Shell;
+use crate::window::BrowserWindow;
+
+/// The pages a window's tabs show, by tab, and which page each is.
+#[derive(Default)]
+pub struct Pages(HashMap<String, (&'static str, AnyView)>);
+
+impl Pages {
+    /// The view for the tab's page, made the first time it shows.
+    pub fn view(
+        &mut self,
+        shell: &Entity<Shell>,
+        window_id: &str,
+        tab_id: &str,
+        page: &'static str,
+        window: &mut Window,
+        cx: &mut Context<BrowserWindow>,
+    ) -> Option<AnyView> {
+        if let Some((shown, view)) = self.0.get(tab_id)
+            && *shown == page
+        {
+            return Some(view.clone());
+        }
+        let view: AnyView = match page {
+            "history" => cx
+                .new(|cx| history::HistoryPage::new(shell.clone(), window_id, tab_id, window, cx))
+                .into(),
+            "bookmarks" => cx
+                .new(|cx| bookmarks::BookmarksPage::new(shell.clone(), window_id, window, cx))
+                .into(),
+            "downloads" => cx
+                .new(|cx| downloads::DownloadsPage::new(shell.clone(), window_id, window, cx))
+                .into(),
+            "library" => cx
+                .new(|cx| {
+                    crate::library::LibraryPage::new(shell.clone(), window_id, tab_id, window, cx)
+                })
+                .into(),
+            "easel" => cx
+                .new(|cx| {
+                    crate::easel::EaselPage::new(shell.clone(), window_id, tab_id, window, cx)
+                })
+                .into(),
+            _ => return None,
+        };
+        self.0.insert(tab_id.to_owned(), (page, view.clone()));
+        Some(view)
+    }
+
+    /// The view made for the tab's page, if that page has one.
+    pub fn get(&self, tab_id: &str, page: &str) -> Option<AnyView> {
+        self.0
+            .get(tab_id)
+            .filter(|(shown, _)| *shown == page)
+            .map(|(_, view)| view.clone())
+    }
+
+    /// Pages whose tab went or shows something else are let go.
+    pub fn keep(&mut self, still: impl Fn(&str, &str) -> bool) {
+        self.0.retain(|tab, (page, _)| still(tab, page));
+    }
+}
+
+/// The window's colours, as its chrome has them.
+pub fn page_theme(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &App) -> Theme {
+    let look = bay_theme::LookInputs {
+        app_dark: matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        ),
+        ..Default::default()
+    };
+    bay_theme::theme_for(&bay_theme::theme_key(
+        &shell.read(cx).store,
+        Some(window_id),
+        None,
+        &look,
+    ))
+}
+
+/// A page's header (PageLayout.tsx PageHeader): its title, the search field in the middle, its actions at the end.
+pub fn page_header(
+    theme: &Theme,
+    title: &str,
+    search: AnyElement,
+    actions: Vec<AnyElement>,
+) -> Div {
+    div()
+        .h(px(64.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(24.))
+        .gap(px(16.))
+        .child(
+            div()
+                .w(px(200.))
+                .text_size(px(22.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color(&theme.text_primary))
+                .child(SharedString::from(title.to_owned())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .child(div().w_full().max_w(px(480.)).child(search)),
+        )
+        .child(
+            div()
+                .w(px(200.))
+                .flex()
+                .justify_end()
+                .items_center()
+                .gap(px(8.))
+                .children(actions),
+        )
+}
+
+/// The search field's frame (SearchField): a magnifier and the field in a rounded box.
+pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .h(px(32.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(8.))
+        .bg(color(form.field))
+        .border(px(0.5))
+        .border_color(color(form.field_border))
+        .child(
+            Icon::new("magnifyingglass")
+                .size(12.)
+                .color(color(&theme.text_tertiary)),
+        )
+        .child(div().flex_1().min_w_0().text_size(px(13.)).child(field))
+        .into_any_element()
+}
+
+/// Nothing to list (PageLayout.tsx EmptyState).
+pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str>) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .pb(px(80.))
+        .gap(px(8.))
+        .child(Icon::new(icon).size(30.).color(color(&theme.text_tertiary)))
+        .child(
+            div()
+                .text_size(px(15.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(title.to_owned())),
+        )
+        .when_some(subtitle, |d, subtitle| {
+            d.child(
+                div()
+                    .max_w(px(360.))
+                    .text_size(px(13.))
+                    .text_color(color(&theme.text_tertiary))
+                    .child(SharedString::from(subtitle.to_owned())),
+            )
+        })
+        .into_any_element()
+}
+
+/// A push button (settings/controls.tsx Button): plain, or the accent's for the primary action.
+pub fn button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    primary: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    let (bg, hover, text) = if primary {
+        (color(form.accent), color(form.accent), gpui::white().into())
+    } else {
+        (
+            color(form.control),
+            color(form.control_hover),
+            color(&theme.text_primary),
+        )
+    };
+    div()
+        .id(id.into())
+        .h(px(26.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(bg)
+        .when(!primary, |d| {
+            d.border(px(0.5)).border_color(color(form.control_border))
+        })
+        .hover(move |d| d.bg(hover))
+        .text_size(px(13.))
+        .text_color(text)
+        .role(gpui::Role::Button)
+        .child(SharedString::from(title.to_owned()))
+}
+
+/// A pop-up button (settings/controls.tsx PopUp): the chosen option's title and the accent's chevrons. The caller
+/// shows the options' menu on a click.
+pub fn pop_up(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    min_width: f32,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .min_w(px(min_width))
+        .h(px(22.))
+        .pl(px(9.))
+        .pr(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(5.5))
+        .bg(color(form.control))
+        .hover(|d| d.bg(color(form.control_hover)))
+        .border(px(1.))
+        .border_color(color(form.control_border))
+        .role(gpui::Role::Button)
+        .child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(color(&theme.text_primary))
+                .child(SharedString::from(title.to_owned())),
+        )
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(4.))
+                .bg(color(form.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("chevron.up.chevron.down")
+                        .size(8.)
+                        .weight(700)
+                        .color(gpui::white().into()),
+                ),
+        )
+}
+
+/// A checkbox (settings/controls.tsx Checkbox).
+pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    div()
+        .id(id.into())
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .when(on, |d| d.bg(color(form.accent)))
+        .when(!on, |d| {
+            d.border(px(1.))
+                .border_color(color(form.field_border))
+                .bg(color(form.field))
+        })
+        .role(gpui::Role::CheckBox)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .when(on, |d| {
+            d.child(Icon::new("checkmark").size(9.).color(gpui::white().into()))
+        })
+}
+
+/// Opens `url` from a page as the click's modifiers ask (bookmarks/actions.ts openModeFor, openUrl).
+pub fn open_from_page(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    url: &str,
+    mode: bay_runtime::open::OpenMode,
+    cx: &mut App,
+) {
+    let (w, url) = (window_id.to_owned(), url.to_owned());
+    crate::app::update_store(shell, cx, |b| {
+        bay_runtime::open::open_url(b, &url, Some(&w), mode)
+    });
+}

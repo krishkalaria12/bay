@@ -1,48 +1,7 @@
 import Foundation
+#if canImport(BayNNCore)
 import BayNNCore
-
-// What an import read that must not reach JS (cookie values, card numbers), kept in memory until the app writes it
-// into a profile or drops it. Entries go after ten minutes; dropping the last reference wipes the secrets (SecretBytes).
-final class ImportVault: @unchecked Sendable {
-  struct Entry {
-    var cookies: [Cookie]
-    var addresses: [ImportedAddress]
-    var cards: [ImportedCard]
-    var kept: Date
-  }
-
-  private static let lifetime: TimeInterval = 600
-  private let lock = NSLock()
-  private var entries: [String: Entry] = [:]
-
-  func keep(cookies: [Cookie], addresses: [ImportedAddress], cards: [ImportedCard]) -> String? {
-    guard !cookies.isEmpty || !addresses.isEmpty || !cards.isEmpty else { return nil }
-    let token = UUID().uuidString
-    lock.withLock {
-      purge()
-      entries[token] = Entry(cookies: cookies, addresses: addresses, cards: cards, kept: Date())
-    }
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.lifetime + 1) { [weak self] in
-      self?.lock.withLock { self?.purge() }
-    }
-    return token
-  }
-
-  func take(_ token: String) -> Entry? {
-    lock.withLock {
-      purge()
-      return entries.removeValue(forKey: token)
-    }
-  }
-
-  func discard(_ token: String) { _ = take(token) }
-  func discardAll() { lock.withLock { entries.removeAll() } }
-
-  private func purge() {
-    let cutoff = Date().addingTimeInterval(-Self.lifetime)
-    entries = entries.filter { $0.value.kept > cutoff }
-  }
-}
+#endif
 
 enum ImportWriter {
   // A batch of nn_cookies_import's arguments; Chrome's own cookie store takes them (engine/chromium nn_cookies.h).
@@ -50,7 +9,7 @@ enum ImportWriter {
   static let autofillBatch = 500
 
   @MainActor
-  static func write(_ entry: ImportVault.Entry, profile: String, kinds: Set<String>) async -> String {
+  static func write(_ entry: ImportVault.Entry, profile: String, kinds: Set<String>, cancellation: Cancellation? = nil) async -> String {
     var out: [String: Int] = ["cookies": 0, "cookiesRejected": 0, "cookiesReplaced": 0, "addresses": 0, "cards": 0]
     var error: String?
     func add(_ key: String, _ reply: [String: Any], _ field: String) {
@@ -60,6 +19,7 @@ enum ImportWriter {
       let wire = CookieWire.batches(entry.cookies, size: cookieBatch)
       out["cookiesRejected"] = wire.dropped
       for batch in wire.batches {
+        if cancellation?.isCancelled == true { error = "Import cancelled"; out["cookiesFailed"] = 1; break }
         let reply = await engine("nn_cookies_import", profile: profile, args: batch)
         if let message = reply["error"] as? String {
           error = message
@@ -76,6 +36,7 @@ enum ImportWriter {
       // In chunks under the engine's per-call limits (1000 of each, 4 MB).
       var start = 0
       while start < max(entry.addresses.count, entry.cards.count) {
+        if cancellation?.isCancelled == true { error = "Import cancelled"; out["autofillFailed"] = 1; break }
         let addresses = Array(entry.addresses[min(start, entry.addresses.count)..<min(start + autofillBatch, entry.addresses.count)])
         let cards = Array(entry.cards[min(start, entry.cards.count)..<min(start + autofillBatch, entry.cards.count)])
         start += autofillBatch

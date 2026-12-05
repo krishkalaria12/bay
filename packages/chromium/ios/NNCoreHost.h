@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
           delegate:(id<NSApplicationDelegate> (^)(void))makeDelegate NS_SWIFT_NAME(run(argc:argv:delegate:));
 
 @property(class, readonly) BOOL isStarted;
+// The key mode Chrome started with; readers of its encrypted stores must use the same one.
+@property(class, readonly) BOOL usesMockKeychain;
 // $BAY_DATA_DIR/Chromium: Chrome's user data dir (profiles are "Default" and "Profile <id>").
 @property(class, readonly) NSString *dataDirectory;
 @property(class, readonly) NSDictionary<NSString *, id> *engineInfo;

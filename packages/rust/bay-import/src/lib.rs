@@ -7,6 +7,7 @@
 //! readers answered for the shared fixtures (`packages/import/fixtures/wire`).
 
 mod arc;
+pub mod browsers;
 mod crypto;
 mod discovery;
 mod failure;

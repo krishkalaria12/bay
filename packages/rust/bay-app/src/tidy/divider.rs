@@ -1,0 +1,218 @@
+//! The sidebar's line under its pinned content (Sidebar.tsx PinnedDivider) with Tidy and Clear at its end, and the wave
+//! it becomes while the model sorts the tabs (TidySquiggleView).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use bay_runtime::tidy_tabs::Wave;
+use bay_state::Browser;
+use bay_theme::Theme;
+use bay_widgets::color;
+use gpui::{
+    AnyElement, App, Entity, FontWeight, PathBuilder, Rgba, Role, SharedString, canvas, div, point,
+    prelude::*, px,
+};
+
+use super::STATE;
+use crate::app::{Shell, update_store};
+use crate::tokens::sidebar_tokens;
+
+/// The room under the line while Tidy or Clear shows: their text reaches below it (CLEAR_GAP).
+pub const BUTTONS_GAP: f64 = 6.;
+/// The line's own room, above and below (PINNED_DIVIDER_PAD), and what Clear and Tidy take at its end.
+const PAD: f32 = 6.;
+const CLEAR_WIDTH: f32 = 44.;
+const TIDY_WIDTH: f32 = 42.;
+
+thread_local! {
+    /// Each space's wave.
+    static WAVES: RefCell<HashMap<String, Wave>> = RefCell::default();
+}
+
+/// Whether the space's divider offers Tidy, and whether its tabs are being sorted.
+pub fn offer(b: &Browser, window_id: &str, space_id: &str) -> (bool, bool) {
+    STATE.with_borrow(|s| {
+        (
+            s.tabs.offered(b, window_id, space_id),
+            s.tabs.is_running(space_id),
+        )
+    })
+}
+
+fn shown_space(b: &Browser, window_id: &str, space_id: Option<&str>) -> Option<String> {
+    space_id
+        .map(str::to_owned)
+        .or_else(|| Some(b.windows.get(window_id)?.space_id.clone()))
+}
+
+/// Whether the divider has Tidy or Clear at its end.
+pub fn has_buttons(b: &Browser, window_id: &str, space_id: Option<&str>) -> bool {
+    let Some(space) = shown_space(b, window_id, space_id) else {
+        return false;
+    };
+    let (offered, running) = offer(b, window_id, &space);
+    offered || running || b.has_clearable_tabs(window_id, Some(&space))
+}
+
+/// Whether the window's divider is moving: it keeps asking for frames.
+pub fn waving(b: &Browser, window_id: &str) -> bool {
+    let now = crate::motion::now();
+    b.windows.get(window_id).is_some_and(|w| {
+        WAVES.with_borrow(|waves| waves.get(&w.space_id).is_some_and(|wave| wave.shown(now)))
+            || STATE.with_borrow(|s| s.tabs.is_running(&w.space_id))
+    })
+}
+
+fn reduce_motion() -> bool {
+    bay_engine::macos::swift::ask("tidyTabs.reduceMotion", &serde_json::json!({})) == true
+}
+
+/// The space's wave as it is now, following whether its tabs are being sorted.
+fn wave(space_id: &str, running: bool) -> Option<Wave> {
+    let now = crate::motion::now();
+    WAVES.with_borrow_mut(|waves| {
+        let wave = waves.entry(space_id.to_owned()).or_default();
+        wave.set_running(running && !reduce_motion(), now);
+        let out = *wave;
+        if !out.shown(now) {
+            waves.remove(space_id);
+            return None;
+        }
+        Some(out)
+    })
+}
+
+fn wave_line(wave: Wave, ink: Rgba) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let middle = f32::from(bounds.size.height) / 2.;
+            let mut path = PathBuilder::stroke(px(1.));
+            for (i, (x, y)) in wave
+                .points(
+                    f64::from(f32::from(bounds.size.width)),
+                    crate::motion::now(),
+                )
+                .into_iter()
+                .enumerate()
+            {
+                let at = bounds.origin + point(px(x as f32), px(middle + y as f32));
+                if i == 0 {
+                    path.move_to(at);
+                } else {
+                    path.line_to(at);
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        },
+    )
+    .size_full()
+    .into_any_element()
+}
+
+/// The line, and at its end Tidy (it sorts the loose tabs) and Clear (it puts away every tab but the one shown).
+pub fn divider(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    space_id: Option<&str>,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
+    let tokens = sidebar_tokens(theme.dark);
+    let b = &shell.read(cx).store;
+    let Some(space) = shown_space(b, window_id, space_id) else {
+        return div().into_any_element();
+    };
+    let (offered, running) = offer(b, window_id, &space);
+    let tidy_shown = offered || running;
+    let clearable = b.has_clearable_tabs(window_id, Some(&space));
+    let wave = wave(&space, running);
+    let inset = if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
+    let label = |id: &'static str, text: &'static str, lit: bool| {
+        let hover = color(&theme.text_primary);
+        div()
+            .id(id)
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if lit {
+                hover
+            } else {
+                color(&theme.text_secondary)
+            })
+            .hover(move |d| d.text_color(hover))
+            .role(Role::Button)
+            .child(text)
+    };
+    let tidy = tidy_shown.then(|| {
+        let w = window_id.to_owned();
+        label("tidy-tabs", "Tidy", running)
+            .aria_label(SharedString::from(if running {
+                "Tidying tabs"
+            } else {
+                "Tidy tabs"
+            }))
+            .tooltip(bay_widgets::tooltip("Sort these tabs into groups"))
+            .when(!running, |d| {
+                d.on_click(move |_, _, cx| super::tidy_tabs(&w, cx))
+            })
+    });
+    let clear = clearable.then(|| {
+        let (shell, w) = (shell.clone(), window_id.to_owned());
+        label("clear-tabs", "Clear", false)
+            .aria_label("Clear")
+            .tooltip(bay_widgets::tooltip("Put away every tab but this one"))
+            .on_click(move |_, _, cx| clear_tabs(&shell, &w, cx))
+    });
+    div()
+        .relative()
+        .size_full()
+        .when(wave.is_none(), |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(9.))
+                    .right(px(9. + inset))
+                    .top(px(PAD))
+                    .h(px(1.))
+                    .bg(tokens.separator),
+            )
+        })
+        .children(wave.map(|wave| {
+            div()
+                .absolute()
+                .left(px(9.))
+                .right(px(9. + inset))
+                .top(px(PAD - 5.))
+                .h(px(11.))
+                .overflow_hidden()
+                .child(wave_line(wave, tokens.separator))
+        }))
+        .child(
+            div()
+                .absolute()
+                .right(px(2.))
+                .top(px(PAD - 8.))
+                .h(px(17.))
+                .flex()
+                .items_center()
+                .when(tidy.is_some() && clear.is_some(), |d| d.gap(px(8.)))
+                .children(tidy)
+                .when(tidy_shown && clearable, |d| {
+                    d.child(div().w(px(0.5)).h(px(12.)).bg(tokens.separator))
+                })
+                .children(clear),
+        )
+        .into_any_element()
+}
+
+/// Clear (clearTabs.ts): every tab but the one shown is put away, as Clean Up does, and Recently Cleaned has them.
+fn clear_tabs(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+    let w = window_id.to_owned();
+    update_store(shell, cx, |b| {
+        b.record_sidebar_edit(Some(&w), |b| {
+            b.clean_up_tabs(&w, Some(0.), None);
+        })
+    });
+}

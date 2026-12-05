@@ -11,10 +11,10 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::canon::canonical;
+use super::canon::{canonical, without_lone_surrogates};
 use super::hlc::{Clock, Hlc, hlc_wall};
 use super::http::RelayError;
-use super::transport::Transport;
+use super::transport::{Transport, TransportError};
 
 /// The device and batch a record was written in.
 pub type Origin = (String, i64);
@@ -193,9 +193,20 @@ impl Default for ScopeOptions {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScopeError {
     #[error(transparent)]
-    Relay(#[from] RelayError),
+    Relay(RelayError),
+    #[error("{0}")]
+    Folder(String),
     #[error("Couldn't save sync's progress: {0}")]
     Persist(String),
+}
+
+impl From<TransportError> for ScopeError {
+    fn from(error: TransportError) -> Self {
+        match error {
+            TransportError::Relay(error) => Self::Relay(error),
+            TransportError::Folder(reason) => Self::Folder(reason),
+        }
+    }
 }
 
 pub fn covered(vv: &IndexMap<String, i64>, (device, seq): (&str, i64)) -> bool {
@@ -589,7 +600,9 @@ pub async fn pull(
     };
 
     for (id, payload) in &listing.files {
-        match serde_json::from_str::<SyncFile>(payload) {
+        let file = serde_json::from_str::<SyncFile>(payload)
+            .or_else(|_| serde_json::from_str(&without_lone_surrogates(payload)));
+        match file {
             Ok(file)
                 if matches!(&file, SyncFile::Log(log) if log.v == 1)
                     || matches!(&file, SyncFile::Snapshot(snapshot) if snapshot.v == 1) =>

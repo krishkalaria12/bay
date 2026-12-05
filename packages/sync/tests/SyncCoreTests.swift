@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreImage
 import Foundation
 import XCTest
@@ -20,6 +21,16 @@ final class RecoveryPhraseTests: XCTestCase {
 }
 
 final class RecoveryKitTests: XCTestCase {
+  func testRecoveryPDFHasOneLetterPage() throws {
+    let words = RecoveryPhrase.words(for: Data(repeating: 7, count: 32))
+    let pdf = RecoveryKit.pdf(words: words, created: Date(timeIntervalSince1970: 0), device: "Fixture Mac")
+    let provider = try XCTUnwrap(CGDataProvider(data: pdf as CFData))
+    let document = try XCTUnwrap(CGPDFDocument(provider))
+    XCTAssertEqual(document.numberOfPages, 1)
+    let page = try XCTUnwrap(document.page(at: 1))
+    XCTAssertEqual(page.getBoxRect(.mediaBox).size, CGSize(width: 612, height: 792))
+  }
+
   // The kit's QR is bay-sync's modules, drawn here: a camera has to read the phrase back from it.
   func testQRCodeReadsBackAsThePhrase() throws {
     let words = RecoveryPhrase.words(for: Data((0..<32).map { UInt8($0 * 7 & 0xFF) }))

@@ -1,6 +1,8 @@
 import Foundation
 import CryptoKit
+#if canImport(BayNNCore)
 import BayNNCore
+#endif
 
 // The engine owns verification, storage hydration and activation. Local copies remain owned by the destination
 // profile because UnpackedInstaller retains their path; store installs own their verified package instead.

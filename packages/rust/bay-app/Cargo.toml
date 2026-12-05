@@ -1,0 +1,41 @@
+[package]
+name = "bay-app"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Bay's desktop app on GPUI (docs/gpui-desktop-plan.html): its windows, sidebar, pages and menus, on the store and engine crates."
+
+# The binary links Chrome's framework, which loads only from inside the app bundle: its tests live in the library
+# crates, on the stand-in engine.
+[[bin]]
+name = "bay"
+path = "src/main.rs"
+test = false
+
+# macOS only until Phase 6 brings GPUI's Windows and Linux backends (and their system libraries) into the build.
+[target.'cfg(target_os = "macos")'.dependencies]
+bay-core = { path = "../../mobile-core/crates/bay-core" }
+bay-engine = { path = "../bay-engine" }
+bay-import.workspace = true
+bay-live = { path = "../bay-live" }
+bay-plugins = { path = "../bay-plugins" }
+bay-runtime = { path = "../bay-runtime" }
+bay-secrets = { path = "../bay-secrets" }
+bay-dev = { path = "../bay-dev" }
+bay-state = { path = "../bay-state" }
+bay-sync = { path = "../bay-sync" }
+bay-sync-engine = { path = "../bay-sync-engine" }
+async-trait = "0.1"
+chrono = "0.4"
+zeroize = "1"
+bay-theme = { path = "../bay-theme" }
+bay-widgets = { path = "../bay-widgets" }
+base64 = "0.22"
+futures = "0.3"
+raw-window-handle = "0.6"
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+serde_json.workspace = true
+gpui.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }

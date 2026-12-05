@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 
 const shell = resolve(import.meta.dirname, "..");
 const source = readFileSync(join(shell, "ios/LocalFiles.swift"), "utf8");
-const helper = source.split("public class LocalFilesModule:")[0].replaceAll("import ExpoModulesCore\n", "");
+const helper = readFileSync(join(shell, "ios/LocalFileAccess.swift"), "utf8");
 const nativeViewsStart = source.indexOf("final class LocalFilesArea:");
 
 if (nativeViewsStart < 0) throw new Error("missing LocalFilesArea in LocalFiles.swift");
