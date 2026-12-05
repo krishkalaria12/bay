@@ -2275,7 +2275,7 @@ pub struct Interactivity {
     /// The scale and turn prepaint drew and hit-tested the element with,
     /// which paint keeps even when a hover or drag over changes the style
     /// in between.
-    pub(crate) prepainted_transform: (Option<(f32, f32)>, Option<crate::Radians>),
+    pub(crate) prepainted_transform: (Option<(f32, f32)>, Option<crate::Radians>, Point<Pixels>),
     pub(crate) mouse_down_listeners: Vec<MouseDownListener>,
     pub(crate) mouse_up_listeners: Vec<MouseUpListener>,
     pub(crate) mouse_pressure_listeners: Vec<MousePressureListener>,
@@ -2507,8 +2507,11 @@ impl Interactivity {
                 }
 
                 let scale = style.scale_per_axis();
-                self.prepainted_transform = (Some(scale), style.rotation);
-                let transform = window.push_transform(bounds.center(), scale, style.rotation);
+                let origin = style.transform_origin_point(bounds);
+                self.prepainted_transform = (Some(scale), style.rotation, origin);
+                let transform = window.push_transform(origin, scale, style.rotation);
+                let pointer_events = window.pointer_events_enabled;
+                window.pointer_events_enabled &= style.pointer_events;
                 let output = window.with_text_style(style.text_style().cloned(), |window| {
                     window.with_content_mask(
                         style.overflow_mask(bounds, window.rem_size()),
@@ -2528,6 +2531,7 @@ impl Interactivity {
                         },
                     )
                 });
+                window.pointer_events_enabled = pointer_events;
                 window.pop_transform(transform);
                 output
             },
@@ -2669,9 +2673,12 @@ impl Interactivity {
                         .record_debug_bounds(debug_selector.clone(), bounds);
                 }
 
+                let pointer_events = window.pointer_events_enabled;
+                window.pointer_events_enabled &= style.pointer_events;
                 self.paint_hover_group_handler(window, cx);
 
                 if style.visibility == Visibility::Hidden {
+                    window.pointer_events_enabled = pointer_events;
                     return ((), element_state);
                 }
 
@@ -2680,9 +2687,8 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
-                let (scale, rotation) = self.prepainted_transform;
-                let transform =
-                    window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
+                let (scale, rotation, origin) = self.prepainted_transform;
+                let transform = window.push_transform(origin, scale.unwrap_or((1., 1.)), rotation);
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
@@ -2774,6 +2780,7 @@ impl Interactivity {
                         });
                     });
                 });
+                window.pointer_events_enabled = pointer_events;
                 window.pop_transform(transform);
 
                 ((), element_state)
@@ -4712,6 +4719,163 @@ mod tests {
                     ),
             )
         }
+    }
+
+    struct PointerPolicyChild {
+        clicks: Rc<Cell<usize>>,
+    }
+    impl Render for PointerPolicyChild {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            div()
+                .id("overlay-child")
+                .size_full()
+                .occlude()
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+        }
+    }
+
+    struct PointerPolicyView {
+        disabled: bool,
+        deferred: bool,
+        child: Entity<PointerPolicyChild>,
+    }
+    impl Render for PointerPolicyView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let child = self
+                .child
+                .clone()
+                .cached(StyleRefinement::default().size(px(100.)));
+            let overlay = div()
+                .absolute()
+                .inset_0()
+                .when(self.disabled, |d| d.pointer_events_none())
+                .child(if self.deferred {
+                    crate::deferred(child).into_any_element()
+                } else {
+                    child.into_any_element()
+                });
+            div()
+                .size_full()
+                .child(div().id("underlay").absolute().size(px(100.)).occlude())
+                .child(overlay)
+        }
+    }
+
+    fn assert_pointer_policy_updates_cached_child(cx: &mut TestAppContext, deferred: bool) {
+        let clicks = Rc::new(Cell::new(0));
+        let child = cx.new(|_| PointerPolicyChild {
+            clicks: clicks.clone(),
+        });
+        let window = cx.add_window(move |_, _| PointerPolicyView {
+            disabled: false,
+            deferred,
+            child,
+        });
+        for disabled in [false, true, false] {
+            window
+                .update(cx, |view, _, cx| {
+                    view.disabled = disabled;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let hits = window.rendered_frame.hit_test(point(px(10.), px(10.)));
+                let hit = window
+                    .rendered_frame
+                    .hitboxes
+                    .iter()
+                    .find(|h| Some(&h.id) == hits.ids.first())
+                    .unwrap();
+                assert!(hit.pointer_events_enabled);
+                let eligible = window
+                    .rendered_frame
+                    .hitboxes
+                    .iter()
+                    .filter(|h| h.pointer_events_enabled)
+                    .count();
+                assert_eq!(eligible, if disabled { 1 } else { 2 });
+                window.simulate_mouse_move(point(px(10.), px(10.)), cx);
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position: point(px(10.), px(10.)),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position: point(px(10.), px(10.)),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                if disabled {
+                    assert_eq!(clicks.get(), 1);
+                }
+            })
+            .unwrap();
+        }
+        assert_eq!(clicks.get(), 2);
+    }
+
+    #[gpui::test]
+    fn pointer_events_none_updates_cached_children(cx: &mut TestAppContext) {
+        assert_pointer_policy_updates_cached_child(cx, false);
+    }
+
+    #[gpui::test]
+    fn pointer_events_none_reaches_deferred_children(cx: &mut TestAppContext) {
+        assert_pointer_policy_updates_cached_child(cx, true);
+    }
+
+    #[gpui::test]
+    fn transform_origin_scales_hitboxes_about_the_requested_corner(cx: &mut TestAppContext) {
+        struct Corner;
+        impl Render for Corner {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("corner")
+                        .size(px(100.))
+                        .scale(0.5)
+                        .transform_origin(point(0., 0.))
+                        .occlude(),
+                )
+            }
+        }
+        let window = cx.add_window(|_, _| Corner);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let hit = window.rendered_frame.hitboxes.last().unwrap();
+            assert_eq!(
+                hit.bounds,
+                Bounds::new(point(px(0.), px(0.)), size(px(50.), px(50.)))
+            );
+            assert_eq!(
+                window
+                    .rendered_frame
+                    .hit_test(point(px(5.), px(5.)))
+                    .ids
+                    .first(),
+                Some(&hit.id)
+            );
+            assert!(
+                window
+                    .rendered_frame
+                    .hit_test(point(px(55.), px(55.)))
+                    .ids
+                    .is_empty()
+            );
+        })
+        .unwrap();
     }
 
     #[gpui::test]
