@@ -118,6 +118,8 @@ impl Render for ImportWindow {
             }))
             .flex()
             .flex_col()
+            // React Native's Text takes the font's own line height where a style gives none.
+            .line_height(gpui::relative(1.2))
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
             .text_color(color(&theme.text_primary))
             .child(
@@ -448,10 +450,9 @@ impl ImportWindow {
                     "Come back here: we'll continue automatically",
                 ],
                 "Open Full Disk Access Settings",
+                button("safari-check", "Check Again", false, theme)
+                    .on_click(self.act(|f, cx| f.safari(None, cx))),
             ),
-            button("safari-check", "Check Again", false, theme)
-                .on_click(self.act(|f, cx| f.safari(None, cx)))
-                .into_any_element(),
             div()
                 .mb(px(8.))
                 .text_size(px(12.))
@@ -514,10 +515,9 @@ impl ImportWindow {
                     "Come back here: we'll continue automatically",
                 ],
                 "Open Full Disk Access Settings",
+                button("safari-check", "Check Again", false, theme)
+                    .on_click(self.act(|f, cx| f.safari(None, cx))),
             ),
-            button("safari-check", "Check Again", false, theme)
-                .on_click(self.act(|f, cx| f.safari(None, cx)))
-                .into_any_element(),
         ];
         let footer = vec![
             button("back", "Back", false, theme)
@@ -1194,17 +1194,25 @@ fn success_mark() -> AnyElement {
                 .size(46.)
                 .color(color("#30D158")),
         )
+        // Animated's spring (tension 120, friction 5) from 0.4 of its size.
         .with_animation(
             "success-mark",
-            gpui::Animation::new(Duration::from_millis(420)).with_easing(gpui::ease_out_quint()),
-            |d, t| d.opacity(t),
+            gpui::Animation::new(Duration::from_millis(900)).with_easing(|t| {
+                bay_runtime::motion::Spring::tension(120., 5.).progress(f64::from(t) * 0.9) as f32
+            }),
+            |d, t| d.scale(0.4 + 0.6 * t),
         )
         .into_any_element()
 }
 
 /// Numbered steps toward a System Settings pane, with its button and Check Again (SettingsSteps). Opening System
 /// Settings buttons use the guarded native import adapter.
-fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement {
+fn settings_steps(
+    theme: &Theme,
+    steps: &[&str],
+    open_title: &str,
+    check_again: gpui::Stateful<gpui::Div>,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -1249,7 +1257,7 @@ fn settings_steps(theme: &Theme, steps: &[&str], open_title: &str) -> AnyElement
                         );
                     }),
                 )
-                .child(button("check-again", "Check Again", false, theme).opacity(0.5)),
+                .child(check_again),
         )
         .into_any_element()
 }
