@@ -250,17 +250,15 @@ pub fn bar(
             .left(px(x as f32))
             .top(px(y as f32))
             .child(
-                div()
+                gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+                    .blending(gpui::VisualEffectBlending::WithinWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .relative()
                     .h(px(POPOVER_HEIGHT as f32))
                     .p(px(3.))
                     .flex()
                     .items_center()
                     .rounded(px(10.))
-                    .bg(color(if theme.dark {
-                        "rgba(38,36,37,0.94)"
-                    } else {
-                        "rgba(252,251,252,0.96)"
-                    }))
                     .border(px(0.5))
                     .border_color(color(if theme.dark {
                         "rgba(255,255,255,0.14)"
@@ -275,6 +273,18 @@ pub fn bar(
                         inset: false,
                     }])
                     .occlude()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(10.))
+                            .pointer_events_none()
+                            .bg(color(if theme.dark {
+                                "rgba(38,36,37,0.72)"
+                            } else {
+                                "rgba(252,251,252,0.7)"
+                            })),
+                    )
                     .child(search_button)
                     .children(quote_button),
             )
