@@ -97,7 +97,7 @@ fn tint(name: &str, colors: &LiveColors, theme: &Theme) -> gpui::Rgba {
 }
 
 /// The checks' bar (CIProgressBar): passed, running and failing, each as wide as its count.
-fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
+fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors, reduced: bool) -> AnyElement {
     let count = |f: &dyn Fn(CheckState) -> bool| checks.iter().filter(|c| f(c.state)).count();
     let success = count(&|s| matches!(s, CheckState::Success | CheckState::Neutral));
     let pending = count(&|s| matches!(s, CheckState::Pending | CheckState::Queued));
@@ -114,6 +114,9 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
     };
     // Running checks pulse: 700 ms down to 0.45 and back, in-out quad, over and over.
     let running = part(pending, colors.pending).map(|d| {
+        if reduced {
+            return d.into_any_element();
+        }
         d.with_animation(
             "live-checks-pulse",
             gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
@@ -127,6 +130,7 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
                 d.opacity(1. - 0.55 * eased)
             },
         )
+        .into_any_element()
     });
     div()
         .h(px(6.))
@@ -256,7 +260,11 @@ fn pull_request(
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(checks_bar(&pr.checks, &colors))
+            .child(checks_bar(
+                &pr.checks,
+                &colors,
+                crate::new_tab::motion::reduced(cx),
+            ))
             .child(status_line(symbol, tint(tone, &colors, theme), text, theme))
             .children(failing_rows)
             .children(more)
