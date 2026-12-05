@@ -16,16 +16,23 @@ use bay_core::input::suggest::{
 use bay_core::input::url::resolve_input;
 use bay_engine::macos::shell;
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
+use bay_runtime::palette_menu::PaletteAction;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{GlassPanel, Icon, color};
+use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyBinding, Role,
-    SharedString, Window, actions, deferred, div, img, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, Role, SharedString,
+    Window, actions, deferred, div, img, prelude::*, px,
 };
 
 use crate::app::{Shell, update_store};
+
+mod menu;
+mod view;
+
+use menu::Side;
+use view::{PaletteSurface, footer_button, footer_group, keycaps, section_title, site_icon};
 
 actions!(
     command_bar,
@@ -45,16 +52,19 @@ actions!(
         RowMenu,
         AppMenu,
         Forget,
+        CopyLink,
+        CopyMarkdownLink,
     ]
 );
 
 const PALETTE_FIELD_HEIGHT: f32 = 58.;
 const PALETTE_FOOTER_HEIGHT: f32 = 44.;
 const PALETTE_ROW_HEIGHT: f32 = 38.;
+const CALCULATION_ROW_HEIGHT: f32 = 72.;
 const PALETTE_HEIGHT: f32 = 470.;
-const PANEL_MAX_WIDTH: f32 = 720.;
-const PANEL_MIN_WIDTH: f32 = 420.;
-const ROW_LIMIT: u32 = 9;
+const PALETTE_LIST_TOP: f32 = 6.;
+const PALETTE_MAX_WIDTH: f32 = 760.;
+const ROW_LIMIT: u32 = 20;
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some("CommandBar");
@@ -77,7 +87,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-k", RowMenu, c),
         KeyBinding::new("cmd-/", AppMenu, c),
         KeyBinding::new("shift-backspace", Forget, c),
+        KeyBinding::new("shift-cmd-c", CopyLink, c),
+        KeyBinding::new("alt-shift-cmd-c", CopyMarkdownLink, c),
     ]);
+    menu::bind_keys(cx);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,6 +129,19 @@ pub struct CommandBar {
     scope_from: String,
     scoped_results: (String, Vec<Suggestion>),
     sidebar_width: f32,
+    /// The rows' sections: each one's title and how many rows it holds.
+    sections: Vec<(Option<&'static str>, usize)>,
+    /// What a row shows beside its title when it says so itself (a page action's link).
+    details: Vec<Option<String>>,
+    /// A frequent site's host, by row: forgetting it forgets the whole site.
+    hosts: Vec<Option<String>>,
+    /// ⌘L on a page, nothing typed: the rows are that page's actions.
+    page_context: bool,
+    menu: Option<menu::BarMenu>,
+    theme_placeholder: String,
+    scroll: gpui::ScrollHandle,
+    presence: bay_runtime::overlay_motion::Presence,
+    menu_presence: bay_runtime::overlay_motion::Presence,
 }
 
 impl CommandBar {
@@ -156,6 +182,15 @@ impl CommandBar {
             scope_from: String::new(),
             scoped_results: (String::new(), Vec::new()),
             sidebar_width: 0.,
+            sections: Vec::new(),
+            details: Vec::new(),
+            hosts: Vec::new(),
+            page_context: false,
+            menu: None,
+            theme_placeholder: String::new(),
+            scroll: gpui::ScrollHandle::new(),
+            presence: Default::default(),
+            menu_presence: Default::default(),
         }
     }
 
@@ -172,9 +207,22 @@ impl CommandBar {
             .map(|ui| ui.panel.clone())
             .unwrap_or_default();
         if !panel.open {
+            self.presence.set(
+                false,
+                0.120,
+                bay_runtime::overlay_motion::Curve::PageSwitch,
+                crate::motion::now(),
+            );
             self.session = None;
+            cx.notify();
             return;
         }
+        self.presence.set(
+            true,
+            0.150,
+            bay_runtime::overlay_motion::Curve::OutCubic,
+            crate::motion::now(),
+        );
         if self.session == panel.session_id {
             return;
         }
@@ -182,23 +230,110 @@ impl CommandBar {
         self.new_tab = panel.mode.as_deref() == Some("newTab");
         self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
         self.initial.clone_from(&panel.initial_text);
-        self.typed.clone_from(&panel.initial_text);
+        // The palette shows an address without its scheme (CommandBar.tsx initial).
+        self.typed = strip_scheme(&panel.initial_text).to_owned();
         self.edited = false;
         self.suppress_completion = false;
         self.scope = None;
+        self.menu = None;
+        self.menu_presence = Default::default();
         self.items.clear();
         self.completion.clear();
         self.remote = (String::new(), Vec::new());
         let current = self.current_url(cx);
-        self.selected =
-            (self.initial.is_empty() || Some(&self.initial) != current.as_ref()).then_some(0);
-        let text = self.initial.clone();
-        self.field.update(cx, |field, cx| field.set_text(text, cx));
+        let on_page = !self.initial.is_empty() && Some(&self.initial) == current.as_ref();
+        self.selected = (self.new_tab || !on_page).then_some(0);
+        let text = self.typed.clone();
+        let end = text.len();
+        self.field
+            .update(cx, |field, cx| field.set_text_selected(text, 0..end, cx));
         window.focus(&self.field.focus_handle(cx), cx);
-        if self.search_tabs || (!self.initial.is_empty() && Some(&self.initial) != current.as_ref())
-        {
-            self.refresh(cx);
-        }
+        self.refresh(cx);
+    }
+
+    fn is_open(&self, cx: &App) -> bool {
+        self.shell
+            .read(cx)
+            .store
+            .window_ui
+            .get(&self.window_id)
+            .is_some_and(|ui| ui.panel.open)
+    }
+
+    /// The closing palette remains mounted until its page-switch fade ends.
+    pub fn visible(&self, cx: &App) -> bool {
+        self.is_open(cx)
+            || self
+                .presence
+                .visible(crate::motion::now(), cx.reduce_motion())
+    }
+
+    /// Before anything is typed (usePaletteStart, currentPageActions): the page's actions for ⌘L on a page, else the
+    /// window's recent tabs and the space's frequent sites.
+    fn show_start(&mut self, cx: &mut Context<Self>) {
+        use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start};
+        let b = &self.shell.read(cx).store;
+        let active = b.active_tab_id(&self.window_id, None);
+        let tab = active.as_ref().and_then(|id| b.tabs.get(id));
+        let on_page = !self.new_tab
+            && !self.initial.is_empty()
+            && tab.is_some_and(|t| !t.url.is_empty() && t.url == self.initial);
+        self.page_context = on_page && !self.edited;
+        let sections = match tab.filter(|_| self.page_context) {
+            Some(t) => current_page_actions(&t.url, &crate::sidebar::tab_title(t)),
+            None => {
+                let space = b
+                    .windows
+                    .get(&self.window_id)
+                    .map(|w| w.space_id.clone())
+                    .unwrap_or_default();
+                let tabs: Vec<&bay_state::model::Tab> = b
+                    .tabs
+                    .values()
+                    .filter(|t| t.window_id == self.window_id && t.space_id == space)
+                    .collect();
+                let history = b.history.get(&space).map_or(&[][..], Vec::as_slice);
+                palette_start(&tabs, history, active.as_deref().unwrap_or(""), |t| {
+                    crate::sidebar::tab_title(t)
+                })
+            }
+        };
+        self.items.clear();
+        self.details.clear();
+        self.hosts.clear();
+        self.actions.clear();
+        self.sections = sections
+            .into_iter()
+            .map(|section| {
+                let count = section.rows.len();
+                for row in section.rows {
+                    match row {
+                        PaletteRow::Page { suggestion, host } => {
+                            self.items.push(suggestion);
+                            self.details.push(None);
+                            self.hosts.push(host);
+                        }
+                        PaletteRow::Action { action, detail } => {
+                            self.items.push(action_row(&action));
+                            self.details.push((!detail.is_empty()).then_some(detail));
+                            self.hosts.push(None);
+                            self.actions.push(action);
+                        }
+                    }
+                }
+                (section.title, count)
+            })
+            .collect();
+        self.completion.clear();
+        cx.notify();
+    }
+
+    /// The rows as one untitled section, nothing beside them but their own.
+    fn one_section(&mut self) {
+        self.sections = vec![(None, self.items.len())];
+        self.details = vec![None; self.items.len()];
+        self.hosts = vec![None; self.items.len()];
+        self.page_context = false;
     }
 
     fn current_url(&self, cx: &App) -> Option<String> {
@@ -228,10 +363,14 @@ impl CommandBar {
         let query = self.typed.trim().to_owned();
         if self.search_tabs {
             self.items = self.tab_rows(&query, cx);
+            self.one_section();
             self.completion.clear();
             self.selected = Some(0);
             cx.notify();
             return;
+        }
+        if self.scope.is_none() && (!self.edited || query.is_empty()) {
+            return self.show_start(cx);
         }
         if let Some(scope) = self.scope.clone() {
             self.items = if self.scoped_results.0 == query {
@@ -239,6 +378,7 @@ impl CommandBar {
             } else {
                 Vec::new()
             };
+            self.one_section();
             self.completion.clear();
             self.fetch_scoped(scope, query, cx);
             cx.notify();
@@ -266,8 +406,8 @@ impl CommandBar {
         let active = b.active_tab_id(&self.window_id, None);
         let options = SuggestOptions {
             limit: ROW_LIMIT,
-            remote_limit: 4,
-            pages_ahead: 3,
+            remote_limit: 8,
+            pages_ahead: 8,
             now: b.now(),
             engine: SuggestEngine {
                 name: engine.name.clone(),
@@ -313,6 +453,7 @@ impl CommandBar {
         );
         let (lead, after) = shown_actions(&query, &actions);
         self.items = with_actions(result.items, lead.as_ref(), &after);
+        self.one_section();
         self.actions = lead.into_iter().chain(after).collect();
         self.completion = if self.suppress_completion {
             String::new()
@@ -419,55 +560,142 @@ impl CommandBar {
 
     // MARK: Menus
 
-    /// The row's actions (⌘K, rowActions.ts rowMenuActions): open it as ↩ does, in a new tab, behind, copy its link,
-    /// and close its tab or forget the page.
+    /// The row's actions (⌘K, rowActions.ts rowMenuActions), in the palette's menu over Actions: open it as ↩ does,
+    /// in a new tab, behind, copy its link, and close its tab or forget the page.
     fn row_menu(&mut self, _: &RowMenu, window: &mut Window, cx: &mut Context<Self>) {
-        use bay_widgets::{MenuItem, show_menu};
         let Some(row) = self.current_row() else {
             return;
         };
+        let host = self
+            .selected
+            .and_then(|i| self.hosts.get(i).cloned().flatten());
         let primary = match &row {
             Suggestion::Page {
                 tab_id: Some(_), ..
-            } => "Switch to Tab",
+            } => "Switch to Tab".to_owned(),
             Suggestion::Page {
                 cleaned_id: Some(_),
                 ..
-            } => "Restore Tab",
-            Suggestion::Calc { .. } => "Copy Answer",
-            Suggestion::Emoji { .. } => "Copy Emoji",
-            _ if self.new_tab => "Open in New Tab",
-            _ => "Open",
+            } => "Restore Tab".to_owned(),
+            Suggestion::Calc { .. } => "Copy Answer".to_owned(),
+            Suggestion::Emoji { .. } => "Copy Emoji".to_owned(),
+            _ => match self.action_of(&row) {
+                Some(action) => action.title.clone(),
+                None if self.new_tab => "Open in New Tab".to_owned(),
+                None => "Open".to_owned(),
+            },
         };
-        let mut items = vec![match self.action_of(&row) {
-            Some(action) => MenuItem::action("open", &action.title).symbol(&action.icon),
-            None => MenuItem::action("open", primary).symbol("arrow.up.right"),
-        }];
-        let url = row_url(&row);
-        let tab = match &row {
-            Suggestion::Page { tab_id, .. } => tab_id.clone(),
-            _ => None,
+        let icon = match (&row, self.action_of(&row)) {
+            (_, Some(action)) => action.icon.clone(),
+            (Suggestion::Emoji { .. }, _) => "doc.on.doc".to_owned(),
+            _ => "arrow.up.right".to_owned(),
         };
-        if url.is_some() {
+        let mut actions = vec![PaletteAction::new("open", primary, &icon).hint("↩")];
+        if let Some(_url) = row_url(&row) {
             if !self.new_tab {
-                items.push(
-                    MenuItem::action("newTab", "Open in New Tab").symbol("plus.square.on.square"),
+                actions.push(
+                    PaletteAction::new("newTab", "Open in New Tab", "plus.square.on.square")
+                        .hint("⌘↩"),
                 );
             }
-            items.push(MenuItem::action("background", "Open in Background Tab").symbol("plus"));
-            items.push(MenuItem::action("copy", "Copy Link").symbol("link"));
-            if tab.is_some() {
-                items.push(MenuItem::separator());
-                items.push(MenuItem::action("close", "Close Tab").symbol("xmark"));
-            } else if forgettable(&row) {
-                items.push(MenuItem::separator());
-                items.push(MenuItem::action("forget", "Forget This Page").symbol("trash"));
+            let mut background = PaletteAction::new("background", "Open in Background Tab", "plus");
+            if self.new_tab {
+                background = background.hint("⌘↩");
+            }
+            actions.push(background);
+            actions.push(PaletteAction::new("copy", "Copy Link", "link").hint("⇧⌘C"));
+            if matches!(
+                &row,
+                Suggestion::Page {
+                    tab_id: Some(_),
+                    ..
+                }
+            ) {
+                actions.push(PaletteAction::new("close", "Close Tab", "xmark").separator(true));
+            } else if host.is_some() || forgettable(&row) {
+                let title = if host.is_some() {
+                    "Forget This Site"
+                } else {
+                    "Forget This Page"
+                };
+                actions.push(
+                    PaletteAction::new("forget", title, "trash")
+                        .hint("⇧⌫")
+                        .separator(true),
+                );
             }
         }
-        let Some(choice) = show_menu(&items) else {
-            return;
+        let title = labels(&row).0;
+        self.open_menu(Side::Right, title, actions, Some(row), window, cx);
+    }
+
+    /// The Bay menu (⌘/, appActions.ts appPaletteActions), in the palette's menu over the round button: feedback, the
+    /// changelog, shortcuts, the default browser, setup, About and Settings.
+    fn app_menu(&mut self, _: &AppMenu, window: &mut Window, cx: &mut Context<Self>) {
+        let has_changelog = changelog_url().is_some();
+        let is_default = shell::is_default_browser();
+        let mut actions = vec![PaletteAction::new(
+            "sendFeedback",
+            "Send Feedback",
+            "text.bubble",
+        )];
+        if has_changelog {
+            actions.push(PaletteAction::new("changelog", "Changelog", "doc.text"));
+        }
+        actions.push(PaletteAction::new(
+            "keyboardShortcuts",
+            "Keyboard Shortcuts",
+            "command",
+        ));
+        if !is_default {
+            actions.push(
+                PaletteAction::new("defaultBrowser", "Make Bay the Default Browser", "globe")
+                    .separator(true),
+            );
+        }
+        actions.extend([
+            PaletteAction::new("showOnboarding", "Set up Bay", "checklist").separator(is_default),
+            PaletteAction::new("about", "About Bay", "info.circle").separator(true),
+            PaletteAction::new("openSettings", "Settings", "gearshape").hint("⌘,"),
+        ]);
+        self.open_menu(Side::Left, "Bay".to_owned(), actions, None, window, cx);
+    }
+
+    /// Runs a menu's action; Err keeps the menu open, saying what went wrong.
+    fn run_menu_action(
+        &mut self,
+        side: Side,
+        id: &str,
+        target: Option<Suggestion>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if side == Side::Left {
+            let w = self.window_id.clone();
+            update_store(&self.shell, cx, |b| b.close_panel(&w));
+            match id {
+                "changelog" => {
+                    if let Some(url) = changelog_url() {
+                        self.go(&url, Disposition::NewTab, false, cx);
+                    }
+                }
+                "about" => shell::about_panel(),
+                "defaultBrowser" => shell::set_default_browser(|_| {}),
+                other => {
+                    let _ = self
+                        .shell
+                        .read(cx)
+                        .queue()
+                        .unbounded_send(crate::app::Inbound::Menu(other.to_owned()));
+                }
+            }
+            return Ok(());
+        }
+        let Some(row) = target else {
+            return Ok(());
         };
-        match choice.as_str() {
+        let url = row_url(&row);
+        match id {
             "open" => self.choose(Some(row), Disposition::Current, false, window, cx),
             "newTab" => self.choose(Some(row), Disposition::NewTab, false, window, cx),
             "background" => {
@@ -481,26 +709,41 @@ impl CommandBar {
                 }
             }
             "close" => {
-                if let Some(tab) = tab {
+                if let Suggestion::Page {
+                    tab_id: Some(tab), ..
+                } = &row
+                {
+                    let tab = tab.clone();
                     update_store(&self.shell, cx, |b| b.close_tab(&tab));
+                    self.refresh(cx);
                 }
             }
             "forget" => self.forget(&row, cx),
             _ => {}
         }
+        Ok(())
     }
 
     fn on_forget(&mut self, _: &Forget, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(row) = self.current_row().filter(forgettable) {
+        let host = self
+            .selected
+            .and_then(|i| self.hosts.get(i).cloned().flatten());
+        let can = !self.edited || self.selected.is_some_and(|i| i > 0);
+        if let Some(row) = self
+            .current_row()
+            .filter(|row| can && (host.is_some() || forgettable(row)))
+        {
             self.forget(&row, cx);
         }
     }
 
-    /// ⇧⌫ on a visited page: it leaves the space's history, and the rows.
+    /// ⇧⌫ on a visited page, or a frequent site: it leaves the space's history, and the rows.
     fn forget(&mut self, row: &Suggestion, cx: &mut Context<Self>) {
         let Some(url) = row_url(row) else {
             return;
         };
+        let at = self.items.iter().position(|s| s == row);
+        let host = at.and_then(|i| self.hosts.get(i).cloned().flatten());
         let w = self.window_id.clone();
         update_store(&self.shell, cx, |b| {
             let space = b
@@ -509,11 +752,32 @@ impl CommandBar {
                 .map(|t| t.space_id.clone())
                 .or_else(|| b.windows.get(&w).map(|win| win.space_id.clone()));
             if let Some(space) = space {
-                b.remove_history(&space, &[url]);
+                let urls: Vec<String> = match &host {
+                    Some(host) => b
+                        .history
+                        .get(&space)
+                        .into_iter()
+                        .flatten()
+                        .filter(|h| bay_core::input::url::host_of(&h.url) == *host)
+                        .map(|h| h.url.clone())
+                        .collect(),
+                    None => vec![url],
+                };
+                b.remove_history(&space, &urls);
             }
         });
-        if let Some(at) = self.items.iter().position(|s| s == row) {
+        if let Some(at) = at {
             self.items.remove(at);
+            self.details.remove(at);
+            self.hosts.remove(at);
+            let mut seen = 0;
+            for section in &mut self.sections {
+                if at < seen + section.1 {
+                    section.1 -= 1;
+                    break;
+                }
+                seen += section.1;
+            }
             self.selected = self
                 .selected
                 .filter(|_| !self.items.is_empty())
@@ -522,66 +786,21 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// The Bay menu (⌘/, appActions.ts): feedback, the changelog, shortcuts, About and Settings. The items the app
-    /// doesn't run yet are off.
-    fn app_menu(&mut self, _: &AppMenu, _: &mut Window, cx: &mut Context<Self>) {
-        use bay_widgets::{MenuItem, show_menu};
-        let command = |id: &str, title: &str, symbol: &str| {
-            MenuItem::action(id, title)
-                .symbol(symbol)
-                .enabled(crate::commands::runs(id))
-        };
-        let changelog = shell::info_string("NNReleaseNotesURL")
-            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-            .map(
-                |page| match shell::info_string("CFBundleShortVersionString") {
-                    Some(version) => format!("{page}#{version}"),
-                    None => page,
-                },
-            );
-        let mut items = vec![command("sendFeedback", "Send Feedback", "text.bubble")];
-        if changelog.is_some() {
-            items.push(MenuItem::action("changelog", "Changelog").symbol("doc.text"));
+    /// ⇧⌘C: the page's link from its own actions, else the selected row's (⌥ for Markdown on the page).
+    fn copy_link(&mut self, _: &CopyLink, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page_context {
+            return self.run_action("copyUrl", cx);
         }
-        let is_default = shell::is_default_browser();
-        items.push(command(
-            "keyboardShortcuts",
-            "Keyboard Shortcuts",
-            "command",
-        ));
-        if !is_default {
-            items.extend([
-                MenuItem::separator(),
-                MenuItem::action("defaultBrowser", "Make Bay the Default Browser").symbol("globe"),
-            ]);
+        if let Some(url) = self.current_row().as_ref().and_then(row_url) {
+            crate::site::copy_text(&url, cx);
         }
-        items.extend([
-            MenuItem::separator(),
-            command("showOnboarding", "Set up Bay", "checklist"),
-            MenuItem::separator(),
-            MenuItem::action("about", "About Bay").symbol("info.circle"),
-            command("openSettings", "Settings", "gearshape"),
-        ]);
-        let Some(choice) = show_menu(&items) else {
-            return;
-        };
-        let w = self.window_id.clone();
-        update_store(&self.shell, cx, |b| b.close_panel(&w));
-        match choice.as_str() {
-            "changelog" => {
-                if let Some(url) = changelog {
-                    self.go(&url, Disposition::NewTab, false, cx);
-                }
-            }
-            "about" => shell::about_panel(),
-            "defaultBrowser" => shell::set_default_browser(|_| {}),
-            other => {
-                let _ = self
-                    .shell
-                    .read(cx)
-                    .queue()
-                    .unbounded_send(crate::app::Inbound::Menu(other.to_owned()));
-            }
+    }
+
+    fn copy_markdown_link(&mut self, _: &CopyMarkdownLink, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page_context {
+            self.run_action("copyUrlAsMarkdown", cx);
+        } else if let Some(url) = self.current_row().as_ref().and_then(row_url) {
+            crate::site::copy_text(&url, cx);
         }
     }
 
@@ -603,8 +822,14 @@ impl CommandBar {
         let at = self.selected.map_or(-1, |s| s as isize);
         let next = ((at + delta).max(-1) + len) % len;
         self.selected = Some(next as usize);
-        // Arrowing through rows fills the field with the row, as Chrome's omnibox; the top row keeps what was typed.
-        let fill = if next > 0 {
+        self.scroll.scroll_to_item(self.child_index(next as usize));
+        // Arrowing through results fills the field with the row, as Chrome's omnibox. The top row keeps what was typed
+        // unless it's a page the field doesn't spell out; the rows before anything is typed fill nothing.
+        let idle = self.scope.is_none() && (!self.edited || self.typed.trim().is_empty());
+        let top_fills = self.completion.is_empty()
+            && matches!(self.items.first(), Some(Suggestion::Page { url, .. })
+                if *url != resolve_input(&self.typed, &self.engine(cx).url));
+        let fill = if !idle && (next > 0 || top_fills) {
             fill_text(&self.items[next as usize])
         } else {
             None
@@ -900,7 +1125,7 @@ impl CommandBar {
 
     /// A calculation's answer or an emoji: copied, and in the field, selected.
     fn copy_into_field(&mut self, value: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+        crate::site::copy_text(&value, cx);
         self.typed.clone_from(&value);
         self.suppress_completion = true;
         let end = value.len();
@@ -990,6 +1215,61 @@ impl CommandBar {
 
     // MARK: Drawing
 
+    /// The list's child at a row (titles come before their rows), for scrolling it into view.
+    fn child_index(&self, row: usize) -> usize {
+        let mut seen = 0;
+        let mut children = 0;
+        for (title, count) in &self.sections {
+            let titled = title.is_some() && *count > 0;
+            if row < seen + count {
+                return children + usize::from(titled) + (row - seen);
+            }
+            seen += count;
+            children += count + usize::from(titled);
+        }
+        children
+    }
+
+    /// What's beside a row's title (PaletteResultRow detail): a page's address when it isn't the title, the engine a
+    /// typed search goes to, a calculation's sum; nothing for an open tab.
+    fn detail_of(&self, i: usize, s: &Suggestion, title: &str) -> Option<String> {
+        if let Some(Some(detail)) = self.details.get(i) {
+            return Some(detail.clone());
+        }
+        let detail = match s {
+            Suggestion::Page {
+                tab_id: Some(_), ..
+            } => String::new(),
+            Suggestion::Page { url, .. } | Suggestion::Create { url, .. } => {
+                if self.action_of(s).is_some() {
+                    String::new()
+                } else {
+                    let shown = display_url(url);
+                    if shown == title { String::new() } else { shown }
+                }
+            }
+            Suggestion::Search {
+                engine, suggested, ..
+            } if !suggested => engine.clone(),
+            Suggestion::Calc { expression, .. } => expression.clone(),
+            Suggestion::Result { detail, .. } => detail.clone(),
+            _ => String::new(),
+        };
+        (!detail.is_empty()).then_some(detail)
+    }
+
+    /// The selected row's colours in a site's search: its accent, with black or white text (scopeColors.ts).
+    fn scope_colors(&self) -> Option<(gpui::Rgba, gpui::Rgba)> {
+        let accent = self.scope.as_ref()?.color.clone()?;
+        let text = if bay_theme::is_light_color(&accent) {
+            "#000000"
+        } else {
+            "#FFFFFF"
+        };
+        Some((color(&accent), color(text)))
+    }
+
+    /// A result row (PaletteResultRow): its icon, title, what's beside it, and its keycaps at the end.
     fn row(
         &self,
         i: usize,
@@ -998,21 +1278,29 @@ impl CommandBar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selected == Some(i);
-        let (title, mut accessory) = labels(s);
+        let colors = self.scope_colors().filter(|_| selected);
+        let tint = colors.map(|c| c.1);
+        let (title, _) = labels(s);
         let action = self.action_of(s);
-        if let Some(hint) = action.and_then(|a| a.hint.clone()) {
-            accessory = Some(hint);
-        }
+        let switches = matches!(
+            s,
+            Suggestion::Page {
+                tab_id: Some(_),
+                ..
+            }
+        );
+        let detail = self.detail_of(i, s, &title);
+        let secondary = tint.unwrap_or_else(|| color(&theme.text_secondary));
         let icon: AnyElement = match s {
-            _ if action.is_some() => Icon::new(action.map_or("", |a| a.icon.as_str()))
+            _ if action.is_some() => Icon::new(action.map_or("command", |a| a.icon.as_str()))
                 .size(13.)
-                .color(color(&theme.text_secondary))
+                .color(secondary)
                 .into_any_element(),
             Suggestion::Page { url, favicon, .. } => {
-                self.favicon(url, favicon.as_deref(), theme, cx)
+                self.favicon(url, favicon.as_deref(), 16., theme, cx)
             }
             Suggestion::Create { site, .. } => {
-                self.favicon(&format!("https://{site}"), None, theme, cx)
+                self.favicon(&format!("https://{site}"), None, 16., theme, cx)
             }
             Suggestion::Result {
                 image: Some(image), ..
@@ -1022,42 +1310,121 @@ impl CommandBar {
                 .into_any_element(),
             Suggestion::Emoji { value, .. } => div()
                 .w(px(20.))
+                .flex()
+                .justify_center()
                 .text_size(px(17.))
                 .child(SharedString::from(value.clone()))
                 .into_any_element(),
             other => Icon::new(match other {
-                Suggestion::Calc { .. } => "equal.circle",
                 Suggestion::Scope { .. } => "magnifyingglass.circle",
                 Suggestion::Result { .. } => "doc.text.magnifyingglass",
                 _ => "magnifyingglass",
             })
             .size(13.)
-            .color(color(&theme.text_secondary))
+            .color(secondary)
             .into_any_element(),
+        };
+        let icon = if self.page_context {
+            div()
+                .size(px(20.))
+                .flex_none()
+                .rounded(px(5.))
+                .bg(color(&theme.toolbar_hover))
+                .border(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon)
+                .into_any_element()
+        } else {
+            div()
+                .min_w(px(16.))
+                .h(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon)
+                .into_any_element()
+        };
+        let hint = action.and_then(|a| a.hint.clone());
+        let trailing: Option<AnyElement> = if switches {
+            Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(secondary)
+                            .child("Switch to Tab"),
+                    )
+                    .child(keycaps(theme, "→", tint))
+                    .into_any_element(),
+            )
+        } else if let (Some(hint), true) = (&hint, self.page_context) {
+            Some(keycaps(theme, hint, None))
+        } else if selected {
+            Some(keycaps(theme, "↩", tint))
+        } else if let Suggestion::Scope { .. } = s {
+            Some(keycaps(theme, "⇥", None))
+        } else {
+            hint.map(|hint| keycaps(theme, &hint, None))
+        };
+        let fill = colors.map(|c| c.0).or_else(|| {
+            selected.then(|| color(if theme.dark { "#FFFFFF10" } else { "#0000000B" }))
+        });
+        let label = match s {
+            Suggestion::Page {
+                tab_id: Some(_), ..
+            } => format!("{title}, switch to tab"),
+            Suggestion::Page {
+                cleaned_id: Some(_),
+                ..
+            } => format!("{title}, restore tab"),
+            Suggestion::Emoji { .. } => format!("{title}, copy emoji"),
+            Suggestion::Calc { expression, .. } => format!("{title}, {expression}, copy answer"),
+            _ => title.clone(),
         };
         let bar = cx.entity();
         let hover = cx.entity();
+        let menu_bar = cx.entity();
         let row = s.clone();
+        let height = if matches!(s, Suggestion::Calc { .. }) {
+            CALCULATION_ROW_HEIGHT
+        } else {
+            PALETTE_ROW_HEIGHT
+        };
         div()
             .id(("suggestion", i))
-            .h(px(PALETTE_ROW_HEIGHT))
+            .h(px(height))
+            .flex_none()
             .px(px(10.))
             .flex()
             .items_center()
-            .gap(px(10.))
-            .rounded(px(8.))
-            .when(selected, |r| r.bg(color(&theme.row_selected)))
+            .gap(px(11.))
+            .rounded(px(9.))
+            .when_some(fill, |r, fill| r.bg(fill))
             .role(Role::ListBoxOption)
-            .aria_label(SharedString::from(title.clone()))
+            .aria_label(SharedString::from(label))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     hover.update(cx, |bar, cx| {
-                        if bar.selected != Some(i) {
+                        if bar.selected != Some(i) && bar.menu.is_none() {
                             bar.selected = Some(i);
                             cx.notify();
                         }
                     });
                 }
+            })
+            .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                menu_bar.update(cx, |bar, cx| {
+                    bar.selected = Some(i);
+                    bar.row_menu(&RowMenu, window, cx);
+                });
             })
             .on_click(move |event, window, cx| {
                 let modifiers = event.modifiers();
@@ -1073,82 +1440,41 @@ impl CommandBar {
                     bar.choose(Some(row), disposition, false, window, cx)
                 });
             })
-            .child(
-                div()
-                    .size(px(18.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .child(icon),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(14.))
-                    .text_color(color(&theme.text_primary))
-                    .child(SharedString::from(title)),
-            )
-            .when_some(accessory, |r, a| {
-                r.child(
-                    div()
-                        .flex_none()
-                        .max_w(px(260.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(a)),
-                )
+            .map(|r| match s {
+                Suggestion::Calc {
+                    expression, value, ..
+                } => r.child(view::calculation(theme, expression, value, selected)),
+                _ => r
+                    .child(icon)
+                    .child(
+                        div()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .max_w(gpui::relative(if detail.is_some() { 0.53 } else { 0.85 }))
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(tint.unwrap_or_else(|| color(&theme.text_primary)))
+                            .child(SharedString::from(title)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(secondary)
+                            .children(detail.map(SharedString::from)),
+                    )
+                    .children(trailing),
             })
             .into_any_element()
-    }
-
-    /// Site Controls beside the page's address, as the field's dropdown has it.
-    fn site_controls_button(
-        &self,
-        theme: &bay_theme::Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.new_tab || self.search_tabs || self.scope.is_some() {
-            return None;
-        }
-        self.current_url(cx).filter(|url| !url.is_empty())?;
-        let (bar, hover) = (cx.entity(), color(&theme.toolbar_hover));
-        Some(
-            div()
-                .id("command-bar-site-controls")
-                .flex_none()
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .hover(move |s| s.bg(hover))
-                .role(Role::Button)
-                .aria_label("Site Controls")
-                .tooltip(bay_widgets::tooltip("Site Controls"))
-                .on_click(move |_, _, cx| {
-                    bar.update(cx, |bar, cx| bar.run_action("siteControls", cx));
-                })
-                .child(
-                    Icon::new("slider.horizontal.3")
-                        .size(15.)
-                        .color(color(&theme.text_secondary)),
-                )
-                .into_any_element(),
-        )
     }
 
     fn favicon(
         &self,
         url: &str,
         icon: Option<&str>,
+        size: f32,
         theme: &bay_theme::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1162,13 +1488,114 @@ impl CommandBar {
         let image = self
             .shell
             .update(cx, |shell, _| shell.engine.favicon(&profile, url, icon));
-        match image {
-            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => Icon::new("globe")
-                .size(14.)
-                .color(color(&theme.text_secondary))
+        site_icon(image, url, size, theme)
+    }
+
+    /// The field's icon (PaletteContent leadingIcon): the page's own on ⌘L, the tab a typed row switches to, else
+    /// a magnifying glass.
+    fn leading_icon(&self, theme: &bay_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let page = if self.page_context {
+            let b = &self.shell.read(cx).store;
+            b.active_tab_id(&self.window_id, None)
+                .and_then(|id| b.tabs.get(&id))
+                .map(|t| (t.url.clone(), t.favicon.clone()))
+        } else {
+            match self.current_row() {
+                Some(Suggestion::Page {
+                    url,
+                    favicon,
+                    tab_id: Some(_),
+                    ..
+                }) if !self.typed.trim().is_empty() => Some((url, favicon)),
+                _ => None,
+            }
+        };
+        match page {
+            Some((url, favicon)) => self.favicon(&url, favicon.as_deref(), 20., theme, cx),
+            None => div()
+                .size(px(20.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(16.)
+                        .color(color(&theme.text_secondary)),
+                )
                 .into_any_element(),
         }
+    }
+
+    /// A site's search as a chip before the field (ScopeChip, large): its icon and name, in its accent.
+    fn scope_chip(
+        &self,
+        scope: &SearchScope,
+        theme: &bay_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = self.scope_colors();
+        let icon = self.favicon(&format!("https://{}", scope.host), None, 14., theme, cx);
+        div()
+            .h(px(28.))
+            .flex_none()
+            .rounded(px(8.))
+            .pl(px(7.))
+            .pr(px(9.))
+            .gap(px(6.))
+            .flex()
+            .items_center()
+            .bg(colors.map_or_else(|| color(&theme.row_selected), |c| c.0))
+            .child(icon)
+            .child(
+                div()
+                    .max_w(px(220.))
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(colors.map_or_else(|| color(&theme.text_primary), |c| c.1))
+                    .child(SharedString::from(scope.name.clone())),
+            )
+            .into_any_element()
+    }
+
+    /// What ↩ does to the selected row, on the footer's first button.
+    fn submit_label(&self) -> String {
+        match self.current_row() {
+            Some(Suggestion::Page {
+                tab_id: Some(_), ..
+            }) => "Switch to Tab".to_owned(),
+            Some(Suggestion::Page {
+                cleaned_id: Some(_),
+                ..
+            }) => "Restore Tab".to_owned(),
+            Some(Suggestion::Calc { .. }) => "Copy Answer".to_owned(),
+            Some(Suggestion::Emoji { .. }) => "Copy Emoji".to_owned(),
+            Some(row) => self
+                .action_of(&row)
+                .map_or_else(|| "Open".to_owned(), |a| a.title.clone()),
+            None => "Open".to_owned(),
+        }
+    }
+
+    /// A search row's top result through DuckDuckGo (bangs.ts topResultUrl), as ⇧↩ opens it.
+    fn top_result(&self) -> Option<String> {
+        match self.current_row() {
+            Some(Suggestion::Search { query, .. })
+                if self.scope.is_none() && !query.trim().is_empty() =>
+            {
+                Some(format!(
+                    "https://duckduckgo.com/?q={}",
+                    urlencoding(&format!("\\{}", query.trim()))
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn dismiss_click(&mut self, cx: &mut Context<Self>) {
+        let w = self.window_id.clone();
+        update_store(&self.shell, cx, |b| b.close_panel(&w));
     }
 }
 
@@ -1197,141 +1624,241 @@ impl Render for CommandBar {
                 &look,
             ))
         };
+        self.theme_placeholder.clone_from(&theme.placeholder);
         let placeholder = color(&theme.placeholder);
         let scope_name = self.scope.as_ref().map(|s| s.name.clone());
         self.field.update(cx, |field, cx| {
-            field.style(placeholder.into(), 17., cx);
+            field.style(placeholder.into(), 20., cx);
             field.set_placeholder(
                 match &scope_name {
                     Some(name) => format!("Search {name}"),
                     None if self.search_tabs => "Search Tabs".to_owned(),
-                    None if self.new_tab => "Search or enter address".to_owned(),
-                    None => "Search or enter address".to_owned(),
+                    None => "Enter a web address".to_owned(),
                 },
                 cx,
             );
         });
+        // Centred in the window (CenteredPalette): 760 wide at most, one height whatever it lists.
         let viewport = window.viewport_size();
-        let page_width = f32::from(viewport.width) - self.sidebar_width;
-        let width = (page_width - 48.).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
-        let left = self.sidebar_width + (page_width - width) / 2.;
-        let height = PALETTE_HEIGHT.min(f32::from(viewport.height) - 80.);
-        let items = self.items.clone();
-        let rows: Vec<AnyElement> = items
-            .iter()
-            .enumerate()
-            .map(|(i, s)| self.row(i, s, &theme, cx))
-            .collect();
-        let tab_scope = self.scope.is_none().then(|| self.tab_scope(cx)).flatten();
-        let hint = match (&self.scope, &tab_scope) {
-            _ if self.search_tabs => "↩ Switch to Tab   esc Close",
-            (Some(_), _) => "↩ Search   ⌫ Leave",
-            (None, Some(_)) => "⇥ Search the site   ↩ Open   ⌘↩ New Tab",
-            _ if self.new_tab => "↩ Open   ⌘↩ Open Behind   ⌘K Actions",
-            _ => "↩ Open   ⌘↩ New Tab   ⌘K Actions",
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        let width = PALETTE_MAX_WIDTH.min(vw - 32.);
+        let max_height = (vh - 56.).clamp(160., 620.);
+        let height = PALETTE_HEIGHT.min(max_height);
+        let left = (vw - width) / 2.;
+        let top = ((vh - height) / 2.).max(16.);
+        // The sidebar (or the top strip) keeps its clicks: activating a tab also closes the palette.
+        let (inset_left, inset_right, inset_top) = {
+            let b = &self.shell.read(cx).store;
+            let top_layout = b
+                .windows
+                .get(&self.window_id)
+                .and_then(|w| w.tab_layout.as_deref())
+                .or(b.settings.str("tabLayout"))
+                == Some("top");
+            let right = b.settings.str("sidebarPosition") == Some("right") && !top_layout;
+            match (top_layout, right) {
+                (true, _) => (0., 0., crate::window::layout::TOP_STRIP_HEIGHT),
+                (false, true) => (0., self.sidebar_width, 0.),
+                (false, false) => (self.sidebar_width, 0., 0.),
+            }
         };
+
+        let items = self.items.clone();
+        let mut list: Vec<AnyElement> = Vec::new();
+        let mut at = 0;
+        for (index, (title, count)) in self.sections.clone().into_iter().enumerate() {
+            if let Some(title) = title.filter(|_| count > 0) {
+                list.push(section_title(&theme, title, index == 0));
+            }
+            for (i, item) in items.iter().enumerate().skip(at).take(count) {
+                list.push(self.row(i, item, &theme, cx));
+            }
+            at += count;
+        }
+        let empty = items.is_empty().then(|| {
+            div()
+                .px(px(10.))
+                .py(px(10.))
+                .text_size(px(13.))
+                .text_color(color(&theme.text_secondary))
+                .child("Type an address or search.")
+        });
+
+        let field_row = div()
+            .h(px(PALETTE_FIELD_HEIGHT))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(self.leading_icon(&theme, cx))
+            .when_some(self.scope.clone(), |row, scope| {
+                row.child(self.scope_chip(&scope, &theme, cx))
+            })
+            // The shared field pads its text by 4 pt; AppKit's by 1.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(-3.))
+                    .text_color(color(&theme.text_primary))
+                    .child(self.field.clone()),
+            );
+
+        let label = self.submit_label();
+        let top_result = self.top_result();
+        let footer = div()
+            .h(px(PALETTE_FOOTER_HEIGHT))
+            .flex_none()
+            .px(px(7.))
+            .pb(px(7.))
+            .flex()
+            .items_center()
+            .child(
+                footer_button(
+                    "command-bar-menu",
+                    &theme,
+                    "Bay menu",
+                    Some("line.3.horizontal"),
+                    None,
+                )
+                .tooltip(bay_widgets::tooltip("Bay Menu  ⌘/"))
+                .on_click(cx.listener(|this, _, window, cx| this.app_menu(&AppMenu, window, cx))),
+            )
+            .child(div().flex_1())
+            .when(!self.page_context, |f| {
+                f.child(
+                    footer_group(&theme)
+                        .child(
+                            footer_button("command-bar-submit", &theme, &label, None, Some("↩"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open(&Open, window, cx)),
+                                ),
+                        )
+                        .when(top_result.is_some(), |g| {
+                            g.child(
+                                footer_button(
+                                    "command-bar-top-result",
+                                    &theme,
+                                    "Top Result",
+                                    None,
+                                    Some("⇧↩"),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.open_shift(&OpenShift, window, cx),
+                                )),
+                            )
+                        })
+                        .child(
+                            footer_button(
+                                "command-bar-actions",
+                                &theme,
+                                "Actions",
+                                None,
+                                Some("⌘K"),
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| this.row_menu(&RowMenu, window, cx),
+                            )),
+                        ),
+                )
+            });
+
+        let menu = self.render_menu(&theme, width, height, window, cx);
+        let now = crate::motion::now();
+        let progress = self.presence.value(now, cx.reduce_motion());
+        let closing = !self.presence.target();
+        if self.presence.moving(now, cx.reduce_motion()) {
+            window.request_animation_frame();
+        }
+        let palette = div()
+            .id("command-bar")
+            .absolute()
+            .top(px(top))
+            .left(px(left))
+            .w(px(width))
+            .h(px(height))
+            .key_context("CommandBar")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::open_new_tab))
+            .on_action(cx.listener(Self::open_alt_new_tab))
+            .on_action(cx.listener(Self::open_shift))
+            .on_action(cx.listener(Self::force_search))
+            .on_action(cx.listener(Self::open_dot_com))
+            .on_action(cx.listener(Self::open_dot_com_window))
+            .on_action(cx.listener(Self::next))
+            .on_action(cx.listener(Self::previous))
+            .on_action(cx.listener(Self::tab_key))
+            .on_action(cx.listener(Self::on_leave_scope))
+            .on_action(cx.listener(Self::row_menu))
+            .on_action(cx.listener(Self::app_menu))
+            .on_action(cx.listener(Self::on_forget))
+            .on_action(cx.listener(Self::copy_link))
+            .on_action(cx.listener(Self::copy_markdown_link))
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .role(Role::Dialog)
+            .aria_label(if self.new_tab {
+                "New Tab"
+            } else {
+                "Command bar"
+            })
+            .child(
+                PaletteSurface::new(&theme, 22., false).child(
+                    div()
+                        .h(px(height))
+                        .flex()
+                        .flex_col()
+                        .text_color(color(&theme.text_primary))
+                        .child(field_row)
+                        .child(
+                            div()
+                                .id("command-bar-rows")
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .px(px(7.))
+                                .pt(px(PALETTE_LIST_TOP))
+                                .pb(px(6.))
+                                .role(Role::ListBox)
+                                .children(list)
+                                .children(empty),
+                        )
+                        .child(footer),
+                ),
+            )
+            .children(menu)
+            .opacity(progress)
+            .when(!closing, |d| d.mt(px((1. - progress) * 6.)));
         deferred(
             div()
-                .id("command-bar")
                 .absolute()
-                .top(px(72.))
-                .left(px(left))
-                .w(px(width))
-                .h(px(height))
-                .key_context("CommandBar")
-                .track_focus(&self.focus)
-                .on_action(cx.listener(Self::dismiss))
-                .on_action(cx.listener(Self::open))
-                .on_action(cx.listener(Self::open_new_tab))
-                .on_action(cx.listener(Self::open_alt_new_tab))
-                .on_action(cx.listener(Self::open_shift))
-                .on_action(cx.listener(Self::force_search))
-                .on_action(cx.listener(Self::open_dot_com))
-                .on_action(cx.listener(Self::open_dot_com_window))
-                .on_action(cx.listener(Self::next))
-                .on_action(cx.listener(Self::previous))
-                .on_action(cx.listener(Self::tab_key))
-                .on_action(cx.listener(Self::on_leave_scope))
-                .on_action(cx.listener(Self::row_menu))
-                .on_action(cx.listener(Self::app_menu))
-                .on_action(cx.listener(Self::on_forget))
-                .occlude()
-                .role(Role::Dialog)
-                .aria_label(if self.new_tab {
-                    "New Tab"
-                } else {
-                    "Command bar"
-                })
+                .inset_0()
                 .child(
-                    GlassPanel::new(&theme).radius(14.).child(
-                        div()
-                            .h(px(height))
-                            .flex()
-                            .flex_col()
-                            .text_color(color(&theme.text_primary))
-                            .child(
-                                div()
-                                    .h(px(PALETTE_FIELD_HEIGHT))
-                                    .flex_none()
-                                    .px(px(18.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .border_b(px(0.5))
-                                    .border_color(color(&theme.divider))
-                                    .when_some(self.scope.clone(), |row, scope| {
-                                        row.child(
-                                            div()
-                                                .px(px(8.))
-                                                .h(px(24.))
-                                                .flex()
-                                                .items_center()
-                                                .rounded(px(6.))
-                                                .text_size(px(13.))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .bg(scope
-                                                    .color
-                                                    .as_deref()
-                                                    .map_or(color(&theme.chip_border), color))
-                                                .text_color(gpui::white())
-                                                .child(SharedString::from(scope.name)),
-                                        )
-                                    })
-                                    .when(self.scope.is_none(), |row| {
-                                        row.child(
-                                            Icon::new("magnifyingglass")
-                                                .size(15.)
-                                                .color(color(&theme.text_secondary)),
-                                        )
-                                    })
-                                    .child(div().flex_1().child(self.field.clone()))
-                                    .children(self.site_controls_button(&theme, cx)),
-                            )
-                            .child(
-                                div()
-                                    .id("command-bar-rows")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .p(px(6.))
-                                    .role(Role::ListBox)
-                                    .children(rows),
-                            )
-                            .child(
-                                div()
-                                    .h(px(PALETTE_FOOTER_HEIGHT))
-                                    .flex_none()
-                                    .px(px(18.))
-                                    .flex()
-                                    .items_center()
-                                    .border_t(px(0.5))
-                                    .border_color(color(&theme.divider))
-                                    .text_size(px(12.))
-                                    .text_color(color(&theme.text_tertiary))
-                                    .child(hint),
-                            ),
-                    ),
-                ),
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(if closing { progress } else { 1. })
+                        .bg(color(if theme.dark { "#00000012" } else { "#00000006" })),
+                )
+                .child(
+                    div()
+                        .id("command-bar-dismiss")
+                        .absolute()
+                        .top(px(inset_top))
+                        .left(px(inset_left))
+                        .right(px(inset_right))
+                        .bottom_0()
+                        .occlude()
+                        .aria_label("Dismiss search")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_click(cx))),
+                )
+                .child(palette),
         )
         .with_priority(1)
     }
@@ -1386,11 +1913,24 @@ fn labels(s: &Suggestion) -> (String, Option<String>) {
 /// What the field shows for an arrowed-to row (CommandBar.tsx fillText).
 fn fill_text(s: &Suggestion) -> Option<String> {
     match s {
-        Suggestion::Page { url, .. } | Suggestion::Result { url, .. } => Some(display_url(url)),
+        Suggestion::Page { url, .. } | Suggestion::Result { url, .. } => {
+            Some(strip_scheme(url).to_owned())
+        }
         Suggestion::Search { query, .. } => Some(query.clone()),
-        Suggestion::Calc { value, .. } | Suggestion::Emoji { value, .. } => Some(value.clone()),
         _ => None,
     }
+}
+
+/// An address without its http(s):// (the palette's field shows it so).
+fn strip_scheme(url: &str) -> &str {
+    ["https://", "http://"]
+        .iter()
+        .find_map(|scheme| {
+            url.get(..scheme.len())
+                .filter(|head| head.eq_ignore_ascii_case(scheme))
+                .map(|_| &url[scheme.len()..])
+        })
+        .unwrap_or(url)
 }
 
 fn urlencoding(text: &str) -> String {
@@ -1548,4 +2088,14 @@ fn forgettable(row: &Suggestion) -> bool {
             ..
         }
     )
+}
+
+/// The release notes page for this version, when the build names one (releaseNotesUrl).
+fn changelog_url() -> Option<String> {
+    let page = shell::info_string("NNReleaseNotesURL")
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
+    Some(match shell::info_string("CFBundleShortVersionString") {
+        Some(version) => format!("{page}#{version}"),
+        None => page,
+    })
 }

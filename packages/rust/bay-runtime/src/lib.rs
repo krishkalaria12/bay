@@ -43,6 +43,7 @@ pub mod new_tab_cards;
 pub mod notifications;
 pub mod onboarding;
 pub mod open;
+pub mod overlay_motion;
 pub mod page_engines;
 pub mod pages;
 pub mod palette_menu;

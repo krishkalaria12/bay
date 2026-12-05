@@ -1241,11 +1241,14 @@ impl Render for BrowserWindow {
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .children(media_tabs)
-            .when(panel_open, |root| {
-                self.command_bar
-                    .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
-                root.child(self.command_bar.clone())
-            })
+            .when(
+                panel_open || self.command_bar.read(cx).visible(cx),
+                |root| {
+                    self.command_bar
+                        .update(cx, |bar, _| bar.set_sidebar_width(shown_width));
+                    root.child(self.command_bar.clone())
+                },
+            )
             .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
