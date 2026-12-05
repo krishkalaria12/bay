@@ -207,6 +207,9 @@ pub(super) fn general(
                 cx,
             )],
         ),
+    ];
+    if crate::updates::state(cx).available {
+        out.extend([
         crate::tidy::note::header(
             theme,
             "Downloads",
@@ -227,8 +230,9 @@ pub(super) fn general(
                 cx,
             )],
         ),
-    ];
-    out.extend(super::general_rows::updates(theme));
+        ]);
+    }
+    out.extend(super::general_rows::updates(theme, cx));
     out.extend(super::general_rows::spelling(view, theme, cx));
     out.push(section_header(theme, "Import", None));
     out.push(group(

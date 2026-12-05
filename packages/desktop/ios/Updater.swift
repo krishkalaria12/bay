@@ -60,6 +60,7 @@ public final class AppUpdater: NSObject {
   private var firstCheckPending = false
   #endif
   private var started = false
+  private var stateObservers: [NSKeyValueObservation] = []
   /// An update found but not shown in Sparkle's window (its gentle reminder, or put off with Remind Me Later),
   /// downloading, or downloaded and waiting for a restart: the sidebar shows an Update button while there's one.
   /// ["version": String, "ready": Bool, "downloading": Bool]
@@ -133,6 +134,21 @@ public final class AppUpdater: NSObject {
     ]
     #else
     return ["available": false]
+    #endif
+  }
+
+  /// Hosts redraw update controls when Sparkle's session or preferences change.
+  public func observeState(_ changed: @escaping () -> Void) {
+    #if canImport(Sparkle)
+    guard stateObservers.isEmpty else { return }
+    let updater = controller.updater
+    stateObservers = [
+      updater.observe(\.automaticallyChecksForUpdates) { _, _ in changed() },
+      updater.observe(\.automaticallyDownloadsUpdates) { _, _ in changed() },
+      updater.observe(\.canCheckForUpdates) { _, _ in changed() },
+      updater.observe(\.sessionInProgress) { _, _ in changed() },
+      updater.observe(\.lastUpdateCheckDate) { _, _ in changed() },
+    ]
     #endif
   }
 

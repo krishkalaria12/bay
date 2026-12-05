@@ -31,7 +31,7 @@ const SYSTEM_FRAMEWORKS: [&str; 14] = [
 
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
-const SHARED_SWIFT: [&str; 19] = [
+const SHARED_SWIFT: [&str; 21] = [
     "desktop/ios/AskPage.swift",
     "desktop/ios/DockTile.swift",
     "desktop/ios/IntroMusic.swift",
@@ -40,10 +40,12 @@ const SHARED_SWIFT: [&str; 19] = [
     "shaders/ios/WindowBackdropView.swift",
     "desktop/ios/LocalFileAccess.swift",
     "desktop/ios/Notifications.swift",
+    "desktop/ios/OpenURLInbox.swift",
     "desktop/ios/PageTranslation.swift",
     "desktop/ios/Scripting.swift",
     "desktop/ios/TidyNames.swift",
     "desktop/ios/TidyTabs.swift",
+    "desktop/ios/Updater.swift",
     "chromium/ios/PluginPage.swift",
     "chromium/ios/WebKitContentRules.swift",
     "chromium/ios/WebKitHub.swift",
@@ -56,6 +58,7 @@ const SHARED_SWIFT: [&str; 19] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=NNCORE_FRAMEWORK");
+    println!("cargo:rerun-if-env-changed=SPARKLE_FRAMEWORK");
     println!("cargo:rustc-check-cfg=cfg(bay_engine_stub)");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
@@ -110,8 +113,10 @@ fn main() {
     );
     cc::Build::new()
         .file(exceptions)
+        .file(repo.join("packages/desktop/ios/NNIsolation.m"))
         .flag("-fobjc-arc")
         .flag("-mmacosx-version-min=14.0")
+        .warnings(false)
         .compile("bay_script_exceptions");
 
     let mut build = cc::Build::new();
@@ -132,6 +137,16 @@ fn main() {
         .warnings(false);
     if env::var("PROFILE").as_deref() == Ok("debug") {
         build.define("DEBUG", "1");
+    }
+    let sparkle = sparkle_path(&repo.join("packages"));
+    if sparkle.join("Sparkle").is_file()
+        && let Some(parent) = sparkle.parent()
+    {
+        build
+            .flag("-F")
+            .flag(parent.to_string_lossy().as_ref())
+            .flag("-include")
+            .flag("Sparkle/Sparkle.h");
     }
     build.compile("bay_engine_mac");
 
@@ -156,6 +171,12 @@ fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
         .unwrap_or_default();
     files.sort();
     files
+}
+
+fn sparkle_path(packages: &Path) -> PathBuf {
+    env::var_os("SPARKLE_FRAMEWORK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| packages.join("../apps/browser/macos/Pods/Sparkle/Sparkle.framework"))
 }
 
 /// Compiles the Swift library (swift/ and SHARED_SWIFT) and links it. The glue can call its `@objc` classes through
@@ -201,6 +222,21 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
         Ok("debug") => compile.args(["-Onone", "-D", "DEBUG"]),
         _ => compile.arg("-O"),
     };
+    let sparkle = sparkle_path(packages);
+    println!("cargo:rerun-if-changed={}", sparkle.display());
+    if sparkle.join("Sparkle").is_file() {
+        if let Some(parent) = sparkle.parent() {
+            compile.arg("-F").arg(parent);
+            println!("cargo:rustc-link-search=framework={}", parent.display());
+            println!("cargo:rustc-link-lib=framework=Sparkle");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", parent.display());
+        }
+    } else if env::var_os("SPARKLE_FRAMEWORK").is_some() {
+        panic!(
+            "SPARKLE_FRAMEWORK has no Sparkle binary: {}",
+            sparkle.display()
+        );
+    }
     let status = compile.args(&sources).status().expect("xcrun swiftc runs");
     assert!(status.success(), "the Swift library didn't compile");
 

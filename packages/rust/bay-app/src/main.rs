@@ -94,6 +94,8 @@ mod tokens;
 #[cfg(target_os = "macos")]
 mod translate;
 #[cfg(target_os = "macos")]
+mod updates;
+#[cfg(target_os = "macos")]
 mod window;
 
 fn main() {
