@@ -7,7 +7,7 @@ use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, HighlightStyle, InteractiveElement,
     InteractiveText, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, StyledText, div, prelude::FluentBuilder, px, relative,
 };
 
 use super::Access;
@@ -60,7 +60,9 @@ pub fn small_button(
         .justify_center()
         .gap(px(5.))
         .when(primary, |d| {
-            d.bg(color(&theme.text_primary)).hover(|d| d.opacity(0.85))
+            d.bg(color(&theme.text_primary))
+                .hover(|d| d.opacity(0.85))
+                .active(|d| d.opacity(0.85))
         })
         .when(!primary, |d| {
             d.bg(color(&theme.url_pill))
@@ -145,6 +147,7 @@ pub fn card(
             .items_center()
             .justify_center()
             .hover(|d| d.bg(color(&theme.toolbar_hover)))
+            .active(|d| d.bg(color(&theme.toolbar_pressed)))
             .tooltip(bay_widgets::tooltip("Refresh"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
@@ -192,7 +195,7 @@ pub fn card(
     };
     let body = if !connected {
         sign_in(access, theme)
-    } else if loading || last_fetch.is_none() {
+    } else if loading && last_fetch.is_none() {
         empty("Loading events")
     } else if agenda.today == 0 {
         empty("No events today")
@@ -216,6 +219,7 @@ pub fn card(
     div()
         .flex()
         .flex_col()
+        .line_height(relative(1.2))
         .child(header)
         .child(body)
         .into_any_element()
@@ -269,10 +273,10 @@ fn all_day_row(event: &CalendarEvent, theme: &Theme) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .h(px(16.))
                 .text_size(px(12.))
                 .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(title_of(event))),
+                .child(crate::site::fade_text(title_of(event))),
         )
         .child(
             div()
@@ -375,12 +379,12 @@ fn event_row(
                 .gap(px(2.))
                 .child(
                     div()
-                        .truncate()
+                        .h(px(17.))
                         .text_size(px(13.))
                         .line_height(px(17.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(title_of(event))),
+                        .child(crate::site::fade_text(title_of(event))),
                 )
                 .child(
                     div()

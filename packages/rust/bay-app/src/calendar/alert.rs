@@ -170,7 +170,14 @@ pub fn render(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+            offset: gpui::point(px(0.), px(8.)),
+            blur_radius: px(20.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .line_height(gpui::relative(1.2))
         .occlude()
         .child(
             div()
@@ -221,6 +228,7 @@ pub fn render(
                         .items_center()
                         .justify_center()
                         .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                        .active(|d| d.bg(color(&theme.toolbar_pressed)))
                         .tooltip(bay_widgets::tooltip("Ignore"))
                         .on_mouse_down(MouseButton::Left, dismiss)
                         .child(

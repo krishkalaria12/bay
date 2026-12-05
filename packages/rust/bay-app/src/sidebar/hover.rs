@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
+use gpui::AnimationExt as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
@@ -174,6 +175,8 @@ impl BrowserWindow {
         let inset = crate::window::layout::SIDEBAR_INSET;
         let mut width = CARD_WIDTH;
         let mut pad = CARD_PAD;
+        // CalendarPreview and LiveItemCard's HoverSurface: its own shadow, and it comes out of the sidebar.
+        let mut surface = false;
         let player = match &card.target {
             HoverTarget::Tab(id) => crate::media::hover_player(self, theme, id, cx),
             _ => None,
@@ -188,6 +191,7 @@ impl BrowserWindow {
                     crate::calendar::preview::WIDTH,
                     crate::calendar::preview::PAD,
                 );
+                surface = true;
                 crate::calendar::preview::card(self, theme, id, cx)
             }
             HoverTarget::Tab(id) => match super::site_preview::site_of(self, id, cx) {
@@ -201,6 +205,7 @@ impl BrowserWindow {
             HoverTarget::Live(key) => {
                 let (body, w) = crate::live::card::card(self, theme, key, cx)?;
                 width = w;
+                surface = true;
                 body
             }
             HoverTarget::Folder(id) | HoverTarget::Group(id) => {
@@ -257,6 +262,25 @@ impl BrowserWindow {
                 }
             }))
             .child(body);
+        if surface {
+            let from = if right { 4. } else { -4. };
+            let reduced = crate::new_tab::motion::reduced(cx);
+            let panel = panel
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
+                    offset: gpui::point(px(0.), px(6.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .with_animation(
+                    SharedString::from(format!("hover-surface-{:?}", card.target)),
+                    gpui::Animation::new(Duration::from_millis(if reduced { 1 } else { 140 }))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    move |d, t| d.opacity(t).ml(px(from * (1. - t))),
+                );
+            return Some(deferred(panel).with_priority(2).into_any_element());
+        }
         Some(deferred(panel).with_priority(2).into_any_element())
     }
 
