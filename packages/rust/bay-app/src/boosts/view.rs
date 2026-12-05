@@ -280,6 +280,7 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
     let bounds = e.wheel_bounds.clone();
     let wheel = bay_widgets::ColorField::new(FIELD, height, dots)
         .geometry(99. * FIELD / 268., 34., 20.)
+        .dark(theme.dark)
         .on_layout(move |b| bounds.set(Some(b)))
         .on_change(move |accent, _, cx| {
             let _ = view.update(cx, |e, cx| {
