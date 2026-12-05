@@ -183,7 +183,7 @@ fn dialog(
                     spread_radius: px(0.),
                     inset: false,
                 }])
-                .line_height(gpui::relative(1.2))
+                .line_height(gpui::relative(16. / 13.))
                 .flex()
                 .flex_col()
                 .children(body)
@@ -215,6 +215,7 @@ fn line(theme: &Theme, text: String, size: f32, ink: &str) -> Div {
     let _ = theme;
     div()
         .text_size(px(size))
+        .line_height(px((size * 1.1777344).ceil()))
         .text_color(color(ink))
         .child(SharedString::from(text))
 }
