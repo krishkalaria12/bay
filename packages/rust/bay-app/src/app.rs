@@ -1708,6 +1708,12 @@ impl Shell {
                         });
                         Some(Ok(crate::boosts::describe(cx)))
                     }
+                    "newTab" => {
+                        let window = command["window"].as_str().unwrap_or("w1").to_owned();
+                        let args = command.clone();
+                        cx.defer(move |cx| crate::new_tab::dev(&window, &args, cx));
+                        Some(Ok(crate::new_tab::describe(cx)))
+                    }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
                         Some(Ok(crate::capture::describe(cx)))

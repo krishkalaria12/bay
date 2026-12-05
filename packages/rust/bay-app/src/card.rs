@@ -424,7 +424,12 @@ fn pane(
         });
         // The New Tab page's extras (NewTabExtras.tsx): Personalize.
         if !in_split {
-            body = body.children(crate::new_tab::extras(view, theme, cx));
+            body = body.children(crate::new_tab::extras(
+                view,
+                theme,
+                (rect.width as f32, page_height as f32),
+                cx,
+            ));
         }
     } else if let Some(page_name) = internal {
         body = body.child(internal_page(view, theme, tab_id, page_name));
@@ -1162,6 +1167,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
     div()
         .absolute()
         .inset_0()
+        .line_height(gpui::relative(1.23))
         .flex()
         .items_center()
         .justify_center()
@@ -1176,13 +1182,38 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .role(Role::Button)
                 .aria_label("Open search")
                 .child(
-                    Icon::new("plus")
-                        .size(34.)
-                        .weight(300)
-                        .color(color(&theme.text_tertiary)),
+                    div()
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .absolute()
+                                .group_hover("open-search", |d| d.opacity(0.))
+                                .child(
+                                    Icon::new("plus")
+                                        .size(34.)
+                                        .weight(300)
+                                        .color(color(&theme.text_tertiary)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .opacity(0.)
+                                .group_hover("open-search", |d| d.opacity(1.))
+                                .child(
+                                    Icon::new("plus")
+                                        .size(34.)
+                                        .weight(300)
+                                        .color(color(&theme.text_secondary)),
+                                ),
+                        ),
                 )
                 .child(
                     div()
+                        .id("open-search-button")
                         .flex()
                         .items_center()
                         .gap(px(9.))
@@ -1190,10 +1221,18 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         .py(px(10.))
                         .rounded(px(12.))
                         .group_hover("open-search", |b| b.bg(color(&theme.toolbar_hover)))
+                        .group_active("open-search", |b| b.bg(color(&theme.toolbar_pressed)))
                         .child(
-                            Icon::new("magnifyingglass")
-                                .size(14.)
-                                .color(color(&theme.text_secondary)),
+                            div()
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("magnifyingglass")
+                                        .size(14.)
+                                        .color(color(&theme.text_secondary)),
+                                ),
                         )
                         .child(
                             div()
