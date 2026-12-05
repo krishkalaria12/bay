@@ -1398,7 +1398,11 @@ impl Render for SpacePanel {
                 }))
                 .with_easing(move |t| {
                     if closing {
-                        bay_runtime::motion::cubic_bezier(0.42, 0., 0.58, 1., f64::from(t)) as f32
+                        if t < 0.5 {
+                            2. * t * t
+                        } else {
+                            1. - (-2. * t + 2.).powi(2) / 2.
+                        }
                     } else {
                         1. - (1. - t).powi(3)
                     }
