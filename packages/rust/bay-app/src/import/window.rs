@@ -118,8 +118,16 @@ impl Render for ImportWindow {
         }
         let (content, footer) = match step {
             Step::Loading => (
-                vec![spinner(&theme, 18.).mt(px(80.)).into_any_element()],
-                None,
+                vec![
+                    div()
+                        .w_full()
+                        .mt(px(80.))
+                        .flex()
+                        .justify_center()
+                        .child(spinner(&theme, 20.))
+                        .into_any_element(),
+                ],
+                Some(Vec::new()),
             ),
             Step::Choose => self.choose(&theme, cx),
             Step::Profiles => self.profiles(&theme, cx),
@@ -593,7 +601,7 @@ impl ImportWindow {
     fn dia(&self, theme: &Theme, cx: &mut Cx) -> Screen {
         let flow = self.flow.read(cx);
         if flow.source.is_none() {
-            return (Vec::new(), None);
+            return (Vec::new(), Some(Vec::new()));
         }
         let (status, asking) = (flow.dia_status, flow.unlocking);
         let content = match status {
