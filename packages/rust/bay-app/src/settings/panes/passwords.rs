@@ -155,13 +155,28 @@ fn import_csv(this: &mut SettingsWindow, profile: &str, cx: &mut Context<Setting
     .detach();
 }
 
-fn export_csv(profile: &str, cx: &mut Context<SettingsWindow>) {
+fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
     bay_engine::macos::shell::export_passwords(profile, move |a| {
         let _ = tx.send(a);
     });
-    data::answer_with(rx, cx, |this, a, _| {
-        this.data.export_status = model::export_status(&a, a.get("path").and_then(Value::as_str));
+    data::answer_with(rx, cx, move |this, a, _| {
+        let path = a.get("path").and_then(Value::as_str);
+        let status = a.get("status").and_then(Value::as_str);
+        this.data.export_status = if !to_passwords {
+            model::export_status(&a, path)
+        } else if status == Some("succeeded") && path.is_some() {
+            use bay_engine::macos::shell::{FileAction, file_action};
+            if file_action(FileAction::Open, "/System/Applications/Passwords.app") {
+                "In Passwords, choose File › Import Passwords and pick the file Bay saved, then delete the file.".to_owned()
+            } else {
+                "Saved. Import it in Safari › Settings › Passwords › ⋯ › Import Passwords, then delete the file.".to_owned()
+            }
+        } else if status == Some("writeFailed") {
+            "Couldn't write the file. Try another folder.".to_owned()
+        } else {
+            String::new()
+        };
     });
 }
 
@@ -221,8 +236,20 @@ pub(super) fn pane(
     let export = {
         let p = profile.clone();
         kit::button("export-passwords", "Export CSV…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |_, _, _, cx| export_csv(&p, cx)))
+            .on_click(cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)))
             .into_any_element()
+    };
+    let export_to_passwords = {
+        let profile = profile.clone();
+        kit::button(
+            "export-to-passwords",
+            "Export to Passwords…",
+            Kind::Plain,
+            true,
+            theme,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| export_csv(&profile, true, cx)))
+        .into_any_element()
     };
     let import_line = if view.data.import_status.is_empty() {
         "From a CSV exported by Chrome, Safari, Firefox, 1Password, Bitwarden…".to_owned()
@@ -240,7 +267,19 @@ pub(super) fn pane(
             let mut rows = vec![
                 manager,
                 row(theme, "Import passwords", Some(&import_line), Some(import)),
-                row(theme, "Export passwords", Some(&export_line), Some(export)),
+                row(
+                    theme,
+                    "Export passwords",
+                    Some(&export_line),
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .children([export, export_to_passwords])
+                            .into_any_element(),
+                    ),
+                ),
             ];
             // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
             rows.extend(super::engines::passkeys(view, theme, cx));
