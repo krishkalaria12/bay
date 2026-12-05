@@ -17,6 +17,7 @@ pub(crate) mod space_switcher;
 pub mod tab_icon;
 pub mod tab_pictures;
 mod tiles;
+mod update_row;
 
 use std::time::{Duration, Instant};
 
@@ -251,6 +252,13 @@ pub fn render(
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
     let keyboard_on = view.sidebar.keyboard_row.is_some();
+    let footer_height = FOOTER
+        + if update_row::shown(cx) {
+            update_row::HEIGHT
+        } else {
+            0.
+        };
+    let update_row = update_row::render(view, theme, window, cx);
     div()
         .id("sidebar")
         .relative()
@@ -306,7 +314,7 @@ pub fn render(
                 .top(px(header))
                 .left_0()
                 .right_0()
-                .bottom(px(FOOTER + player_room))
+                .bottom(px(footer_height + player_room))
                 .when(keyboard_on, |d| d.border_l(px(0.)))
                 .child(list),
         )
@@ -316,15 +324,24 @@ pub fn render(
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(px(FOOTER))
-                .child(footer),
+                .h(px(footer_height))
+                .children(update_row)
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(FOOTER))
+                        .child(footer),
+                ),
         )
         .children(player.map(|(_, player)| {
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(FOOTER + 8.))
+                .bottom(px(footer_height + 8.))
                 .h(px(player_room))
                 .child(player)
         }))
