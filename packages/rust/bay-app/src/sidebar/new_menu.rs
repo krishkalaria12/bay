@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use bay_runtime::overlay_motion::{Curve, Presence};
-use bay_state::store::OpenPane;
+use bay_state::store::{MAX_SPLIT_PANES, OpenPane, PaneRefused};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
@@ -193,9 +193,25 @@ impl Panel {
                         b.new_pinned_folder(&id, &[], "New Folder", None, None, None);
                     });
                 }),
-                Some("split") => update_store(&shell, cx, |b| {
-                    let _ = b.open_split_pane(&id, OpenPane::default());
-                }),
+                Some("split") => {
+                    let mut full = false;
+                    update_store(&shell, cx, |b| {
+                        match b.open_split_pane(&id, OpenPane::default()) {
+                            Ok(_) => {}
+                            Err(PaneRefused::Invalid) => b.open_new_tab_panel(&id, None),
+                            Err(PaneRefused::Max) => full = true,
+                        }
+                    });
+                    if full {
+                        crate::toast::show(
+                            cx,
+                            &id,
+                            crate::toast::Toast::plain("Cannot Add New Pane").message(format!(
+                                "Split View can show up to {MAX_SPLIT_PANES} tabs at once."
+                            )),
+                        );
+                    }
+                }
                 Some("tab") => update_store(&shell, cx, |b| b.open_new_tab_panel(&id, None)),
                 _ => {}
             }
