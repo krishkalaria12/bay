@@ -325,12 +325,14 @@ pub fn toast_layer(
             })
         })
     };
-    let (fill, border) = if theme.dark {
-        ("rgba(44,42,43,0.9)", "rgba(255,255,255,0.14)")
+    let border = if theme.dark {
+        "rgba(255,255,255,0.14)"
     } else {
-        ("rgba(255,255,255,0.92)", "rgba(0,0,0,0.1)")
+        "rgba(0,0,0,0.1)"
     };
-    let card = div()
+    let card = gpui::visual_effect(gpui::VisualEffectMaterial::HudWindow)
+        .blending(gpui::VisualEffectBlending::WithinWindow)
+        .state(gpui::VisualEffectState::Active)
         .id(SharedString::from(format!("toast-{id}")))
         .max_w(px(420.))
         .line_height(gpui::relative(1.2))
@@ -340,7 +342,11 @@ pub fn toast_layer(
         .items_center()
         .gap(px(10.))
         .rounded(px(14.))
-        .bg(color(fill))
+        .bg(color(if theme.dark {
+            "rgba(44,42,43,0.9)"
+        } else {
+            "rgba(255,255,255,0.92)"
+        }))
         .border(px(0.5))
         .border_color(color(border))
         .shadow(vec![gpui::BoxShadow {

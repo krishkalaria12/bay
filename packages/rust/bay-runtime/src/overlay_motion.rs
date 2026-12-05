@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     OutCubic,
+    OutQuad,
     InQuad,
     PageSwitch,
 }
@@ -29,6 +30,15 @@ impl Default for Presence {
 }
 
 impl Presence {
+    pub fn at_rest(shown: bool) -> Self {
+        let value = if shown { 1. } else { 0. };
+        Self {
+            from: value,
+            to: value,
+            ..Self::default()
+        }
+    }
+
     pub fn target(&self) -> bool {
         self.to == 1.
     }
@@ -54,6 +64,7 @@ impl Presence {
         let t = ((now - self.start) / self.duration).clamp(0., 1.) as f32;
         let p = match self.curve {
             Curve::OutCubic => 1. - (1. - t).powi(3),
+            Curve::OutQuad => 1. - (1. - t).powi(2),
             Curve::InQuad => t * t,
             Curve::PageSwitch => {
                 crate::motion::cubic_bezier(0.2, 0.8, 0.2, 1., f64::from(t)) as f32
@@ -127,6 +138,18 @@ impl ToastMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_toggle_starts_at_rest_and_reverses_from_its_displayed_position() {
+        let mut motion = Presence::at_rest(true);
+        assert_eq!(motion.value(0., false), 1.);
+        motion.set(false, 0.150, Curve::OutQuad, 1.);
+        assert!((motion.value(1.075, false) - 0.25).abs() < 1e-6);
+        let interrupted = motion.value(1.075, false);
+        motion.set(true, 0.150, Curve::OutQuad, 1.075);
+        assert_eq!(motion.value(1.075, false), interrupted);
+        assert_eq!(motion.value(1.2251, false), 1.);
+    }
 
     #[test]
     fn toast_dismissal_continues_from_the_spring_and_retains_the_exit() {

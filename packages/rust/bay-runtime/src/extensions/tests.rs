@@ -716,3 +716,13 @@ fn the_store_script_waits_once_in_each_loaded_store_page() {
     assert_eq!(removed_id(Some(&format!("\"{id}\""))).as_deref(), Some(id));
     assert!(removed_id(Some("\"x\"")).is_none() && removed_id(None).is_none());
 }
+
+#[test]
+fn a_side_panel_grab_unstretches_and_settles_without_jumping() {
+    let displayed = drag_width(700.);
+    assert!((drag_width(unstretch_width(displayed)) - displayed).abs() < 0.001);
+    assert!((unstretch_width(displayed) - 700.).abs() < 0.001);
+    assert_eq!(side_panel_settle(displayed, 600., 0.), displayed);
+    assert!(side_panel_settle(displayed, 600., 0.200) < 600.);
+    assert_eq!(side_panel_settle(displayed, 600., 0.260), 600.);
+}

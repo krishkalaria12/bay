@@ -1369,7 +1369,7 @@ impl Shell {
                     && !crate::capture::escape(self, &tab_id, cx)
                     && !crate::boosts::escape(self, &tab_id, cx)
                 {
-                    self.escape_in_page(&tab_id);
+                    self.escape_in_page(&tab_id, cx);
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" {
@@ -1487,12 +1487,12 @@ impl Shell {
 
     /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
     /// Bay.
-    fn escape_in_page(&mut self, tab_id: &str) {
+    fn escape_in_page(&mut self, tab_id: &str, cx: &mut App) {
         let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
         };
-        if self.store.shown_peek(&window_id).is_some() {
-            self.store.close_peek(&window_id);
+        if let Some(peek) = self.store.shown_peek(&window_id) {
+            crate::peek::dismiss(&window_id, &peek.tab_id, cx);
         } else if self.store.find.get(tab_id).is_some_and(|f| f.open) {
             self.store.set_find(tab_id, |find| {
                 find.open = false;
@@ -1907,6 +1907,7 @@ impl Shell {
                         });
                         Some(Ok(crate::motion::describe()))
                     }
+                    "peek" => Some(Ok(crate::peek::describe(cx))),
                     // Site Controls, zoom, previews and selection, deferred until this poll ends.
                     "site" => {
                         let (entity, request) = (cx.entity(), command.clone());

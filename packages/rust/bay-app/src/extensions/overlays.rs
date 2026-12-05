@@ -79,7 +79,13 @@ fn action_popup(
         .h(px(frame.height))
         .rounded(px(POPUP_RADIUS))
         .bg(color(&theme.panel))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
+            offset: gpui::point(px(0.), px(6.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .occlude()
         // Not shown until the page says its size, then it fades in from just above.
         .opacity(if shown { 1. } else { 0. })
@@ -99,7 +105,7 @@ fn action_popup(
         card.with_animation(
             SharedString::from(format!("extension-popup-in:{}", popup.url)),
             gpui::Animation::new(std::time::Duration::from_millis(150))
-                .with_easing(gpui::ease_out_quint()),
+                .with_easing(|t| 1. - (1. - t).powi(3)),
             |d, t| d.opacity(t).mt(px((1. - t) * -4.)),
         )
         .into_any_element()
@@ -194,15 +200,28 @@ fn dialog(
                 .bg(color(&theme.panel))
                 .border(px(0.5))
                 .border_color(color(&theme.panel_border))
-                .shadow_lg()
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                    offset: gpui::point(px(0.), px(12.)),
+                    blur_radius: px(30.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .line_height(gpui::relative(1.2))
                 .flex()
                 .flex_col()
-                .children(body),
+                .children(body)
+                .with_animation(
+                    SharedString::from(format!("{id}-card")),
+                    gpui::Animation::new(std::time::Duration::from_millis(170))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    |d, t| d.scale(0.96 + 0.04 * t),
+                ),
         )
         .with_animation(
             id,
             gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(gpui::ease_out_quint()),
+                .with_easing(|t| 1. - (1. - t).powi(3)),
             |d, t| d.opacity(t),
         )
         .into_any_element()

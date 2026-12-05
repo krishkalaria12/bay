@@ -26,12 +26,6 @@ const BREADCRUMB_X: f32 = 153.;
 /// The traffic lights' room in a toolbar.
 pub const TRAFFIC_LIGHTS_OFFSET: f32 = 70.;
 
-const PEEK_INSET_SHARE: f32 = 0.09;
-const PEEK_INSET_MIN: f32 = 48.;
-const PEEK_CARD_GAP: f32 = 8.;
-const PEEK_BUTTON: f32 = 26.;
-const PEEK_FROM_SCALE: f32 = 0.12;
-
 /// Where a pane's toolbar puts its controls (window/geometry.ts ToolbarGeometry).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolbarGeometry {
@@ -284,7 +278,7 @@ pub fn render(
     if let Some(peek) = peek
         && let Some((_, rect)) = panes.iter().find(|(id, _)| *id == peek.from_id)
     {
-        root = root.child(peek_layer(view, theme, &peek, *rect, cx));
+        root = root.child(crate::peek::layer(view, theme, &peek, *rect, window, cx));
     }
     // The window's toast (toast.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
@@ -577,7 +571,7 @@ fn pane(
 }
 
 /// A page filling its card, with the card's corners at its top and bottom: a div's own clip is square to a native view.
-fn rounded_page(page: gpui::NativeView, top: f32, bottom: f32) -> impl IntoElement {
+pub(crate) fn rounded_page(page: gpui::NativeView, top: f32, bottom: f32) -> impl IntoElement {
     let radii = gpui::Corners {
         top_left: px(top),
         top_right: px(top),
@@ -1570,169 +1564,6 @@ fn text_button(
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
         .child(title)
-}
-
-// MARK: Peek (linkOverlay/PeekLayer.tsx)
-
-fn peek_layer(
-    view: &BrowserWindow,
-    theme: &Theme,
-    peek: &bay_state::store::Peek,
-    rect: Rect,
-    cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let shell = view.shell.read(cx);
-    let page = shell.live(&peek.tab_id).map(|live| live.native.clone());
-    let width = rect.width as f32;
-    let inset = (width * PEEK_INSET_SHARE).max(PEEK_INSET_MIN).round();
-    let (dim, close, keep, split) = (
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-    );
-    let (w1, w2, w3, w4) = (
-        view.id.clone(),
-        view.id.clone(),
-        view.id.clone(),
-        view.id.clone(),
-    );
-    let button = |id: &'static str, symbol: &'static str, label: &'static str| {
-        div()
-            .id(id)
-            .size(px(PEEK_BUTTON))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow_sm()
-            .role(Role::Button)
-            .aria_label(label)
-            .hover(|b| {
-                b.bg(if theme.dark {
-                    rgb(0x3a3a3d)
-                } else {
-                    rgb(0xf2f2f4)
-                })
-            })
-            .active(|b| b.opacity(0.85))
-            .child(
-                Icon::new(symbol)
-                    .size(11.)
-                    .weight(600)
-                    .color(color(&theme.text_primary)),
-            )
-    };
-    let animation = Animation::new(Duration::from_millis(300)).with_easing(gpui::ease_out_quint());
-    div()
-        .absolute()
-        .left(px(rect.x as f32))
-        .top(px(rect.y as f32))
-        .w(px(width))
-        .h(px(rect.height as f32))
-        .child(
-            div()
-                .id("peek-dim")
-                .absolute()
-                .inset_0()
-                .rounded(px(layout::CARD_RADIUS))
-                .bg(if theme.dark {
-                    rgba(0x161618d6)
-                } else {
-                    rgba(0xeeeef1db)
-                })
-                .role(Role::Button)
-                .aria_label("Close Peek")
-                .on_click(move |_, _, cx| {
-                    let w = w1.clone();
-                    update_store(&dim, cx, |b| b.close_peek(&w));
-                })
-                .with_animation(
-                    SharedString::from(format!("peek-dim:{}", peek.tab_id)),
-                    animation.clone(),
-                    |d, t| d.opacity(t),
-                ),
-        )
-        .child(
-            div()
-                .id("peek-card")
-                .absolute()
-                .left(px(inset))
-                .right(px(inset))
-                .top(px(PEEK_CARD_GAP))
-                .bottom(px(PEEK_CARD_GAP))
-                .rounded(px(layout::CARD_RADIUS + 2.))
-                .overflow_hidden()
-                .bg(if theme.dark {
-                    rgb(0x1e1e20)
-                } else {
-                    rgb(0xffffff)
-                })
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow_lg()
-                .occlude()
-                .children(page.map(|page| {
-                    let radius = layout::CARD_RADIUS + 1.5;
-                    rounded_page(page, radius, radius)
-                }))
-                .with_animation(
-                    SharedString::from(format!("peek-card:{}", peek.tab_id)),
-                    animation.clone(),
-                    |card, t| {
-                        card.opacity((t / 0.3).min(1.))
-                            .scale(PEEK_FROM_SCALE + (1. - PEEK_FROM_SCALE) * t)
-                    },
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(PEEK_CARD_GAP))
-                .left(px(width - inset + 10.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    button("peek-close", "xmark", "Close").on_click(move |_, _, cx| {
-                        let w = w2.clone();
-                        update_store(&close, cx, |b| b.close_peek(&w));
-                    }),
-                )
-                .child(
-                    button(
-                        "peek-keep",
-                        "arrow.up.left.and.arrow.down.right",
-                        "Open as Tab",
-                    )
-                    .on_click(move |_, _, cx| {
-                        let w = w3.clone();
-                        update_store(&keep, cx, |b| {
-                            b.keep_peek(&w);
-                        });
-                    }),
-                )
-                .child(
-                    button("peek-split", "rectangle.split.2x1", "Split View").on_click(
-                        move |_, _, cx| {
-                            let w = w4.clone();
-                            update_store(&split, cx, |b| b.split_peek(&w));
-                        },
-                    ),
-                )
-                .with_animation(
-                    SharedString::from(format!("peek-buttons:{}", peek.tab_id)),
-                    animation,
-                    |d, t| {
-                        let t = ((t - 0.6) / 0.4).clamp(0., 1.);
-                        d.opacity(t).ml(px((1. - t) * -8.))
-                    },
-                ),
-        )
-        .into_any_element()
 }
 
 /// The keys the card's fields take.

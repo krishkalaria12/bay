@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use bay_runtime::extensions::side_panels::SidePanel;
 use bay_runtime::extensions::{
     SIDE_PANEL_HEADER, SIDE_PANEL_WIDTH, drag_width, settled_width, side_panel_room,
+    side_panel_settle, unstretch_width,
 };
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
@@ -29,13 +30,16 @@ pub struct Drawn {
 }
 
 impl Drawn {
-    fn appear(&self) -> f32 {
+    fn appear(&self, reduced: bool) -> f32 {
+        if reduced {
+            return self.to;
+        }
         let t = (self.at.elapsed().as_secs_f32() / MOTION.as_secs_f32()).min(1.);
         self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
     }
 
-    fn moving(&self) -> bool {
-        self.at.elapsed() < MOTION
+    fn moving(&self, reduced: bool) -> bool {
+        !reduced && self.at.elapsed() < MOTION
     }
 }
 
@@ -45,7 +49,7 @@ pub struct Resize {
     pub from: f32,
     pub start: f32,
     pub width: f32,
-    settle: Option<(bay_runtime::motion::SpringRun, f64)>,
+    settle: Option<(f32, f32, f64)>,
 }
 
 struct ResizeDrag;
@@ -78,26 +82,36 @@ pub fn render(
 ) -> Option<(f32, AnyElement)> {
     let key = format!("panel:{}", view.id);
     let panel = state(cx)?.panels.shown(&view.id).cloned();
+    let reduced = cx.reduce_motion();
+    if reduced && panel.is_none() {
+        with(cx, |s| s.drawn.remove(&view.id));
+        super::drop_page(&key, cx);
+        return None;
+    }
     let (shown, appear, moving) = with(cx, |s| {
         let drawn = s.drawn.remove(&view.id);
         let next = match (drawn, panel) {
             (Some(d), Some(panel)) if d.to == 1. => Some(Drawn { panel, ..d }),
             (d, Some(panel)) => Some(Drawn {
                 panel,
-                from: d.map_or(0., |d| d.appear()),
+                from: d.map_or(0., |d| d.appear(reduced)),
                 to: 1.,
                 at: Instant::now(),
             }),
             (Some(d), None) if d.to == 1. => Some(Drawn {
-                from: d.appear(),
+                from: d.appear(reduced),
                 to: 0.,
                 at: Instant::now(),
                 ..d
             }),
-            (Some(d), None) => d.moving().then_some(d),
+            (Some(d), None) => d.moving(reduced).then_some(d),
             (None, None) => None,
         }?;
-        let drawn = (next.panel.clone(), next.appear(), next.moving());
+        let drawn = (
+            next.panel.clone(),
+            next.appear(reduced),
+            next.moving(reduced),
+        );
         s.drawn.insert(view.id.clone(), next);
         Some(drawn)
     })
@@ -112,16 +126,25 @@ pub fn render(
     let resize = state(cx)?.resize.get(&view.id).copied();
     let saved = saved_width(view, cx);
     let width = resize.map_or(saved, |r| {
-        if let Some((spring, at)) = r.settle {
+        if let Some((from, target, at)) = r.settle {
             let elapsed = crate::motion::now() - at;
-            if spring.done(elapsed) {
+            if reduced || elapsed >= 0.260 {
                 with(cx, |s| {
                     s.resize.remove(&view.id);
                 });
-                spring.to as f32
+                let shell = view.shell.clone();
+                cx.defer(move |cx| {
+                    update_store(&shell, cx, |b| {
+                        b.update_settings([(
+                            "extensionSidePanelWidth".to_owned(),
+                            serde_json::json!(target.round()),
+                        )])
+                    })
+                });
+                target
             } else {
                 window.request_animation_frame();
-                spring.value(elapsed) as f32
+                side_panel_settle(from, target, elapsed)
             }
         } else {
             r.width
@@ -217,6 +240,7 @@ fn card(
         .rounded(px(layout::CARD_RADIUS))
         .overflow_hidden()
         .bg(color(&theme.card))
+        .line_height(gpui::relative(1.2))
         .role(Role::Group)
         .aria_label(SharedString::from(name.to_owned()))
         .child(
@@ -288,7 +312,7 @@ fn resize_handle(width: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
                 }
                 let resize = Resize {
                     from: f32::from(event.position.x),
-                    start: width,
+                    start: unstretch_width(width),
                     width,
                     settle: None,
                 };
@@ -329,23 +353,18 @@ fn let_go(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
     });
     if resize.width != resize.start {
         let target = settled_width(resize.width);
-        save_width(view, target, cx);
-        if target != resize.width {
-            let spring = bay_runtime::motion::SpringRun::new(
-                bay_runtime::motion::Spring::response(0.3, 0.8),
-                f64::from(resize.width),
-                f64::from(target),
-                0.,
-            );
+        if target != resize.width && !cx.reduce_motion() {
             with(cx, |s| {
                 s.resize.insert(
                     view.id.clone(),
                     Resize {
-                        settle: Some((spring, crate::motion::now())),
+                        settle: Some((resize.width, target, crate::motion::now())),
                         ..resize
                     },
                 )
             });
+        } else {
+            save_width(view, target, cx);
         }
     }
     cx.notify();

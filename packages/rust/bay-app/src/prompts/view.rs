@@ -139,6 +139,7 @@ pub fn popover(
         .id(ElementId::from(key.clone()))
         .absolute()
         .w(px(width))
+        .line_height(gpui::relative(1.2))
         .map(|p| match side {
             Side::Left(x) => p.left(px(x)),
             Side::Right(x) => p.right(px(x)),
@@ -155,13 +156,33 @@ pub fn popover(
         }])
         .occlude()
         .role(Role::Dialog)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(12.))
+                .bg(color(if theme.dark {
+                    "rgba(38,36,37,0.72)"
+                } else {
+                    "rgba(252,251,252,0.7)"
+                }))
+                .pointer_events_none(),
+        )
         .child(body)
         .with_animation(
             SharedString::from(format!("in:{key}")),
             Animation::new(Duration::from_millis(170)).with_easing(|t| 1. - (1. - t).powi(3)),
             move |p, t| {
                 p.opacity(t)
-                    .scale(0.96 + 0.04 * t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(
+                        if matches!(side, Side::Right(_)) {
+                            1.
+                        } else {
+                            0.
+                        },
+                        0.,
+                    ))
                     .top(px(top - 4. * (1. - t)))
             },
         )
@@ -178,7 +199,14 @@ pub fn icon_tile(theme: &Theme, symbol: &str) -> Div {
         .items_center()
         .justify_center()
         .bg(shade(theme, 0.1, 0.06))
-        .child(Icon::new(symbol).size(14.).color(color(&theme.icon)))
+        .child(
+            div()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(symbol).size(14.).color(color(&theme.icon))),
+        )
 }
 
 /// A prompt's icons, title, message, detail and buttons (PromptBody).
@@ -747,7 +775,14 @@ pub fn popover_row(
         .hover(move |r| r.bg(hover))
         .active(move |r| r.bg(pressed))
         .role(Role::Button)
-        .child(Icon::new(symbol).size(13.).color(color(&theme.icon)))
+        .child(
+            div()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(symbol).size(13.).color(color(&theme.icon))),
+        )
         .child(
             one_line(title)
                 .flex_1()

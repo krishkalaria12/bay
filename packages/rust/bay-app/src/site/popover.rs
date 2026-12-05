@@ -4,8 +4,7 @@
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Rgba, Role, SharedString,
-    Stateful, div, prelude::*, px,
+    AnyElement, Div, ElementId, FontWeight, Rgba, Role, SharedString, Stateful, div, prelude::*, px,
 };
 
 /// The popovers' fill: what React's tint over a menu's material comes to.
@@ -19,6 +18,8 @@ pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
         .blending(gpui::VisualEffectBlending::WithinWindow)
         .state(gpui::VisualEffectState::Active)
         .w(px(width))
+        .relative()
+        .line_height(gpui::relative(1.2))
         .flex()
         .flex_col()
         .rounded(px(12.))
@@ -28,7 +29,25 @@ pub fn surface(theme: &Theme, width: f32) -> gpui::VisualEffect {
         } else {
             "rgba(0,0,0,0.12)"
         }))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.16 }),
+            offset: gpui::point(px(0.), px(8.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(12.))
+                .bg(color(if theme.dark {
+                    "rgba(38,36,37,0.72)"
+                } else {
+                    "rgba(252,251,252,0.7)"
+                }))
+                .pointer_events_none(),
+        )
         .occlude()
 }
 
@@ -176,39 +195,78 @@ pub fn heading(theme: &Theme, title: &str, top: f32) -> Div {
 
 /// The popover's switch (Toggle): blue when on.
 pub fn toggle(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
-    let off = if theme.dark {
-        "rgba(255,255,255,0.16)"
-    } else {
-        "rgba(0,0,0,0.12)"
-    };
+    let id: ElementId = id.into();
     div()
-        .id(id.into())
+        .id(id.clone())
         .flex_none()
         .w(px(30.))
         .h(px(17.))
-        .p(px(1.5))
         .rounded(px(9.))
-        .bg(color(if on { "#3478F6" } else { off }))
-        .relative()
         .role(Role::Switch)
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {
             gpui::Toggled::False
         })
-        .child(
+        .child(ToggleFace {
+            key: SharedString::from(format!("{id}-face")),
+            on,
+            dark: theme.dark,
+        })
+}
+
+#[derive(gpui::IntoElement)]
+struct ToggleFace {
+    key: SharedString,
+    on: bool,
+    dark: bool,
+}
+
+impl gpui::RenderOnce for ToggleFace {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+        use bay_runtime::overlay_motion::{Curve, Presence};
+        let reduced = cx.reduce_motion();
+        let motion = window.use_keyed_state(self.key, cx, |_, _| Presence::at_rest(self.on));
+        let now = crate::motion::now();
+        let (progress, moving) = motion.update(cx, |motion, _| {
+            if reduced {
+                *motion = Presence::at_rest(self.on);
+            } else {
+                motion.set(self.on, 0.150, Curve::OutQuad, now);
+            }
+            (motion.value(now, reduced), motion.moving(now, reduced))
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        let off = color(if self.dark {
+            "rgba(255,255,255,0.16)"
+        } else {
+            "rgba(0,0,0,0.12)"
+        });
+        let on = color("#3478F6");
+        let channel = |from: f32, to: f32| {
+            ((from.powf(2.2) + (to.powf(2.2) - from.powf(2.2)) * progress)
+                .max(0.)
+                .powf(1. / 2.2)
+                * 255.)
+                .round()
+                / 255.
+        };
+        let fill = gpui::Rgba {
+            r: channel(off.r, on.r),
+            g: channel(off.g, on.g),
+            b: channel(off.b, on.b),
+            a: off.a + (on.a - off.a) * progress,
+        };
+        div().size_full().p(px(1.5)).rounded(px(9.)).bg(fill).child(
             div()
-                .absolute()
-                .top(px(1.5))
+                .ml(px(13. * progress))
                 .size(px(14.))
                 .rounded(px(7.))
-                .bg(gpui::white())
-                .with_animation(
-                    if on { "switch-on" } else { "switch-off" },
-                    Animation::new(std::time::Duration::from_millis(120)),
-                    move |thumb, t| thumb.left(px(1.5 + 13. * if on { t } else { 1. - t })),
-                ),
+                .bg(gpui::white()),
         )
+    }
 }
 
 /// A permission's value with its pop-up chevrons (ValueButton).
@@ -343,16 +401,17 @@ pub fn step_button(id: impl Into<gpui::ElementId>, theme: &Theme, icon: &str) ->
 pub fn arrow(theme: &Theme, left: f32) -> Div {
     div()
         .absolute()
-        .top(px(-8.))
+        .top(px(-6.))
         .left(px(left))
-        .w(px(14.))
-        .h(px(9.))
-        .flex()
-        .justify_center()
-        .overflow_hidden()
-        .child(
-            Icon::new("arrowtriangle.up.fill")
-                .size(14.)
-                .color(color(fill(theme))),
-        )
+        .size(px(12.))
+        .rotate(gpui::radians(std::f32::consts::FRAC_PI_4))
+        .bg(color(fill(theme)))
+        .border_t(px(0.5))
+        .border_l(px(0.5))
+        .border_color(color(if theme.dark {
+            "rgba(255,255,255,0.14)"
+        } else {
+            "rgba(0,0,0,0.12)"
+        }))
+        .pointer_events_none()
 }

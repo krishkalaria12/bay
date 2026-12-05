@@ -16,8 +16,8 @@ use bay_state::store::NewTab;
 use bay_theme::Theme;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, SharedString, div, img,
-    prelude::*, px,
+    AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div,
+    img, prelude::*, px,
 };
 
 use super::popover::{
@@ -33,7 +33,7 @@ const MAX_HEIGHT: f32 = 580.;
 const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
 /// A popover over `tab_id`'s page; a click round it closes it (Popover's modal backdrop).
-fn over(tab_id: &str, card: Div) -> AnyElement {
+fn over(tab_id: &str, card: impl gpui::IntoElement) -> AnyElement {
     let tab = tab_id.to_owned();
     div()
         .absolute()
@@ -62,7 +62,20 @@ pub fn placed(tab_id: &str, side: PopoverSide, body: AnyElement) -> AnyElement {
             None => d.left(px(side.left)),
         })
         .child(body);
-    over(tab_id, card)
+    over(
+        tab_id,
+        card.with_animation(
+            SharedString::from(format!("site-popover:{tab_id}")),
+            gpui::Animation::new(std::time::Duration::from_millis(170))
+                .with_easing(|t| 1. - (1. - t).powi(3)),
+            move |d, t| {
+                d.opacity(t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(if side.right.is_some() { 1. } else { 0. }, 0.))
+                    .mt(px(-4. * (1. - t)))
+            },
+        ),
+    )
 }
 
 /// Site Controls in the page's pane.
@@ -118,7 +131,20 @@ pub fn sidebar_controls(
         cx,
     )?;
     let card = div().absolute().left(px(left)).top(px(top)).child(body);
-    Some(over(&tab_id, card))
+    Some(over(
+        &tab_id,
+        card.with_animation(
+            SharedString::from(format!("sidebar-site-popover:{tab_id}")),
+            gpui::Animation::new(std::time::Duration::from_millis(170))
+                .with_easing(|t| 1. - (1. - t).powi(3)),
+            |d, t| {
+                d.opacity(t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(0., 0.))
+                    .mt(px(-4. * (1. - t)))
+            },
+        ),
+    ))
 }
 
 fn favicon(

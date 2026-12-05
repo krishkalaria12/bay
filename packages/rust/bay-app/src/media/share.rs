@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use bay_runtime::media::share::{
     DisplaySource, SourceKind, TAB_CHOICE, TabShare, origin_host, origin_site, picker_note,
@@ -13,8 +12,8 @@ use bay_runtime::media::{CAPTURE_RED, SHARE_BAR_HEIGHT, SHARE_PICKER_WIDTH};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat,
-    SharedString, Stateful, div, ease_out_quint, img, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, SharedString, Stateful,
+    div, img, prelude::*, px, rgba,
 };
 
 use super::kit;
@@ -40,7 +39,7 @@ impl ShareViews {
 struct Bar {
     capturer: String,
     share: TabShare,
-    closing: Option<Instant>,
+    presence: bay_runtime::overlay_motion::Presence,
 }
 
 const BAR_MS: u64 = 180;
@@ -428,7 +427,9 @@ pub fn share_bar(
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let shell = view.shell.clone();
-    let (capturer, share, host, closing) = shell.update(cx, |shell, _| {
+    let reduced = cx.reduce_motion();
+    let now = crate::motion::now();
+    let (capturer, share, host, progress, moving) = shell.update(cx, |shell, _| {
         let media = &shell.media;
         if media.state.shares.tab_shares.is_empty() && media.share_views.bars.is_empty() {
             return None;
@@ -440,12 +441,13 @@ pub fn share_bar(
             .map(|(capturer, share)| (capturer, share.clone()));
         let bars = &mut shell.media.share_views.bars;
         if let Some((capturer, share)) = found {
-            let bar = Bar {
-                capturer,
-                share,
-                closing: None,
-            };
-            bars.insert(tab_id.to_owned(), bar);
+            let bar = bars.entry(tab_id.to_owned()).or_insert_with(|| Bar {
+                capturer: capturer.clone(),
+                share: share.clone(),
+                presence: bay_runtime::overlay_motion::Presence::default(),
+            });
+            bar.capturer = capturer;
+            bar.share = share;
         }
         let bar = bars.get_mut(tab_id)?;
         // The last share shown stays while the bar closes.
@@ -455,12 +457,17 @@ pub fn share_bar(
                 shell.media.state.capturing_screen(id)
             })
             .is_none();
-        if gone {
-            let since = *bar.closing.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_millis(BAR_MS) {
-                bars.remove(tab_id);
-                return None;
-            }
+        use bay_runtime::overlay_motion::{Curve, Presence};
+        if reduced {
+            bar.presence = Presence::at_rest(!gone);
+        } else {
+            bar.presence.set(!gone, 0.180, Curve::OutCubic, now);
+        }
+        let progress = bar.presence.value(now, reduced);
+        let moving = bar.presence.moving(now, reduced);
+        if !bar.presence.visible(now, reduced) {
+            bars.remove(tab_id);
+            return None;
         }
         let url = shell.store.tabs.get(&bar.capturer).map(|t| t.url.as_str());
         let origin = if bar.share.origin.is_empty() {
@@ -469,10 +476,15 @@ pub fn share_bar(
             &bar.share.origin
         };
         let host = origin_site(origin);
-        Some((bar.capturer.clone(), bar.share.clone(), host, gone))
+        Some((
+            bar.capturer.clone(),
+            bar.share.clone(),
+            host,
+            progress,
+            moving,
+        ))
     })?;
-    if closing {
-        // Drawn once more after its last frame, to go.
+    if moving {
         super::seek::tick(&format!("share-bar:{tab_id}"), BAR_MS + 20, cx);
     }
     let shared = share.captured_tab_id == tab_id;
@@ -529,6 +541,7 @@ pub fn share_bar(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(13.))
+                .line_height(gpui::relative(1.2))
                 .text_color(color(&theme.text_secondary))
                 .child("Sharing\u{a0}")
                 .child(
@@ -545,21 +558,13 @@ pub fn share_bar(
                 |s, capturer, tab| s.media.state.shares.dismiss(capturer, tab),
             )),
         );
-    let way = if closing { "out" } else { "in" };
     Some(
         div()
             .w_full()
             .flex_none()
             .overflow_hidden()
             .child(row)
-            .with_animation(
-                SharedString::from(format!("share-bar-{way}:{tab_id}")),
-                Animation::new(Duration::from_millis(BAR_MS)).with_easing(ease_out_quint()),
-                move |d, t| {
-                    let open = if closing { 1. - t } else { t };
-                    d.h(px(SHARE_BAR_HEIGHT as f32 * open))
-                },
-            )
+            .h(px(SHARE_BAR_HEIGHT as f32 * progress))
             .into_any_element(),
     )
 }

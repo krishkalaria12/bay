@@ -48,6 +48,7 @@ pub mod page_engines;
 pub mod pages;
 pub mod palette_menu;
 pub mod palette_start;
+pub mod peek_motion;
 pub mod plugin_host;
 pub mod plugins_pane;
 pub mod profile_cleanup;

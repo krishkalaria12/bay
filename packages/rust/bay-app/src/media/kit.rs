@@ -128,6 +128,8 @@ pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<gpui::VisualEffe
         .state(gpui::VisualEffectState::Active)
         .id(SharedString::from(id.to_owned()))
         .w(px(width))
+        .relative()
+        .line_height(gpui::relative(1.2))
         .rounded(px(12.))
         .border(px(0.5))
         .border_color(if dark {
@@ -135,7 +137,25 @@ pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<gpui::VisualEffe
         } else {
             rgba(0x0000001F)
         })
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., if dark { 0.45 } else { 0.16 }),
+            offset: gpui::point(px(0.), px(8.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(12.))
+                .bg(color(if dark {
+                    "rgba(38,36,37,0.72)"
+                } else {
+                    "rgba(252,251,252,0.7)"
+                }))
+                .pointer_events_none(),
+        )
         .occlude()
         .text_color(color(&theme.text_primary))
 }
