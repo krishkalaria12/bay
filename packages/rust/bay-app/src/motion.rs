@@ -84,6 +84,7 @@ impl crate::window::BrowserWindow {
         }
         let shell = self.shell.read(cx);
         crate::tab_strip::moving(&self.id)
+            || crate::little_bay::moving(&self.id)
             || self.motion.pager.moving()
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)

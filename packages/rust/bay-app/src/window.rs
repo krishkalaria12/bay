@@ -1045,6 +1045,9 @@ impl Render for BrowserWindow {
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let little_bay_bar =
             (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
+        if crate::little_bay::moving(&self.id) {
+            window.request_animation_frame();
+        }
         self.make_pages(window, cx);
         let card = card::render(self, &theme, &card_layout, window, cx);
         let switcher = self.render_switcher(&theme, cx);

@@ -164,7 +164,7 @@ fn page_title(tab: &Tab) -> &str {
 }
 
 /// Copy URL and the clipboard's Paste and Go/Search action (commandBar/paste.ts showUrlBarMenu).
-fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     use bay_core::input::url::{PasteAction, classify_paste};
     let text = match std::env::var_os("BAY_DEV_CLIPBOARD") {
         Some(path) => std::fs::read_to_string(path).ok().and_then(|s| {

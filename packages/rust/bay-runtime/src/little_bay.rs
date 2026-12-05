@@ -9,6 +9,44 @@ use bay_state::store::{
 
 const HOUR_MS: f64 = 60. * 60_000.;
 
+/// LittleBayWindow.tsx Progress: a width eased out over 200 ms, retargeted from its displayed width.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    from: f64,
+    to: f64,
+    at: f64,
+}
+
+impl Progress {
+    pub fn new(progress: f64) -> Self {
+        Self {
+            from: progress.max(0.08),
+            to: progress.max(0.08),
+            at: 0.,
+        }
+    }
+
+    pub fn retarget(&mut self, progress: f64, now: f64, reduced: bool) {
+        let progress = progress.max(0.08);
+        if reduced {
+            *self = Self::new(progress);
+        } else if progress != self.to {
+            self.from = self.value(now);
+            self.to = progress;
+            self.at = now;
+        }
+    }
+
+    pub fn value(&self, now: f64) -> f64 {
+        let t = ((now - self.at) / 0.2).clamp(0., 1.);
+        self.from + (self.to - self.from) * (1. - (1. - t).powi(2))
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.from != self.to && now < self.at + 0.2
+    }
+}
+
 /// Where links open when no rule matches (defaultLinkDestination): the saved choice, else Little Bay when "open links
 /// in Little Bay" is on, else the space last shown.
 pub fn default_destination(b: &Browser) -> LinkDestination {
@@ -345,6 +383,24 @@ pub fn open_new(b: &mut Browser) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn progress_eases_out_and_retargets_without_jumping() {
+        let mut progress = super::Progress::new(0.);
+        progress.retarget(0.8, 1., false);
+        assert!((progress.value(1.1) - 0.62).abs() < 1e-9);
+        progress.retarget(1., 1.1, false);
+        assert!((progress.value(1.1) - 0.62).abs() < 1e-9);
+        assert!((progress.value(1.3) - 1.).abs() < 1e-9);
+        assert!(!progress.moving(1.3));
+    }
+
+    #[test]
+    fn progress_settles_immediately_with_reduced_motion() {
+        let mut progress = super::Progress::new(0.);
+        progress.retarget(0.8, 1., true);
+        assert_eq!(progress.value(1.), 0.8);
+        assert!(!progress.moving(1.));
+    }
     use super::*;
     use bay_state::store::Clock;
     use serde_json::json;

@@ -139,6 +139,14 @@ const BUTTON: f32 = 28.;
 thread_local! {
     /// The windows whose Copy Link was just pressed: it shows a checkmark for a moment.
     static COPIED: std::cell::RefCell<HashMap<String, std::time::Instant>> = Default::default();
+    static PROGRESS: std::cell::RefCell<HashMap<String, bay_runtime::little_bay::Progress>> = Default::default();
+}
+
+pub fn moving(window: &str) -> bool {
+    PROGRESS.with_borrow(|runs| {
+        runs.get(window)
+            .is_some_and(|run| run.moving(crate::motion::now()))
+    })
 }
 
 /// Little Bay's bar (LittleBayBar): the window's buttons, the page's favicon, host and title (a click opens the field
@@ -162,27 +170,37 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         c.get(&id)
             .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1400))
     });
-    let icon: AnyElement = if url.is_empty() {
+    let insecure = tab.as_ref().is_some_and(|tab| {
+        bay_runtime::site::controls::insecure_warning(
+            crate::site::tab(&tab.id, cx).security.as_ref(),
+        )
+        .is_some()
+    });
+    let icon: AnyElement = if insecure {
+        Icon::new("lock.open.trianglebadge.exclamationmark.fill")
+            .size(12.)
+            .color(color(&theme.text_secondary))
+            .into_any_element()
+    } else if url.is_empty() {
         Icon::new("magnifyingglass")
             .size(12.)
             .color(color(&theme.placeholder))
             .into_any_element()
     } else {
-        let favicon = profile.and_then(|profile| {
-            shell.update(cx, |shell, _| {
-                shell.engine.favicon(
-                    &profile,
-                    &url,
-                    tab.as_ref().and_then(|t| t.favicon.as_deref()),
-                )
+        let favicon = profile
+            .and_then(|profile| {
+                shell.update(cx, |shell, _| {
+                    shell.engine.favicon(
+                        &profile,
+                        &url,
+                        tab.as_ref().and_then(|t| t.favicon.as_deref()),
+                    )
+                })
             })
-        });
+            .or_else(|| crate::engine::bundled::site_icon(&url, theme.dark));
         match favicon {
             Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => Icon::new("globe")
-                .size(13.)
-                .color(color(&theme.icon))
-                .into_any_element(),
+            None => crate::sidebar::tab_icon::fallback(&url, 16., theme),
         }
     };
     let host = if url.starts_with("file:") {
@@ -226,18 +244,27 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .text_size(px(13.))
                         .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(format!("  {title}"))),
+                        .h(px(18.))
+                        .child(crate::site::fade_text_over(format!("  {title}"), 14.)),
                 )
             })
             .into_any_element()
     };
-    let loading = live
-        .as_ref()
-        .filter(|l| l.is_loading)
-        .map(|l| l.progress.max(0.08));
+    let loading = live.as_ref().filter(|l| l.is_loading).map(|l| {
+        PROGRESS.with_borrow_mut(|runs| {
+            let run = runs
+                .entry(id.clone())
+                .or_insert_with(|| bay_runtime::little_bay::Progress::new(l.progress));
+            let now = crate::motion::now();
+            run.retarget(l.progress, now, cx.reduce_motion());
+            run.value(now)
+        })
+    });
+    if loading.is_none() {
+        PROGRESS.with_borrow_mut(|runs| runs.remove(&id));
+    }
     let field = div()
         .id("little-bay-field")
         .relative()
@@ -256,7 +283,25 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             let (shell, id, url) = (shell.clone(), id.clone(), url.clone());
             move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&id, &url))
         })
-        .child(icon)
+        .on_mouse_down(MouseButton::Right, {
+            let shell = shell.clone();
+            let tab = tab.as_ref().map(|t| t.id.clone());
+            move |_, _, cx| {
+                cx.stop_propagation();
+                if let Some(tab) = &tab {
+                    crate::site::url_menu(&shell, tab, cx);
+                }
+            }
+        })
+        .child(
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon),
+        )
         .child(label)
         .when_some(loading, |d, progress| {
             d.child(
@@ -284,7 +329,10 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                 .aria_label(tip)
                 .tooltip(bay_widgets::tooltip(tip))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+                .when(enabled, |b| {
+                    b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+                })
                 .child(Icon::new(symbol).size(size).color(color(if enabled {
                     &theme.icon
                 } else {
@@ -299,12 +347,19 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         "Copy Link (⇧⌘C)",
     )
     .on_click({
-        let (id, url) = (id.clone(), url.clone());
+        let (id, url, shell, tab) = (
+            id.clone(),
+            url.clone(),
+            shell.clone(),
+            tab.as_ref().map(|t| t.id.clone()),
+        );
         cx.listener(move |_, _, _, cx| {
             if url.is_empty() {
                 return;
             }
-            crate::site::copy_text(&url, cx);
+            if let Some(tab) = &tab {
+                crate::site::copy_page_url(&shell, tab, cx);
+            }
             COPIED.with_borrow_mut(|c| c.insert(id.clone(), std::time::Instant::now()));
             cx.notify();
             cx.spawn(async move |this, cx| {
