@@ -390,6 +390,7 @@ impl Render for Panel {
             .child(
                 div()
                     .id("new-menu")
+                    .occlude()
                     .absolute()
                     .left(px(left + (1. - p) * if self.right { 8. } else { -8. }))
                     .bottom(px(bottom - (1. - p) * 10.))
