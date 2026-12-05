@@ -342,6 +342,7 @@ pub(super) fn pane(
     if let Some(s) = state.as_ref() {
         out.push(
             kit::note(&s.rules_loaded(), 11.5, &theme.text_tertiary)
+                .line_height(px(13.))
                 .mt(px(14.))
                 .into_any_element(),
         );
