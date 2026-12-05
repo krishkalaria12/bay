@@ -7,6 +7,31 @@ use serde_json::{Value, json};
 
 use crate::app::Shell;
 
+/// Opt-in event evidence for a background fixture whose native page stops answering.
+pub fn native_event(event: Option<&crate::app::Inbound>, peek: bool) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if !peek
+        || !*ENABLED.get_or_init(|| {
+            std::env::var_os("BAY_BACKGROUND").is_some()
+                && std::env::var_os("BAY_DEV_OVERLAY_EVENTS").is_some()
+        })
+        || COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 100
+    {
+        return;
+    }
+    match event {
+        Some(crate::app::Inbound::Page { token, name, .. }) => {
+            eprintln!("bay-dev overlay: page {token} {name}")
+        }
+        Some(event) => eprintln!(
+            "bay-dev overlay: inbound {:?}",
+            std::mem::discriminant(event)
+        ),
+        None => eprintln!("bay-dev overlay: sync"),
+    }
+}
+
 #[derive(Default)]
 struct Evidence {
     snapshot: Value,

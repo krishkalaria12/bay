@@ -858,6 +858,7 @@ impl Shell {
 
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
         // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
         crate::calendar::follow(&mut self.store, cx);
@@ -1337,6 +1338,7 @@ impl Shell {
     }
 
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
