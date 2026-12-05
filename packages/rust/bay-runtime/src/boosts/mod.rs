@@ -1,6 +1,7 @@
 //! Boost records, site sheets and local script consent (lib/boosts.ts).
 
 mod css;
+pub mod editor;
 pub mod picker;
 
 use std::collections::HashMap;

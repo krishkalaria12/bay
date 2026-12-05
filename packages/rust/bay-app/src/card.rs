@@ -493,6 +493,8 @@ fn pane(
             side,
             cx,
         ));
+        // The Boost editor over its page (TabPageCard's BoostEditor).
+        body = body.children(crate::boosts::overlay(view, tab_id, cx));
     }
     // What the page asks, and what Chrome offers for it (prompts/view.rs).
     if !elsewhere && !blank && internal.is_none() {

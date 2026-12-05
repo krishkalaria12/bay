@@ -1236,7 +1236,6 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
-            .children(crate::boosts::overlay(self, cx))
             .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())

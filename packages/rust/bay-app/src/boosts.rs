@@ -6,15 +6,13 @@ use std::{cell::Cell, rc::Rc};
 use bay_runtime::boosts::{self as model, Boost};
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{MenuItem, color, show_menu};
-use gpui::{
-    AnyElement, App, AppContext, Context, Entity, Focusable, Global, MouseButton, Role,
-    SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, AppContext, Context, Entity, Global, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
 use crate::window::BrowserWindow;
+
+mod view;
 
 #[derive(Default)]
 struct Editors(HashMap<String, Entity<Editor>>);
@@ -26,11 +24,14 @@ struct Editor {
     window: String,
     tab: String,
     id: String,
-    name: Entity<TextInput>,
     css: Entity<TextInput>,
     script: Entity<TextInput>,
-    colors: HashMap<&'static str, Entity<TextInput>>,
+    /// Code, in place of the Look (session.view).
     code: bool,
+    /// The advanced colour sliders show.
+    advanced: bool,
+    /// The script changed while on: the page reloads to run it.
+    dirty_script: bool,
     picking: Option<String>,
     picker_id: String,
     wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -111,18 +112,19 @@ pub fn open(
     cx.refresh_windows();
 }
 
-pub fn overlay(view: &BrowserWindow, cx: &App) -> Option<AnyElement> {
+/// The editor over its tab's page (TabPageCard's BoostEditor): at the top right, 10 from the edges.
+pub fn overlay(view: &BrowserWindow, tab_id: &str, cx: &App) -> Option<AnyElement> {
     let editor = cx.try_global::<Editors>()?.0.get(&view.id)?;
     let e = editor.read(cx);
-    (e.valid(cx)
-        && view
-            .shell
-            .read(cx)
-            .store
-            .active_tab_id(&view.id, None)
-            .as_ref()
-            == Some(&e.tab))
-    .then(|| editor.clone().into_any_element())
+    (e.tab == tab_id && e.valid(cx)).then(|| {
+        div()
+            .absolute()
+            .top(px(10.))
+            .right(px(10.))
+            .bottom(px(10.))
+            .child(editor.clone())
+            .into_any_element()
+    })
 }
 
 /// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
@@ -261,6 +263,10 @@ pub fn page_message(shell: &Shell, tab: &str, payload: &Value, cx: &mut App) {
                     patch(&e.id, json!({"focus":[selector]}), cx);
                     e.picking = None;
                 }
+                Some("pick") => {
+                    e.add_rule(&selector, cx);
+                    e.picking = None;
+                }
                 _ => {}
             }
         } else if data["type"] == "done" || data["type"] == "cancel" {
@@ -320,65 +326,27 @@ impl Editor {
         b: &Boost,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| {
-            let mut f = TextInput::new("My Boost", cx);
-            f.set_text(b.name.clone(), cx);
-            f
-        });
         let css = cx.new(|cx| {
-            let mut f = TextInput::new("CSS", cx);
+            let mut f = TextInput::new(
+                "/* Changes show as you type. */\nbody {\n  background: var(--bay-palette-background);\n}",
+                cx,
+            );
             f.set_multiline(7, cx);
             f.set_text(b.css.clone(), cx);
             f
         });
-        let mut colors = HashMap::new();
-        let current =
-            serde_json::to_value(b.color.clone().unwrap_or_default()).unwrap_or(Value::Null);
-        for key in ["accent", "spread", "contrast", "brightness", "saturation"] {
-            let value = current[key]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| current[key].to_string());
-            let field = cx.new(|cx| {
-                let mut f = TextInput::new(key, cx);
-                f.set_text(value, cx);
-                f
-            });
-            cx.subscribe(&field, move |e, field, _: &TextChanged, cx| {
-                let text = field.read(cx).text().to_owned();
-                let Some(b) = boost(&e.id, cx) else { return };
-                let mut color =
-                    serde_json::to_value(b.color.unwrap_or_default()).unwrap_or(Value::Null);
-                if key == "accent" {
-                    if !model::hex(&text) {
-                        return;
-                    }
-                    color[key] = json!(text);
-                    color["theme"] = json!(false);
-                } else {
-                    let Some(value) = text.parse::<f64>().ok().filter(|n| n.is_finite()) else {
-                        return;
-                    };
-                    color[key] = json!(value);
-                }
-                e.patch(json!({"color":color}), cx);
-            })
-            .detach();
-            colors.insert(key, field);
-        }
         let script_code = crate::library::state(cx)
             .map(|s| model::script(&s.boosts.0, &b.id).code)
             .unwrap_or_default();
         let script = cx.new(|cx| {
-            let mut f = TextInput::new("JavaScript runs on this Mac only", cx);
+            let mut f = TextInput::new(
+                "document.querySelectorAll(\"video\").forEach((v) => (v.playbackRate = 1.5));",
+                cx,
+            );
             f.set_multiline(7, cx);
             f.set_text(script_code, cx);
             f
         });
-        cx.subscribe(&name, |e, f, _: &TextChanged, cx| {
-            e.patch(json!({"name":f.read(cx).text()}), cx)
-        })
-        .detach();
         cx.subscribe(&css, |e, f, _: &TextChanged, cx| {
             e.patch(json!({"css":f.read(cx).text()}), cx)
         })
@@ -388,9 +356,15 @@ impl Editor {
                 return;
             }
             let text = f.read(cx).text().to_owned();
+            let on = crate::library::state(cx)
+                .is_some_and(|s| model::script(&s.boosts.0, &e.id).enabled);
             crate::library::change_boosts(cx, |d| {
                 model::set_script(&mut d.0, &e.id, &json!({"code":text}))
             });
+            if on {
+                e.dirty_script = true;
+                cx.notify();
+            }
         })
         .detach();
         Self {
@@ -399,11 +373,11 @@ impl Editor {
             window: window.to_owned(),
             tab: tab.to_owned(),
             id: b.id.clone(),
-            name,
             css,
             script,
-            colors,
             code: false,
+            advanced: false,
+            dirty_script: false,
             picking: None,
             picker_id: String::new(),
             wheel_bounds: Rc::new(Cell::new(None)),
@@ -460,20 +434,6 @@ impl Editor {
     }
 }
 
-fn button(id: &str, title: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id.to_owned()))
-        .px(px(9.))
-        .py(px(7.))
-        .rounded(px(7.))
-        .bg(color(&theme.toolbar_hover))
-        .hover(|d| d.opacity(0.8))
-        .text_size(px(12.))
-        .role(Role::Button)
-        .aria_label(SharedString::from(title.to_owned()))
-        .child(SharedString::from(title.to_owned()))
-}
-
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = bay_theme::theme_for(&bay_theme::theme_key(
@@ -491,329 +451,7 @@ impl Render for Editor {
         let Some(b) = boost(&self.id, cx) else {
             return div().into_any_element();
         };
-        let mut body = div().flex().flex_col().gap(px(10.));
-        if self.code {
-            let script = crate::library::state(cx)
-                .map(|s| model::script(&s.boosts.0, &self.id))
-                .unwrap_or_default();
-            body = body
-                .child("CSS")
-                .child(self.css.clone())
-                .child("JavaScript")
-                .child(self.script.clone())
-                .child(
-                    button(
-                        "boost-script",
-                        if script.enabled {
-                            "Turn Off JavaScript"
-                        } else {
-                            "Enable JavaScript…"
-                        },
-                        &theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| e.script_toggle(cx))),
-                )
-                .child(
-                    button(
-                        "boost-script-private",
-                        if script.private_windows {
-                            "Private Windows: On"
-                        } else {
-                            "Private Windows: Off"
-                        },
-                        &theme,
-                    )
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        if !e.valid(cx) {
-                            return;
-                        }
-                        crate::library::change_boosts(cx, |d| {
-                            model::set_script(
-                                &mut d.0,
-                                &e.id,
-                                &json!({"privateWindows":!script.private_windows}),
-                            )
-                        })
-                    })),
-                );
-        } else {
-            let tint = b.color.clone().unwrap_or_default();
-            let dots = if b.color.is_some() {
-                vec![tint.accent.clone(), model::tint_ends(&tint).1]
-            } else {
-                vec![tint.accent.clone()]
-            };
-            let height = 244. * 236. / 268.;
-            let view = cx.weak_entity();
-            let bounds = self.wheel_bounds.clone();
-            body = body.child(
-                bay_widgets::ColorField::new(244., height, dots)
-                    .geometry(99. * 244. / 268., 34., 20.)
-                    .on_layout(move |b| bounds.set(Some(b)))
-                    .on_change(move |accent, _, cx| {
-                        let _ = view.update(cx, |e, cx| {
-                            let mut tint =
-                                boost(&e.id, cx).and_then(|b| b.color).unwrap_or_default();
-                            tint.accent = accent.clone();
-                            tint.theme = false;
-                            e.patch(json!({"color":tint}), cx);
-                        });
-                    })
-                    .element(),
-            );
-            body = body.child(
-                button("boost-second-color", "Second Colour", &theme).on_click(cx.listener(
-                    |e, _, _, cx| {
-                        if let Some(mut tint) = boost(&e.id, cx).and_then(|b| b.color) {
-                            let spreads = [40., 180., 150., 310., 0.];
-                            let at = spreads
-                                .iter()
-                                .position(|v| *v == tint.spread)
-                                .map_or(0, |i| (i + 1) % spreads.len());
-                            tint.spread = spreads[at];
-                            e.patch(json!({"color":tint}), cx);
-                        }
-                    },
-                )),
-            );
-            for (key, title, value) in [
-                ("invert", "Invert", b.invert),
-                ("color", "Original Colours", b.color.is_none()),
-            ] {
-                body = body.child(
-                    button(
-                        &format!("boost-{key}"),
-                        &format!("{title}{}", if value { " ✓" } else { "" }),
-                        &theme,
-                    )
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        e.patch(
-                            if key == "invert" {
-                                json!({"invert":!value})
-                            } else {
-                                json!({"color":null})
-                            },
-                            cx,
-                        )
-                    })),
-                );
-            }
-            let tint = b.color.clone().unwrap_or_default();
-            let current = serde_json::to_value(&tint).unwrap_or(Value::Null);
-            for (key, label) in [
-                ("accent", "Accent"),
-                ("spread", "Second colour angle"),
-                ("contrast", "Contrast"),
-                ("brightness", "Brightness"),
-                ("saturation", "Original saturation"),
-            ] {
-                if let Some(field) = self.colors.get(key) {
-                    if !field.focus_handle(cx).is_focused(window) {
-                        let text = current[key]
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| current[key].to_string());
-                        field.update(cx, |f, cx| {
-                            if f.text() != text {
-                                f.set_text(text, cx);
-                            }
-                        });
-                    }
-                    body = body.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.))
-                            .child(SharedString::from(label))
-                            .child(div().w(px(82.)).child(field.clone())),
-                    );
-                }
-            }
-            body = body.child(
-                button(
-                    "boost-space-colors",
-                    if tint.theme {
-                        "Space Colours ✓"
-                    } else {
-                        "Space Colours"
-                    },
-                    &theme,
-                )
-                .on_click(cx.listener(move |e, _, _, cx| {
-                    let mut color = tint.clone();
-                    color.theme = !color.theme;
-                    e.patch(json!({"color":color}), cx);
-                })),
-            );
-            body = body.child(
-                button(
-                    "boost-font",
-                    &format!(
-                        "Font: {}",
-                        if b.font.is_empty() {
-                            "Website's Font"
-                        } else {
-                            &b.font
-                        }
-                    ),
-                    &theme,
-                )
-                .on_click(cx.listener(|e, _, _, cx| {
-                    let items: Vec<_> = model::FONTS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, f)| {
-                            MenuItem::action(
-                                i.to_string(),
-                                if f.is_empty() { "Website's Font" } else { f },
-                            )
-                        })
-                        .collect();
-                    if let Some(i) = show_menu(&items)
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .and_then(|i| model::FONTS.get(i))
-                    {
-                        e.patch(json!({"font":i}), cx);
-                    }
-                })),
-            );
-            let size = b.size;
-            body = body.child(
-                button(
-                    "boost-size",
-                    &format!("Size: {}%", (size * 100.).round()),
-                    &theme,
-                )
-                .on_click(cx.listener(move |e, _, _, cx| {
-                    let at = model::SIZES
-                        .iter()
-                        .position(|s| (*s - size).abs() < 0.01)
-                        .unwrap_or(0);
-                    e.patch(json!({"size":model::SIZES[(at+1)%model::SIZES.len()]}), cx);
-                })),
-            );
-            let cases = ["none", "capitalize", "uppercase", "lowercase"];
-            let at = cases.iter().position(|s| *s == b.text_case).unwrap_or(0);
-            body = body
-                .child(
-                    button("boost-case", &format!("Case: {}", b.text_case), &theme).on_click(
-                        cx.listener(move |e, _, _, cx| {
-                            e.patch(json!({"textCase":cases[(at+1)%cases.len()]}), cx)
-                        }),
-                    ),
-                )
-                .child(
-                    button(
-                        "boost-zap",
-                        if self.picking.as_deref() == Some("zap") {
-                            "Done Zapping"
-                        } else {
-                            "Zap"
-                        },
-                        &theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| e.picking("zap", cx))),
-                )
-                .child(
-                    button(
-                        "boost-focus",
-                        if b.focus.is_empty() {
-                            "Focus"
-                        } else {
-                            "Unfocus"
-                        },
-                        &theme,
-                    )
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        if b.focus.is_empty() {
-                            e.picking("focus", cx)
-                        } else {
-                            e.patch(json!({"focus":[]}), cx)
-                        }
-                    })),
-                );
-            for selector in b.zaps {
-                body = body.child(
-                    button(
-                        &format!("boost-zap-{selector}"),
-                        &format!("× {selector}"),
-                        &theme,
-                    )
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        if let Some(mut b) = boost(&e.id, cx) {
-                            b.zaps.retain(|s| *s != selector);
-                            e.patch(json!({"zaps":b.zaps}), cx);
-                        }
-                    })),
-                );
-            }
-        }
-        let height = (f32::from(window.viewport_size().height) - 110.).max(150.);
-        div()
-            .id("boost-editor")
-            .absolute()
-            .top(px(70.))
-            .right(px(20.))
-            .w(px(268.))
-            .max_h(px(height))
-            .rounded(px(16.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .p(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .text_color(color(&theme.text_primary))
-            .text_size(px(12.))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    close(&e.window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(self.name.clone()))
-                    .child(
-                        button("boost-close", "×", &theme)
-                            .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .id("boost-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h_0()
-                    .child(body),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(7.))
-                    .child(
-                        button(
-                            "boost-view",
-                            if self.code { "Look" } else { "Code" },
-                            &theme,
-                        )
-                        .on_click(cx.listener(|e, _, _, cx| {
-                            e.code = !e.code;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        button("boost-export", "Export Boost…", &theme)
-                            .on_click(cx.listener(|e, _, _, cx| export(&e.id, &e.window, cx))),
-                    ),
-            )
-            .into_any_element()
+        view::panel(self, &b, &theme, window, cx)
     }
 }
 
@@ -840,6 +478,18 @@ pub fn dev(shell: &Entity<Shell>, args: &Value, cx: &mut App) -> Value {
             }
         }
         Some("close") => close(&window, cx),
+        Some("view") => {
+            let editor = cx
+                .try_global::<Editors>()
+                .and_then(|s| s.0.get(&window).cloned());
+            if let Some(editor) = editor {
+                editor.update(cx, |e, cx| {
+                    e.code = args["code"] == true;
+                    e.advanced = args["advanced"] == true;
+                    cx.notify();
+                });
+            }
+        }
         Some("export") => {
             if let Some(id) = args["id"].as_str() {
                 export(id, &window, cx);
