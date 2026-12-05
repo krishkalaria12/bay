@@ -463,3 +463,46 @@ pub fn arrow(theme: &Theme, left: f32) -> Div {
             .size_full(),
         )
 }
+
+/// The scaled AppKit-style spokes used by CastPicker and DeviceChooser's ActivityIndicator.
+pub fn activity_indicator(theme: &Theme, frame: f32) -> gpui::AnimationElement<Div> {
+    use gpui::AnimationExt;
+    let ink = color(&theme.text_secondary);
+    div().size(px(frame)).flex_none().with_animation(
+        "activity-indicator",
+        gpui::Animation::new(std::time::Duration::from_millis(1000)).repeat(),
+        move |d, t| {
+            let lead = (t * 8.).floor() as i32 % 8;
+            d.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        // Keep the unscaled layout frame while drawing the indicator at 0.6.
+                        let (inner, outer, width) = (3.5 * 0.6, 7.5 * 0.6, 1.75 * 0.6);
+                        let centre = bounds.center();
+                        for i in 0..8 {
+                            let angle = i as f32 / 8. * std::f32::consts::TAU;
+                            let (sin, cos) = angle.sin_cos();
+                            let at = |r: f32| centre + gpui::point(px(r * sin), px(-r * cos));
+                            let mut spoke = gpui::PathBuilder::stroke(px(width)).with_style(
+                                gpui::PathStyle::Stroke(gpui::StrokeOptions {
+                                    line_width: width,
+                                    line_cap: gpui::LineCap::Round,
+                                    ..Default::default()
+                                }),
+                            );
+                            spoke.move_to(at(inner));
+                            spoke.line_to(at(outer));
+                            let behind = (lead - i).rem_euclid(8) as f32;
+                            let alpha = ink.a * (1. - behind * 0.1);
+                            if let Ok(path) = spoke.build() {
+                                window.paint_path(path, Rgba { a: alpha, ..ink });
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            )
+        },
+    )
+}

@@ -82,7 +82,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             .px(px(14.))
             .pt(px(12.))
             .pb(px(4.))
-            .child(crate::import::spinner(&theme, 14.))
+            .child(crate::site::popover::activity_indicator(&theme, 14.))
             .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(px(15.)).text_color(secondary).child(
                 "Looking for devices… Cast devices need to be on the same Wi‑Fi network as this computer.",
             ))
@@ -271,7 +271,9 @@ fn sink_row(shell: &Entity<Shell>, tab_id: &str, sink: &CastSink, theme: &Theme)
                     })))
                 }),
         )
-        .when(busy, |d| d.child(crate::import::spinner(theme, 16.)))
+        .when(busy, |d| {
+            d.child(crate::site::popover::activity_indicator(theme, 16.))
+        })
         .when(active, |d| {
             d.child(
                 kit::prompt_button(format!("cast-stop:{}", sink.id), "Stop", false, theme)

@@ -908,7 +908,7 @@ fn device_status(
         .gap(px(7.));
     if chooser.refreshing {
         return line
-            .child(crate::import::spinner(theme, 14.))
+            .child(crate::site::popover::activity_indicator(theme, 14.))
             .child(note(&chooser.scanning_text))
             .into_any_element();
     }
