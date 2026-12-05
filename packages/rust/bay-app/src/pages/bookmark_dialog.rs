@@ -45,7 +45,6 @@ pub struct BookmarkDialogView {
     request: DialogRequest,
     name: Entity<TextInput>,
     url: Entity<TextInput>,
-    /// A new folder's name, while one is being made (the panel's New Folder).
     space_id: Option<String>,
     folder: Option<String>,
     expanded: HashSet<String>,

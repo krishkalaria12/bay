@@ -10,7 +10,7 @@ use bay_state::store::HistoryEntry;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
+use bay_widgets::{ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -284,7 +284,6 @@ impl Render for HistoryPage {
             .flex()
             .flex_col()
             .line_height(gpui::relative(1.2))
-            .bg(color(&theme.card))
             .child(header);
         if items.is_empty() {
             let title = if query.trim().is_empty() {
@@ -407,10 +406,7 @@ fn history_row(
     });
     let icon = match favicon {
         Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-        None => Icon::new("globe")
-            .size(14.)
-            .color(color(&theme.text_secondary))
-            .into_any_element(),
+        None => crate::pages::favicon_fallback(&url, theme),
     };
     let title = if entry.title.is_empty() {
         entry.url.clone()

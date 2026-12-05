@@ -223,7 +223,6 @@ impl Render for DownloadsPage {
             .flex()
             .flex_col()
             .line_height(gpui::relative(1.2))
-            .bg(color(&theme.card))
             .child(header);
         if downloads.is_empty() {
             let title = if query.trim().is_empty() {

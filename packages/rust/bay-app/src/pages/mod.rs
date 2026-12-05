@@ -141,6 +141,38 @@ pub fn page_header(
         )
 }
 
+/// FaviconFallback's host initial tile, while the engine has no icon for the page.
+pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
+    let initial = bay_runtime::history_page::favicon_initial(url);
+    if initial.is_empty() {
+        return Icon::new("globe")
+            .size(13.)
+            .color(color(&theme.text_secondary))
+            .into_any_element();
+    }
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(14.))
+                .rounded(px(4.48))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color(if theme.dark { "#F7F5FF33" } else { "#00000021" }))
+                .text_size(px(9.))
+                .line_height(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(initial)),
+        )
+        .into_any_element()
+}
+
 /// The search field's frame (SearchField): a magnifier and the field in a rounded box.
 pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
     let form = form_colors(theme.dark);

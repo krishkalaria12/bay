@@ -115,8 +115,7 @@ impl Render for LibraryPage {
             .size_full()
             .flex()
             .flex_col()
-            .line_height(gpui::relative(1.2))
-            .bg(color(&theme.card));
+            .line_height(gpui::relative(1.2));
         if !public {
             return page
                 .p(px(24.))

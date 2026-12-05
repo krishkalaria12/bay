@@ -433,7 +433,6 @@ impl Render for BookmarksPage {
                 .flex()
                 .flex_col()
                 .line_height(gpui::relative(1.2))
-                .bg(color(&theme.card))
                 .child(empty_state(
                     &theme,
                     "bookmark",
@@ -830,7 +829,6 @@ impl Render for BookmarksPage {
             .flex()
             .flex_col()
             .line_height(gpui::relative(1.2))
-            .bg(color(&theme.card))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -904,10 +902,7 @@ fn bookmark_row(
             shell.engine.favicon(&ctx.profile, url, favicon)
         }) {
             Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => Icon::new("globe")
-                .size(14.)
-                .color(color(&theme.text_secondary))
-                .into_any_element(),
+            None => crate::pages::favicon_fallback(url, theme),
         }
     };
     let bg = if selected {
