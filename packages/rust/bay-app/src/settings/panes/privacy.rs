@@ -58,6 +58,17 @@ const SHARING_TOGGLE: &str = crate::telemetry::SHARING_TITLE;
 const SHARING_SUMMARY: &str = crate::telemetry::SHARING_SUMMARY;
 const WHATS_SENT: &str = "What's Sent";
 
+pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
+    use gpui::Focusable;
+    match view.data.sheet.as_ref() {
+        Some(Sheet::AddList(sheet)) => [&sheet.url, &sheet.title]
+            .iter()
+            .any(|f| f.focus_handle(cx).is_focused(window)),
+        Some(Sheet::DnsTemplate(sheet)) => sheet.entry.focus_handle(cx).is_focused(window),
+        _ => false,
+    }
+}
+
 const SENT: [(&str, &[&str]); 3] = [
     (
         "With every event",
@@ -518,7 +529,7 @@ fn secure_dns(
         .map_or("", |(_, t, _)| t);
     let this = cx.entity().downgrade();
     let current = dns.templates.clone();
-    let mut control = crate::pages::pop_up("secure-dns", shown, 190., theme);
+    let mut control = crate::settings::controls::pop_up("secure-dns", shown, 190., theme);
     if dns.managed {
         control = control.opacity(0.45);
     } else {

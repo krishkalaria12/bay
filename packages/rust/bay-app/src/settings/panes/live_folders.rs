@@ -126,11 +126,11 @@ fn help(source: &str) -> &'static str {
     }
 }
 
-/// Opens a service's Connect sheet, its first field taking the keyboard.
+/// Opens a service's Connect sheet.
 pub fn open_sheet(
     view: &mut SettingsWindow,
     source: &str,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) {
     let fields: Vec<Entity<TextInput>> = field_specs(source)
@@ -143,9 +143,6 @@ pub fn open_sheet(
             field
         })
         .collect();
-    if let Some(first) = fields.first() {
-        window.focus(&gpui::Focusable::focus_handle(first.read(cx), cx), cx);
-    }
     view.pane_state.live_sheet = Some(LiveSheet {
         source: source.to_owned(),
         fields,
@@ -266,7 +263,7 @@ pub(super) fn connect_sheet(
     let fields = sheet.fields.clone();
     let specs = field_specs(&source);
     let form = bay_theme::form::form_colors(theme.dark);
-    let icon = super::site_icon(&view.shell, &info.site, theme, cx);
+    let icon = super::site_icon_size(&view.shell, &info.site, 22., theme, cx);
     let mut body = vec![
         div()
             .mb(px(4.))
@@ -464,7 +461,7 @@ fn source_row(
             },
         )
     };
-    let icon = super::site_icon(&view.shell, &info.site, theme, cx);
+    let icon = super::site_icon_size(&view.shell, &info.site, 18., theme, cx);
     icon_row(theme, icon, &info.name, Some(&text), Some(control))
 }
 

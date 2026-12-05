@@ -7,7 +7,7 @@ mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of, search};
 use bay_theme::Theme;
-use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
 use bay_widgets::{Icon, color};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
@@ -40,13 +40,14 @@ pub struct SettingsWindow {
     shell: Entity<Shell>,
     focus: gpui::FocusHandle,
     pub nav: Nav,
+    rendered_pane: String,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
     awake_field: Entity<TextInput>,
     awake_error: Option<String>,
     /// Add Search Engine, or one being edited (Search's EngineSheet).
     engine_sheet: Option<EngineSheet>,
-    /// The space whose details show, and its name field (renamed as typed).
+    /// The space whose details show, and its draft name.
     space_name: Option<(String, Entity<TextInput>)>,
     /// Clear Browsing Data for a space, while it shows.
     clear: Option<Entity<crate::pages::clear_data::ClearData>>,
@@ -149,6 +150,7 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
             "scrolling": view.scroll_to_mark,
             "scrollY": f32::from(view.scroll.offset().y),
             "sheet": view.data.sheet.is_some(),
+            "geometry": controls::geometry(),
         })
     })
 }
@@ -238,6 +240,7 @@ impl SettingsWindow {
             shell,
             focus,
             nav: Nav::default(),
+            rendered_pane: String::new(),
             search,
             scroll: ScrollHandle::new(),
             awake_field,
@@ -263,7 +266,7 @@ impl SettingsWindow {
         editing: Option<String>,
         preset: bool,
         values: (&str, &str, &str),
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
@@ -283,7 +286,6 @@ impl SettingsWindow {
             values.2,
             cx,
         );
-        window.focus(&name.focus_handle(cx), cx);
         self.engine_sheet = Some(EngineSheet {
             editing,
             preset,
@@ -331,7 +333,34 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The details' name field follows the space shown; what's typed renames it (a blank name doesn't).
+    /// The details' draft commits on Return or blur (SpaceDetailsPane commitName).
+    fn commit_space_name(&mut self, id: &str, field: &Entity<TextInput>, cx: &mut Context<Self>) {
+        let name = field.read(cx).text().trim().to_owned();
+        if name.is_empty() {
+            let previous = self
+                .shell
+                .read(cx)
+                .store
+                .spaces
+                .get(id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            field.update(cx, |field, cx| field.set_text(previous, cx));
+        } else {
+            crate::app::update_store(&self.shell, cx, |b| {
+                b.update_space(
+                    id,
+                    bay_state::store::SpacePatch {
+                        name: Some(name),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        cx.notify();
+    }
+
+    /// The details' field follows the selected space, preserving the draft while it stays selected.
     fn follow_space_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = (self.nav.pane == "spaces")
             .then(|| self.nav.space_id.clone())
@@ -359,22 +388,17 @@ impl SettingsWindow {
             cx.subscribe_in(
                 &field,
                 window,
-                move |this: &mut Self, field, _: &TextChanged, _, cx| {
-                    let name = field.read(cx).text().trim().to_owned();
-                    if !name.is_empty() {
-                        let space = space.clone();
-                        crate::app::update_store(&this.shell, cx, |b| {
-                            b.update_space(
-                                &space,
-                                bay_state::store::SpacePatch {
-                                    name: Some(name),
-                                    ..Default::default()
-                                },
-                            )
-                        });
-                    }
+                move |this: &mut Self, field, _: &TextSubmitted, _, cx| {
+                    this.commit_space_name(&space, field, cx)
                 },
             )
+            .detach();
+            let (space, weak_field) = (id.clone(), field.downgrade());
+            cx.on_blur(&field.focus_handle(cx), window, move |this, _, cx| {
+                if let Some(field) = weak_field.upgrade() {
+                    this.commit_space_name(&space, &field, cx);
+                }
+            })
             .detach();
             (id, field)
         });
@@ -744,9 +768,17 @@ impl SettingsWindow {
                             "rgba(0,0,0,0.06)"
                         }))
                         .child(
-                            Icon::new("magnifyingglass")
-                                .size(12.)
-                                .color(color(&theme.text_secondary)),
+                            div()
+                                .size(px(14.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("magnifyingglass")
+                                        .size(12.)
+                                        .color(color(&theme.text_secondary)),
+                                ),
                         )
                         .child(
                             div()
@@ -966,6 +998,22 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
+        if self.rendered_pane != pane_key {
+            self.rendered_pane = pane_key;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            self.pane_state.recording = None;
+            self.pane_state.shortcut_query = None;
+            self.pane_state.shortcut_filter = Default::default();
+            self.pane_state.hovered_field = None;
+            self.awake_field
+                .update(cx, |field, cx| field.set_text("", cx));
+            self.awake_error = None;
+            self.data.password_search = None;
+            self.data.import_status.clear();
+            self.data.export_status.clear();
+            self.data.extension_link = None;
+        }
         let spaces = &self.shell.read(cx).store.spaces;
         self.data
             .space
@@ -983,7 +1031,12 @@ impl Render for SettingsWindow {
         }
         crate::telemetry::settings(&self.nav.pane);
         controls::prepare(
-            format!("{}:{:?}", self.nav.pane, self.nav.space_id),
+            format!(
+                "{:?}:{}:{:?}",
+                cx.entity().entity_id(),
+                self.nav.pane,
+                self.nav.space_id
+            ),
             cx.reduce_motion(),
         );
         let theme = self.theme(window, cx);
@@ -1022,9 +1075,9 @@ impl Render for SettingsWindow {
             .text_color(color(&theme.text_primary))
             // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
             .line_height(gpui::relative(1.23))
-            .on_key_down(
-                cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
-            )
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                panes::sheet_key(this, e, window, cx)
+            }))
             .child(self.sidebar(&theme, cx))
             .child(
                 div()

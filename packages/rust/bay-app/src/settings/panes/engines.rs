@@ -14,7 +14,9 @@ use super::pane_state::EngineRuleSheet;
 use super::parts::{self, Choice};
 use crate::app::{Shell, update_store};
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::controls::{
+    group, icon_row, row, section_header, set_setting, setting_toggle, toggle,
+};
 
 const ENGINES: &[(&str, &str)] = &[(CHROMIUM, "Chromium"), (WEBKIT, "WebKit")];
 const MODES: &[(&str, &str)] = &[
@@ -59,7 +61,7 @@ fn setting(
 fn open_rule(
     view: &mut SettingsWindow,
     editing: Option<String>,
-    window: &mut gpui::Window,
+    _window: &mut gpui::Window,
     cx: &mut Context<SettingsWindow>,
 ) {
     let engine = editing
@@ -76,7 +78,6 @@ fn open_rule(
         })
         .unwrap_or_else(|| WEBKIT.into());
     let site = parts::text_field("figma.com", editing.as_deref().unwrap_or_default(), cx);
-    window.focus(&gpui::Focusable::focus_handle(site.read(cx), cx), cx);
     view.pane_state.engine_rule = Some(EngineRuleSheet {
         editing,
         site,
@@ -217,8 +218,9 @@ pub(super) fn pane(
         PROTECTED_VIDEO_SITES[..3].join(", "),
         PROTECTED_VIDEO_SITES.len() - 3
     );
-    let mut rules = vec![row(
+    let mut rules = vec![icon_row(
         theme,
+        super::site_icon(&shell, "https://www.netflix.com", theme, cx),
         "Streaming sites",
         Some(&streaming_text),
         Some(stream_switch),
@@ -257,22 +259,18 @@ pub(super) fn pane(
         )
         .on_click(move |_, _, cx| update_store(&s, cx, |b| b.set_site_rule(&name, None, None)))
         .into_any_element();
-        let identity = div()
+        let controls = div()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .child(super::site_icon(
-                &shell,
-                &format!("https://{site}"),
-                theme,
-                cx,
-            ))
-            .child(SharedString::from(site));
-        rules.push(parts::rich_row(
+            .gap(px(12.))
+            .children([picker, edit, remove])
+            .into_any_element();
+        rules.push(icon_row(
             theme,
-            identity,
-            Some(parts::description(theme, "And its subdomains", None)),
-            vec![picker, edit, remove],
+            super::site_icon(&shell, &format!("https://{site}"), theme, cx),
+            &site,
+            Some("And its subdomains"),
+            Some(controls),
         ));
     }
     out.push(group(theme, rules));
@@ -292,19 +290,18 @@ pub(super) fn pane(
         cx,
     )];
     rows.extend(passkeys(view, theme, cx));
-    rows.push(row(
-        theme,
-        "How engines differ",
-        None,
-        Some(
-            crate::pages::button("engine-differences", "Learn more…", false, theme)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.pane_state.engine_differences = true;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ),
-    ));
+    rows.push(
+        super::kit::pressable_row(
+            "engine-differences",
+            theme,
+            row(theme, "How engines differ", None, None),
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.pane_state.engine_differences = true;
+            cx.notify();
+        }))
+        .into_any_element(),
+    );
     out.push(group(theme, rows));
     out
 }
@@ -417,8 +414,16 @@ pub(super) fn sheet(
             theme,
             vec![
                 parts::sheet_title("How Engines Differ"),
-                group(theme, rows),
-                done,
+                div()
+                    .mt(px(14.))
+                    .child(group(theme, rows))
+                    .into_any_element(),
+                div()
+                    .mt(px(18.))
+                    .flex()
+                    .justify_end()
+                    .child(done)
+                    .into_any_element(),
             ],
             |view, _| view.pane_state.engine_differences = false,
             cx,
@@ -451,10 +456,24 @@ pub(super) fn sheet(
             "Add Site Rule"
         }),
         parts::labelled(theme, "Site", parts::field_box(theme, &rule.site), None),
-        parts::labelled(theme, "Opens in", picker, None),
+        div()
+            .mt(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().text_size(px(13.)).child("Opens in"))
+            .child(picker)
+            .into_any_element(),
     ];
     if let Some(error) = error {
-        body.push(parts::description(theme, error, Some("#FF453A")));
+        body.push(
+            div()
+                .mt(px(10.))
+                .text_size(px(12.))
+                .text_color(bay_widgets::color("#FF453A"))
+                .child(SharedString::from(error))
+                .into_any_element(),
+        );
     }
     let actions = div()
         .mt(px(18.))
@@ -495,7 +514,16 @@ pub(super) fn sheet(
         div()
             .absolute()
             .inset_0()
-            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                use gpui::Focusable;
+                if !view
+                    .pane_state
+                    .engine_rule
+                    .as_ref()
+                    .is_some_and(|rule| rule.site.focus_handle(cx).is_focused(window))
+                {
+                    return;
+                }
                 match event.keystroke.key.as_str() {
                     "enter" => {
                         cx.stop_propagation();

@@ -263,9 +263,17 @@ pub(super) fn pane(
                 .items_center()
                 .gap(px(10.))
                 .child(
-                    Icon::new("lock.fill")
-                        .size(26.)
-                        .color(color(&theme.text_tertiary)),
+                    div()
+                        .size(px(36.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("lock.fill")
+                                .size(26.)
+                                .color(color(&theme.text_tertiary)),
+                        ),
                 )
                 .child(
                     div()
@@ -273,11 +281,12 @@ pub(super) fn pane(
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child("Passwords are locked"),
                 )
-                .child(kit::note(
-                    "Unlock with Touch ID or your login password to see them.",
-                    12.,
-                    &theme.text_secondary,
-                ))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(&theme.text_secondary))
+                        .child("Unlock with Touch ID or your login password to see them."),
+                )
                 .child(
                     kit::button("unlock-passwords", "Unlock", Kind::Primary, true, theme)
                         .mt(px(6.))
@@ -329,7 +338,7 @@ pub(super) fn pane(
         Some(
             div()
                 .w(px(200.))
-                .child(crate::pages::search_box(theme, search.into_any_element()))
+                .child(crate::settings::controls::search_field(theme, &search, cx))
                 .into_any_element(),
         ),
     ));
@@ -420,28 +429,6 @@ fn with_sheet(this: &mut SettingsWindow, change: impl FnOnce(&mut PasswordSheet)
     if let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut() {
         change(sheet);
     }
-}
-
-pub(super) fn submit(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
-        return;
-    };
-    if sheet.editing.is_some() {
-        save(this, cx);
-    } else {
-        this.data.sheet = None;
-        cx.notify();
-    }
-}
-
-pub(super) fn escape(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut() else {
-        return;
-    };
-    if sheet.editing.take().is_none() {
-        this.data.sheet = None;
-    }
-    cx.notify();
 }
 
 fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {

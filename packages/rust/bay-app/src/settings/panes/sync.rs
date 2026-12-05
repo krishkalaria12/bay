@@ -185,34 +185,15 @@ fn sync_icon(on: bool, theme: &Theme) -> AnyElement {
     .into_any_element()
 }
 
-/// A space's round badge: its icon, or its initial, on its colour (SpaceBadge).
-fn space_badge(name: &str, swatch: &str, icon: Option<&str>) -> AnyElement {
-    let mark = icon
-        .filter(|i| !i.is_empty() && !i.contains('.'))
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            name.chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string())
-                .unwrap_or_default()
-        });
+fn symbol(name: &str, theme: &Theme) -> AnyElement {
     div()
-        .size(px(24.))
-        .rounded(px(12.))
+        .w(px(24.))
+        .h(px(20.))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .bg(color(swatch))
-        .text_size(px(12.))
-        .text_color(gpui::white())
-        .child(SharedString::from(mark))
-        .into_any_element()
-}
-
-fn symbol(name: &str, theme: &Theme) -> AnyElement {
-    Icon::new(name)
-        .size(15.)
-        .color(color(&theme.icon))
+        .child(Icon::new(name).size(15.).color(color(&theme.icon)))
         .into_any_element()
 }
 
@@ -325,7 +306,7 @@ fn off(
     let buttons = if has_data {
         div()
             .flex()
-            .gap(px(8.))
+            .gap(px(12.))
             .child(
                 kit::button("sync-other", "Other Options", Kind::Plain, true, theme).on_click(
                     cx.listener(move |view, _, _, cx| {
@@ -346,7 +327,7 @@ fn off(
     } else {
         div()
             .flex()
-            .gap(px(8.))
+            .gap(px(12.))
             .child(phrase(Kind::Plain, !no_icloud))
             .child(
                 kit::button(
@@ -385,13 +366,12 @@ fn off(
     if no_icloud {
         rows.push(icon_row(
             theme,
-            Icon::new("exclamationmark.icloud")
+            div().w(px(28.)).h(px(20.)).flex().items_center().justify_center().child(Icon::new("exclamationmark.icloud")
                 .size(14.)
-                .color(color("#FF9500"))
-                .into_any_element(),
+                .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
-            None,
+            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Plain, true, theme).on_click(|_, _, _| { bay_engine::macos::system::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane"); }).into_any_element()),
         ));
     }
     let failure = view.pane_state.sync_failure.clone();
@@ -410,6 +390,7 @@ fn off(
     }
     out.push(
         kit::note(model::NO_SERVER, 11.5, &theme.text_tertiary)
+            .line_height(px(15.))
             .mt(px(12.))
             .into_any_element(),
     );
@@ -477,7 +458,7 @@ fn on(
         )
         .on_click(cx.listener(|view, _, _, cx| show(view, "connect", cx)))
     };
-    let buttons = div().flex().gap(px(8.)).child(first).child(
+    let buttons = div().flex().gap(px(12.)).child(first).child(
         kit::button("sync-advanced", "Advanced…", Kind::Plain, true, theme)
             .on_click(cx.listener(move |view, _, _, cx| advanced(exists, view, cx))),
     );
@@ -525,7 +506,7 @@ fn on(
         "Phones",
         Some("Your iPhone or Android phone syncs through Bay’s relay, which keeps the same encrypted files as your sync folder and can’t read them."),
     ));
-    let relay_off = locked || !ui.relay_available;
+    let relay_off = locked;
     let relay_on = ui.relay;
     out.push(group(
         theme,
@@ -577,7 +558,8 @@ fn on(
         "Spaces",
         Some("Choose which spaces sync on this Mac. Each syncs on its own."),
     ));
-    let spaces: Vec<(String, String, String, Option<String>)> = {
+    type SpaceSummary = (String, String, String, Option<String>, Option<String>);
+    let spaces: Vec<SpaceSummary> = {
         let b = &view.shell.read(cx).store;
         b.space_order
             .iter()
@@ -589,19 +571,24 @@ fn on(
                     s.name.clone(),
                     s.color.clone(),
                     s.icon.clone(),
+                    s.theme
+                        .as_ref()
+                        .and_then(Option::as_ref)
+                        .and_then(|t| t.colors.first())
+                        .cloned(),
                 )
             })
             .collect()
     };
     let mut space_rows: Vec<AnyElement> = spaces
         .iter()
-        .map(|(id, name, colour, icon)| {
+        .map(|(id, name, colour, icon, theme_colour)| {
             let link = ui.profiles.get(id);
             let synced = link.is_some_and(|l| l.enabled);
             let space = id.clone();
             row_with_icon(
                 theme,
-                space_badge(name, bay_theme::space_color(colour).swatch, icon.as_deref()),
+                kit::space_badge(name, colour, theme_colour.as_deref(), icon.as_deref(), 24.),
                 name,
                 None,
                 toggle(
@@ -625,11 +612,7 @@ fn on(
         let sync_id = p.sync_id.clone();
         space_rows.push(row_with_icon(
             theme,
-            space_badge(
-                &p.name,
-                bay_theme::space_color(&p.color).swatch,
-                p.icon.as_deref(),
-            ),
+            kit::space_badge(&p.name, &p.color, None, p.icon.as_deref(), 24.),
             &p.name,
             Some("On your other devices"),
             kit::button(

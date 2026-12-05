@@ -83,10 +83,19 @@ pub fn pressable_row(
         .role(gpui::Role::Button)
         .child(div().flex_1().min_w_0().child(row))
         .child(
-            Icon::new("chevron.right")
-                .size(11.)
-                .weight(600)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .w(px(12.))
+                .h(px(14.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("chevron.right")
+                        .size(11.)
+                        .weight(600)
+                        .color(color(&theme.text_tertiary)),
+                ),
         )
 }
 
@@ -131,7 +140,7 @@ pub fn pop_up(
         .find(|(v, _)| v == current)
         .map_or(String::new(), |(_, t)| t.clone());
     let current = current.to_owned();
-    crate::pages::pop_up(id, &shown, min_width, theme)
+    crate::settings::controls::pop_up(id, &shown, min_width, theme)
         .on_click(move |_, _, cx| {
             let items: Vec<MenuItem> = options
                 .iter()

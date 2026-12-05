@@ -77,7 +77,7 @@ pub(super) fn spaces(
         .to_owned();
     let picker = {
         let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
-        crate::pages::pop_up("default-space", &default_name, 160., theme)
+        crate::settings::controls::pop_up("default-space", &default_name, 160., theme)
             .on_click(move |_, _, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
@@ -286,7 +286,6 @@ pub(super) fn space_details(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let shell = view.shell.clone();
-    let form = form_colors(theme.dark);
     let Some(profile) = shell.read(cx).store.spaces.get(space).cloned() else {
         return vec![not_yet(theme, "square.stack.fill", "This space is gone")];
     };
@@ -556,17 +555,23 @@ pub(super) fn space_details(
                         "Open new windows with this space."
                     }),
                     Some(
-                        button("space-default", "Make Default", false, theme)
-                            .when(is_default, |b| b.opacity(0.5))
-                            .on_click({
-                                let (shell, space) = (shell.clone(), space_owned.clone());
-                                move |_, _, cx| {
-                                    if !is_default {
-                                        update_store(&shell, cx, |b| b.set_default_space(&space));
-                                    }
+                        crate::settings::controls::button(
+                            "space-default",
+                            "Make Default",
+                            crate::settings::controls::ButtonKind::Default,
+                            None,
+                            !is_default,
+                            theme,
+                        )
+                        .on_click({
+                            let (shell, space) = (shell.clone(), space_owned.clone());
+                            move |_, _, cx| {
+                                if !is_default {
+                                    update_store(&shell, cx, |b| b.set_default_space(&space));
                                 }
-                            })
-                            .into_any_element(),
+                            }
+                        })
+                        .into_any_element(),
                     ),
                 ),
                 row(
@@ -591,16 +596,23 @@ pub(super) fn space_details(
                         "Removes its tabs, history, bookmarks, passwords, extensions and site data."
                     }),
                     Some(
-                        button("space-delete", "Delete…", false, theme)
-                            .text_color(color(form.destructive))
-                            .when(only, |b| b.opacity(0.5))
-                            .on_click(cx.listener({
+                        crate::settings::controls::button(
+                            "space-delete",
+                            "Delete…",
+                            crate::settings::controls::ButtonKind::Destructive,
+                            None,
+                            !only,
+                            theme,
+                        )
+                        .when(!only, |button| {
+                            button.on_click(cx.listener({
                                 let space = space_owned.clone();
                                 move |this, _, _, cx| {
                                     crate::prompts::delete_space(&this.shell, SETTINGS, &space, cx)
                                 }
                             }))
-                            .into_any_element(),
+                        })
+                        .into_any_element(),
                     ),
                 ),
             ],

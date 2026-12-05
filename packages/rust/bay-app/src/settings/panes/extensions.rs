@@ -201,7 +201,7 @@ pub(super) fn pane(
     let field = view
         .data
         .extension_link
-        .get_or_insert_with(|| kit::new_field("Web Store link or extension ID", "", cx))
+        .get_or_insert_with(|| kit::new_field("chromewebstore.google.com/detail/…", "", cx))
         .clone();
     let can_add = !field.read(cx).text().trim().is_empty();
     let to = profile.clone();

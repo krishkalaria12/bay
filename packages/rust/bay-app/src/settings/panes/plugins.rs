@@ -234,7 +234,7 @@ fn setting_row(
                 .map(|o| Choice::Option(o.value.clone(), o.title.clone()))
                 .collect(),
             value.as_str().unwrap_or_default(),
-            150.,
+            120.,
             false,
             theme,
             move |v, cx| set(&pid, &key, json!(v), cx),

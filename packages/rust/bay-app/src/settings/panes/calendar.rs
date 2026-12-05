@@ -62,10 +62,12 @@ pub(super) fn preview_toggle(theme: &Theme) -> AnyElement {
     )
 }
 
-fn access_row(access: CalendarAccess, count: usize, theme: &Theme) -> AnyElement {
+fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme) -> AnyElement {
     let connected = access == CalendarAccess::Full;
     let denied = matches!(access, CalendarAccess::Denied | CalendarAccess::Restricted);
-    let text = if connected {
+    let text = if fixture {
+        "Development build: using calendar-fixture.json".to_owned()
+    } else if connected {
         format!(
             "Connected · {}",
             if count == 1 {
@@ -210,6 +212,7 @@ pub(super) fn pane(
     let fixture = crate::calendar::with(|c| {
         (c.access == crate::calendar::Access::Fixture).then(|| c.calendars.clone())
     });
+    let is_fixture = fixture.is_some();
     let (access, calendars) = match fixture {
         Some(list) => (
             CalendarAccess::Full,
@@ -258,7 +261,10 @@ pub(super) fn pane(
                 "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app's accounts.",
             ),
         ),
-        group(theme, vec![access_row(access, calendars.len(), theme)]),
+        group(
+            theme,
+            vec![access_row(access, calendars.len(), is_fixture, theme)],
+        ),
         section_header(theme, "Meeting alerts", None),
         group(
             theme,
@@ -335,11 +341,14 @@ pub(super) fn pane(
         ));
         out.push(group(theme, lists));
     } else if access == CalendarAccess::Full {
-        out.push(parts::note(
-            theme,
-            "No calendars found. Add accounts in the Calendar app.",
-            None,
-        ));
+        out.push(
+            div()
+                .mt(px(12.))
+                .text_size(px(12.))
+                .text_color(color(&theme.text_secondary))
+                .child("No calendars found. Add accounts in the Calendar app.")
+                .into_any_element(),
+        );
     }
     out
 }

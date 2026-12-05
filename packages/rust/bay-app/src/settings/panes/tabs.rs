@@ -390,7 +390,15 @@ fn layout_choice(
                 .items_center()
                 .gap(px(5.))
                 .when(selected, |d| {
-                    d.child(Icon::new("checkmark.circle.fill").size(12.).color(accent))
+                    d.child(
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
+                    )
                 })
                 .child(
                     div()

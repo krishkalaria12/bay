@@ -147,9 +147,17 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     .gap(px(4.))
                     .when(selected, |d| {
                         d.child(
-                            Icon::new("checkmark.circle.fill")
-                                .size(11.)
-                                .color(color(form.accent)),
+                            div()
+                                .size(px(13.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("checkmark.circle.fill")
+                                        .size(11.)
+                                        .color(color(form.accent)),
+                                ),
                         )
                     })
                     .child(

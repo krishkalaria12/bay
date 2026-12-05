@@ -307,7 +307,7 @@ pub(super) fn pane(
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().child(crate::pages::search_box(theme, query.into_any_element())))
+            .child(div().flex_1().child(crate::settings::controls::search_field(theme, &query, cx)))
             .child(filter_pop_up)
             .child(reset_all)
             .into_any_element(),

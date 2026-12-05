@@ -178,7 +178,7 @@ pub fn pop_up(
         })
         .unwrap_or_default();
     let current = current.to_owned();
-    crate::pages::pop_up(id.into(), &shown, min_width, theme)
+    crate::settings::controls::pop_up(id.into(), &shown, min_width, theme)
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
             d.on_click(move |_, _, cx| {

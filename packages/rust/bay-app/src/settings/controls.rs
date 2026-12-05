@@ -16,6 +16,30 @@ thread_local! {
     /// The setting the sidebar's search chose, by title, and where its row was last drawn (useSearchHighlight).
     static MARK: std::cell::RefCell<Option<(String, Option<gpui::Bounds<gpui::Pixels>>)>> =
         const { std::cell::RefCell::new(None) };
+    static BOUNDS: std::cell::RefCell<std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// Layout measurements for the background harness, with no input or field contents.
+pub fn geometry() -> serde_json::Value {
+    BOUNDS.with_borrow(|bounds| serde_json::Value::Object(bounds.iter().map(|(id, b)| {
+        (id.clone(), serde_json::json!({"x": f32::from(b.left()), "y": f32::from(b.top()), "width": f32::from(b.size.width), "height": f32::from(b.size.height)}))
+    }).collect()))
+}
+
+pub fn probe(id: impl Into<String>) -> AnyElement {
+    let id = id.into();
+    gpui::canvas(
+        move |bounds, _, _| {
+            BOUNDS.with_borrow_mut(|all| {
+                all.insert(id.clone(), bounds);
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
 }
 
 /// Marks the setting with this title for a moment (None: none).
@@ -64,6 +88,7 @@ pub fn section_header_with(
     let mark = marked(title);
     div()
         .relative()
+        .child(probe(format!("section-{title}")))
         .when(mark, |d| d.child(mark_probe()))
         .mt(px(22.))
         .mb(px(8.))
@@ -127,6 +152,7 @@ pub fn row(
     let mark = marked(title);
     div()
         .relative()
+        .child(probe(format!("row-{title}")))
         .when(mark, |d| {
             d.bg(color(&format!("{}2E", form_colors(theme.dark).accent)))
                 .child(mark_probe())
@@ -204,6 +230,7 @@ thread_local! {
 
 /// A pane remount starts each switch at its current value, as useSharedValue does.
 pub fn prepare(pane: String, reduced: bool) {
+    BOUNDS.with_borrow_mut(|bounds| bounds.clear());
     PANE.with_borrow_mut(|previous| {
         if *previous != pane {
             FLIPS.with_borrow_mut(|switches| switches.clear());
@@ -276,6 +303,8 @@ pub fn toggle(
     };
     div()
         .id(id)
+        .relative()
+        .child(probe(format!("toggle-{key}")))
         .flex_none()
         .w(px(32.))
         .h(px(18.))
@@ -365,7 +394,7 @@ pub fn pop_up_row(
         .find(|(v, _)| *v == current)
         .map_or("", |(_, t)| *t);
     let current = current.to_owned();
-    let control = crate::pages::pop_up(
+    let control = pop_up(
         SharedString::from(format!("popup-{title}")),
         shown,
         min_width,
@@ -382,6 +411,22 @@ pub fn pop_up_row(
     })
     .into_any_element();
     row(theme, title, description, Some(control))
+}
+
+/// The native form's intrinsic minimum resolves to this width; keep that constraint local to Settings.
+pub fn pop_up(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    width: f32,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let probe = probe(format!("popup-{id}"));
+    crate::pages::pop_up(id, title, width, theme)
+        .relative()
+        .child(probe)
+        .flex_none()
+        .w(px(width))
 }
 
 /// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
@@ -410,8 +455,12 @@ pub fn button(
         ButtonKind::Link => color(form.accent),
         ButtonKind::Default => color(&theme.text_primary),
     };
+    let id = id.into();
+    let probe = probe(format!("button-{id}"));
     let base = div()
-        .id(id.into())
+        .id(id)
+        .relative()
+        .child(probe)
         .flex_none()
         .flex()
         .items_center()
@@ -480,6 +529,77 @@ pub fn field_box(
         .border_color(color(form.field_border))
         .text_size(px(13.))
         .child(div().flex_1().min_w_0().child(field.clone()))
+        .into_any_element()
+}
+
+/// SearchField in Settings, including its clear button and Escape behavior.
+pub fn search_field(
+    theme: &Theme,
+    field: &Entity<bay_widgets::text_input::TextInput>,
+    cx: &mut App,
+) -> AnyElement {
+    let form = form_colors(theme.dark);
+    field.update(cx, |field, cx| {
+        field.style(color(&theme.text_tertiary).into(), 13., cx)
+    });
+    let clear = field.clone();
+    let escape = field.clone();
+    let nonempty = !field.read(cx).text().is_empty();
+    let id = format!("settings-search-{:?}", field.entity_id());
+    div()
+        .id(SharedString::from(id.clone()))
+        .relative()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded(px(8.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .child(probe(id))
+        .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                escape.update(cx, |field, cx| field.set_text("", cx));
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            div()
+                .size(px(14.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(12.)
+                        .color(color(&theme.text_secondary)),
+                ),
+        )
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .when(nonempty, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "settings-search-clear-{:?}",
+                        field.entity_id()
+                    )))
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .tooltip(bay_widgets::tooltip("Clear"))
+                    .on_click(move |_, _, cx| clear.update(cx, |field, cx| field.set_text("", cx)))
+                    .child(
+                        Icon::new("xmark.circle.fill")
+                            .size(12.)
+                            .color(color(&theme.text_tertiary)),
+                    ),
+            )
+        })
         .into_any_element()
 }
 
