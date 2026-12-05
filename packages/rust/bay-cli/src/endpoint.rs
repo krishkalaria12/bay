@@ -399,5 +399,9 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         assert!(dir.ends_with("in.krishkalaria.bay"));
+        #[cfg(windows)]
+        assert!(dir.ends_with(std::path::Path::new("Bay").join("User Data")));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert!(dir.ends_with("bay"));
     }
 }

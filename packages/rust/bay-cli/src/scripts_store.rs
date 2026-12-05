@@ -392,6 +392,8 @@ struct Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
+        #[cfg(not(unix))]
+        let _ = self.file.unlock();
         #[cfg(unix)]
         {
             use std::os::unix::io::AsRawFd;
@@ -421,6 +423,7 @@ fn acquire_lock(path: &Path) -> Result<Option<Lock>, StoreError> {
     let file = match options.open(path) {
         Ok(file) => file,
         Err(error) => {
+            #[cfg(unix)]
             if error.raw_os_error() == Some(libc::ELOOP) {
                 return Err(StoreError::new(format!(
                     "{} is a symbolic link",

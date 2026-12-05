@@ -219,8 +219,8 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0);
-    let cutoff = now - (days * 86_400_000.0) as i64 + CHROME_EPOCH_OFFSET * 1000;
-    let cutoff = cutoff as f64 * 1000.0;
+    let cutoff = ((now as f64 - days * 86_400_000.0) * 1000.0
+        + (CHROME_EPOCH_OFFSET as f64 * 1_000_000.0)) as i64;
     let mut rows: Vec<HistoryRow> = Vec::new();
 
     for spot in chosen {
@@ -228,7 +228,7 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
         let folder = chromium_root(&data).join(&spot.directory);
         let work = Work::new()?;
 
-        match read_history(&folder.join("History"), work.path(), deadline, &spot.name) {
+        match read_history(&folder.join("History"), work.path(), deadline, cutoff) {
             Ok(found) => rows.extend(found.into_iter().map(|mut row| {
                 row.space = spot.name.clone();
 
@@ -239,8 +239,6 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
     }
 
     rows.sort_by_key(|row| std::cmp::Reverse(row.last_visit));
-    let cutoff = cutoff as i64;
-    let _ = cutoff;
 
     let mut result: Vec<Value> = if options.get("domains").and_then(Value::as_bool) == Some(true) {
         let mut rolled: Vec<(String, String, Value)> = Vec::new();
@@ -314,7 +312,6 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
         }
     }
 
-    let _ = cutoff;
     Ok(Value::Array(result))
 }
 
@@ -349,15 +346,15 @@ fn read_history(
     path: &Path,
     work: &Path,
     deadline: Instant,
-    _space: &str,
+    cutoff: i64,
 ) -> Result<Vec<HistoryRow>, String> {
     let snapshot = snapshot(path, work, deadline)?;
-    let rows = query_history(&snapshot)?;
+    let rows = query_history(&snapshot, cutoff)?;
 
     Ok(rows)
 }
 
-fn query_history(path: &Path) -> Result<Vec<HistoryRow>, String> {
+fn query_history(path: &Path, cutoff: i64) -> Result<Vec<HistoryRow>, String> {
     let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     let mut statement = database
@@ -374,7 +371,7 @@ fn query_history(path: &Path) -> Result<Vec<HistoryRow>, String> {
     let rows = statement
         .query_map(
             rusqlite::params![
-                0i64,
+                cutoff,
                 SUBFRAME_TRANSITIONS[0],
                 SUBFRAME_TRANSITIONS[1],
                 MAX_ROWS
@@ -703,5 +700,93 @@ mod tests {
                 .unwrap()
                 .is_match(&text)
         );
+    }
+
+    #[test]
+    fn history_counts_only_visits_inside_the_requested_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("History");
+        let database = Connection::open(&path).unwrap();
+        database.execute_batch(
+            "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, hidden INTEGER, visit_count INTEGER);
+             CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER);
+             INSERT INTO urls VALUES (1, 'https://example.com/recent', 'Recent', 0, 3),
+                                     (2, 'https://example.com/old', 'Old', 0, 1);
+             INSERT INTO visits VALUES (1, 1, 100, 0), (2, 1, 1100, 0), (3, 1, 1200, 0), (4, 2, 200, 0);"
+        ).unwrap();
+        drop(database);
+
+        let recent = query_history(&path, 1000).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].url, "https://example.com/recent");
+        assert_eq!(recent[0].visits, 2);
+        assert_eq!(recent[0].total_visits, 3);
+        assert_eq!(recent[0].last_visit, 1200);
+        assert_eq!(query_history(&path, 0).unwrap().len(), 2);
+        assert!(query_history(&path, 1201).unwrap().is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn days_filters_saved_history_and_domain_counts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let chromium = chromium_root(root.path());
+        let profile = chromium.join("Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        let control = chromium.join("BayControl.json");
+        std::fs::write(
+            &control,
+            json!({
+                "port": 9222, "browser": "/devtools/browser/test",
+                "token": "history-test-secret-123456", "pid": std::process::id(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&control, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let documents = documents_root(root.path());
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(
+            documents.join("session.json"),
+            json!({
+                "version": 2, "spaces": { "default": { "name": "Personal" } },
+                "spaceOrder": ["default"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let database = Connection::open(profile.join("History")).unwrap();
+        database.execute_batch(
+            "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, hidden INTEGER, visit_count INTEGER);
+             CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER);
+             INSERT INTO urls VALUES (1, 'https://example.com/recent', 'Recent', 0, 2),
+                                     (2, 'https://old.example/old', 'Old', 0, 1);"
+        ).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as i64
+            + CHROME_EPOCH_OFFSET * 1_000_000;
+        let recent = now - 3_600_000_000;
+        let old = now - 3 * 86_400_000_000;
+        database
+            .execute(
+                "INSERT INTO visits VALUES (1, 1, ?1, 0), (2, 1, ?2, 0), (3, 2, ?2, 0)",
+                [recent, old],
+            )
+            .unwrap();
+        drop(database);
+
+        let read = |options| history(Some(root.path().to_owned()), &options).unwrap();
+        let pages = read(json!({ "days": 1 }));
+        assert_eq!(pages.as_array().unwrap().len(), 1);
+        assert_eq!(pages[0]["visits"], 1);
+        let domains = read(json!({ "days": 1, "domains": true }));
+        assert_eq!(domains.as_array().unwrap().len(), 1);
+        assert_eq!(domains[0]["domain"], "example.com");
+        assert_eq!(domains[0]["visits"], 1);
+        assert_eq!(read(json!({ "days": 4 })).as_array().unwrap().len(), 2);
     }
 }
