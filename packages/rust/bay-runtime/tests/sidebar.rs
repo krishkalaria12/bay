@@ -317,3 +317,19 @@ fn compact_density_shrinks_rows_and_tiles_but_keeps_their_gaps() {
     }
     assert!(compact.height < roomy.height);
 }
+
+#[test]
+fn an_empty_pinned_section_keeps_its_drop_zone_above_the_line() {
+    let mut s = Browser::with_clock(
+        bay_state::store::resolve_typed,
+        Clock::Manual(Cell::new(1_764_000_000_000.0)),
+    );
+    let w = s.create_window(CreateWindow {
+        url: Some("https://page.example".into()),
+        ..Default::default()
+    });
+    let layout = sidebar_layout(&s, &w, None, INNER, true);
+    let title = layout.row("space-title").unwrap();
+    let line = layout.row("divider").unwrap();
+    assert_eq!(line.y, title.y + title.height + 12.);
+}

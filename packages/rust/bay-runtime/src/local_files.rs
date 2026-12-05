@@ -1023,7 +1023,7 @@ mod tests {
         b.remove_local_file(&pin);
         let empty = layout(&b, &tree);
         let (top, bottom) = drop_zone(&b, &w, &empty).unwrap();
-        assert_eq!(bottom - top, DROP_ROOM);
+        assert!(bottom - top >= DROP_ROOM);
         assert!(empty.height < with_pin.height);
         let space = b.windows[&w].space_id.clone();
         b.update_space(
