@@ -97,7 +97,7 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+    let bounds = Bounds::centered(None, size(px(820.), px(640.)), cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
