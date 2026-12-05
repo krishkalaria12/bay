@@ -134,6 +134,7 @@ pub(super) fn shortcut_field(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -176,6 +177,7 @@ pub(super) fn shortcut_field(
                     .focusable()
                     .tab_stop(true)
                     .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                     .size(px(14.))
                     .flex()
                     .items_center()

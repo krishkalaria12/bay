@@ -75,6 +75,7 @@ pub fn pressable_row(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .child(div().flex_1().min_w_0().child(row))
         .child(
             div()
@@ -116,6 +117,7 @@ pub fn icon_button(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .aria_label(tip)
         .tooltip(bay_widgets::tooltip(tip))
         .child(Icon::new(icon).size(11.).color(color(&theme.icon)))

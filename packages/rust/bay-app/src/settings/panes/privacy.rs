@@ -1115,6 +1115,7 @@ fn filter_lists_sheet(
                         .focusable()
                         .tab_stop(true)
                         .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                         .flex()
                         .items_center()
                         .gap(px(7.))

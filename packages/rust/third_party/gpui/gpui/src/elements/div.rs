@@ -1576,6 +1576,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Paint a custom focus indicator after this element when it has keyboard focus.
+    fn on_focus_visible_paint(
+        mut self,
+        paint: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().focus_visible_painter = Some(Box::new(paint));
+        self
+    }
+
     /// Set the overflow x and y to scroll.
     fn overflow_scroll(mut self) -> Self {
         self.interactivity().base_style.overflow.x = Some(Overflow::Scroll);
@@ -2258,6 +2267,7 @@ pub struct Interactivity {
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) keyboard_click_on_key_down: bool,
+    pub(crate) focus_visible_painter: Option<Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>>,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
@@ -2762,6 +2772,15 @@ impl Interactivity {
                                         }
 
                                         f(&style, window, cx);
+                                        if window.last_input_was_keyboard()
+                                            && self
+                                                .tracked_focus_handle
+                                                .as_ref()
+                                                .is_some_and(|h| h.is_focused(window))
+                                            && let Some(paint) = &self.focus_visible_painter
+                                        {
+                                            paint(bounds, window, cx);
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3433,7 +3452,7 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let source_bounds = hitbox.bounds;
                     move |window: &Window| {
-                        !window.last_input_was_keyboard()
+                        !window.hover_suppressed()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.contains(&window.mouse_position())
                     }
@@ -5934,6 +5953,44 @@ mod tests {
         focus_and_draw(&mut cx, window, &focus_a);
         key_down(&mut cx, window, "cmd-enter");
         assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    struct FocusPaintTest {
+        focus: FocusHandle,
+        paints: Rc<Cell<usize>>,
+    }
+
+    impl Render for FocusPaintTest {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let paints = self.paints.clone();
+            div()
+                .id("focus-painter")
+                .size(px(40.))
+                .track_focus(&self.focus)
+                .on_focus_visible_paint(move |_, _, _| paints.set(paints.get() + 1))
+        }
+    }
+
+    #[test]
+    fn keyboard_focus_painter_only_runs_for_the_focused_element() {
+        let mut cx = TestAppContext::single();
+        let (focus, other) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let paints = Rc::new(Cell::new(0));
+        let window = cx
+            .add_window({
+                let focus = focus.clone();
+                let paints = paints.clone();
+                move |_, _| FocusPaintTest { focus, paints }
+            })
+            .into();
+        focus_and_draw(&mut cx, window, &focus);
+        assert_eq!(paints.get(), 0);
+        key_down(&mut cx, window, "space");
+        focus_and_draw(&mut cx, window, &focus);
+        assert!(paints.get() > 0);
+        paints.set(0);
+        focus_and_draw(&mut cx, window, &other);
+        assert_eq!(paints.get(), 0);
     }
 
     /// Two sibling tab groups, each a focusable container that is *not* itself a

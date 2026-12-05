@@ -85,6 +85,7 @@ pub(super) fn appearance(
             .focusable()
             .tab_stop(true)
             .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
             .on_click(move |_, _, cx| chosen(cx))
             .child(
                 div()

@@ -104,11 +104,18 @@ pub(super) fn spaces(
             let press_id = id.clone();
             let lifted = view.space_reorder.lifted(id);
             let offset = view.space_reorder.offset(id, now) as f32;
+            crate::settings::motion_probe::record(
+                &format!("space-offset-{id}"),
+                offset,
+                0,
+                cx.reduce_motion(),
+            );
             let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
                 .focusable()
                 .tab_stop(true)
                 .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                 .relative()
                 .top(px(offset))
                 .child(crate::settings::controls::probe(format!("space-row-{id}")))
@@ -296,6 +303,7 @@ pub(super) fn space_details(
                 .focusable()
                 .tab_stop(true)
                 .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                 .size(px(20.))
                 .rounded(px(10.))
                 .p(px(2.))
@@ -373,6 +381,7 @@ pub(super) fn space_details(
                     .focusable()
                     .tab_stop(true)
                     .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();

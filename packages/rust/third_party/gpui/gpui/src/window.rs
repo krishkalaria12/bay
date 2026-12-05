@@ -824,7 +824,7 @@ impl HitboxId {
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if window.last_input_was_keyboard() {
+        if window.hover_suppressed() {
             return false;
         }
         self.hit_test(window)
@@ -1446,6 +1446,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    suppress_hover_on_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2675,6 +2676,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            suppress_hover_on_keyboard: true,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -4127,6 +4129,18 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Whether typing clears pointer hover. Disable for controls that retain native mouse-enter state.
+    pub fn set_hover_suppression_on_keyboard(&mut self, suppress: bool) {
+        if self.suppress_hover_on_keyboard != suppress {
+            self.suppress_hover_on_keyboard = suppress;
+            self.refresh();
+        }
+    }
+
+    pub(crate) fn hover_suppressed(&self) -> bool {
+        self.suppress_hover_on_keyboard && self.last_input_was_keyboard()
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -9261,6 +9275,25 @@ mod tests {
         UnderlineStyle, Window, WindowAppearance, WindowOptions, canvas, div, hsla, point, px,
         size,
     };
+
+    #[test]
+    fn keyboard_hover_suppression_can_preserve_pointer_hover() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| EmptyView);
+        cx.update_window(window.into(), |_, window, _| {
+            let hitbox = super::HitboxId(42);
+            window.mouse_hit_test.ids.push(hitbox);
+            window.mouse_hit_test.hover_hitbox_count = 1;
+            window.last_input_modality = super::InputModality::Keyboard;
+            assert!(!hitbox.is_hovered(window));
+            window.set_hover_suppression_on_keyboard(false);
+            assert!(hitbox.is_hovered(window));
+            assert!(window.last_input_was_keyboard());
+            window.set_hover_suppression_on_keyboard(true);
+            assert!(!hitbox.is_hovered(window));
+        })
+        .unwrap();
+    }
 
     #[gpui::test]
     async fn test_focus_handle_release(cx: &mut TestAppContext) {

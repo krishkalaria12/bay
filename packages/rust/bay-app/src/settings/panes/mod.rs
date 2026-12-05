@@ -101,6 +101,7 @@ pub(super) fn choice_card(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .aria_toggled(if selected {
             gpui::Toggled::True
         } else {

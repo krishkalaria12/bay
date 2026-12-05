@@ -3,6 +3,8 @@
 //! brings it back.
 
 pub(crate) mod controls;
+mod focus_ring;
+mod motion_probe;
 mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of, search};
@@ -159,12 +161,23 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
             "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
             "spaceNameDraft": view.space_name.as_ref().map(|(_, field)| field.read(cx).text().to_string()),
             "geometry": controls::geometry(),
+            "motion": motion_probe::describe(),
         })
     })
 }
 
 /// Opens a searched setting through the same navigation and scroll path as the Settings search.
 pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+    if std::env::var("BAY_BACKGROUND").as_deref() == Ok("1") {
+        if let Some(id) = request["recordMotion"].as_str() {
+            motion_probe::start(id.to_owned());
+            return;
+        }
+        if let Some(reduced) = request["reduceMotion"].as_bool() {
+            cx.set_reduce_motion(reduced);
+            return;
+        }
+    }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
         open(shell, Some("privacy"), None, cx);
         if let Some(handle) = shell.read(cx).settings_window {
@@ -193,18 +206,23 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
 impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;
-        let (to, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        let (to, mut changes) = futures::channel::mpsc::unbounded::<bool>();
         bay_engine::macos::swift::subscribe("settings", move |name, _| {
             if name == "settings.blockerChanged" {
-                let _ = to.unbounded_send(());
+                let _ = to.unbounded_send(true);
+            } else if name == "settings.colorsChanged" {
+                focus_ring::invalidate();
+                let _ = to.unbounded_send(false);
             }
         });
         bay_engine::macos::swift::call("settings.watch", &serde_json::json!({}), |_| ());
         cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
+            while let Some(blocker) = changes.next().await {
                 if this
                     .update(cx, |this, cx| {
-                        this.data.blocker.reset();
+                        if blocker {
+                            this.data.blocker.reset();
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -217,6 +235,7 @@ impl SettingsWindow {
     }
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        window.set_hover_suppression_on_keyboard(false);
         Self::follow_blocker(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -470,7 +489,6 @@ impl SettingsWindow {
                     f32::from(offset.y) as f64,
                     -(top - 60.).max(0.) as f64,
                     crate::motion::now(),
-                    cx.reduce_motion(),
                 ));
                 cx.notify();
             }
@@ -865,6 +883,9 @@ impl SettingsWindow {
                                     .focusable()
                                     .tab_stop(true)
                                     .keyboard_click_on_key_down()
+                                    .on_focus_visible_paint(crate::settings::focus_ring::painter(
+                                        theme.dark,
+                                    ))
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
@@ -930,6 +951,9 @@ impl SettingsWindow {
                                         .focusable()
                                         .tab_stop(true)
                                         .keyboard_click_on_key_down()
+                                        .on_focus_visible_paint(
+                                            crate::settings::focus_ring::painter(theme.dark),
+                                        )
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
@@ -1003,6 +1027,7 @@ impl SettingsWindow {
                     d.focusable()
                         .tab_stop(true)
                         .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                         .active(|d| d.opacity(0.6))
                 })
                 .child(
@@ -1121,6 +1146,12 @@ impl Render for SettingsWindow {
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
         self.animate_scroll(window, cx);
+        motion_probe::record(
+            "settings-scroll",
+            f32::from(self.scroll.offset().y),
+            0,
+            cx.reduce_motion(),
+        );
         self.ask_engine(cx);
         let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);

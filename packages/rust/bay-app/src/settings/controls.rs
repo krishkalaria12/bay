@@ -314,7 +314,10 @@ pub fn toggle(
         *seen
     });
     let (off, accent) = (color(form.switch_off), color(form.accent));
+    let trace_key = key.clone();
+    let reduced = REDUCED.get();
     let track = move |d: Div, t: f32| {
+        super::motion_probe::record(&trace_key, t, motion.generation, reduced);
         d.size_full()
             .p(px(1.5))
             .rounded(px(9.))
@@ -355,7 +358,10 @@ pub fn toggle(
         .h(px(18.))
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
-            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         })
         .role(gpui::Role::Switch)
         .aria_toggled(if on {
@@ -486,8 +492,12 @@ pub fn pop_up_enabled(
         .flex_none()
         .w(px(width))
         .when(enabled, |d| {
-            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         })
+        .when(!enabled, |d| d.active(|style| style))
 }
 
 /// The earlier panes' push button, with the same keyboard access as Button.
@@ -505,6 +515,7 @@ pub fn push_button(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
 }
 
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
@@ -512,6 +523,7 @@ pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stat
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
 }
 
 /// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
@@ -556,7 +568,10 @@ pub fn button(
         .role(gpui::Role::Button)
         .when(!enabled, |d| d.opacity(0.45))
         .when(enabled, |d| {
-            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         })
         .when_some(icon, |d, icon| {
             d.child(
@@ -570,11 +585,7 @@ pub fn button(
         });
     let title = SharedString::from(title.to_owned());
     match kind {
-        ButtonKind::Link => base.child(
-            div()
-                .when(enabled, |d| d.hover(|d| d.underline()))
-                .child(title),
-        ),
+        ButtonKind::Link => base.child(div().hover(|d| d.underline()).child(title)),
         ButtonKind::Primary => base
             .h(px(22.))
             .px(px(10.))
@@ -589,10 +600,8 @@ pub fn button(
             .bg(color(form.control))
             .border(px(1.))
             .border_color(color(form.control_border))
-            .when(enabled, |d| {
-                d.hover(|d| d.bg(color(form.control_hover)))
-                    .active(|d| d.bg(color(form.control_pressed)))
-            })
+            .hover(|d| d.bg(color(form.control_hover)))
+            .when(enabled, |d| d.active(|d| d.bg(color(form.control_pressed))))
             .child(title),
     }
 }
@@ -682,6 +691,10 @@ pub fn search_field(
                     .items_center()
                     .justify_center()
                     .tooltip(bay_widgets::tooltip("Clear"))
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                     .on_click(move |_, _, cx| clear.update(cx, |field, cx| field.set_text("", cx)))
                     .child(
                         Icon::new("xmark.circle.fill")
