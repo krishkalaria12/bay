@@ -119,6 +119,18 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         _ => return,
     };
     let wants_key = matches!(sheet, SyncSheet::Kit { .. } | SyncSheet::Connect { .. });
+    // The phrase and phone code fields take focus as the sheet opens (autoFocus).
+    let field = match &sheet {
+        SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. } => {
+            Some(gpui::Focusable::focus_handle(input.read(cx), cx))
+        }
+        _ => None,
+    };
+    if let (Some(field), Some(window)) = (field, view.shell.read(cx).settings_window) {
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| field.focus(window, cx));
+        });
+    }
     view.pane_state.sync_sheet = Some(sheet);
     cx.notify();
     let Some(handle) = crate::sync::handle() else {

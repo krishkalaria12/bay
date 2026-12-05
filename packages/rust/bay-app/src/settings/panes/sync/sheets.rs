@@ -245,7 +245,12 @@ fn phrase_sheet(
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
     let placeholder = bay_widgets::color(&theme.text_tertiary).into();
-    input.update(cx, |field, cx| field.style(placeholder, 13., cx));
+    input.update(cx, |field, cx| {
+        field.style(placeholder, 13., cx);
+        field.set_metrics(18., 0., cx);
+        field.set_selection_color(color(&theme.selection).into(), cx);
+        field.set_caret_color(color(&theme.text_primary).into(), cx);
+    });
     let text = input.read(cx).text().to_string();
     let count = word_count(&text);
     let info = crate::sync::folder_info();
@@ -297,7 +302,7 @@ fn phrase_sheet(
         div()
             .mt(px(12.))
             .h(px(96.))
-            .p(px(4.))
+            .p(px(8.))
             .rounded(px(7.))
             .bg(bay_widgets::color(form.field))
             .border(px(1.))
@@ -340,17 +345,22 @@ fn phrase_sheet(
                     &theme.text_secondary,
                 )
                 .line_height(px(16.))
-                .flex_1(),
+                .flex_1()
+                .min_w_0()
+                .truncate(),
             )
             .when(!crate::sync::ui().enabled, |d| {
                 d.child(
-                    kit::button("sync-phrase-folder", "Change…", Kind::Plain, true, theme)
-                        .h(px(16.))
-                        .px_0()
-                        .border_0()
-                        .bg(gpui::transparent_black())
+                    // Button kind="plain": the accent's title, underlined on hover, no fill or border.
+                    div()
+                        .id("sync-phrase-folder")
+                        .flex_none()
+                        .text_size(px(13.))
+                        .line_height(px(16.))
                         .text_color(color(form.accent))
-                        .hover(|s| s.bg(gpui::transparent_black()).underline())
+                        .hover(|s| s.underline())
+                        .role(gpui::Role::Button)
+                        .child("Change…")
                         .on_click(cx.listener(|_, _, _, cx| choose_folder(cx))),
                 )
             })
@@ -613,6 +623,13 @@ fn phone_sheet(
         ));
         return out;
     }
+    input.update(cx, |field, cx| {
+        field.style(color(&theme.text_tertiary).into(), 20., cx);
+        field.set_metrics(26., 0., cx);
+        field.set_tracking(2., cx);
+        field.set_selection_color(color(&theme.selection).into(), cx);
+        field.set_caret_color(color(&theme.text_primary).into(), cx);
+    });
     let code = bay_sync_engine::normalize_code(input.read(cx).text());
     let ready = bay_sync_engine::is_code(&code);
     let find = move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
@@ -656,7 +673,21 @@ fn phone_sheet(
                     }
                 }
             }))
-            .child(kit::field(input, None, theme))
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .bg(color(form.field))
+                    .border(px(1.))
+                    .border_color(color(if error.is_some() {
+                        form.destructive
+                    } else {
+                        form.field_border
+                    }))
+                    .font_family("Menlo")
+                    .child(input.clone()),
+            )
             .into_any_element(),
     ];
     out.extend(error_line(error));

@@ -68,6 +68,7 @@ pub struct TextInput {
     placeholder: SharedString,
     placeholder_color: Option<gpui::Hsla>,
     selection_color: Option<gpui::Hsla>,
+    caret_color: Option<gpui::Hsla>,
     tab_navigation: bool,
     text_size: f32,
     metrics: Option<(f32, f32)>,
@@ -99,6 +100,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             placeholder_color: None,
             selection_color: None,
+            caret_color: None,
             tab_navigation: false,
             text_size: 15.,
             metrics: None,
@@ -192,6 +194,14 @@ impl TextInput {
     pub fn set_selection_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
         if self.selection_color != Some(color) {
             self.selection_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The caret's color (an AppKit field's insertion point takes the text's color), blue when unset.
+    pub fn set_caret_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.caret_color != Some(color) {
+            self.caret_color = Some(color);
             cx.notify();
         }
     }

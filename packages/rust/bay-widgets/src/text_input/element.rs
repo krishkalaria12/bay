@@ -242,7 +242,7 @@ impl Element for TextElement {
                     ),
                     size(px(2.), line_height),
                 ),
-                gpui::blue(),
+                input.caret_color.unwrap_or_else(gpui::blue),
             )
         });
         PrepaintState {
