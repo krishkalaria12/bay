@@ -67,6 +67,19 @@ pub struct BarMenu {
 }
 
 impl CommandBar {
+    pub(super) fn dev_menu_state(&self, cx: &App) -> serde_json::Value {
+        let now = crate::motion::now();
+        self.menu.as_ref().map_or(serde_json::Value::Null, |menu| {
+            serde_json::json!({
+                "side": format!("{:?}", menu.side), "title": menu.title,
+                "selected": menu.selected, "query": menu.field.read(cx).text(),
+                "error": menu.error, "open": self.menu_presence.target(),
+                "progress": self.menu_presence.value(now, cx.reduce_motion()),
+                "moving": self.menu_presence.moving(now, cx.reduce_motion()),
+            })
+        })
+    }
+
     pub(super) fn open_menu(
         &mut self,
         side: Side,

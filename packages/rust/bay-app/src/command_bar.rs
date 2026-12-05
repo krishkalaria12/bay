@@ -147,6 +147,19 @@ pub struct CommandBar {
 }
 
 impl CommandBar {
+    /// The background replay's field, rows, selection and live presence values.
+    pub fn dev_state(&self, cx: &App) -> serde_json::Value {
+        let now = crate::motion::now();
+        serde_json::json!({
+            "typed": self.typed, "completion": self.completion, "selected": self.selected,
+            "scope": self.scope, "rows": self.items, "sections": self.sections,
+            "pageContext": self.page_context, "newTab": self.new_tab,
+            "open": self.presence.target(), "progress": self.presence.value(now, cx.reduce_motion()),
+            "moving": self.presence.moving(now, cx.reduce_motion()),
+            "menu": self.dev_menu_state(cx),
+        })
+    }
+
     pub fn new(
         shell: Entity<Shell>,
         window_id: String,

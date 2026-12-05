@@ -328,6 +328,23 @@ pub fn dev(command: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         return;
     };
     match text("do").as_str() {
+        "fixture" if std::env::var_os("BAY_BACKGROUND").is_some() => {
+            let data = &command["state"];
+            STATE.with_borrow_mut(|s| {
+                s.asks.insert(
+                    tab.clone(),
+                    AskState {
+                        open: true,
+                        question: data["question"].as_str().unwrap_or_default().to_owned(),
+                        answer: data["answer"].as_str().map(str::to_owned),
+                        asking: data["asking"] == true,
+                        failed: data["failed"] == true,
+                    },
+                );
+                s.focus.push((window, tab));
+            });
+            cx.refresh_windows();
+        }
         "open" => {
             open(&shell.read(cx).store, &window);
             crate::app::update_store(shell, cx, |_| {});

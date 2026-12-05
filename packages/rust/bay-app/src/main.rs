@@ -54,6 +54,8 @@ mod new_tab;
 #[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
+mod overlay_probe;
+#[cfg(target_os = "macos")]
 mod page_engines;
 #[cfg(target_os = "macos")]
 mod pages;

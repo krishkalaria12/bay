@@ -106,6 +106,18 @@ pub struct BrowserWindow {
 }
 
 impl BrowserWindow {
+    pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
+        serde_json::json!({
+            "palette": self.command_bar.read(cx).dev_state(cx),
+            "switcher": self.switcher.as_ref().map(|(ids, index, visible)| serde_json::json!({
+                "ids": ids, "index": index, "visible": visible,
+            })),
+            "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
+            "findText": self.find_field.read(cx).text(),
+            "replacement": self.replace_field.read(cx).text(),
+        })
+    }
+
     pub fn new(
         shell: Entity<Shell>,
         id: String,

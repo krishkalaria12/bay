@@ -1618,6 +1618,10 @@ impl Shell {
             // its key bindings and text fields, as the keyboard does (and never into another app).
             changed = harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
+                    "overlays" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::overlay_probe::dev(&shell, command, cx)))
+                    }
                     "newMenu" => {
                         let shell = cx.entity();
                         Some(Ok(crate::sidebar::new_menu::dev(&shell, command, cx)))
