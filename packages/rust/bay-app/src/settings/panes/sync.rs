@@ -194,6 +194,12 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
 }
 
 fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    if let Some(SyncSheet::Delete { busy, .. }) = view.pane_state.sync_sheet.as_ref() {
+        if !busy {
+            sheets::finish_stop(view, false, cx);
+        }
+        return;
+    }
     if matches!(view.pane_state.sync_sheet, Some(SyncSheet::AddPhone { .. }))
         && let Some(handle) = crate::sync::handle()
     {

@@ -810,7 +810,11 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
     ]
 }
 
-fn finish_stop(view: &mut SettingsWindow, delete: bool, cx: &mut Context<SettingsWindow>) {
+pub(super) fn finish_stop(
+    view: &mut SettingsWindow,
+    delete: bool,
+    cx: &mut Context<SettingsWindow>,
+) {
     let Some(handle) = crate::sync::handle() else {
         return;
     };
