@@ -19,13 +19,15 @@ use bay_widgets::text_input::TextInput;
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
-    PathStyle, Pixels, Role, SharedString, Stateful, StrokeOptions, Window, canvas, div, img,
-    point, prelude::*, px,
+    Hsla, KeyBinding, KeyDownEvent, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathBuilder, PathStyle, Pixels, Role, SharedString, Stateful, StrokeOptions, Window, canvas,
+    div, img, point, prelude::*, px,
 };
 
 const HEADER: f32 = 48.;
 const INSET: f32 = 12.;
+
+gpui::actions!(capture_markup, [Undo, Redo]);
 
 /// The text being typed: its field, where it shows (points in the canvas) and where it goes (image pixels), its size
 /// in image pixels, and its colour.
@@ -88,6 +90,10 @@ fn hsla(hex: &str, alpha: f32) -> Hsla {
 
 impl Editor {
     pub fn new(tab_id: String, image: CapturedImage, cx: &mut Context<Self>) -> Self {
+        cx.bind_keys([
+            KeyBinding::new("cmd-z", Undo, Some("MarkUp && !TextInput")),
+            KeyBinding::new("cmd-shift-z", Redo, Some("MarkUp && !TextInput")),
+        ]);
         let pixels = (image.width, image.height);
         cx.on_release(|editor, cx| {
             let images = [
@@ -914,6 +920,14 @@ impl Render for Editor {
             .inset_0()
             .track_focus(&self.focus)
             .key_context("MarkUp")
+            .on_action(cx.listener(|this, _: &Undo, _, cx| {
+                this.marks.undo();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                this.marks.redo();
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.key_down(event, window, cx)
             }))
