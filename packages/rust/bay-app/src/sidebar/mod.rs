@@ -3,7 +3,9 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
+pub(crate) mod dev;
 pub(crate) mod hover;
+pub(crate) mod library_slide;
 pub(crate) mod menus;
 mod overflow;
 mod pager;
@@ -34,9 +36,6 @@ actions!(
     ]
 );
 
-/// The sidebar's narrowest and widest (sidebar/constants.ts).
-pub const MIN_WIDTH: f32 = 160.;
-pub const MAX_WIDTH: f32 = 400.;
 pub(crate) const FIELD_TOP: f32 = 48.;
 pub(crate) const FIELD_HEIGHT: f32 = 32.;
 const HEADER_WITH_FIELD: f32 = FIELD_TOP + FIELD_HEIGHT;
@@ -127,6 +126,8 @@ pub struct SidebarState {
     /// The row ⌘. put the keyboard on, while the sidebar has it.
     pub keyboard_row: Option<String>,
     pub resize_from: Option<(f32, f32)>,
+    pub live_width: Option<f64>,
+    pub resize_settle: Option<bay_runtime::sidebar_motion::Resize>,
     /// The row being renamed in place.
     pub renaming: Option<String>,
     /// The card beside a hovered row, and the count that ends a pending show or hide.
@@ -205,6 +206,9 @@ pub fn render(
             url,
         )
     };
+    if view.sidebar.resize_settle.is_some() {
+        window.request_animation_frame();
+    }
     view.motion.page_width = width;
     view.sync_pager(cx);
     let list = list(view, theme, width, &layout_rows, window, cx);
@@ -852,7 +856,12 @@ fn resize_handle(right: bool, cx: &mut Context<BrowserWindow>) -> AnyElement {
                     .value("sidebarWidth")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(layout::SIDEBAR_WIDTH as f64) as f32;
-                this.sidebar.resize_from = Some((f32::from(event.position.x), width));
+                let width = this.sidebar.live_width.unwrap_or(f64::from(width));
+                this.sidebar.resize_settle = None;
+                this.sidebar.resize_from = Some((
+                    f32::from(event.position.x),
+                    bay_runtime::sidebar_motion::unstretch(width) as f32,
+                ));
             }),
         )
         .on_drag(ResizeDrag { right }, |_, _, _, cx| {
@@ -865,16 +874,44 @@ fn resize_handle(right: bool, cx: &mut Context<BrowserWindow>) -> AnyElement {
                 };
                 let right = event.drag(cx).right;
                 let dx = f32::from(event.event.position.x) - from;
-                let next = (if right { width - dx } else { width + dx })
-                    .clamp(MIN_WIDTH, MAX_WIDTH)
-                    .round();
-                let shell = this.shell.clone();
-                update_store(&shell, cx, |b| {
-                    b.update_settings([("sidebarWidth".to_owned(), serde_json::json!(next))])
-                });
+                let next = if right { width - dx } else { width + dx };
+                this.sidebar.live_width =
+                    Some(bay_runtime::sidebar_motion::rubber_band(f64::from(next)));
+                cx.notify();
             },
         ))
         .into_any_element()
+}
+
+/// Releasing the edge outside its range settles before saving its clamped width.
+pub fn finish_resize(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    if view.sidebar.resize_from.take().is_none() {
+        return;
+    }
+    if let Some(width) = view.sidebar.live_width {
+        view.sidebar.resize_settle = Some(bay_runtime::sidebar_motion::Resize::new(
+            width,
+            crate::motion::now(),
+        ));
+        cx.notify();
+    }
+}
+
+/// The displayed width is local until the edge has finished settling.
+pub fn settle_resize(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    let Some(run) = view.sidebar.resize_settle else {
+        return;
+    };
+    let now = crate::motion::now();
+    if run.moving(now) && !cx.reduce_motion() {
+        view.sidebar.live_width = Some(run.value(now));
+    } else {
+        view.sidebar.resize_settle = None;
+        view.sidebar.live_width = None;
+        update_store(&view.shell, cx, |b| {
+            b.update_settings([("sidebarWidth".to_owned(), serde_json::json!(run.target()))]);
+        });
+    }
 }
 
 #[derive(Clone, Copy)]

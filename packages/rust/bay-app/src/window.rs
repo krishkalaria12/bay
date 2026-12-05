@@ -8,7 +8,7 @@ use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use gpui::{
-    AnimationExt, App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
+    App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
     WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
 };
 
@@ -80,6 +80,7 @@ pub struct BrowserWindow {
     drag_out: Option<Vec<String>>,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
     peek_out: bool,
+    peek_target: bool,
     pointer_in_peek: bool,
     peek_hide: Option<gpui::Task<()>>,
     /// Horizontal scroll gathered toward a swipe between spaces, and when the last one switched.
@@ -157,6 +158,7 @@ impl BrowserWindow {
             switcher: None,
             drag_out: None,
             peek_out: false,
+            peek_target: false,
             pointer_in_peek: false,
             peek_hide: None,
             sidebar: sidebar::SidebarState::default(),
@@ -485,10 +487,9 @@ impl BrowserWindow {
     /// Shows the hidden sidebar over the page.
     fn show_peek(&mut self, cx: &mut Context<Self>) {
         self.peek_hide = None;
-        if !self.peek_out {
-            self.peek_out = true;
-            cx.notify();
-        }
+        self.peek_out = true;
+        self.peek_target = true;
+        cx.notify();
     }
 
     /// Hides it a moment later (PEEK_HIDE_DELAY_MS), unless the pointer comes back meanwhile.
@@ -503,11 +504,40 @@ impl BrowserWindow {
             let _ = view.update(cx, |this, cx| {
                 this.peek_hide = None;
                 if !this.pointer_in_peek {
-                    this.peek_out = false;
+                    this.peek_target = false;
                     cx.notify();
                 }
             });
         }));
+    }
+
+    /// Probes and direct view actions for a background test instance.
+    pub fn parity_dev(
+        &mut self,
+        command: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command["do"].as_str() {
+            Some("peek") => self.show_peek(cx),
+            Some("hidePeek") => {
+                self.pointer_in_peek = false;
+                self.hide_peek(cx);
+            }
+            Some("focus") => self.focus_sidebar(window, cx),
+            Some("snapshot") => {
+                if let Some(path) = command["path"].as_str() {
+                    match window
+                        .render_to_image(1.)
+                        .and_then(|image| image.save(path).map_err(Into::into))
+                    {
+                        Ok(()) => eprintln!("bay-dev window snapshot: {path}"),
+                        Err(error) => eprintln!("bay-dev window snapshot: {error}"),
+                    }
+                }
+            }
+            _ => cx.notify(),
+        }
     }
 
     /// The shown page's keyboard focus, else the window's.
@@ -818,8 +848,19 @@ impl Render for BrowserWindow {
         }
         self.rename_field
             .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
+        // Hiding the tabs also puts away the Library (App.tsx).
+        let tabs_visible = {
+            let b = &self.shell.read(cx).store;
+            b.windows.get(&self.id).is_some_and(|w| {
+                w.sidebar_open
+                    && w.tab_layout.as_deref().or(b.settings.str("tabLayout")) != Some("top")
+            })
+        };
+        if !tabs_visible && crate::library::sidebar_section(&self.id, cx).is_some() {
+            crate::library::toggle_library(&self.shell, &self.id, cx);
+        }
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
-        let library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
+        let current_library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
         if self.animating(cx) {
             window.request_animation_frame();
         }
@@ -831,6 +872,7 @@ impl Render for BrowserWindow {
             .map(|(room, _)| *room)
             .sum();
         let extension_overlays = crate::extensions::overlays::render(self, &theme, window, cx);
+        sidebar::settle_resize(self, cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;
         let Some(w) = b.windows.get(&self.id) else {
@@ -854,11 +896,29 @@ impl Render for BrowserWindow {
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
-        let sidebar_width = library.as_ref().map_or(sidebar_width, |(width, _)| *width);
+        let tabs_width = self.sidebar.live_width.map_or(sidebar_width, |w| w as f32);
+        let now = crate::motion::now();
+        let library =
+            self.motion
+                .library
+                .follow(current_library, tabs_width, now, cx.reduce_motion());
+        if library.moving {
+            window.request_animation_frame();
+        }
+        let sidebar_width = library.width;
+        let dock = self.motion.sidebar_dock.get_or_insert_with(|| {
+            bay_runtime::sidebar_motion::Slide::new(if sidebar_open { 1. } else { 0. })
+        });
+        dock.set_target(if sidebar_open { 1. } else { 0. }, now, cx.reduce_motion());
+        let dock_progress = dock.value(now) as f32;
+        let dock_mounted = sidebar_open || dock.moving(now);
+        if dock.moving(now) {
+            window.request_animation_frame();
+        }
         let slot = if small && !fullscreen_page {
             crate::little_bay::INSET
-        } else if sidebar_open {
-            sidebar_width
+        } else if dock_mounted && !tab_layout_top {
+            layout::CARD_INSET + dock_progress * (sidebar_width - layout::CARD_INSET)
         } else if fullscreen_page {
             0.
         } else {
@@ -922,11 +982,8 @@ impl Render for BrowserWindow {
                 ))
             } else if right && in_sidebar && !fullscreen {
                 let left = width
-                    - if sidebar_open {
-                        sidebar
-                    } else {
-                        f64::from(layout::CARD_INSET)
-                    };
+                    - (f64::from(layout::CARD_INSET)
+                        + f64::from(dock_progress) * (sidebar - f64::from(layout::CARD_INSET)));
                 Some((((left + 25.) * 2.).round() / 2., 27.))
             } else {
                 None
@@ -940,18 +997,37 @@ impl Render for BrowserWindow {
                 },
             }
         };
-        let sidebar = sidebar_open.then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
-            None => sidebar::render(self, &theme, sidebar_width, window, cx),
+        let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
+            let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+            sidebar::library_slide::render(&library, tabs, tabs_width, right)
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !tab_layout_top && !fullscreen_page && !small;
         if !can_peek {
+            self.peek_target = false;
+        }
+        self.motion.sidebar_peek.set_target(
+            if can_peek && self.peek_target { 1. } else { 0. },
+            now,
+            cx.reduce_motion(),
+        );
+        let peek_progress = self.motion.sidebar_peek.value(now) as f32;
+        sidebar::dev::record(serde_json::json!({
+            "at": now, "window": self.id,
+            "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
+            "dock": dock_progress, "peek": peek_progress,
+            "peekLive": self.peek_out, "peekTarget": self.peek_target,
+            "slot": slot, "sidebarWidth": sidebar_width,
+            "reduced": cx.reduce_motion(), "keyboard": self.sidebar.keyboard_row,
+        }));
+        if self.motion.sidebar_peek.moving(now) {
+            window.request_animation_frame();
+        } else if !self.peek_target {
             self.peek_out = false;
         }
-        let peek = (can_peek && self.peek_out).then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
-            None => sidebar::render(self, &theme, sidebar_width, window, cx),
+        let peek = (can_peek && self.peek_out).then(|| {
+            let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+            sidebar::library_slide::render(&library, tabs, tabs_width, right)
         });
         // Sidebar layout can start a fold after the earlier motion step.
         if crate::live::motion::moving(&self.id) {
@@ -1050,6 +1126,7 @@ impl Render for BrowserWindow {
             ))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 this.drag_out = None;
+                sidebar::finish_resize(this, cx);
                 crate::motion::end_drag(cx);
             }))
             .on_mouse_up_out(
@@ -1094,7 +1171,27 @@ impl Render for BrowserWindow {
             .on_action(cx.listener(Self::cancel_rename))
             .child(WindowBackdrop::new(&theme))
             .track_focus(&self.focus)
-            .child(div().h_full().w(px(slot)).flex_none().children(sidebar))
+            .child(
+                div()
+                    .h_full()
+                    .w(px(slot))
+                    .flex_none()
+                    .relative()
+                    .children(sidebar.map(|sidebar| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(sidebar_width))
+                            .left(px(if right {
+                                0.
+                            } else {
+                                -(1. - dock_progress) * (sidebar_width - layout::CARD_INSET)
+                            }))
+                            .opacity((dock_progress / 0.6).clamp(0., 1.))
+                            .child(sidebar)
+                    })),
+            )
             .child(content)
             .children(strip)
             .children(little_bay_bar)
@@ -1167,7 +1264,7 @@ impl Render for BrowserWindow {
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 this.pointer_in_peek = false;
-                                this.peek_out = false;
+                                this.peek_target = false;
                                 cx.notify();
                             }),
                         ),
@@ -1196,20 +1293,14 @@ impl Render for BrowserWindow {
                                 this.hide_peek(cx)
                             }
                         }))
-                        .child(peek)
-                        .with_animation(
-                            "sidebar-peek-in",
-                            gpui::Animation::new(std::time::Duration::from_millis(180))
-                                .with_easing(gpui::ease_in_out),
-                            move |d, t| {
-                                d.opacity(t).ml(px((1. - t)
-                                    * if right {
-                                        sidebar_width + 12.
-                                    } else {
-                                        -(sidebar_width + 12.)
-                                    }))
-                            },
-                        ),
+                        .opacity(peek_progress)
+                        .ml(px((1. - peek_progress)
+                            * if right {
+                                sidebar_width + 12.
+                            } else {
+                                -(sidebar_width + 12.)
+                            }))
+                        .child(peek),
                 )
             })
             .on_modifiers_changed(cx.listener(

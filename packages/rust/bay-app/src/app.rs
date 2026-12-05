@@ -1900,6 +1900,11 @@ impl Shell {
                         })))
                     }
                     // A tear-off's private picture and pager state, without system input.
+                    "windowParity" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| crate::sidebar::dev::dev(&request, &entity, cx));
+                        Some(Ok(crate::sidebar::dev::describe()))
+                    }
                     "motion" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {

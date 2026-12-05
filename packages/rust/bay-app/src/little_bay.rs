@@ -9,8 +9,7 @@ use bay_state::store::Browser;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseButton, Role, SharedString, Window, div, img,
-    prelude::*, px,
+    AnyElement, App, Context, MouseButton, Role, SharedString, Window, div, img, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -305,7 +304,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             if url.is_empty() {
                 return;
             }
-            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            crate::site::copy_text(&url, cx);
             COPIED.with_borrow_mut(|c| c.insert(id.clone(), std::time::Instant::now()));
             cx.notify();
             cx.spawn(async move |this, cx| {

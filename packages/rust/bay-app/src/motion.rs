@@ -20,6 +20,9 @@ pub fn haptic(pattern: &str) {
 
 /// What a browser window animates on its own: the spaces' pager and a download's flight to its button.
 pub struct WindowMotion {
+    pub library: crate::sidebar::library_slide::LibrarySlide,
+    pub sidebar_dock: Option<bay_runtime::sidebar_motion::Slide>,
+    pub sidebar_peek: bay_runtime::sidebar_motion::Slide,
     /// The spaces two fingers page between (SpaceSwipe.tsx with NNPager).
     pub pager: bay_runtime::motion::Pager,
     /// The width a space's page takes (the sidebar's).
@@ -35,6 +38,9 @@ pub struct WindowMotion {
 impl Default for WindowMotion {
     fn default() -> Self {
         Self {
+            library: Default::default(),
+            sidebar_dock: None,
+            sidebar_peek: bay_runtime::sidebar_motion::Slide::new(0.),
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             pending: None,
