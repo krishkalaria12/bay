@@ -12,6 +12,7 @@ pub struct LibrarySlide {
 
 pub struct Placement {
     pub shown: Option<(f32, AnyView)>,
+    pub open: bool,
     pub width: f32,
     pub progress: f32,
     pub moving: bool,
@@ -45,6 +46,7 @@ impl LibrarySlide {
             self.shown = None;
         }
         Placement {
+            open,
             shown: self.shown.clone(),
             width: width.value(now) as f32,
             progress: p,
@@ -80,6 +82,7 @@ pub fn render(place: &Placement, tabs: AnyElement, tabs_width: f32, right: bool)
                     .left(px(side * 44. * (1. - p)))
                     .w(px(*width))
                     .opacity(((p - 0.2) / 0.8).clamp(0., 1.))
+                    .when(!place.open, |d| d.pointer_events_none())
                     .child(library.clone()),
             )
         })
