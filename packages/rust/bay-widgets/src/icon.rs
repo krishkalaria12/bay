@@ -215,11 +215,14 @@ impl RenderOnce for Icon {
                                 );
                             },
                         )
+                        .flex_none()
                         .w(width)
                         .h(height),
                     )
                 } else {
-                    frame.child(img(symbol).w(width).h(height))
+                    // At its own size even when wider than the frame (NSImageView's .scaleNone): a flex item
+                    // would shrink to the frame and scale the symbol down with it.
+                    frame.child(img(symbol).flex_none().w(width).h(height))
                 }
             }
             None => frame,

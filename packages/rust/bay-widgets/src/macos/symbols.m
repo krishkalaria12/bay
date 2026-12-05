@@ -46,9 +46,10 @@ bool bay_symbol_draw(const char *name, double points, int weight, double pixel_s
     NSGraphicsContext.currentContext = graphics;
     NSRect rect = NSMakeRect(0, 0, w, h);
     [symbol drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
-    // The symbol's shape in the one colour asked for.
+    // The symbol's shape in the one colour asked for, as a tint (contentTintColor) gives it: source-in keeps none of
+    // the template's own black, which source-atop mixed into a colour that isn't opaque.
     [[NSColor colorWithSRGBRed:r green:g blue:b alpha:a] set];
-    NSRectFillUsingOperation(rect, NSCompositingOperationSourceAtop);
+    NSRectFillUsingOperation(rect, NSCompositingOperationSourceIn);
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(context);
     *out = pixels;
