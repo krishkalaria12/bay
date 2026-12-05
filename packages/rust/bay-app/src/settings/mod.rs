@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::app::Shell;
 
+pub use panes::check_sync_sheet;
 pub use panes::open_sync_sheet;
 pub use panes::restore_app_icon;
 

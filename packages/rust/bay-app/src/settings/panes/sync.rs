@@ -4,8 +4,8 @@
 
 mod sheets;
 
-pub use sheets::open_sheet;
 pub(super) use sheets::sync_sheet;
+pub use sheets::{check_sheet, open_sheet};
 
 use std::sync::Arc;
 

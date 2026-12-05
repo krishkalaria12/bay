@@ -121,6 +121,7 @@ fn kit_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
+    let warning_text = "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.";
     let warning = div()
         .mt(px(14.))
         .p(px(10.))
@@ -133,13 +134,41 @@ fn kit_sheet(
             "rgba(255,149,0,0.1)"
         }))
         .child(
-            div().size(px(16.)).flex_none().flex().items_center().justify_center().child(Icon::new("exclamationmark.triangle.fill").size(12.).color(color("#FF9500"))),
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("exclamationmark.triangle.fill")
+                        .size(12.)
+                        .color(color("#FF9500")),
+                ),
         )
-        .child(kit::note(
-            "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.",
-            12.,
-            &theme.text_primary,
-        ).line_height(px(16.)).flex_1().min_w_0());
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(color(&theme.text_primary))
+                .line_height(px(16.))
+                .flex_1()
+                .min_w_0()
+                .child(gpui::StyledText::new(warning_text).with_highlights(
+                    warning_text.match_indices("another").map(|(at, word)| {
+                        (
+                            at..at + word.len(),
+                            gpui::HighlightStyle {
+                                underline: Some(gpui::UnderlineStyle {
+                                    thickness: px(1.),
+                                    color: None,
+                                    wavy: false,
+                                }),
+                                ..Default::default()
+                            },
+                        )
+                    }),
+                )),
+        );
     let text = div()
         .flex_1()
         .min_w_0()
@@ -249,7 +278,6 @@ fn phrase_sheet(
         field.style(placeholder, 13., cx);
         field.set_metrics(18., 0., cx);
         field.set_selection_color(color(&theme.selection).into(), cx);
-        field.set_caret_color(color(&theme.text_primary).into(), cx);
     });
     let text = input.read(cx).text().to_string();
     let count = word_count(&text);
@@ -317,8 +345,12 @@ fn phrase_sheet(
         div()
             .mt(px(6.))
             .flex()
-            .child(kit::note(error.as_deref().unwrap_or(""), 11.5, form.destructive).flex_1())
-            .child(counter)
+            .child(
+                kit::note(error.as_deref().unwrap_or(""), 11.5, form.destructive)
+                    .line_height(px(15.))
+                    .flex_1(),
+            )
+            .child(counter.line_height(gpui::relative(1.2)))
             .into_any_element(),
         div()
             .mt(px(10.))
@@ -344,7 +376,7 @@ fn phrase_sheet(
                     11.5,
                     &theme.text_secondary,
                 )
-                .line_height(px(16.))
+                .line_height(gpui::relative(1.2))
                 .flex_1()
                 .min_w_0()
                 .truncate(),
@@ -424,6 +456,7 @@ fn connect_sheet(
                     12.,
                     &theme.text_secondary,
                 )
+                .line_height(px(16.))
                 .flex_1(),
             )
             .into_any_element(),
@@ -627,6 +660,8 @@ fn phone_sheet(
         field.style(color(&theme.text_tertiary).into(), 20., cx);
         field.set_metrics(26., 0., cx);
         field.set_tracking(2., cx);
+        // NSTextField paints this 20 pt Menlo placeholder above the field editor's text.
+        field.set_placeholder_offset(-5., cx);
         field.set_selection_color(color(&theme.selection).into(), cx);
         field.set_caret_color(color(&theme.text_primary).into(), cx);
     });
@@ -930,4 +965,35 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
             show(view, &name, cx);
         }
     });
+}
+
+/// The fixture sheet's input path and state, without touching a relay or the clipboard.
+pub fn check_sheet(shell: &Entity<Shell>, text: Option<&str>, cx: &mut App) -> serde_json::Value {
+    use gpui::EntityInputHandler;
+    use serde_json::json;
+    if std::env::var_os("BAY_BACKGROUND").is_none() {
+        return serde_json::Value::Null;
+    }
+    let Some(handle) = shell.read(cx).settings_window else {
+        return serde_json::Value::Null;
+    };
+    handle.update(cx, |view, window, cx| {
+        let input = match view.pane_state.sync_sheet.as_ref() {
+            Some(SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. }) => Some(input.clone()),
+            _ => None,
+        };
+        if let (Some(input), Some(text)) = (&input, text) {
+            input.update(cx, |field, cx| {
+                let length = field.text().encode_utf16().count();
+                field.replace_text_in_range(Some(0..length), text, window, cx);
+            });
+        }
+        match view.pane_state.sync_sheet.as_ref() {
+            Some(SyncSheet::Phrase { input, busy, error }) => json!({"sheet":"phrase", "text":input.read(cx).text(), "busy":busy,"error":error,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
+            Some(SyncSheet::AddPhone { input, busy, error, digits, done }) => json!({"sheet":"phone", "text":input.read(cx).text(), "busy":busy,"error":error,"digits":digits,"done":done,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
+            Some(SyncSheet::Delete { understood, busy }) => json!({"sheet":"delete","understood":understood,"busy":busy}),
+            None => serde_json::Value::Null,
+            _ => json!({"sheet":"other"}),
+        }
+    }).unwrap_or(serde_json::Value::Null)
 }

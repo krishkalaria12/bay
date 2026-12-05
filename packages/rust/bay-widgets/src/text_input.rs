@@ -67,6 +67,7 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     placeholder_color: Option<gpui::Hsla>,
+    placeholder_offset_y: f32,
     selection_color: Option<gpui::Hsla>,
     caret_color: Option<gpui::Hsla>,
     tab_navigation: bool,
@@ -99,6 +100,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             placeholder_color: None,
+            placeholder_offset_y: 0.,
             selection_color: None,
             caret_color: None,
             tab_navigation: false,
@@ -209,6 +211,14 @@ impl TextInput {
     pub fn set_placeholder_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
         if self.placeholder_color != Some(color) {
             self.placeholder_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The native placeholder can sit above the editor's baseline without moving its caret.
+    pub fn set_placeholder_offset(&mut self, offset_y: f32, cx: &mut Context<Self>) {
+        if self.placeholder_offset_y != offset_y {
+            self.placeholder_offset_y = offset_y;
             cx.notify();
         }
     }

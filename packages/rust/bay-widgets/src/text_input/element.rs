@@ -265,10 +265,15 @@ impl Element for TextElement {
         cx: &mut App,
     ) {
         let input = self.input.read(cx);
-        let (focus, line_height, laid_out) = (
+        let (focus, line_height, laid_out, placeholder_offset) = (
             input.focus_handle.clone(),
             input.line_height(),
             input.content.clone(),
+            if input.content.is_empty() {
+                input.placeholder_offset_y
+            } else {
+                0.
+            },
         );
         window.handle_input(
             &focus,
@@ -289,7 +294,7 @@ impl Element for TextElement {
                     continue;
                 }
                 let _ = line.line.paint(
-                    point(origin.x, top),
+                    point(origin.x, top + px(placeholder_offset)),
                     line_height,
                     gpui::TextAlign::Left,
                     None,
