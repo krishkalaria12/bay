@@ -20,6 +20,7 @@ use crate::sidebar;
 #[path = "tab_switcher.rs"]
 mod switcher;
 pub(crate) use switcher::app_resigned;
+pub(crate) use switcher::{start_switcher_capture, switcher_input};
 
 actions!(
     bay_window,
@@ -129,6 +130,12 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(|view, _| {
+            if view.switcher.is_some() {
+                switcher::capture(false);
+            }
+        })
+        .detach();
         cx.observe_in(&shell, window, |this, _, window, cx| {
             this.follow(window, cx);
             cx.notify();
@@ -400,6 +407,7 @@ impl BrowserWindow {
         }
         let index = if backward { ids.len() - 1 } else { 1 };
         self.switcher = Some((ids, index, false));
+        switcher::capture(true);
         self.switcher_generation += 1;
         let generation = self.switcher_generation;
         cx.spawn(async move |view, cx| {
@@ -422,6 +430,7 @@ impl BrowserWindow {
         let Some((ids, index, _)) = self.switcher.take() else {
             return;
         };
+        switcher::capture(false);
         if let Some(tab) = ids.get(index).cloned() {
             let (shell, w) = (self.shell.clone(), self.id.clone());
             update_store(&shell, cx, |b| b.activate(&tab, Some(&w)));

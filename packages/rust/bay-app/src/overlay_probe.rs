@@ -44,6 +44,9 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     let id = command["window"].as_str().unwrap_or("w1").to_owned();
     match command["do"].as_str() {
         Some("reduceMotion") => cx.set_reduce_motion(command["value"] == true),
+        Some("switcherNative") => {
+            return bay_engine::macos::swift::ask("switcher.fixture", command);
+        }
         Some("modifiers") => {
             let shell = shell.clone();
             let modifiers = gpui::Modifiers {

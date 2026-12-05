@@ -3,7 +3,47 @@
 use gpui::{App, AppContext, Context, Entity, KeyDownEvent, ModifiersChangedEvent, Window};
 
 use super::BrowserWindow;
-use crate::app::Shell;
+use crate::app::{Inbound, Shell};
+
+pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {
+    let queue = shell.read(cx).queue();
+    bay_engine::macos::swift::subscribe("switcher", move |_, value| {
+        if let Some(input) = value.as_str() {
+            let _ = queue.unbounded_send(Inbound::Switcher(input.to_owned()));
+        }
+    });
+}
+
+pub(super) fn capture(enabled: bool) {
+    bay_engine::macos::swift::call(
+        "switcher.capture",
+        &serde_json::json!({"enabled": enabled}),
+        |_| {},
+    );
+}
+
+pub(crate) fn switcher_input(shell: &Entity<Shell>, input: &str, cx: &mut App) {
+    let windows: Vec<_> = shell
+        .read(cx)
+        .store
+        .windows
+        .keys()
+        .filter_map(|id| shell.read(cx).window_view(id, cx))
+        .collect();
+    for (handle, view) in windows {
+        let _ = cx.update_window(handle, |_, window, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| match input {
+                    "commit" => view.commit_switcher(window, cx),
+                    "cancel" => view.cancel_switcher(window, cx),
+                    "next" if view.switcher.is_some() => view.step_switcher(false, cx),
+                    "previous" if view.switcher.is_some() => view.step_switcher(true, cx),
+                    _ => {}
+                });
+            }
+        });
+    }
+}
 
 /// Leaving the app commits the tab already chosen, as releasing Control does.
 pub(crate) fn app_resigned(shell: &Entity<Shell>, cx: &mut App) {
@@ -40,6 +80,7 @@ impl BrowserWindow {
         if self.switcher.take().is_none() {
             return;
         }
+        capture(false);
         self.switcher_generation += 1;
         let focus = self
             .switcher_focus
