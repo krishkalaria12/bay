@@ -832,15 +832,16 @@ pub fn render(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
                     let step = TOOTH * std::f32::consts::SQRT_2;
+                    let radius = step / 2.;
                     let x = bounds.origin.x + px(half * (1. - split));
                     let mut y = 0.;
                     while y < height + step {
                         let mut path = gpui::PathBuilder::fill();
-                        let top = bounds.origin.y + px(y - TOOTH);
+                        let top = bounds.origin.y + px(y - radius);
                         path.move_to(point(x, top));
-                        path.line_to(point(x - px(TOOTH), top + px(TOOTH)));
-                        path.line_to(point(x, top + px(TOOTH * 2.)));
-                        path.line_to(point(x + px(TOOTH), top + px(TOOTH)));
+                        path.line_to(point(x - px(radius), top + px(radius)));
+                        path.line_to(point(x, top + px(step)));
+                        path.line_to(point(x + px(radius), top + px(radius)));
                         path.close();
                         if let Ok(path) = path.build() {
                             window.paint_path(path, color(BAY_SKY));
