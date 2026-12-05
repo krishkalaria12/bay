@@ -37,6 +37,8 @@ pub struct RowContext {
     rename_field: Entity<bay_widgets::text_input::TextInput>,
     /// Tabs whose page is out of memory (asleep): their icons dim.
     asleep: Vec<String>,
+    folds: std::collections::HashMap<String, f64>,
+    highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,
 }
 
 impl RowContext {
@@ -66,6 +68,37 @@ impl RowContext {
             .filter(|t| !t.url.is_empty() && shell.is_asleep(&t.id))
             .map(|t| t.id.clone())
             .collect();
+        let folds = b
+            .groups
+            .keys()
+            .map(|id| format!("g:{id}"))
+            .chain(b.pinned_folders.keys().map(|id| format!("f:{id}")))
+            .filter_map(|key| {
+                view.sidebar
+                    .rows
+                    .progress(&key, crate::motion::now())
+                    .map(|p| (key, p))
+            })
+            .collect();
+        let highlights = layout
+            .rows
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. }))
+            .filter_map(|r| {
+                let selected = b
+                    .active_tab_id(&view.id, None)
+                    .is_some_and(|id| r.tab_ids.contains(&id));
+                view.sidebar
+                    .rows
+                    .highlight(
+                        &r.tab_ids,
+                        selected,
+                        crate::motion::now(),
+                        cx.reduce_motion(),
+                    )
+                    .map(|highlight| (r.key.clone(), highlight))
+            })
+            .collect();
         Self {
             view: cx.entity().downgrade(),
             shell: view.shell.clone(),
@@ -83,6 +116,8 @@ impl RowContext {
             renaming: view.sidebar.renaming.clone(),
             rename_field: view.rename_field.clone(),
             asleep,
+            folds,
+            highlights,
         }
     }
 
@@ -109,6 +144,15 @@ impl RowContext {
             RowKind::Split { id, tabs } => self.split(r, id, tabs, cx),
             RowKind::Group { id, collapsed } => self.group(r, id, *collapsed, cx),
             RowKind::Folder { id, collapsed } => self.folder(r, id, *collapsed, cx),
+            RowKind::EmptyFolder => div()
+                .h(px(self.metrics.row as f32))
+                .pl(px(9.))
+                .flex()
+                .items_center()
+                .text_size(px(13.))
+                .text_color(color(&self.theme.text_tertiary))
+                .child("Drag tabs here")
+                .into_any_element(),
             RowKind::Divider => crate::tidy::divider::divider(
                 &self.shell,
                 &self.window_id,
@@ -181,6 +225,43 @@ impl RowContext {
                         .bg(accent),
                 )
             })
+            .into_any_element()
+    }
+
+    /// ClosingTabRow keeps the deleted tab's label, icon and selection while its room closes.
+    pub fn closing(
+        &self,
+        tab: &bay_state::model::Tab,
+        active: bool,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        let icon = if let Some(icon) = &tab.custom_icon {
+            custom_icon(icon, self.metrics.icon as f32, None, &self.theme)
+        } else {
+            let profile = self.shell.read(cx).store.engine_profile(&tab.space_id);
+            let image = self
+                .shell
+                .update(cx, |shell, _| {
+                    shell
+                        .engine
+                        .favicon(&profile, &tab.url, tab.favicon.as_deref())
+                })
+                .or_else(|| crate::engine::bundled::site_icon(&tab.url, self.theme.dark));
+            match image {
+                Some(image) => img(image)
+                    .size(px(self.metrics.icon as f32))
+                    .rounded(px(3.))
+                    .into_any_element(),
+                None if tab.url.is_empty() => {
+                    super::tab_icon::new_tab_mark(self.metrics.icon as f32, self.theme.dark)
+                }
+                None => super::tab_icon::fallback(&tab.url, self.metrics.icon as f32, &self.theme),
+            }
+        };
+        self.row_frame(&format!("closing:{}", tab.id), active)
+            .pointer_events_none()
+            .child(icon)
+            .child(label(&tab_title(tab)))
             .into_any_element()
     }
 
@@ -675,7 +756,27 @@ impl RowContext {
             .text_size(px(13.))
             .text_color(color(&theme.text_tab))
             .when(selected, |row| {
-                selected_fill(row, theme, border).text_color(color(&theme.tab_selected_text))
+                row.text_color(color(&theme.tab_selected_text))
+            })
+            .when(selected || self.highlights.contains_key(key), |row| {
+                let motion = self.highlights.get(key);
+                let offset = motion.map_or(0., |h| h.offset) as f32;
+                row.child(
+                    selected_fill(
+                        div()
+                            .id("active-fill")
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(offset))
+                            .bottom(px(-offset))
+                            .rounded(px(10.))
+                            .pointer_events_none(),
+                        theme,
+                        border,
+                    )
+                    .opacity(motion.map_or(1., |h| h.opacity) as f32),
+                )
             })
             .when(!selected && key != "new-tab", |row| {
                 row.hover(|row| row.bg(color(&theme.tab_hover)))
@@ -987,7 +1088,16 @@ impl RowContext {
                     .into_any_element()
             } else {
                 // Dia: the name, then a chevron right after it (∨ open, › closed), no count.
-                named_chevron(&name, name_color, collapsed, true).into_any_element()
+                named_chevron(
+                    &name,
+                    name_color,
+                    self.folds
+                        .get(&r.key)
+                        .copied()
+                        .unwrap_or(if collapsed { 0. } else { 1. }),
+                    true,
+                )
+                .into_any_element()
             })
             .when(!renaming, |row| {
                 row.child(hover_slot(
@@ -1115,7 +1225,16 @@ impl RowContext {
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
-                named_chevron(&name, color(&theme.text_tab), collapsed, !empty).into_any_element()
+                named_chevron(
+                    &name,
+                    color(&theme.text_tab),
+                    self.folds
+                        .get(&r.key)
+                        .copied()
+                        .unwrap_or(if collapsed { 0. } else { 1. }),
+                    !empty,
+                )
+                .into_any_element()
             })
             .on_click(move |event, window, cx| {
                 if event.click_count() == 2 {
@@ -1399,7 +1518,7 @@ pub(crate) fn custom_icon(
 
 /// A group's or folder's name (GroupBlock.tsx, FolderBlock.tsx): medium, as wide as its text with 8 more for its fade,
 /// then a 9 pt chevron at half its colour that turns with the fold (∨ open, › closed). An empty folder has none.
-fn named_chevron(name: &str, ink: gpui::Rgba, collapsed: bool, chevron: bool) -> Div {
+fn named_chevron(name: &str, ink: gpui::Rgba, open: f64, chevron: bool) -> Div {
     let mut faded = ink;
     faded.a *= 0.5;
     div()
@@ -1432,20 +1551,14 @@ fn named_chevron(name: &str, ink: gpui::Rgba, collapsed: bool, chevron: bool) ->
             d.child(
                 div()
                     .size(px(10.))
+                    .rotate(gpui::radians(
+                        ((open - 1.) * std::f64::consts::FRAC_PI_2) as f32,
+                    ))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        Icon::new(if collapsed {
-                            "chevron.right"
-                        } else {
-                            "chevron.down"
-                        })
-                        .size(9.)
-                        .weight(600)
-                        .color(faded),
-                    ),
+                    .child(Icon::new("chevron.down").size(9.).weight(600).color(faded)),
             )
         })
 }

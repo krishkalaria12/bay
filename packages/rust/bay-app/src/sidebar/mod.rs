@@ -9,6 +9,7 @@ pub(crate) mod library_slide;
 pub(crate) mod menus;
 mod overflow;
 mod pager;
+mod row_motion;
 pub(crate) mod rows;
 pub mod site_preview;
 pub mod tab_icon;
@@ -117,6 +118,7 @@ impl Render for DragGhost {
 /// The sidebar's own state in its window.
 #[derive(Default)]
 pub struct SidebarState {
+    pub rows: bay_runtime::sidebar_rows::Rows,
     pub scroll: gpui::ScrollHandle,
     /// Where a drag over the rows lands now.
     pub target: Option<DropTarget>,
@@ -550,28 +552,36 @@ fn list(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let rows = layout_rows.rows.clone();
+    let (frames, animated_layout) = row_motion::sample(view, width, window, cx);
+    let rows = &animated_layout.rows;
     // The room over the first row (window/layout.ts listTopGap) scrolls with the rows: an item of its own.
     let top_gap = rows.first().map_or(0., |r| r.y as f32);
     let items: Vec<ListItem> = (top_gap > 0.)
         .then(|| ListItem::new("top-gap".to_owned(), top_gap))
         .into_iter()
-        .chain(rows.iter().enumerate().map(|(i, r)| {
-            let next = rows.get(i + 1).map_or(r.y + r.height + 24., |n| n.y);
-            ListItem::new(r.key.clone(), (next - r.y) as f32)
-        }))
+        .chain(
+            frames
+                .iter()
+                .map(|frame| ListItem::new(frame.key.clone(), (frame.height + frame.gap) as f32)),
+        )
+        .chain(std::iter::once(ListItem::new("bottom-gap", 24.)))
         .collect();
     let ctx = rows::RowContext::new(view, theme, width, cx);
     let elements: Vec<AnyElement> = (top_gap > 0.)
         .then(|| div().h(px(top_gap)).into_any_element())
         .into_iter()
-        .chain(rows.iter().map(|r| ctx.row(r, window, cx)))
+        .chain(
+            frames
+                .iter()
+                .map(|frame| row_motion::render(frame, &ctx, window, cx)),
+        )
+        .chain(std::iter::once(div().h(px(24.)).into_any_element()))
         .collect();
     let mut elements = elements.into_iter().map(Some).collect::<Vec<_>>();
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let inner = inner_width(width) as f64;
-    let layout_for_drag = layout_rows.clone();
+    let layout_for_drag = animated_layout;
     let scroll = view.sidebar.scroll.clone();
     let zone =
         bay_runtime::local_files::drop_zone(&view.shell.read(cx).store, &view.id, layout_rows);

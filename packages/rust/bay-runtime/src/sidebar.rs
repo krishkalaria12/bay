@@ -80,6 +80,7 @@ pub enum RowKind {
         id: String,
         collapsed: bool,
     },
+    EmptyFolder,
     /// The line under the Pinned section.
     Divider,
     NewTab,
@@ -140,7 +141,9 @@ impl SidebarLayout {
         let offset = match &row.kind {
             RowKind::Tiles { ids, columns, .. } => {
                 let index = ids.iter().position(|id| id == tab_id)?;
-                (index / (*columns).max(1)) as f64 * (PINNED_HEIGHT + TILE_GAP)
+                let lines = ids.len().div_ceil((*columns).max(1)).max(1) as f64;
+                let tile = (row.height - (lines - 1.) * TILE_GAP) / lines;
+                (index / (*columns).max(1)) as f64 * (tile + TILE_GAP)
             }
             _ => 0.,
         };
@@ -169,6 +172,7 @@ pub fn tile_columns(count: usize, inner_width: f64) -> (usize, f64) {
 
 struct Builder<'a> {
     b: &'a Browser,
+    unfolded: bool,
     active: Option<String>,
     rows: Vec<Row>,
     y: f64,
@@ -248,8 +252,15 @@ impl Builder<'_> {
                     ROW_HEIGHT,
                     g.tab_ids.clone(),
                 );
-                for child in b.group_entries(id) {
-                    if !collapsed || self.holds_active(&child) {
+                let children = b.group_entries(id);
+                if children
+                    .iter()
+                    .any(|child| self.unfolded || !collapsed || self.holds_active(child))
+                {
+                    self.y -= ROW_GAP;
+                }
+                for child in children {
+                    if self.unfolded || !collapsed || self.holds_active(&child) {
                         self.entry(&child, section, Some(id), indent + GROUP_INDENT);
                     }
                 }
@@ -272,8 +283,20 @@ impl Builder<'_> {
                     ROW_HEIGHT,
                     tabs.clone(),
                 );
-                if !collapsed {
-                    for child in b.folder_entries(id) {
+                if self.unfolded || !collapsed {
+                    let children = b.folder_entries(id);
+                    if children.is_empty() {
+                        self.push(
+                            format!("empty:{id}"),
+                            RowKind::EmptyFolder,
+                            Some(section),
+                            Some(id),
+                            indent + FOLDER_INDENT,
+                            ROW_HEIGHT,
+                            Vec::new(),
+                        );
+                    }
+                    for child in children {
                         self.entry(&child, section, Some(id), indent + FOLDER_INDENT);
                     }
                 } else if let Some(active) = self.active.clone().filter(|a| tabs.contains(a)) {
@@ -342,6 +365,51 @@ pub fn sidebar_layout_files(
     live: &[(String, f64)],
     files: &[crate::local_files::FileRow],
 ) -> SidebarLayout {
+    build_layout(
+        b,
+        window_id,
+        space_id,
+        inner_width,
+        field_shown,
+        live,
+        files,
+        false,
+    )
+}
+
+/// The natural heights inside Fold, including members hidden at rest.
+pub fn sidebar_layout_expanded(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+    live: &[(String, f64)],
+    files: &[crate::local_files::FileRow],
+) -> SidebarLayout {
+    build_layout(
+        b,
+        window_id,
+        space_id,
+        inner_width,
+        field_shown,
+        live,
+        files,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_layout(
+    b: &Browser,
+    window_id: &str,
+    space_id: Option<&str>,
+    inner_width: f64,
+    field_shown: bool,
+    live: &[(String, f64)],
+    files: &[crate::local_files::FileRow],
+    unfolded: bool,
+) -> SidebarLayout {
     let Some(w) = b.windows.get(window_id) else {
         return SidebarLayout::default();
     };
@@ -355,6 +423,7 @@ pub fn sidebar_layout_files(
     };
     let mut s = Builder {
         b,
+        unfolded,
         active,
         rows: Vec::new(),
         y: 0.,
@@ -381,11 +450,12 @@ pub fn sidebar_layout_files(
         );
         s.y += TILE_GAP - ROW_GAP;
     }
-    let folded = b
+    let space_folded = b
         .spaces
         .get(&space)
         .and_then(|sp| sp.folded)
         .unwrap_or(false);
+    let folded = !unfolded && space_folded;
     let titled = b.spaces.contains_key(&space);
     if titled {
         s.push(
@@ -462,7 +532,7 @@ pub fn sidebar_layout_files(
             );
         }
         // Under open pinned groups the list keeps its own gap below.
-        let spaced = !folded && !entries.pinned_groups.is_empty();
+        let spaced = !space_folded && !entries.pinned_groups.is_empty();
         s.y += if spaced { 14. } else { 7. } - ROW_GAP;
     }
     let single_tab = entries.list.len() == 1 && entries.list[0].starts_with("t:");
