@@ -301,6 +301,12 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// Whether this element and its descendants receive pointer events.
+    pub pointer_events: bool,
+
+    /// The transform pivot as fractions of this element's width and height; defaults to its center.
+    pub transform_origin: Option<Point<f32>>,
+
     /// How much this element and its children are scaled about the
     /// element's center when drawn and hit-tested, leaving layout as is.
     pub scale: Option<f32>,
@@ -658,6 +664,11 @@ impl Style {
         (scale * scale_x, scale * scale_y)
     }
 
+    pub(crate) fn transform_origin_point(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        let origin = self.transform_origin.unwrap_or(point(0.5, 0.5));
+        bounds.origin + point(bounds.size.width * origin.x, bounds.size.height * origin.y)
+    }
+
     /// Get the content mask for this element style, based on the given bounds.
     /// If the element does not hide its overflow, this will return `None`.
     pub fn overflow_mask(
@@ -834,6 +845,8 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            pointer_events: true,
+            transform_origin: None,
             scale: None,
             scale_xy: None,
             rotation: None,
