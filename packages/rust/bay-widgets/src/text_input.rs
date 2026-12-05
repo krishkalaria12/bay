@@ -70,6 +70,8 @@ pub struct TextInput {
     selection_color: Option<gpui::Hsla>,
     tab_navigation: bool,
     text_size: f32,
+    metrics: Option<(f32, f32)>,
+    tracking: f32,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -99,6 +101,8 @@ impl TextInput {
             selection_color: None,
             tab_navigation: false,
             text_size: 15.,
+            metrics: None,
+            tracking: 0.,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -143,7 +147,28 @@ impl TextInput {
     }
 
     fn line_height(&self) -> Pixels {
-        px((self.text_size * 1.45).round())
+        px(self
+            .metrics
+            .map_or_else(|| (self.text_size * 1.45).round(), |m| m.0))
+    }
+
+    /// Overrides this field's line height and inset, without changing other fields.
+    pub fn set_metrics(&mut self, line_height: f32, padding: f32, cx: &mut Context<Self>) {
+        let metrics = (line_height.max(1.), padding.max(0.));
+        if self.metrics != Some(metrics) {
+            self.metrics = Some(metrics);
+            self.reveal_cursor = true;
+            cx.notify();
+        }
+    }
+
+    /// Adds spacing after each grapheme in a one-line field.
+    pub fn set_tracking(&mut self, points: f32, cx: &mut Context<Self>) {
+        if self.tracking != points {
+            self.tracking = points;
+            self.reveal_cursor = true;
+            cx.notify();
+        }
     }
 
     /// The placeholder's colour (the theme's), and the text's size in points.
@@ -869,7 +894,8 @@ impl gpui::EventEmitter<TextSubmitted> for TextInput {}
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let line = (self.text_size * 1.45).round();
+        let line = f32::from(self.line_height());
+        let padding = self.metrics.map_or(4., |m| m.1);
         div()
             .flex()
             .key_context(if self.rows > 1 {
@@ -930,9 +956,9 @@ impl Render for TextInput {
             .text_size(px(self.text_size))
             .child(
                 div()
-                    .h(px(line * self.rows as f32 + 4. * 2.))
+                    .h(px(line * self.rows as f32 + padding * 2.))
                     .w_full()
-                    .p(px(4.))
+                    .p(px(padding))
                     .child(element::TextElement { input: cx.entity() }),
             )
     }
