@@ -441,8 +441,13 @@ fn next_command(
         .copied()
         .chain(all.iter().filter(|id| !b.tabs[*id].pinned))
         .collect();
-    let actual: Vec<&String> = known.iter().filter_map(|t| t.key.as_ref()).collect();
-    if keys != actual || pinned.len() != known.iter().filter(|t| t.pinned).count() {
+    // stripActual compares only planned tabs; temporary Peek pages stay in Chrome's strip untouched.
+    let planned: Vec<_> = known
+        .iter()
+        .filter(|t| t.key.as_ref().is_some_and(|id| keys.contains(&id)))
+        .collect();
+    let actual: Vec<&String> = planned.iter().filter_map(|t| t.key.as_ref()).collect();
+    if keys != actual || pinned.len() != planned.iter().filter(|t| t.pinned).count() {
         return Some((
             json!({"op":"arrange", "strip":strip.strip, "keys":keys,"pinned":pinned.len()}),
             None,
@@ -545,6 +550,35 @@ mod tests {
         let acknowledgment = tx(2, json!(commands[0].0), &b, &window, &ids, 0);
         s.receive(&mut b, acknowledgment);
         assert!(s.commands(&b).iter().all(|(_, c)| c["op"] != "arrange"));
+    }
+    #[test]
+    fn temporary_peek_tabs_are_preserved_without_repeating_arrange() {
+        let (mut b, window, ids) = fixture();
+        let peek = b
+            .open_peek(&ids[2], "https://peek.example/", None, None)
+            .unwrap();
+        let mut native = ids.clone();
+        native.push(peek.clone());
+        let mut s = Strips::default();
+        let report = tx(1, json!(-1), &b, &window, &native, 0);
+        s.receive(&mut b, report);
+        assert!(s.commands(&b).iter().all(|(_, c)| c["op"] != "arrange"));
+        let mut reversed = ids.clone();
+        reversed.reverse();
+        reversed.insert(1, peek.clone());
+        let report = tx(2, json!(-1), &b, &window, &reversed, 0);
+        s.receive(&mut b, report);
+        let command = s
+            .commands(&b)
+            .into_iter()
+            .find(|(_, c)| c["op"] == "arrange")
+            .unwrap();
+        assert_eq!(command.1["keys"], json!(ids));
+        let report = tx(3, json!(command.0), &b, &window, &native, 0);
+        s.receive(&mut b, report);
+        assert!(s.commands(&b).iter().all(|(_, c)| c["op"] != "arrange"));
+        assert!(b.tabs.contains_key(&peek));
+        assert_eq!(b.list_of_tab(&ids[0]).unwrap().tab_ids, ids);
     }
     #[test]
     fn external_reorder_and_pin_become_workspace_order_and_pin() {
