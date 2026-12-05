@@ -1465,6 +1465,7 @@ impl Render for EaselPage {
             .size_full()
             .flex()
             .flex_col()
+            .line_height(gpui::relative(1.2))
             .bg(color(&theme.panel))
             .child(self.header(&theme, cx))
             .child(self.toolbar(&theme, cx))

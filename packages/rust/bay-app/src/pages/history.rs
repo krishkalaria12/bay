@@ -217,6 +217,9 @@ impl HistoryPage {
 impl Render for HistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+        });
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
         let (items, entries, profile) = {
@@ -280,6 +283,7 @@ impl Render for HistoryPage {
             .size_full()
             .flex()
             .flex_col()
+            .line_height(gpui::relative(1.2))
             .bg(color(&theme.card))
             .child(header);
         if items.is_empty() {

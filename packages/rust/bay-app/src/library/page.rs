@@ -98,6 +98,9 @@ fn placeholder(section: Section) -> String {
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+        });
         let form = form_colors(theme.dark);
         let title = div()
             .flex_none()
@@ -112,6 +115,7 @@ impl Render for LibraryPage {
             .size_full()
             .flex()
             .flex_col()
+            .line_height(gpui::relative(1.2))
             .bg(color(&theme.card));
         if !public {
             return page

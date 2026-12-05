@@ -411,6 +411,9 @@ impl BookmarksPage {
 impl Render for BookmarksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+        });
         let form = form_colors(theme.dark);
         let query = self.search.read(cx).text().to_owned();
         let searching = !query.trim().is_empty();
@@ -429,6 +432,7 @@ impl Render for BookmarksPage {
                 .size_full()
                 .flex()
                 .flex_col()
+                .line_height(gpui::relative(1.2))
                 .bg(color(&theme.card))
                 .child(empty_state(
                     &theme,
@@ -825,6 +829,7 @@ impl Render for BookmarksPage {
             .relative()
             .flex()
             .flex_col()
+            .line_height(gpui::relative(1.2))
             .bg(color(&theme.card))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1065,6 +1070,7 @@ fn bookmark_row(
                 .relative()
                 .top(px(*dy))
                 .rounded(px(7.))
+                .line_height(gpui::relative(1.2))
                 .bg(color(&theme.card))
                 .opacity(0.85)
                 .child(row);

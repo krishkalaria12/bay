@@ -298,6 +298,9 @@ fn rail_button(theme: &Theme, section: Section, selected: bool) -> gpui::Statefu
 impl Render for LibrarySidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+        });
         if let Some(section) = sidebar_section(&self.window_id, cx) {
             self.follow(section, cx);
         }
@@ -552,6 +555,7 @@ impl Render for LibrarySidebar {
             );
         div()
             .id("library-sidebar")
+            .line_height(gpui::relative(1.2))
             .relative()
             .size_full()
             .flex()

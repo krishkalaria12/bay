@@ -189,6 +189,9 @@ impl DownloadsPage {
 impl Render for DownloadsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+        });
         let query = self.search.read(cx).text().to_owned();
         let (downloads, all_running) = {
             let b = &self.shell.read(cx).store;
@@ -219,6 +222,7 @@ impl Render for DownloadsPage {
             .size_full()
             .flex()
             .flex_col()
+            .line_height(gpui::relative(1.2))
             .bg(color(&theme.card))
             .child(header);
         if downloads.is_empty() {

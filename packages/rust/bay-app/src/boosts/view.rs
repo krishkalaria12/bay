@@ -50,6 +50,7 @@ pub(super) fn panel(
     };
     div()
         .id("boost-editor")
+        .line_height(relative(1.2))
         .w(px(WIDTH))
         .max_h_full()
         .flex()
