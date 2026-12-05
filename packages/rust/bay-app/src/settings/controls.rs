@@ -65,7 +65,7 @@ pub fn probe(id: impl Into<String>) -> AnyElement {
         |_, _, _, _| {},
     )
     .absolute()
-    .size_full()
+    .inset_0()
     .into_any_element()
 }
 
@@ -96,7 +96,7 @@ fn mark_probe() -> AnyElement {
         |_, _, _, _| {},
     )
     .absolute()
-    .size_full()
+    .inset_0()
     .into_any_element()
 }
 

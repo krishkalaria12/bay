@@ -244,6 +244,7 @@ pub fn labelled(theme: &Theme, label: &str, control: AnyElement, help: Option<&s
             div()
                 .mb(px(5.))
                 .text_size(px(11.5))
+                .line_height(px(13.))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(label.to_owned())),
         )
@@ -320,6 +321,7 @@ pub fn sheet(
 pub fn sheet_title(title: impl Into<SharedString>) -> AnyElement {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(title.into())
         .into_any_element()

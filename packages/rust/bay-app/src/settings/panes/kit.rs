@@ -292,6 +292,7 @@ pub fn sheet_frame(
 pub fn sheet_title(text: &str) -> AnyElement {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(SharedString::from(text.to_owned()))
         .into_any_element()
@@ -319,7 +320,7 @@ pub fn labelled(label: &str, input: &Entity<TextInput>, theme: &Theme) -> AnyEle
         .flex_col()
         .child(
             note(label, 11.5, &theme.text_secondary)
-                .line_height(gpui::relative(1.2))
+                .line_height(px(13.))
                 .mb(px(5.)),
         )
         .child(field(input, None, theme))
