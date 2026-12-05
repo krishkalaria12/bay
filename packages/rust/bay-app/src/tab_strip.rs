@@ -126,6 +126,9 @@ fn render_in(
         }
     }
     let controls = controls(view, theme, window, cx);
+    if moving(&view.id) {
+        window.request_animation_frame();
+    }
     let element = div()
         .id("tab-strip")
         .absolute()
