@@ -335,6 +335,7 @@ async fn spawn_hook(command: Vec<String>, input: HookInput) -> Result<i32, Strin
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
+        .kill_on_drop(true)
         .spawn()
         .map_err(|error| error.to_string())?;
 
@@ -353,7 +354,7 @@ pub enum WatchOutcome {
     Once(i32),
     /// The DevTools connection closed.
     ConnectionLost,
-    /// Interrupted (SIGINT).
+    /// Interrupted (SIGINT or SIGTERM).
     Interrupted,
 }
 
@@ -411,7 +412,7 @@ pub async fn watch_hooks_with(
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<i32>();
     let closed = backend.closed();
     tokio::pin!(closed);
-    let ctrl_c = tokio::signal::ctrl_c();
+    let ctrl_c = crate::signals::interrupted();
     tokio::pin!(ctrl_c);
 
     loop {

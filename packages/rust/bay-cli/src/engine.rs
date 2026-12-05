@@ -5,7 +5,10 @@
 //! expression is printed: strings as they are, anything else inspected, or JSON with `--json`.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[path = "runtime.rs"]
+mod runtime;
 
 use base64::Engine;
 use rquickjs::context::EvalOptions;
@@ -59,6 +62,24 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
         .map_err(|error| ExecFailure::Syntax(error.0))?;
     let script = run_script(&prepared, &options.filename);
     let runtime = AsyncRuntime::new().map_err(|error| ExecFailure::Internal(error.to_string()))?;
+    let timeout = options.timeout_seconds;
+    let deadline = timeout
+        .map(|seconds| {
+            Duration::try_from_secs_f64(seconds)
+                .ok()
+                .and_then(|duration| Instant::now().checked_add(duration))
+                .ok_or_else(|| ExecFailure::Internal("invalid timeout".to_owned()))
+        })
+        .transpose()?;
+    let interrupt = runtime::Interrupt::new().map_err(ExecFailure::Internal)?;
+    let interrupt_flag = interrupt.flag.clone();
+    runtime
+        .set_interrupt_handler(Some(Box::new(move || {
+            interrupt_flag.load(std::sync::atomic::Ordering::SeqCst)
+                || deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        })))
+        .await;
+    let interrupt_event = interrupt.event.clone();
     let context = AsyncContext::full(&runtime)
         .await
         .map_err(|error| ExecFailure::Internal(error.to_string()))?;
@@ -75,7 +96,6 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
         "active": options.endpoint.active,
     });
     let root = options.root.clone();
-    let timeout = options.timeout_seconds;
     let cdp_for_run = cdp.clone();
 
     let outcome = context
@@ -92,27 +112,21 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
             let closed = cdp_for_run.closed();
             tokio::pin!(closed);
 
-            let selected = if let Some(seconds) = timeout {
-                let deadline = tokio::time::sleep(Duration::from_secs_f64(seconds));
+            let selected = if let (Some(seconds), Some(at)) = (timeout, deadline) {
+                let deadline = tokio::time::sleep_until(tokio::time::Instant::from_std(at));
                 tokio::pin!(deadline);
 
                 tokio::select! {
                     value = &mut future => Selected::Done(value?),
                     () = &mut closed => Selected::Closed,
                     () = &mut deadline => Selected::Timeout(seconds),
-                    result = tokio::signal::ctrl_c() => match result {
-                        Ok(()) => Selected::Interrupted,
-                        Err(error) => Selected::Failed(error.to_string()),
-                    },
+                    () = interrupt_event.notified() => Selected::Interrupted,
                 }
             } else {
                 tokio::select! {
                     value = &mut future => Selected::Done(value?),
                     () = &mut closed => Selected::Closed,
-                    result = tokio::signal::ctrl_c() => match result {
-                        Ok(()) => Selected::Interrupted,
-                        Err(error) => Selected::Failed(error.to_string()),
-                    },
+                    () = interrupt_event.notified() => Selected::Interrupted,
                 }
             };
 
@@ -120,7 +134,16 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
         })
         .await;
 
+    let interrupted = interrupt.flag.load(std::sync::atomic::Ordering::SeqCst);
+    let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    runtime.set_interrupt_handler(None).await;
     let _ = cdp.close().await;
+    if interrupted {
+        return Err(ExecFailure::Interrupted);
+    }
+    if expired {
+        return Err(ExecFailure::Timeout(timeout.unwrap_or_default()));
+    }
 
     let selected = outcome
         .map_err(|error| ExecFailure::Internal(error.to_string()))?
@@ -134,7 +157,6 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
         ))),
         Selected::Timeout(seconds) => Err(ExecFailure::Timeout(seconds)),
         Selected::Interrupted => Err(ExecFailure::Interrupted),
-        Selected::Failed(error) => Err(ExecFailure::Internal(error)),
     }
 }
 
@@ -143,7 +165,6 @@ enum Selected {
     Closed,
     Timeout(f64),
     Interrupted,
-    Failed(String),
 }
 
 /// Code runs in sloppy mode, so `with (scope) { … }` is allowed.
@@ -310,6 +331,7 @@ fn install(
         sloppy(),
     )?;
 
+    runtime::install(ctx)?;
     ctx.eval_with_options::<(), _>(include_str!("prelude.js"), sloppy())?;
 
     Ok(())
