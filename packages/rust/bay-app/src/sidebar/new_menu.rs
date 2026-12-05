@@ -139,6 +139,7 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
         Some("toggle") => toggle(shell, id, cx),
         Some("close") | Some("choose") => {
             let choice = match command["choice"].as_str() {
+                Some("update") => Some("update"),
                 Some("space") => Some("space"),
                 Some("easel") => Some("easel"),
                 Some("library") => Some("library"),
@@ -180,6 +181,9 @@ impl Panel {
         cx.defer(move |cx| {
             cx.default_global::<State>().menus.remove(&id);
             match choice {
+                Some("update") => {
+                    crate::updates::action(crate::updates::Action::InstallPending, cx)
+                }
                 Some("space") => shell.update(cx, |shell, cx| {
                     shell.edit_space = Some((id, String::new(), false));
                     shell.changed(cx);
@@ -258,6 +262,26 @@ impl Render for Panel {
             ("split", "Split View", "rectangle.split.2x1", "⌃⇧="),
             ("tab", "New Tab", "plus", "⌘T"),
         ];
+        let update_title = crate::updates::state(cx)
+            .pending
+            .filter(|p| !p.downloading)
+            .map(|p| {
+                format!(
+                    "{} ({})",
+                    if p.ready {
+                        "Restart to Update"
+                    } else {
+                        "Update Bay"
+                    },
+                    p.version
+                )
+            });
+        let has_update = update_title.is_some();
+        let rows = update_title
+            .as_deref()
+            .map(|title| ("update", title, "arrow.down.circle", ""))
+            .into_iter()
+            .chain(rows);
         let theme = &self.theme;
         let body = div()
             .relative()
@@ -275,7 +299,7 @@ impl Render for Panel {
                 inset: false,
             }])
             .children(rows.into_iter().flat_map(|(id, title, icon, shortcut)| {
-                let separator = (id == "split").then(|| {
+                let separator = (id == "split" || (id == "space" && has_update)).then(|| {
                     div()
                         .h(px(1.))
                         .my(px(4.))
@@ -299,7 +323,7 @@ impl Render for Panel {
                     .px(px(8.))
                     .gap(px(8.))
                     .role(Role::MenuItem)
-                    .aria_label(title)
+                    .aria_label(SharedString::from(title.to_owned()))
                     .hover(|d| d.bg(color(&theme.tab_hover)))
                     .active(|d| d.bg(color(&theme.tab_pressed)))
                     .child(
@@ -314,10 +338,12 @@ impl Render for Panel {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(13.))
                             .line_height(px(16.))
                             .text_color(color(&theme.text_primary))
-                            .child(title),
+                            .truncate()
+                            .child(SharedString::from(title.to_owned())),
                     )
                     .when(!shortcut.is_empty(), |d| {
                         d.child(
