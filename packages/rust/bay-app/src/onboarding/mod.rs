@@ -266,6 +266,9 @@ pub struct OnboardingView {
     /// The steps' own choices while they show.
     steps: steps::StepState,
     intro: Option<intro::Intro>,
+    card_progress: std::rc::Rc<std::cell::Cell<f32>>,
+    presence_progress: std::rc::Rc<std::cell::Cell<f32>>,
+    exit_from: (f32, f32),
 }
 
 impl OnboardingView {
@@ -288,6 +291,9 @@ impl OnboardingView {
             handoff,
             steps,
             intro,
+            card_progress: Default::default(),
+            presence_progress: Default::default(),
+            exit_from: (1., 1.),
         }
     }
 
@@ -338,6 +344,7 @@ impl OnboardingView {
             );
         }
         self.state.leaving = true;
+        self.exit_from = (self.card_progress.get(), self.presence_progress.get());
         let session = self.state.session;
         let tour_after = self.state.tour_after;
         let window = self.state.window_id.clone();
@@ -469,6 +476,9 @@ impl Render for OnboardingView {
         let bottom = ((f32::from(viewport.height) - height) / 2. - 40.).max(6.);
         // The card comes in once, as the intro ends (the steps reveal their own parts).
         let key = format!("onboarding-card-{}-{leaving}", self.state.session);
+        let card_progress = self.card_progress.clone();
+        let presence_progress = self.presence_progress.clone();
+        let (card_from, presence_from) = self.exit_from;
         div()
             .id("onboarding")
             .track_focus(&self.focus)
@@ -544,15 +554,17 @@ impl Render for OnboardingView {
                             }
                         }),
                         move |d, t| {
-                            crate::motion::probe::sample("onboarding-card", t);
-                            if leaving {
-                                d.opacity(1. - t).scale(1. + 0.03 * t)
+                            let card = if leaving {
+                                card_from + (2. - card_from) * t
                             } else {
-                                d.opacity(t.clamp(0., 1.))
-                                    .relative()
-                                    .top(px((1. - t) * 24.))
-                                    .scale(0.97 + 0.03 * t)
-                            }
+                                t
+                            };
+                            card_progress.set(card);
+                            crate::motion::probe::sample("onboarding-card", card);
+                            d.opacity(if card <= 1. { card } else { 2. - card }.clamp(0., 1.))
+                                .relative()
+                                .top(px((1. - card).max(0.) * 24.))
+                                .scale(0.97 + 0.03 * card)
                         },
                     ),
             )
@@ -585,7 +597,8 @@ impl Render for OnboardingView {
                     }
                 }),
                 move |d, t| {
-                    let opacity = if leaving { 1. - t } else { t };
+                    let opacity = if leaving { presence_from * (1. - t) } else { t };
+                    presence_progress.set(opacity);
                     crate::motion::probe::sample("onboarding-presence", opacity);
                     d.opacity(opacity)
                 },
