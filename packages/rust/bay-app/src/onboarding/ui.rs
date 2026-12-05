@@ -306,7 +306,6 @@ pub fn check_mark(colors: &Colors, on: bool, size: f32) -> AnyElement {
         .items_center()
         .justify_center()
         .relative()
-        .overflow_hidden()
         .bg(colors.checkbox)
         .border(px(1.5))
         .border_color(colors.checkbox_border)
@@ -392,6 +391,7 @@ pub fn check_row(
                 .child(
                     div()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(colors.title)
                         .child(text(title)),
@@ -399,6 +399,7 @@ pub fn check_row(
                 .child(
                     div()
                         .text_size(px(12.))
+                        .line_height(px(15.))
                         .text_color(colors.row_subtitle)
                         .line_clamp(2)
                         .child(text(subtitle)),
