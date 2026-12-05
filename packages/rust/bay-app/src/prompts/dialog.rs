@@ -295,7 +295,7 @@ fn button(
     };
     let base = base
         .active(|b| b.opacity(0.8))
-        .line_height(gpui::relative(1.2))
+        .line_height(px(17.))
         .child(SharedString::from(title.to_owned()));
     match key_cap {
         Some("ESC") => base.child(
@@ -310,13 +310,17 @@ fn button(
                 .px(px(4.))
                 .py(px(1.))
                 .text_size(px(9.))
+                .line_height(px(11.))
+                .flex()
+                .gap(px(0.5))
+                .pr(px(4.5))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(if dark {
                     rgba(0xffffff8c)
                 } else {
                     rgba(0x00000073)
                 })
-                .child("ESC"),
+                .children(["E", "S", "C"].map(|letter| div().child(letter))),
         ),
         Some(cap) => base.child(
             div()
@@ -467,6 +471,7 @@ impl Render for AppDialogView {
                         div()
                             .mt(px(16.))
                             .text_size(px(17.))
+                            .line_height(px(21.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(color(&theme.text_primary))
                             .child(SharedString::from(request.title().to_owned())),

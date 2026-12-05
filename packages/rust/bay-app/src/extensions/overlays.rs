@@ -206,6 +206,7 @@ fn dialog(
 fn title(theme: &Theme, text: String) -> Div {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color(&theme.text_primary))
         .child(SharedString::from(text))
