@@ -154,6 +154,10 @@ impl CommandBar {
             return;
         };
         let query = menu.field.read(cx).text().to_owned();
+        if hint == "⇧⌫" && !query.is_empty() {
+            window.dispatch_action(Box::new(bay_widgets::text_input::Backspace), cx);
+            return;
+        }
         if let Some(id) = by_hint(&menu.actions, hint, &query).map(|a| a.id.clone()) {
             self.choose_in_menu(&id, window, cx);
         }
@@ -367,14 +371,16 @@ impl CommandBar {
             )
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(surface)
+            .transform_origin(gpui::point(if side == Side::Left { 0. } else { 1. }, 1.))
             .opacity(progress)
             .scale(0.94 + 0.06 * progress)
-            .mt(px((1. - progress) * 4.));
+            .bottom(px(8. - (1. - progress) * 4.));
         // A click elsewhere in the palette closes it.
         Some(
             div()
                 .absolute()
                 .inset_0()
+                .when(!self.menu_presence.target(), |d| d.pointer_events_none())
                 .child(
                     div()
                         .id("bar-menu-scrim")
