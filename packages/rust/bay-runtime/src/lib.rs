@@ -68,6 +68,7 @@ pub mod tidy_tabs;
 pub mod toolbar_auto_hide;
 pub mod translate;
 pub mod unread;
+pub mod updates;
 pub mod windows;
 
 pub use pages::{PageEvent, PageFacts, PageOp, PageSpec, Pages};
