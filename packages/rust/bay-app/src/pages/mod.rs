@@ -201,27 +201,37 @@ pub fn button(
     theme: &Theme,
 ) -> Stateful<Div> {
     let form = form_colors(theme.dark);
-    let (bg, hover, text) = if primary {
-        (color(form.accent), color(form.accent), gpui::white().into())
+    let (bg, hover, pressed, text) = if primary {
+        (
+            color(form.accent),
+            color(form.accent),
+            color("#0060D0"),
+            gpui::white().into(),
+        )
     } else {
         (
             color(form.control),
             color(form.control_hover),
+            color(form.control_pressed),
             color(&theme.text_primary),
         )
     };
     div()
         .id(id.into())
-        .h(px(26.))
-        .px(px(12.))
+        .flex_none()
+        .h(px(22.))
+        .px(px(10.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .justify_center()
+        .gap(px(5.))
+        .rounded(px(5.5))
         .bg(bg)
         .when(!primary, |d| {
-            d.border(px(0.5)).border_color(color(form.control_border))
+            d.border(px(1.)).border_color(color(form.control_border))
         })
         .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
         .text_size(px(13.))
         .text_color(text)
         .role(gpui::Role::Button)
@@ -249,6 +259,7 @@ pub fn pop_up(
         .rounded(px(5.5))
         .bg(color(form.control))
         .hover(|d| d.bg(color(form.control_hover)))
+        .active(|d| d.bg(color(form.control_pressed)))
         .border(px(1.))
         .border_color(color(form.control_border))
         .role(gpui::Role::Button)
@@ -286,12 +297,12 @@ pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stat
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(3.5))
         .when(on, |d| d.bg(color(form.accent)))
         .when(!on, |d| {
             d.border(px(1.))
-                .border_color(color(form.field_border))
-                .bg(color(form.field))
+                .border_color(color(form.control_border))
+                .bg(color(form.control))
         })
         .role(gpui::Role::CheckBox)
         .aria_toggled(if on {
@@ -300,7 +311,12 @@ pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stat
             gpui::Toggled::False
         })
         .when(on, |d| {
-            d.child(Icon::new("checkmark").size(9.).color(gpui::white().into()))
+            d.child(
+                Icon::new("checkmark")
+                    .size(9.)
+                    .weight(700)
+                    .color(gpui::white().into()),
+            )
         })
 }
 
