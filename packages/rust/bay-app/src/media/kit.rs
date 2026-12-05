@@ -171,14 +171,5 @@ pub fn tab_icon(
     let image = shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    match image {
-        Some(image) => gpui::img(image)
-            .size(px(size))
-            .rounded(px(3.))
-            .into_any_element(),
-        None => Icon::new("globe")
-            .size(size - 2.)
-            .color(color(&theme.icon))
-            .into_any_element(),
-    }
+    crate::command_bar::tab_icon(None, image, &url, size, theme)
 }

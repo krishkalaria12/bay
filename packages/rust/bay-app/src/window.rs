@@ -555,6 +555,7 @@ impl BrowserWindow {
                                                 .pb(px(6.))
                                                 .pt(px(2.))
                                                 .text_size(px(11.))
+                                                .line_height(px(13.))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(color(&theme.text_tertiary))
                                                 .child("Recent Tabs"),

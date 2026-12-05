@@ -8,7 +8,7 @@ use std::time::Duration;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
 };
 
@@ -294,17 +294,26 @@ impl BrowserWindow {
         };
         let note = |text: String, symbol: Option<&'static str>| {
             div()
-                .mt(px(4.))
+                .mt(px(if symbol.is_some() { 4. } else { 2. }))
                 .flex()
                 .items_center()
                 .gap(px(4.))
                 .text_size(px(11.5))
+                .line_height(px(14.))
                 .text_color(color(&theme.text_tertiary))
                 .when_some(symbol, |d, symbol| {
                     d.child(
-                        Icon::new(symbol)
-                            .size(10.)
-                            .color(color(&theme.text_tertiary)),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(symbol)
+                                    .size(10.)
+                                    .color(color(&theme.text_tertiary)),
+                            ),
                     )
                 })
                 .child(
@@ -359,13 +368,26 @@ impl BrowserWindow {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(match icon {
-                                Some(image) => gpui::img(image).size(px(14.)).into_any_element(),
-                                None => Icon::new("globe")
-                                    .size(12.)
-                                    .color(color(&theme.icon))
-                                    .into_any_element(),
-                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .when(asleep, |d| d.opacity(0.45))
+                                    .child(crate::command_bar::tab_icon(
+                                        tab.custom_icon.as_deref(),
+                                        icon,
+                                        &tab.url,
+                                        14.,
+                                        theme,
+                                    ))
+                                    .children(crate::page_engines::view::mark(
+                                        self.shell.read(cx),
+                                        theme,
+                                        tab_id,
+                                        14.,
+                                    )),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -374,6 +396,7 @@ impl BrowserWindow {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .text_size(px(12.))
+                                    .line_height(px(15.))
                                     .text_color(color(&theme.text_secondary))
                                     .child(SharedString::from(site)),
                             ),
@@ -412,7 +435,7 @@ impl BrowserWindow {
             .take(PEEK_ROWS)
             .enumerate()
             .filter_map(|(i, id)| {
-                let (title, profile, url, favicon) = {
+                let (title, profile, url, favicon, custom) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id)?;
                     (
@@ -420,6 +443,7 @@ impl BrowserWindow {
                         b.engine_profile(&t.space_id),
                         t.url.clone(),
                         t.favicon.clone(),
+                        t.custom_icon.clone(),
                     )
                 };
                 let icon = self.shell.update(cx, |shell, _| {
@@ -436,32 +460,33 @@ impl BrowserWindow {
                         .gap(px(7.))
                         .rounded(px(7.))
                         .hover(|d| d.bg(color(&theme.row_hover)))
-                        .child(match icon {
-                            Some(image) => gpui::img(image).size(px(14.)).into_any_element(),
-                            None => Icon::new("globe")
-                                .size(12.)
-                                .color(color(&theme.icon))
-                                .into_any_element(),
-                        })
+                        .child(crate::command_bar::tab_icon(
+                            custom.as_deref(),
+                            icon,
+                            &url,
+                            14.,
+                            theme,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
+                                .h(px(17.))
                                 .text_size(px(12.5))
                                 .text_color(color(&theme.text_tab))
-                                .child(SharedString::from(title)),
+                                .child(crate::site::fade_text(title)),
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.dismiss_hover(cx);
-                                super::rows::click_tab(&shell, &w, &tab, event.modifiers, cx);
-                            }),
-                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.dismiss_hover(cx);
+                            super::rows::click_tab(
+                                &shell,
+                                &w,
+                                &tab,
+                                gpui::Modifiers::default(),
+                                cx,
+                            );
+                        }))
                         .into_any_element(),
                 )
             })
@@ -475,6 +500,7 @@ impl BrowserWindow {
                     .mb(px(4.))
                     .ml(px(4.))
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_secondary))
                     .child(SharedString::from(format!("{label} · {count}"))),
@@ -486,6 +512,7 @@ impl BrowserWindow {
                         .mt(px(4.))
                         .ml(px(4.))
                         .text_size(px(11.5))
+                        .line_height(px(14.))
                         .text_color(color(&theme.text_tertiary))
                         .child(SharedString::from(format!("and {more} more"))),
                 )

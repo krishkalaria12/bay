@@ -167,13 +167,7 @@ fn favicon(
     let image = view.shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    match image {
-        Some(image) => img(image).size(px(20.)).rounded(px(4.)).into_any_element(),
-        None => Icon::new("globe")
-            .size(17.)
-            .color(color(&theme.icon))
-            .into_any_element(),
-    }
+    crate::command_bar::tab_icon(None, image, &url, 20., theme)
 }
 
 /// The panel itself.
@@ -246,6 +240,7 @@ fn panel(
                 .px(px(14.))
                 .pt(px(5.))
                 .text_size(px(11.))
+                .line_height(px(13.))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(cleared.clone())),
         );
@@ -303,6 +298,7 @@ fn panel(
                     .child(
                         div()
                             .text_size(px(12.))
+                            .line_height(px(15.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(&theme.text_primary))
                             .child(badge_text),
@@ -503,6 +499,7 @@ fn extensions(
             .child(
                 div()
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_primary))
                     .child("Extensions"),
@@ -511,6 +508,7 @@ fn extensions(
                 div()
                     .id("site-extensions-manage")
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .text_color(color(&theme.text_secondary))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -748,6 +746,7 @@ fn certificate(theme: &Theme, security: &model::SecurityInfo) -> AnyElement {
                 .flex()
                 .gap(px(8.))
                 .text_size(px(11.))
+                .line_height(px(13.))
                 .child(
                     div()
                         .w(px(82.))
@@ -821,6 +820,7 @@ fn details(
                 .child(
                     div()
                         .text_size(px(13.))
+                        .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(&theme.text_primary))
                         .truncate()
@@ -830,6 +830,7 @@ fn details(
                     d.child(
                         div()
                             .text_size(px(11.))
+                            .line_height(px(13.))
                             .text_color(color(&theme.text_secondary))
                             .truncate()
                             .child(SharedString::from(tab.title.clone())),
