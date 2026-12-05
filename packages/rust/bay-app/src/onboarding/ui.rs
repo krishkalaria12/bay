@@ -206,7 +206,9 @@ pub fn primary_button(
         .justify_center()
         .gap(px(6.))
         .bg(colors.primary)
-        .when(!disabled, |d| d.hover(move |d| d.bg(hover)))
+        .when(!disabled, |d| {
+            d.hover(move |d| d.bg(hover)).active(|s| s.scale(0.98))
+        })
         .when(disabled, |d| d.opacity(0.4))
         .role(gpui::Role::Button)
         .child(
@@ -250,6 +252,7 @@ pub fn secondary_button(
             d.border(px(1.)).border_color(colors.no_thanks_border)
         })
         .hover(move |d| d.bg(hover))
+        .active(|s| s.scale(0.98))
         .role(gpui::Role::Button)
         .child(
             div()
@@ -276,6 +279,7 @@ pub fn back_button(colors: &Colors) -> Stateful<Div> {
         .border(px(1.))
         .border_color(colors.no_thanks_border)
         .hover(move |d| d.bg(hover))
+        .active(|s| s.scale(0.94))
         .role(gpui::Role::Button)
         .aria_label("Back")
         .tooltip(bay_widgets::tooltip("Back"))
