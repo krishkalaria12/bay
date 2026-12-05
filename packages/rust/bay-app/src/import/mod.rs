@@ -172,6 +172,18 @@ pub fn dev(command: serde_json::Value, cx: &mut App) {
         }
         return;
     };
+    if let Some(keys) = command["keys"].as_array()
+        && std::env::var_os("BAY_BACKGROUND").is_some()
+    {
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            for key in keys.iter().filter_map(serde_json::Value::as_str) {
+                if let Ok(key) = gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac) {
+                    window.dispatch_keystroke(key, cx);
+                }
+            }
+        });
+        return;
+    }
     if let Some(steps) = command.get("mouse").map(|s| s.to_string()) {
         let _ = handle.update(cx, |_, window, _| {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -211,6 +223,10 @@ pub fn describe(cx: &App) -> serde_json::Value {
         .and_then(|i| i.window)
         .and_then(|handle| handle.read(cx).ok())
         .map_or(serde_json::Value::Null, |view| {
-            view.flow.read(cx).describe()
+            let mut state = view.flow.read(cx).describe();
+            if std::env::var_os("BAY_BACKGROUND").is_some() {
+                state["passwordLength"] = view.password_length(cx).into();
+            }
+            state
         })
 }

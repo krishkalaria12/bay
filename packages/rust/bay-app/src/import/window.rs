@@ -30,6 +30,10 @@ pub struct ImportWindow {
 type Cx<'a> = Context<'a, ImportWindow>;
 
 impl ImportWindow {
+    pub(super) fn password_length(&self, cx: &App) -> usize {
+        self.password.read(cx).text().chars().count()
+    }
+
     pub fn new(flow: Entity<ImportFlow>, window: &mut Window, cx: &mut Cx) -> Self {
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let shell = flow.read(cx).shell().clone();

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 
+mod fixture;
 mod run;
 
 use bay_runtime::import_apply;
@@ -451,6 +452,7 @@ impl ImportFlow {
                 if std::env::var_os("BAY_BACKGROUND").is_none() {
                     return Err("fixtures require background mode".into());
                 }
+                fixture::details(self, command);
                 if let Some(status) = command["diaStatus"].as_str() {
                     self.dia_status = match status {
                         "checking" => DiaStatus::Checking,
