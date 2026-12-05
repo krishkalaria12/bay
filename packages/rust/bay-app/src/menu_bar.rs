@@ -774,7 +774,13 @@ fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
 /// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
 pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
     let items = serde_json::to_value(bar(&Dynamic::of(b))).unwrap_or_default();
-    bay_runtime::shortcuts::shortcut_list(&items)
+    let mut shortcuts = bay_runtime::shortcuts::shortcut_list(&items);
+    // Menus.swift exposes Quit as a standard AppKit action, with fixed keys.
+    for item in shortcuts.iter_mut().filter(|item| item.id == "quit") {
+        item.id = format!("std:{} > {}", item.path.join(" > "), item.title);
+        item.remappable = false;
+    }
+    shortcuts
 }
 
 /// The bar with the person's keys on its commands (Menus.swift applyShortcuts).
