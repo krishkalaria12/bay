@@ -94,6 +94,7 @@ pub struct BrowserWindow {
     find_request: Option<(String, u64)>,
     /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
     pub find_note: Option<(String, bool)>,
+    find_note_version: u64,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
     /// The pager's and the download flight's motion.
@@ -166,6 +167,7 @@ impl BrowserWindow {
             replace_field,
             find_request: None,
             find_note: None,
+            find_note_version: 0,
             divider_origin: None,
             motion: Default::default(),
             launch_tabs,
@@ -406,7 +408,7 @@ impl BrowserWindow {
             .iter()
             .enumerate()
             .map(|(i, id)| {
-                let (title, profile, url, icon) = {
+                let (title, profile, url, icon, custom) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id);
                     (
@@ -414,6 +416,7 @@ impl BrowserWindow {
                         t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
                         t.map(|t| t.url.clone()).unwrap_or_default(),
                         t.and_then(|t| t.favicon.clone()),
+                        t.and_then(|t| t.custom_icon.clone()),
                     )
                 };
                 let image = self.shell.update(cx, |shell, _| {
@@ -423,35 +426,75 @@ impl BrowserWindow {
                 div()
                     .id(("switcher", i))
                     .h(px(40.))
-                    .px(px(12.))
+                    .px(px(10.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .rounded(px(10.))
-                    .when(selected, |d| d.bg(color(&theme.row_selected)))
-                    .child(match image {
-                        Some(image) => gpui::img(image).size(px(16.)).into_any_element(),
-                        None => bay_widgets::Icon::new("globe")
-                            .size(14.)
-                            .color(color(&theme.icon))
-                            .into_any_element(),
+                    .when(selected, |d| {
+                        d.bg(color(if theme.dark {
+                            "rgba(255,255,255,0.3)"
+                        } else {
+                            "rgba(0,0,0,0.18)"
+                        }))
+                        .border(px(0.5))
+                        .border_color(color(if theme.dark {
+                            "rgba(255,255,255,0.15)"
+                        } else {
+                            "rgba(0,0,0,0.1)"
+                        }))
                     })
+                    .child(crate::command_bar::tab_icon(
+                        custom.as_deref(),
+                        image,
+                        &url,
+                        18.,
+                        theme,
+                    ))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(14.))
-                            .child(gpui::SharedString::from(title)),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(17.))
+                                    .text_size(px(13.))
+                                    .font_weight(if selected {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .child(crate::site::fade_text(title)),
+                            )
+                            .when(!url.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .h(px(14.))
+                                        .text_size(px(11.))
+                                        .text_color(color(&theme.text_secondary))
+                                        .child(crate::site::fade_text(
+                                            bay_core::input::suggest::display_url(&url),
+                                        )),
+                                )
+                            }),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some((_, index, _)) = this.switcher.as_mut() {
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && let Some((_, index, _)) = this.switcher.as_mut() {
                             *index = i;
+                            cx.notify();
                         }
-                        this.finish_switcher(cx);
                     }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some((_, index, _)) = this.switcher.as_mut() {
+                                *index = i;
+                            }
+                            this.finish_switcher(cx);
+                        }),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -465,15 +508,41 @@ impl BrowserWindow {
                     .justify_center()
                     .child(
                         div().w(px(400.)).occlude().child(
-                            bay_widgets::GlassPanel::new(theme).radius(16.).child(
-                                div()
-                                    .p(px(8.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .text_color(color(&theme.text_primary))
-                                    .children(rows),
-                            ),
+                            div()
+                                .rounded(px(16.))
+                                .bg(color(&theme.panel))
+                                .border(px(0.5))
+                                .border_color(color(&theme.panel_border))
+                                .shadow(vec![gpui::BoxShadow {
+                                    color: gpui::hsla(
+                                        0.,
+                                        0.,
+                                        0.,
+                                        theme.panel_shadow_opacity as f32,
+                                    ),
+                                    offset: gpui::point(px(0.), px(12.)),
+                                    blur_radius: px(28.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                                .child(
+                                    div()
+                                        .p(px(8.))
+                                        .flex()
+                                        .flex_col()
+                                        .text_color(color(&theme.text_primary))
+                                        .child(
+                                            div()
+                                                .px(px(8.))
+                                                .pb(px(6.))
+                                                .pt(px(2.))
+                                                .text_size(px(11.))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(color(&theme.text_tertiary))
+                                                .child("Recent Tabs"),
+                                        )
+                                        .children(rows),
+                                ),
                         ),
                     ),
             )
@@ -767,6 +836,22 @@ impl BrowserWindow {
             };
             let _ = view.update(&mut async_cx.clone(), |this, cx| {
                 this.find_note = note;
+                this.find_note_version += 1;
+                let version = this.find_note_version;
+                if this.find_note.is_some() {
+                    cx.spawn(async move |view, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(2200))
+                            .await;
+                        let _ = view.update(cx, |this, cx| {
+                            if this.find_note_version == version {
+                                this.find_note = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 if let Some(live) = this.shell.read(cx).live(&tab) {
                     live.page().find(&query, true, false);
                 }

@@ -246,7 +246,13 @@ impl BrowserWindow {
             .bg(color(&theme.panel))
             .border(px(0.5))
             .border_color(color(&theme.panel_border))
-            .shadow_lg()
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
+                offset: gpui::point(px(0.), px(6.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {

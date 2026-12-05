@@ -31,6 +31,8 @@ use crate::app::{Shell, update_store};
 mod menu;
 mod view;
 
+pub use view::tab_icon;
+
 use menu::Side;
 use view::{PaletteSurface, footer_button, footer_group, keycaps, section_title, site_icon};
 
@@ -724,7 +726,7 @@ impl CommandBar {
         Ok(())
     }
 
-    fn on_forget(&mut self, _: &Forget, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_forget(&mut self, _: &Forget, window: &mut Window, cx: &mut Context<Self>) {
         let host = self
             .selected
             .and_then(|i| self.hosts.get(i).cloned().flatten());
@@ -734,6 +736,8 @@ impl CommandBar {
             .filter(|row| can && (host.is_some() || forgettable(row)))
         {
             self.forget(&row, cx);
+        } else {
+            window.dispatch_action(Box::new(bay_widgets::text_input::Backspace), cx);
         }
     }
 
@@ -1839,6 +1843,7 @@ impl Render for CommandBar {
             div()
                 .absolute()
                 .inset_0()
+                .when(closing, |d| d.pointer_events_none())
                 .child(
                     div()
                         .absolute()

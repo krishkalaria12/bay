@@ -243,6 +243,23 @@ pub fn site_icon(
         .into_any_element()
 }
 
+/// A tab's icon (TabIcon): its own symbol or emoji, else its site's, else nothing for a tab with no page yet.
+pub fn tab_icon(
+    custom: Option<&str>,
+    image: Option<impl Into<ImageSource>>,
+    url: &str,
+    size: f32,
+    theme: &Theme,
+) -> AnyElement {
+    if let Some(custom) = custom {
+        return crate::sidebar::space_glyph(Some(custom), "", size, theme);
+    }
+    if url.is_empty() && image.is_none() {
+        return div().size(px(size)).flex_none().into_any_element();
+    }
+    site_icon(image, url, size, theme)
+}
+
 /// The first letter of a page's host, without www., for its tile; none for an address or no host.
 pub fn host_initial(url: &str) -> Option<String> {
     let lower = url.to_ascii_lowercase();

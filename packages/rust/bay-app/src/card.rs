@@ -11,7 +11,7 @@ use bay_theme::Theme;
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
-    SharedString, Stateful, Window, div, ease_in_out, prelude::*, px, rgb, rgba,
+    SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::app::update_store;
@@ -1359,12 +1359,19 @@ fn find_bar(
             .justify_center()
             .rounded(px(6.))
             .role(Role::Button)
-            .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
-            .child(Icon::new(symbol).size(11.).color(color(if enabled {
-                &theme.icon
-            } else {
-                &theme.icon_disabled
-            })))
+            .when(enabled, |b| {
+                b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
+            })
+            .child(
+                Icon::new(symbol)
+                    .size(if symbol == "xmark" { 11. } else { 12. })
+                    .color(color(if enabled {
+                        &theme.icon
+                    } else {
+                        &theme.icon_disabled
+                    })),
+            )
     };
     let count: AnyElement = if none {
         div()
@@ -1409,9 +1416,17 @@ fn find_bar(
             .items_center()
             .gap(px(4.))
             .child(
-                Icon::new("arrow.triangle.swap")
-                    .size(12.)
-                    .color(color(&theme.text_secondary)),
+                div()
+                    .size(px(16.))
+                    .mr(px(3.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("arrow.triangle.swap")
+                            .size(12.)
+                            .color(color(&theme.text_secondary)),
+                    ),
             )
             .child(div().flex_1().child(view.replace_field.clone()))
             .when_some(view.find_note.clone(), |row, (text, is_error)| {
@@ -1450,46 +1465,73 @@ fn find_bar(
         .aria_label("Find on Page")
         .with_animation(
             SharedString::from(format!("find-in:{tab_id}")),
-            Animation::new(Duration::from_millis(160)).with_easing(ease_in_out),
+            Animation::new(Duration::from_millis(160)).with_easing(|t| 1. - (1. - t).powi(3)),
             |bar, t| bar.opacity(t).mt(px(-6. * (1. - t))),
         )
         .child(
-            GlassPanel::new(theme).radius(12.).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(40.))
-                            .pl(px(11.))
-                            .pr(px(4.))
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .child(
-                                Icon::new("magnifyingglass")
-                                    .size(13.)
-                                    .color(color(&theme.text_secondary)),
-                            )
-                            .child(div().ml(px(5.)).flex_1().child(view.find_field.clone()))
-                            .child(count)
-                            .child(small("find-up", "chevron.up", has_matches).on_click(
-                                move |_, _, cx| up.update(cx, |v, cx| v.find_step(&t1, false, cx)),
-                            ))
-                            .child(small("find-down", "chevron.down", has_matches).on_click(
-                                move |_, _, cx| down.update(cx, |v, cx| v.find_step(&t2, true, cx)),
-                            ))
-                            .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
-                            .child(
-                                small("find-close", "xmark", true)
-                                    .aria_label("Done")
-                                    .on_click(move |_, window, cx| {
-                                        close.update(cx, |v, cx| v.close_find(&t3, window, cx))
-                                    }),
-                            ),
-                    )
-                    .children(replace_row),
-            ),
+            div()
+                .rounded(px(12.))
+                .bg(color(&theme.panel))
+                .border(px(0.5))
+                .border_color(color(&theme.panel_border))
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                    offset: gpui::point(px(0.), px(6.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .h(px(40.))
+                                .pl(px(11.))
+                                .pr(px(4.))
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .size(px(16.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new("magnifyingglass")
+                                                .size(13.)
+                                                .color(color(&theme.text_secondary)),
+                                        ),
+                                )
+                                .child(div().ml(px(5.)).flex_1().child(view.find_field.clone()))
+                                .child(count)
+                                .child(small("find-up", "chevron.up", has_matches).on_click(
+                                    move |_, _, cx| {
+                                        if has_matches {
+                                            up.update(cx, |v, cx| v.find_step(&t1, false, cx));
+                                        }
+                                    },
+                                ))
+                                .child(small("find-down", "chevron.down", has_matches).on_click(
+                                    move |_, _, cx| {
+                                        if has_matches {
+                                            down.update(cx, |v, cx| v.find_step(&t2, true, cx));
+                                        }
+                                    },
+                                ))
+                                .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
+                                .child(
+                                    small("find-close", "xmark", true)
+                                        .aria_label("Done")
+                                        .on_click(move |_, window, cx| {
+                                            close.update(cx, |v, cx| v.close_find(&t3, window, cx))
+                                        }),
+                                ),
+                        )
+                        .children(replace_row),
+                ),
         )
         .into_any_element()
 }
@@ -1515,7 +1557,10 @@ fn text_button(
         } else {
             &theme.icon_disabled
         }))
-        .when(enabled, |b| b.hover(|b| b.bg(color(&theme.toolbar_hover))))
+        .when(enabled, |b| {
+            b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+                .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        })
         .child(title)
 }
 
