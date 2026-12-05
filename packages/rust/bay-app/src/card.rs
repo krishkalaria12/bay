@@ -1337,6 +1337,13 @@ fn find_bar(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let none = find.count == Some(0) && !find.query.is_empty();
+    let ink = (
+        color(&theme.text_primary).into(),
+        color(&theme.selection).into(),
+    );
+    for field in [view.find_field.clone(), view.replace_field.clone()] {
+        field.update(cx, |f, cx| f.set_ink(ink.0, ink.1, cx));
+    }
     let separator = if theme.dark {
         rgba(0xffffff1f)
     } else {
@@ -1428,7 +1435,7 @@ fn find_bar(
                             .color(color(&theme.text_secondary)),
                     ),
             )
-            .child(div().flex_1().child(view.replace_field.clone()))
+            .child(div().ml(px(-3.)).flex_1().child(view.replace_field.clone()))
             .when_some(view.find_note.clone(), |row, (text, is_error)| {
                 row.child(
                     div()
@@ -1505,7 +1512,8 @@ fn find_bar(
                                                 .color(color(&theme.text_secondary)),
                                         ),
                                 )
-                                .child(div().ml(px(5.)).flex_1().child(view.find_field.clone()))
+                                // The shared field pads its text by 4 pt, AppKit's by 1.
+                                .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
                                 .child(count)
                                 .child(small("find-up", "chevron.up", has_matches).on_click(
                                     move |_, _, cx| {
