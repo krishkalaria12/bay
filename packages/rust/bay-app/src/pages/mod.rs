@@ -145,19 +145,26 @@ pub fn page_header(
 pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
     let form = form_colors(theme.dark);
     div()
-        .h(px(32.))
-        .px(px(10.))
+        .h(px(28.))
+        .px(px(8.))
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .rounded(px(8.))
         .bg(color(form.field))
-        .border(px(0.5))
+        .border(px(1.))
         .border_color(color(form.field_border))
         .child(
-            Icon::new("magnifyingglass")
-                .size(12.)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .size(px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(12.)
+                        .color(color(&theme.text_secondary)),
+                ),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(field))
         .into_any_element()
@@ -185,6 +192,7 @@ pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str
             d.child(
                 div()
                     .max_w(px(360.))
+                    .text_center()
                     .text_size(px(13.))
                     .text_color(color(&theme.text_tertiary))
                     .child(SharedString::from(subtitle.to_owned())),
@@ -200,32 +208,92 @@ pub fn button(
     primary: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    button_frame(id, primary, theme).child(SharedString::from(title.to_owned()))
+}
+
+/// A push button's box, fills and type, without its title.
+fn button_frame(id: impl Into<gpui::ElementId>, primary: bool, theme: &Theme) -> Stateful<Div> {
     let form = form_colors(theme.dark);
-    let (bg, hover, text) = if primary {
-        (color(form.accent), color(form.accent), gpui::white().into())
+    let (bg, hover, pressed, text) = if primary {
+        (
+            color(form.accent),
+            color(form.accent),
+            color("#0060D0"),
+            gpui::white().into(),
+        )
     } else {
         (
             color(form.control),
             color(form.control_hover),
+            color(form.control_pressed),
             color(&theme.text_primary),
         )
     };
     div()
         .id(id.into())
-        .h(px(26.))
-        .px(px(12.))
+        .h(px(22.))
+        .px(px(10.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .justify_center()
+        .gap(px(5.))
+        .rounded(px(5.5))
         .bg(bg)
         .when(!primary, |d| {
-            d.border(px(0.5)).border_color(color(form.control_border))
+            d.border(px(1.)).border_color(color(form.control_border))
         })
         .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
         .text_size(px(13.))
         .text_color(text)
         .role(gpui::Role::Button)
+}
+
+/// A push button with a symbol before its title (Button's `icon`).
+pub fn icon_text_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    icon: &str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let ink = color(&theme.text_primary);
+    button_frame(id, false, theme)
+        .child(
+            div()
+                .size(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(icon).size(11.).color(ink)),
+        )
         .child(SharedString::from(title.to_owned()))
+}
+
+/// A small square button with a symbol (ui/primitives IconButton): the toolbar's hover and pressed fills.
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    icon: &str,
+    size: f32,
+    boxed: f32,
+    radius: f32,
+    tooltip: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (hover, pressed) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
+    div()
+        .id(id.into())
+        .tooltip(bay_widgets::tooltip(tooltip))
+        .flex_none()
+        .size(px(boxed))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
+        .role(gpui::Role::Button)
+        .aria_label(tooltip)
+        .child(Icon::new(icon).size(size).color(color(&theme.icon)))
 }
 
 /// A pop-up button (settings/controls.tsx PopUp): the chosen option's title and the accent's chevrons. The caller

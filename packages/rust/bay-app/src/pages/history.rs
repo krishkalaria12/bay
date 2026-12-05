@@ -542,24 +542,18 @@ fn history_row(
                 ),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("history-more-{url}")))
-                .tooltip(bay_widgets::tooltip("More actions"))
-                .flex_none()
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .invisible()
-                .group_hover(group.clone(), |s| s.visible())
-                .hover(|d| d.bg(color(form.control_hover)))
-                .on_click(move |_, _, cx| menu(cx))
-                .child(
-                    Icon::new("ellipsis")
-                        .size(13.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            crate::pages::icon_button(
+                SharedString::from(format!("history-more-{url}")),
+                "ellipsis",
+                13.,
+                26.,
+                6.,
+                "More actions",
+                theme,
+            )
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .on_click(move |_, _, cx| menu(cx)),
         );
 
     centered()

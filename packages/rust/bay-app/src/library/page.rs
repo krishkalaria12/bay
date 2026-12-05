@@ -132,7 +132,7 @@ impl Render for LibraryPage {
         let action: Option<AnyElement> = match section {
             Section::Media => Some(
                 button("library-import", "Import Images…", false, &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.5))
+                    .when(!loaded_ok, |d| d.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !loaded_ok {
                             return;
@@ -149,8 +149,8 @@ impl Render for LibraryPage {
                     .into_any_element(),
             ),
             Section::Easels => Some(
-                button("library-new-easel", "New Easel", false, &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.5))
+                crate::pages::icon_text_button("library-new-easel", "New Easel", "plus", &theme)
+                    .when(!loaded_ok, |d| d.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if loaded_ok {
                             super::new_easel(&this.shell, &this.window_id, "Untitled Easel", cx);
@@ -173,8 +173,9 @@ impl Render for LibraryPage {
             .child(if !compact && searchable {
                 div()
                     .flex_1()
+                    .max_w(px(480.))
                     .ml(px(8.))
-                    .child(div().max_w(px(480.)).child(search))
+                    .child(search)
                     .into_any_element()
             } else {
                 div().flex_1().into_any_element()

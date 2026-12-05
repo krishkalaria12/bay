@@ -764,12 +764,24 @@ impl EaselPage {
 
 // MARK: Drawing
 
-/// A small icon button (ui/primitives IconButton).
+/// A small icon button (ui/primitives IconButton), with the given corner radius.
 fn icon_button(
     id: &'static str,
     icon: &str,
     size: f32,
     boxed: f32,
+    radius: f32,
+    tip: &'static str,
+    theme: &Theme,
+) -> Stateful<gpui::Div> {
+    crate::pages::icon_button(id, icon, size, boxed, radius, tip, theme)
+}
+
+/// An icon button that's off: the disabled ink, no fills, its clicks left to the caller.
+fn disabled_icon_button(
+    id: &'static str,
+    icon: &str,
+    size: f32,
     tip: &'static str,
     theme: &Theme,
 ) -> Stateful<gpui::Div> {
@@ -777,15 +789,17 @@ fn icon_button(
         .id(id)
         .tooltip(bay_widgets::tooltip(tip))
         .flex_none()
-        .size(px(boxed))
+        .size(px(30.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(7.))
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
         .role(gpui::Role::Button)
         .aria_label(tip)
-        .child(Icon::new(icon).size(size).color(color(&theme.icon)))
+        .child(
+            Icon::new(icon)
+                .size(size)
+                .color(color(&theme.icon_disabled)),
+        )
 }
 
 fn hairline(theme: &Theme) -> gpui::Rgba {
@@ -872,6 +886,7 @@ impl EaselPage {
                     "books.vertical",
                     17.,
                     30.,
+                    8.,
                     "Library",
                     theme,
                 )
@@ -905,32 +920,36 @@ impl EaselPage {
                     .on_click(cx.listener(|this, _, window, cx| this.export_png(window, cx))),
             )
             .child(
-                icon_button("easel-more", "ellipsis", 16., 30., "Easel actions", theme)
-                    .on_click(cx.listener(|this, _, window, cx| this.more(window, cx))),
+                icon_button(
+                    "easel-more",
+                    "ellipsis",
+                    16.,
+                    30.,
+                    8.,
+                    "Easel actions",
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.more(window, cx))),
             )
             .into_any_element()
     }
 
     fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let form = bay_theme::form::form_colors(theme.dark);
         let tools = TOOLS.iter().map(|&(tool, icon, tip)| {
-            div()
-                .id(SharedString::from(format!("easel-tool-{}", tool.kind())))
-                .tooltip(bay_widgets::tooltip(tip))
-                .size(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .when(self.editor.tool == tool, |d| {
-                    d.bg(color(&theme.toolbar_hover))
-                })
-                .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .role(gpui::Role::Button)
-                .aria_label(tip)
-                .child(Icon::new(icon).size(15.).color(color(&theme.icon)))
-                .on_click(cx.listener(move |this, _, window, cx| this.set_tool(tool, window, cx)))
-                .into_any_element()
+            crate::pages::icon_button(
+                SharedString::from(format!("easel-tool-{}", tool.kind())),
+                icon,
+                15.,
+                30.,
+                7.,
+                tip,
+                theme,
+            )
+            .when(self.editor.tool == tool, |d| {
+                d.bg(color(&theme.toolbar_hover))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.set_tool(tool, window, cx)))
+            .into_any_element()
         });
         let swatches = COLORS.iter().map(|c| {
             let c = *c;
@@ -943,7 +962,7 @@ impl EaselPage {
                 .p(px(3.))
                 .border(px(if chosen { 1.5 } else { 0.5 }))
                 .border_color(if chosen {
-                    color(form.accent)
+                    color(&theme.accent)
                 } else {
                     hairline(theme)
                 })
@@ -968,15 +987,22 @@ impl EaselPage {
             .children(tools)
             .child(divider(theme))
             .child(
-                icon_button("easel-add-images", "photo", 15., 30., "Add Images", theme).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        let picked = bay_engine::macos::shell::choose_files();
-                        this.add_images(&picked, window, cx);
-                    }),
-                ),
+                icon_button(
+                    "easel-add-images",
+                    "photo",
+                    15.,
+                    30.,
+                    7.,
+                    "Add Images",
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let picked = bay_engine::macos::shell::choose_files();
+                    this.add_images(&picked, window, cx);
+                })),
             )
             .child(
-                icon_button("easel-add-link", "link", 15., 30., "Add Link", theme).on_click(
+                icon_button("easel-add-link", "link", 15., 30., 7., "Add Link", theme).on_click(
                     cx.listener(|this, _, window, cx| {
                         let options = crate::prompts::PromptOptions::new("Add Link", "Add")
                             .message("Paste the address of a webpage.")
@@ -1007,6 +1033,7 @@ impl EaselPage {
                     .justify_center()
                     .rounded(px(7.))
                     .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                    .active(|d| d.bg(color(&theme.toolbar_pressed)))
                     .role(gpui::Role::Button)
                     .aria_label(tip)
                     .child(
@@ -1021,40 +1048,52 @@ impl EaselPage {
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_width(cx)))
             })
             .child(div().flex_1())
-            .child(
+            .child(if undo {
                 icon_button(
                     "easel-undo",
                     "arrow.uturn.backward",
                     14.,
                     30.,
+                    7.,
                     "Undo (⌘Z)",
                     theme,
                 )
-                .when(!undo, |d| d.opacity(0.35))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if undo {
-                        this.editor.undo();
-                        this.sync(window, cx);
-                    }
-                })),
-            )
-            .child(
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.editor.undo();
+                    this.sync(window, cx);
+                }))
+            } else {
+                disabled_icon_button(
+                    "easel-undo",
+                    "arrow.uturn.backward",
+                    14.,
+                    "Undo (⌘Z)",
+                    theme,
+                )
+            })
+            .child(if redo {
                 icon_button(
                     "easel-redo",
                     "arrow.uturn.forward",
                     14.,
                     30.,
+                    7.,
                     "Redo (⇧⌘Z)",
                     theme,
                 )
-                .when(!redo, |d| d.opacity(0.35))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if redo {
-                        this.editor.redo();
-                        this.sync(window, cx);
-                    }
-                })),
-            )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.editor.redo();
+                    this.sync(window, cx);
+                }))
+            } else {
+                disabled_icon_button(
+                    "easel-redo",
+                    "arrow.uturn.forward",
+                    14.,
+                    "Redo (⇧⌘Z)",
+                    theme,
+                )
+            })
             .into_any_element()
     }
 
@@ -1074,7 +1113,7 @@ impl EaselPage {
             .border(px(0.5))
             .border_color(hairline(theme))
             .child(
-                icon_button("easel-zoom-out", "minus", 12., 28., "Zoom Out", theme).on_click(
+                icon_button("easel-zoom-out", "minus", 12., 28., 6., "Zoom Out", theme).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.editor.zoom_by(1. / 1.2, None);
                         this.sync(window, cx);
@@ -1091,7 +1130,7 @@ impl EaselPage {
                     .child(SharedString::from(zoom)),
             )
             .child(
-                icon_button("easel-zoom-in", "plus", 12., 28., "Zoom In", theme).on_click(
+                icon_button("easel-zoom-in", "plus", 12., 28., 6., "Zoom In", theme).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.editor.zoom_by(1.2, None);
                         this.sync(window, cx);
@@ -1104,6 +1143,7 @@ impl EaselPage {
                     "arrow.up.left.and.arrow.down.right",
                     12.,
                     28.,
+                    6.,
                     "Fit Canvas",
                     theme,
                 )

@@ -526,22 +526,17 @@ impl Render for BookmarksPage {
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
-                div()
-                    .id("bookmarks-organize")
-                    .tooltip(bay_widgets::tooltip("Organize"))
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .hover(|d| d.bg(color(form.control_hover)))
-                    .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
-                    .child(
-                        Icon::new("ellipsis.circle")
-                            .size(15.)
-                            .color(color(&theme.icon)),
-                    )
-                    .into_any_element(),
+                super::icon_button(
+                    "bookmarks-organize",
+                    "ellipsis.circle",
+                    15.,
+                    30.,
+                    7.,
+                    "Organize",
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
+                .into_any_element(),
             ]
         } else {
             vec![
@@ -716,7 +711,7 @@ impl Render for BookmarksPage {
                     .when_some(shown_folder, |d, folder| {
                         d.child(
                             button("bookmarks-open-all", "Open All", false, &theme)
-                                .when(ids.is_empty(), |b| b.opacity(0.5))
+                                .when(ids.is_empty(), |b| b.opacity(0.45))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_all(&folder, FolderMode::Tabs, cx)
                                 })),
@@ -1035,27 +1030,21 @@ fn bookmark_row(
                 .child(SharedString::from(detail.to_owned())),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("bookmark-more-{id}")))
-                .tooltip(bay_widgets::tooltip("More actions"))
-                .flex_none()
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .invisible()
-                .group_hover(group, |s| s.visible())
-                .hover(|d| d.bg(color(form.control_hover)))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    menu(cx);
-                })
-                .child(
-                    Icon::new("ellipsis")
-                        .size(13.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            super::icon_button(
+                SharedString::from(format!("bookmark-more-{id}")),
+                "ellipsis",
+                13.,
+                24.,
+                6.,
+                "More actions",
+                theme,
+            )
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                menu(cx);
+            }),
         )
         .when(ctx.indicator == Some(index), |d| {
             d.child(drop_line(form.accent, true))

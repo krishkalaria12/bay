@@ -89,19 +89,7 @@ pub fn icon_button(
     tooltip: &'static str,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .tooltip(bay_widgets::tooltip(tooltip))
-        .flex_none()
-        .size(px(boxed))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
-        .role(gpui::Role::Button)
-        .aria_label(tooltip)
-        .child(Icon::new(icon).size(size).color(color(&theme.icon)))
+    crate::pages::icon_button(id, icon, size, boxed, 7., tooltip, theme)
 }
 
 /// A tab's or a site's icon (Favicon): Chrome's, else a globe.
@@ -715,7 +703,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                 ),
         )
         .child(
-            crate::settings::controls::toggle("boosts-on", on, false, theme)
+            crate::site::popover::toggle("boosts-on", on, theme)
                 .on_click(move |_, _, cx| super::change_boosts(cx, |d| {
                     d.set_on(!on);
                     true
@@ -767,10 +755,9 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            crate::settings::controls::toggle(
+                            crate::site::popover::toggle(
                                 SharedString::from(format!("boost-on-{}", boost.id)),
                                 enabled,
-                                false,
                                 theme,
                             )
                             .on_click(move |_, _, cx| {
