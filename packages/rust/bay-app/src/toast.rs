@@ -6,12 +6,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bay_runtime::overlay_motion::ToastMotion;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
-use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Global, Role, SharedString, div,
-    ease_out_quint, prelude::*, px,
-};
+use gpui::{AnyElement, App, Context, Global, Role, SharedString, div, prelude::*, px};
 
 use crate::window::BrowserWindow;
 
@@ -120,10 +118,17 @@ impl Toast {
     }
 }
 
+#[derive(Clone)]
+struct ShownToast {
+    id: u64,
+    toast: Toast,
+    motion: ToastMotion,
+}
+
 /// Each window's toast, and the number of the last one shown.
 #[derive(Default)]
 struct Toasts {
-    shown: HashMap<String, (u64, Toast)>,
+    shown: HashMap<String, ShownToast>,
     seq: u64,
 }
 
@@ -141,13 +146,15 @@ pub fn describe(cx: &App) -> serde_json::Value {
     toasts
         .shown
         .iter()
-        .map(|(w, (_, t))| {
+        .map(|(w, shown)| {
+            let t = &shown.toast;
             (
                 w.clone(),
                 serde_json::json!({
                     "title": t.title,
                     "message": t.message,
                     "action": t.action.as_ref().map(|a| a.title),
+                    "progress": shown.motion.value(crate::motion::now(), cx.reduce_motion()),
                 }),
             )
         })
@@ -160,9 +167,53 @@ fn hide(cx: &mut App, window_id: &str, id: u64) {
     if toasts
         .shown
         .get(window_id)
-        .is_some_and(|(shown, _)| *shown == id)
+        .is_some_and(|shown| shown.id == id)
     {
         toasts.shown.remove(window_id);
+        cx.refresh_windows();
+    }
+}
+
+fn tick(cx: &mut App, window_id: &str, id: u64) {
+    let window = window_id.to_owned();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            let moving = cx.update(|cx| {
+                let now = crate::motion::now();
+                let reduced = cx.reduce_motion();
+                let Some(shown) = toasts(cx).shown.get(&window).filter(|shown| shown.id == id)
+                else {
+                    return false;
+                };
+                let gone = shown.motion.gone(now, reduced);
+                let moving = shown.motion.moving(now, reduced);
+                if gone {
+                    hide(cx, &window, id);
+                }
+                cx.refresh_windows();
+                moving
+            });
+            if !moving {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn dismiss(cx: &mut App, window_id: &str, id: u64) {
+    let now = crate::motion::now();
+    let reduced = cx.reduce_motion();
+    if let Some(shown) = toasts(cx)
+        .shown
+        .get_mut(window_id)
+        .filter(|shown| shown.id == id)
+    {
+        shown.motion.dismiss(now, reduced);
+        tick(cx, window_id, id);
         cx.refresh_windows();
     }
 }
@@ -172,10 +223,10 @@ pub fn hide_key(cx: &mut App, window_id: &str, key: &str) {
     let id = toasts(cx)
         .shown
         .get(window_id)
-        .filter(|(_, t)| t.key.as_deref() == Some(key))
-        .map(|(id, _)| *id);
+        .filter(|shown| shown.toast.key.as_deref() == Some(key))
+        .map(|shown| shown.id);
     if let Some(id) = id {
-        hide(cx, window_id, id);
+        dismiss(cx, window_id, id);
     }
 }
 
@@ -185,26 +236,33 @@ pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
     let before = toasts
         .shown
         .get(window_id)
-        .filter(|(_, t)| t.key.is_some() && t.key == toast.key)
-        .map(|(id, t)| (*id, t.sticky));
+        .filter(|shown| shown.toast.key.is_some() && shown.toast.key == toast.key)
+        .map(|shown| (shown.id, shown.toast.sticky, shown.motion));
     let id = before.map_or_else(
         || {
             toasts.seq += 1;
             toasts.seq
         },
-        |(id, _)| id,
+        |(id, _, _)| id,
     );
     let (sticky, duration) = (toast.sticky, toast.duration());
-    toasts.shown.insert(window_id.to_owned(), (id, toast));
+    let motion = before.map_or_else(
+        || ToastMotion::new(crate::motion::now()),
+        |(_, _, motion)| motion,
+    );
+    toasts
+        .shown
+        .insert(window_id.to_owned(), ShownToast { id, toast, motion });
     cx.refresh_windows();
+    tick(cx, window_id, id);
     // One already going away keeps its time.
-    if sticky || before.is_some_and(|(_, sticky)| !sticky) {
+    if sticky || before.is_some_and(|(_, sticky, _)| !sticky) {
         return;
     }
     let window = window_id.to_owned();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(duration).await;
-        cx.update(|cx| hide(cx, &window, id));
+        cx.update(|cx| dismiss(cx, &window, id));
     })
     .detach();
 }
@@ -212,7 +270,7 @@ pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
 /// Presses the button of the window's toast, as a click on it does; whether it has one.
 pub fn press_action(cx: &mut App, window_id: &str) -> bool {
     let shown = toasts(cx).shown.get(window_id).cloned();
-    let Some((id, action)) = shown.and_then(|(id, t)| Some((id, t.action?))) else {
+    let Some((id, action)) = shown.and_then(|shown| Some((shown.id, shown.toast.action?))) else {
         return false;
     };
     hide(cx, window_id, id);
@@ -226,7 +284,9 @@ pub fn toast_layer(
     theme: &Theme,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let (id, toast) = cx.try_global::<Toasts>()?.shown.get(&view.id)?.clone();
+    let shown = cx.try_global::<Toasts>()?.shown.get(&view.id)?.clone();
+    let (id, toast) = (shown.id, shown.toast);
+    let progress = shown.motion.value(crate::motion::now(), cx.reduce_motion()) as f32;
     let window_id = view.id.clone();
     let button = |label: &'static str| {
         div()
@@ -273,6 +333,7 @@ pub fn toast_layer(
     let card = div()
         .id(SharedString::from(format!("toast-{id}")))
         .max_w(px(420.))
+        .line_height(gpui::relative(1.2))
         .px(px(16.))
         .py(px(10.))
         .flex()
@@ -322,11 +383,9 @@ pub fn toast_layer(
                 })),
         )
         .children(action)
-        .with_animation(
-            SharedString::from(format!("toast-in-{id}")),
-            Animation::new(Duration::from_millis(320)).with_easing(ease_out_quint()),
-            |card, t| card.opacity(t).mt(px(10. * (1. - t))),
-        );
+        .opacity(progress.clamp(0., 1.))
+        .scale(0.96 + 0.04 * progress)
+        .mt(px(10. * (1. - progress)));
     Some(
         div()
             .absolute()
@@ -335,6 +394,10 @@ pub fn toast_layer(
             .bottom(px(22.))
             .flex()
             .justify_center()
+            .when(
+                toast.action.is_none() && toast.reveal.is_none() && toast.quote_link.is_none(),
+                |d| d.pointer_events_none(),
+            )
             .child(card)
             .into_any_element(),
     )

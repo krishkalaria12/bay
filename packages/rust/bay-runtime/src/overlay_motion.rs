@@ -71,9 +71,84 @@ impl Presence {
     }
 }
 
+/// SplitToast's bouncy entrance and retained 220 ms quadratic exit.
+#[derive(Clone, Copy, Debug)]
+pub struct ToastMotion {
+    entered: f64,
+    leaving: Option<(f64, f64)>,
+}
+
+impl ToastMotion {
+    pub fn new(now: f64) -> Self {
+        Self {
+            entered: now,
+            leaving: None,
+        }
+    }
+
+    pub fn value(&self, now: f64, reduced: bool) -> f64 {
+        if let Some((at, from)) = self.leaving {
+            if reduced {
+                return 0.;
+            }
+            let t = ((now - at) / 0.220).clamp(0., 1.);
+            return from * (1. - t * t);
+        }
+        if reduced {
+            return 1.;
+        }
+        crate::motion::SpringRun::new(crate::motion::Spring::bouncy(18., 6.), 0., 1., 0.)
+            .value(now - self.entered)
+    }
+
+    pub fn dismiss(&mut self, now: f64, reduced: bool) {
+        if self.leaving.is_none() {
+            self.leaving = Some((now, self.value(now, reduced)));
+        }
+    }
+
+    pub fn gone(&self, now: f64, reduced: bool) -> bool {
+        self.leaving
+            .is_some_and(|(at, _)| reduced || now - at >= 0.220)
+    }
+
+    pub fn moving(&self, now: f64, reduced: bool) -> bool {
+        if reduced {
+            return false;
+        }
+        if self.leaving.is_some() {
+            return !self.gone(now, false);
+        }
+        !crate::motion::SpringRun::new(crate::motion::Spring::bouncy(18., 6.), 0., 1., 0.)
+            .done(now - self.entered)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_dismissal_continues_from_the_spring_and_retains_the_exit() {
+        let mut toast = ToastMotion::new(1.);
+        let incoming = toast.value(1.1, false);
+        toast.dismiss(1.1, false);
+        assert_eq!(toast.value(1.1, false), incoming);
+        assert!((toast.value(1.21, false) - incoming * 0.75).abs() < 1e-9);
+        assert!(!toast.gone(1.31, false));
+        assert!(toast.gone(1.321, false));
+        assert!(!toast.moving(1.321, false));
+    }
+
+    #[test]
+    fn toast_reduce_motion_settles_both_directions_without_waiting() {
+        let mut toast = ToastMotion::new(1.);
+        assert_eq!(toast.value(1., true), 1.);
+        assert!(!toast.moving(1., true));
+        toast.dismiss(1., true);
+        assert_eq!(toast.value(1., true), 0.);
+        assert!(toast.gone(1., true));
+    }
 
     #[test]
     fn dismissal_reverses_at_the_current_value_and_retains_the_exit() {

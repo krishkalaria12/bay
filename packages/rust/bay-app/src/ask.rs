@@ -10,7 +10,7 @@ use bay_runtime::ask_page::{self, AskState, FOOTER, PLACEHOLDER};
 use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::{GlassPanel, Icon, color};
+use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Entity, Focusable, InteractiveElement,
     IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -193,7 +193,12 @@ pub fn card(
         .unwrap_or_default();
     let field = field(&view.id, cx);
     field.update(cx, |f, cx| {
-        f.style(color(&theme.placeholder).into(), 14., cx)
+        f.style(color(&theme.placeholder).into(), 14., cx);
+        f.set_ink(
+            color(&theme.text_primary).into(),
+            color(&theme.selection).into(),
+            cx,
+        )
     });
     let shell = view.shell.clone();
     let (submit_shell, submit_tab, submit_field) =
@@ -221,6 +226,7 @@ pub fn card(
             .px(px(13.))
             .pb(px(11.))
             .text_size(px(11.5))
+            .line_height(gpui::relative(1.2))
             .text_color(color(&theme.text_tertiary))
             .child(FOOTER)
     });
@@ -234,6 +240,7 @@ pub fn card(
         .role(Role::Button)
         .aria_label("Done")
         .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
         .tooltip(bay_widgets::tooltip("Done (Esc)"))
         .child(Icon::new("xmark").size(11.).color(color(&theme.icon)))
         .on_click(move |_, window, cx| close(&button_shell, &button_tab, window, cx));
@@ -254,29 +261,54 @@ pub fn card(
             })
             .on_action(move |_: &AskClose, window, cx| close(&close_shell, &close_tab, window, cx))
             .child(
-                GlassPanel::new(theme).radius(12.).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .h(px(40.))
-                                .pl(px(11.))
-                                .pr(px(4.))
-                                .flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .child(
-                                    Icon::new("sparkles")
-                                        .size(13.)
-                                        .color(color(&theme.text_secondary)),
-                                )
-                                .child(div().ml(px(5.)).flex_1().child(field))
-                                .child(done),
-                        )
-                        .children(body)
-                        .children(footer),
-                ),
+                div()
+                    .rounded(px(12.))
+                    .bg(color(&theme.panel))
+                    .border(px(0.5))
+                    .border_color(color(&theme.panel_border))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                        offset: gpui::point(px(0.), px(6.)),
+                        blur_radius: px(16.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(40.))
+                                    .pl(px(11.))
+                                    .pr(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .size(px(16.))
+                                            .mr(px(5.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Icon::new("sparkles")
+                                                    .size(13.)
+                                                    .color(color(&theme.text_secondary)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_color(color(&theme.text_primary))
+                                            .child(field),
+                                    )
+                                    .child(done),
+                            )
+                            .children(body)
+                            .children(footer),
+                    ),
             )
             .into_any_element(),
     )
