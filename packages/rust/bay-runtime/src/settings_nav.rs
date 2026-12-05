@@ -96,6 +96,13 @@ pub const SECTIONS: [&[PaneItem]; 2] = [
             "little bay small window other apps",
         ),
         item(
+            "engines",
+            "Engines",
+            "safari.fill",
+            "#0A84FF",
+            "engine webkit chromium safari netflix streaming drm protected video protected media",
+        ),
+        item(
             "passwords",
             "Passwords",
             "key.fill",
@@ -136,13 +143,6 @@ pub const SECTIONS: [&[PaneItem]; 2] = [
             "calendar",
             "#FF453A",
             "meetings events",
-        ),
-        item(
-            "engines",
-            "Engines",
-            "safari",
-            "#0A84FF",
-            "webkit chromium safari streaming protected video site rules",
         ),
         item(
             "advanced",
