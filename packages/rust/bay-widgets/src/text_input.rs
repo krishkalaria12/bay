@@ -892,6 +892,13 @@ impl Render for TextInput {
                 if this.is_composing() && matches!(event.keystroke.key.as_str(), "enter" | "escape")
                 {
                     cx.stop_propagation();
+                } else if this.rows <= 1
+                    && event.keystroke.key == "enter"
+                    && !event.keystroke.modifiers.modified()
+                {
+                    // Return that no binding took submits a one-line field (TextInput onSubmitEditing); the
+                    // window still hears the key.
+                    cx.emit(TextSubmitted);
                 }
             }))
             .on_action(cx.listener(Self::backspace))

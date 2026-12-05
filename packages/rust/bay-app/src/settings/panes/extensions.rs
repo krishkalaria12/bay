@@ -3,6 +3,7 @@
 
 use bay_runtime::settings_panes::extensions::{self as model, Extension};
 use bay_theme::Theme;
+use bay_widgets::text_input::{TextInput, TextSubmitted};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
@@ -198,11 +199,20 @@ pub(super) fn pane(
             .on_click(move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx))
             .into_any_element()
     };
-    let field = view
-        .data
-        .extension_link
-        .get_or_insert_with(|| kit::new_field("chromewebstore.google.com/detail/…", "", cx))
-        .clone();
+    let field = match &view.data.extension_link {
+        Some(field) => field.clone(),
+        None => {
+            let field = kit::new_field("chromewebstore.google.com/detail/…", "", cx);
+            cx.subscribe(&field, |view, field, _: &TextSubmitted, cx| {
+                let space = kit::shown_space(view, "extensions", cx);
+                let profile = data::profile_of(view, &space, cx);
+                add_link(&field, &profile, cx);
+            })
+            .detach();
+            view.data.extension_link = Some(field.clone());
+            field
+        }
+    };
     let can_add = !field.read(cx).text().trim().is_empty();
     let to = profile.clone();
     let link = div()
@@ -216,16 +226,10 @@ pub(super) fn pane(
                 .child(kit::field(&field, None, theme)),
         )
         .child(
-            kit::button("add-extension-link", "Add", Kind::Plain, can_add, theme).when(
-                can_add,
-                |b| {
-                    b.on_click(cx.listener(move |_, _, _, cx| {
-                        let text = field.read(cx).text().trim().to_owned();
-                        field.update(cx, |f, cx| f.set_text("", cx));
-                        add_from_web_store(SETTINGS_WINDOW, &text, &to, cx);
-                    }))
-                },
-            ),
+            kit::button("add-extension-link", "Add", Kind::Plain, can_add, theme)
+                .when(can_add, |b| {
+                    b.on_click(cx.listener(move |_, _, _, cx| add_link(&field, &to, cx)))
+                }),
         )
         .into_any_element();
     let to = profile.clone();
@@ -260,6 +264,16 @@ pub(super) fn pane(
 }
 
 /// One extension's details (ExtensionDetails).
+/// Add (Extensions addLink): the store link typed, once there is one.
+fn add_link(field: &Entity<TextInput>, profile: &str, cx: &mut App) {
+    let text = field.read(cx).text().trim().to_owned();
+    if text.is_empty() {
+        return;
+    }
+    field.update(cx, |f, cx| f.set_text("", cx));
+    add_from_web_store(SETTINGS_WINDOW, &text, profile, cx);
+}
+
 fn details(
     view: &mut SettingsWindow,
     ext: &Extension,

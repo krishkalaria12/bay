@@ -156,6 +156,7 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
             "recording": view.pane_state.recording.is_some(),
             "searchLength": view.search.read(cx).text().len(),
             "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
+            "spaceNameDraft": view.space_name.as_ref().map(|(_, field)| field.read(cx).text().to_string()),
             "geometry": controls::geometry(),
         })
     })
@@ -234,6 +235,12 @@ impl SettingsWindow {
             )
             .detach();
         }
+        cx.subscribe_in(
+            &awake_field,
+            window,
+            |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
+        )
+        .detach();
         cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
             .detach();
         // Closed, it's gone: ⌘, makes a new one.
