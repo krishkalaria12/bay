@@ -63,6 +63,7 @@ pub mod site;
 pub mod site_icons;
 pub mod site_previews;
 pub mod tab_icon;
+pub mod tab_strip;
 pub mod theme_controls;
 pub mod tidy;
 pub mod tidy_tabs;

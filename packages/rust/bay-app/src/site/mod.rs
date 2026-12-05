@@ -6,6 +6,7 @@ mod address;
 mod controls;
 pub mod developer;
 mod fade;
+pub mod palette;
 pub mod popover;
 mod preview;
 mod selection;

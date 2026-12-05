@@ -34,7 +34,6 @@ pub mod layout {
     pub const SIDEBAR_HEADER: f32 = 46.;
     pub const SIDEBAR_INSET: f32 = 6.;
     pub const ROW_HEIGHT: f32 = 36.;
-    pub const PINNED_HEIGHT: f32 = 41.;
     pub const CARD_TOP: f32 = 6.;
     pub const CARD_INSET: f32 = 7.;
     pub const CARD_RADIUS: f32 = 10.;
@@ -932,7 +931,7 @@ impl Render for BrowserWindow {
             // Little Bay: its bar over the one page card.
             use crate::little_bay::{BAR_HEIGHT, INSET};
             (BAR_HEIGHT, INSET, INSET)
-        } else if tab_layout_top {
+        } else if tab_layout_top && w_sidebar_open {
             (
                 layout::TOP_STRIP_HEIGHT,
                 layout::CARD_INSET,
@@ -1002,7 +1001,7 @@ impl Render for BrowserWindow {
             sidebar::library_slide::render(&library, tabs, tabs_width, right)
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
-        let can_peek = !w_sidebar_open && !tab_layout_top && !fullscreen_page && !small;
+        let can_peek = !w_sidebar_open && !fullscreen_page && !small;
         if !can_peek {
             self.peek_target = false;
         }
@@ -1026,14 +1025,19 @@ impl Render for BrowserWindow {
             self.peek_out = false;
         }
         let peek = (can_peek && self.peek_out).then(|| {
-            let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
-            sidebar::library_slide::render(&library, tabs, tabs_width, right)
+            if tab_layout_top {
+                let width = (f32::from(viewport.width) - 13.).max(0.);
+                crate::tab_strip::render_floating(self, &theme, width, window, cx)
+            } else {
+                let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+                sidebar::library_slide::render(&library, tabs, tabs_width, right)
+            }
         });
         // Sidebar layout can start a fold after the earlier motion step.
         if crate::live::motion::moving(&self.id) {
             window.request_animation_frame();
         }
-        let strip = (tab_layout_top && !fullscreen_page && !small)
+        let strip = (tab_layout_top && w_sidebar_open && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
         let little_bay_bar =
             (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
@@ -1231,11 +1235,16 @@ impl Render for BrowserWindow {
                 let strip = div()
                     .id("peek-strip")
                     .absolute()
-                    .top(px(layout::SIDEBAR_HEADER))
-                    .bottom_0()
-                    .w(px(8.))
-                    .when(right, |d| d.right_0())
-                    .when(!right, |d| d.left_0())
+                    .when(tab_layout_top, |d| {
+                        d.top_0().left(px(78.)).right_0().h(px(6.))
+                    })
+                    .when(!tab_layout_top, |d| {
+                        d.top(px(layout::SIDEBAR_HEADER))
+                            .bottom_0()
+                            .w(px(8.))
+                            .when(right, |d| d.right_0())
+                            .when(!right, |d| d.left_0())
+                    })
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.show_peek(cx)
@@ -1247,6 +1256,55 @@ impl Render for BrowserWindow {
             })
             .when_some(peek, |root, peek| {
                 let tint = color(&theme.window_tint[0]);
+                if tab_layout_top {
+                    return root
+                        .child(
+                            div()
+                                .id("strip-peek-away")
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(50.))
+                                .bottom_0()
+                                .on_mouse_move(cx.listener(|this, _, _, cx| {
+                                    this.pointer_in_peek = false;
+                                    this.hide_peek(cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("tab-strip-peek")
+                                .absolute()
+                                .left(px(6.))
+                                .right(px(6.))
+                                .top(px(4. - (1. - peek_progress) * 54.))
+                                .h(px(46.))
+                                .rounded(px(12.))
+                                .bg(tint)
+                                .border(px(0.5))
+                                .border_color(color(&theme.panel_border))
+                                .shadow_lg()
+                                .opacity(peek_progress)
+                                .occlude()
+                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    this.pointer_in_peek = *hovered;
+                                    if *hovered {
+                                        this.show_peek(cx);
+                                    } else {
+                                        this.hide_peek(cx);
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .top(px(2.))
+                                        .h(px(42.))
+                                        .child(peek),
+                                ),
+                        );
+                }
                 root.child(
                     // The rest of the window hides it: the pointer reaching the page, or a click there.
                     div()

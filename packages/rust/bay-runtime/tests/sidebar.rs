@@ -293,3 +293,27 @@ fn wrapped_favorites_anchor_cards_to_their_own_grid_row() {
         );
     }
 }
+
+#[test]
+fn compact_density_shrinks_rows_and_tiles_but_keeps_their_gaps() {
+    let (mut s, f) = fixture();
+    let roomy = sidebar_layout(&s, &f.w, None, INNER, true);
+    s.update_settings([("density".to_owned(), json!("compact"))]);
+    let compact = sidebar_layout(&s, &f.w, None, INNER, true);
+    let page = format!("t:{}", f.page);
+    assert_eq!(compact.row(&page).unwrap().height, 30.);
+    assert_eq!(compact.row("tiles").unwrap().height, 35.);
+    assert_eq!(
+        compact.row("divider").unwrap().height,
+        roomy.row("divider").unwrap().height
+    );
+    for (a, b) in compact.rows.windows(2).zip(roomy.rows.windows(2)) {
+        assert_eq!(
+            a[1].y - a[0].y - a[0].height,
+            b[1].y - b[0].y - b[0].height,
+            "{}",
+            a[1].key
+        );
+    }
+    assert!(compact.height < roomy.height);
+}

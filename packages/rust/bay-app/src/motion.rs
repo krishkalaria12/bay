@@ -83,7 +83,8 @@ impl crate::window::BrowserWindow {
             self.motion.flight = None;
         }
         let shell = self.shell.read(cx);
-        self.motion.pager.moving()
+        crate::tab_strip::moving(&self.id)
+            || self.motion.pager.moving()
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
             || crate::tidy::divider::waving(&shell.store, &self.id)

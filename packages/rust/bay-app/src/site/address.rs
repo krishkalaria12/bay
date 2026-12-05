@@ -18,12 +18,16 @@ use crate::capture::toast::{Toast, show};
 use crate::window::{BrowserWindow, layout};
 
 /// The sidebar's address field's place in the window: left, top, width, height.
-pub fn sidebar_field_frame(sidebar_left: f32, sidebar_width: f32) -> (f32, f32, f32, f32) {
+pub fn sidebar_field_frame(
+    sidebar_left: f32,
+    sidebar_width: f32,
+    field_height: f32,
+) -> (f32, f32, f32, f32) {
     (
         sidebar_left + layout::SIDEBAR_INSET,
         crate::sidebar::FIELD_TOP,
         sidebar_width - 2. * layout::SIDEBAR_INSET,
-        crate::sidebar::FIELD_HEIGHT,
+        field_height,
     )
 }
 
@@ -460,7 +464,7 @@ pub fn sidebar_field_accessories(
         return (Vec::new(), (10., 10.));
     }
     let (zoom, warn, open) = facts(shell, &tab_id, cx);
-    let height = crate::sidebar::FIELD_HEIGHT;
+    let height = crate::sidebar::field_height(&view.shell.read(cx).store);
     let mut out: Vec<AnyElement> = warn
         .map(|level| warning(shell, theme, &tab_id, level, height))
         .into_iter()

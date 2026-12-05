@@ -12,7 +12,7 @@ use gpui::{
 use super::{DragGhost, SidebarDrag, menus, space_glyph, tab_title};
 use crate::app::{Shell, update_store};
 use crate::tokens::{group_color, sidebar_tokens};
-use crate::window::{BrowserWindow, layout};
+use crate::window::BrowserWindow;
 
 const SLEEPING_OPACITY: f32 = 0.45;
 
@@ -25,6 +25,7 @@ pub struct RowContext {
     space_id: Option<String>,
     theme: Theme,
     width: f32,
+    metrics: bay_runtime::sidebar::Metrics,
     active: Option<String>,
     selection: Vec<String>,
     keyboard_row: Option<String>,
@@ -72,6 +73,7 @@ impl RowContext {
             space_id: None,
             theme: theme.clone(),
             width,
+            metrics: bay_runtime::sidebar::metrics(b),
             active: b.active_tab_id(&view.id, None),
             selection: b.selection.get(&view.id).cloned().unwrap_or_default(),
             keyboard_row: view.sidebar.keyboard_row.clone(),
@@ -201,7 +203,7 @@ impl RowContext {
                     parent: None,
                     indent: 0.,
                     y: r.y,
-                    height: layout::ROW_HEIGHT as f64,
+                    height: self.metrics.row,
                     tab_ids: vec![tab.clone()],
                 };
                 let el = self.tab(&row, &tab, cx);
@@ -222,7 +224,12 @@ impl RowContext {
         crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
 
-    fn favicon(&self, tab_id: &str, size: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
+    pub(crate) fn favicon(
+        &self,
+        tab_id: &str,
+        size: f32,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
         let (profile, url, icon, custom) = {
             let b = &self.shell.read(cx).store;
             match b.tabs.get(tab_id) {
@@ -235,21 +242,21 @@ impl RowContext {
                 None => return div().size(px(size)).into_any_element(),
             }
         };
-        // A tab's own icon (a symbol or an emoji) before its page's.
-        if let Some(custom) = custom {
-            return custom_icon(&custom, size, None, &self.theme);
-        }
-        let image = self.shell.update(cx, |shell, _| {
-            shell.engine.favicon(&profile, &url, icon.as_deref())
-        });
+        let image = self
+            .shell
+            .update(cx, |shell, _| {
+                shell.engine.favicon(&profile, &url, icon.as_deref())
+            })
+            .or_else(|| crate::engine::bundled::site_icon(&url, self.theme.dark));
         let dim = self.asleep.iter().any(|a| a == tab_id);
-        let el: AnyElement = match image {
-            Some(image) => img(image)
+        let el: AnyElement = match (custom, image) {
+            (Some(custom), _) => custom_icon(&custom, size, None, &self.theme),
+            (None, Some(image)) => img(image)
                 .size(px(size))
                 .rounded(px(if size > 18. { 4. } else { 3. }))
                 .into_any_element(),
-            None if url.is_empty() => super::tab_icon::new_tab_mark(size, self.theme.dark),
-            None => super::tab_icon::fallback(&url, size, &self.theme),
+            (None, None) if url.is_empty() => super::tab_icon::new_tab_mark(size, self.theme.dark),
+            (None, None) => super::tab_icon::fallback(&url, size, &self.theme),
         };
         let mark = crate::page_engines::view::mark(self.shell.read(cx), &self.theme, tab_id, size);
         div()
@@ -367,7 +374,7 @@ impl RowContext {
                         }),
                     )
                 };
-                let icon = self.favicon(id, 16., cx);
+                let icon = self.favicon(id, self.metrics.icon as f32, cx);
                 let icon =
                     crate::media::badged(icon, self.shell.read(cx), id, 16., true, theme.dark);
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
@@ -380,7 +387,7 @@ impl RowContext {
                     .group("tile")
                     .relative()
                     .w(px(tile_width as f32))
-                    .h(px(layout::PINNED_HEIGHT))
+                    .h(px(self.metrics.tile as f32))
                     .rounded(px(10.))
                     .role(Role::Tab)
                     .aria_label(SharedString::from(title.clone()))
@@ -507,7 +514,7 @@ impl RowContext {
             .gap(px(bay_runtime::sidebar::TILE_GAP as f32))
             .children(cells)
             .when(tail, |d| {
-                d.child(div().w(px(2.)).h(px(layout::PINNED_HEIGHT)).bg(accent))
+                d.child(div().w(px(2.)).h(px(self.metrics.tile as f32)).bg(accent))
             })
             .into_any_element()
     }
@@ -534,7 +541,7 @@ impl RowContext {
         div()
             .id("space-title")
             .group("space-title")
-            .h(px(layout::ROW_HEIGHT))
+            .h(px(self.metrics.row as f32))
             .pl(px(8.))
             .pr(px(4.))
             .flex()
@@ -553,7 +560,12 @@ impl RowContext {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(space_glyph(icon.as_deref(), &name, 14., theme)),
+                    .child(space_glyph(
+                        icon.as_deref(),
+                        &name,
+                        self.metrics.icon as f32 - 2.,
+                        theme,
+                    )),
             )
             .child(
                 div()
@@ -653,7 +665,7 @@ impl RowContext {
             .id(SharedString::from(key.to_owned()))
             .group("row")
             .relative()
-            .h(px(layout::ROW_HEIGHT))
+            .h(px(self.metrics.row as f32))
             .w_full()
             .pl(px(9.))
             .pr(px(6.))
@@ -686,7 +698,7 @@ impl RowContext {
         let selected = self.active.as_deref() == Some(tab_id);
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
-        let icon = self.favicon(tab_id, 16., cx);
+        let icon = self.favicon(tab_id, self.metrics.icon as f32, cx);
         let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
         let (close_symbol, close_label) = match (tab.is_row(), tab.is_unloaded()) {
             (false, _) => ("xmark", "Close Tab (⌘W)"),
@@ -801,7 +813,11 @@ impl RowContext {
                     .get(t)
                     .map(tab_title)
                     .unwrap_or_default();
-                (t.clone(), name, self.favicon(t, 16., cx))
+                (
+                    t.clone(),
+                    name,
+                    self.favicon(t, self.metrics.icon as f32, cx),
+                )
             })
             .collect();
         let title = names
@@ -843,7 +859,7 @@ impl RowContext {
                 .id(SharedString::from(format!("split-pane:{tab}")))
                 .flex_1()
                 .min_w_0()
-                .h(px(layout::ROW_HEIGHT - 6.))
+                .h(px(self.metrics.row as f32 - 6.))
                 .rounded(px(7.))
                 .pl(px(6.))
                 .flex()
@@ -930,9 +946,9 @@ impl RowContext {
         };
         let name_color = hex.map_or(tokens_title, rgb);
         let leading: AnyElement = match (icon, first) {
-            (Some(icon), _) => custom_icon(&icon, 16., None, theme),
-            (None, Some(first)) => self.favicon(&first, 16., cx),
-            _ => div().w(px(16.)).into_any_element(),
+            (Some(icon), _) => custom_icon(&icon, self.metrics.icon as f32, None, theme),
+            (None, Some(first)) => self.favicon(&first, self.metrics.icon as f32, cx),
+            _ => div().w(px(self.metrics.icon as f32)).into_any_element(),
         };
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         let (toggle, close, menu) = (self.shell.clone(), self.shell.clone(), self.shell.clone());
@@ -1045,14 +1061,14 @@ impl RowContext {
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         // FolderBlock.tsx: its own icon, else a folder in the rows' ink, filled while closed.
         let leading = match icon {
-            Some(icon) => custom_icon(&icon, 16., None, theme),
+            Some(icon) => custom_icon(&icon, self.metrics.icon as f32, None, theme),
             None => custom_icon(
                 if collapsed {
                     "symbol:folder.fill"
                 } else {
                     "symbol:folder"
                 },
-                16.,
+                self.metrics.icon as f32,
                 Some(color(&theme.text_tab)),
                 theme,
             ),
@@ -1144,7 +1160,7 @@ impl RowContext {
             .id("new-tab")
             .group("new-tab")
             .relative()
-            .h(px(layout::ROW_HEIGHT))
+            .h(px(self.metrics.row as f32))
             .w_full()
             .pl(px(9.))
             .pr(px(34.))
@@ -1273,7 +1289,7 @@ fn label(text: &str) -> Div {
         .flex_1()
         .min_w_0()
         .h(px(18.))
-        .ml(px(5.))
+        .ml(px(7.))
         .child(crate::site::fade_text_over(text.to_owned(), 24.))
 }
 

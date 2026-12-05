@@ -9,7 +9,7 @@ pub(crate) mod library_slide;
 pub(crate) mod menus;
 mod overflow;
 mod pager;
-mod rows;
+pub(crate) mod rows;
 pub mod site_preview;
 pub mod tab_icon;
 pub mod tab_pictures;
@@ -37,8 +37,6 @@ actions!(
 );
 
 pub(crate) const FIELD_TOP: f32 = 48.;
-pub(crate) const FIELD_HEIGHT: f32 = 32.;
-const HEADER_WITH_FIELD: f32 = FIELD_TOP + FIELD_HEIGHT;
 const BUTTON: f32 = 30.;
 const LIGHTS_Y: f32 = 26.75;
 const TOGGLE_X: f32 = 70.75 + 27.;
@@ -167,12 +165,20 @@ pub fn inner_width(width: f32) -> f32 {
 }
 
 /// Whether the address field is in the sidebar (window/layout.ts addressBarInSidebar).
+pub fn field_height(b: &Browser) -> f32 {
+    bay_runtime::sidebar::metrics(b).address as f32
+}
+
 pub fn field_shown(b: &Browser, window_id: &str) -> bool {
     let Some(w) = b.windows.get(window_id) else {
         return false;
     };
     b.settings.str("addressBar") == Some("sidebar")
         && w.tab_layout.as_deref().or(b.settings.str("tabLayout")) != Some("top")
+        && !b
+            .active_tab_id(window_id, None)
+            .and_then(|id| b.tabs.get(&id))
+            .is_some_and(|t| bay_runtime::site::developer::is_developer_url(&b.settings, &t.url))
 }
 
 pub fn render(
@@ -197,7 +203,7 @@ pub fn render(
             rows,
             field,
             if field {
-                HEADER_WITH_FIELD
+                FIELD_TOP + field_height(b)
             } else {
                 layout::SIDEBAR_HEADER
             },
@@ -227,7 +233,7 @@ pub fn render(
             Some(tab) => crate::site::label(view, theme, tab, cx),
             None => "Search or enter address".into_any_element(),
         };
-        address_field(view, theme, &active_url, label, site)
+        address_field(view, theme, &active_url, label, site, cx)
     });
     let footer = footer(view, theme, width, has_spaces, cx);
     let resize = resize_handle(right, cx);
@@ -322,6 +328,9 @@ fn header_tools(
     right: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
+    if view.shell.read(cx).store.settings.str("addressBar") != Some("sidebar") {
+        return Vec::new();
+    }
     let (live, has_page, tab_id, history) = {
         let shell = view.shell.read(cx);
         let b = &shell.store;
@@ -396,6 +405,9 @@ fn header_tools(
                 }
             })
             .on_click(move |event, _, cx| {
+                if !enabled {
+                    return;
+                }
                 let Some(tab) = tab.clone() else {
                     return;
                 };
@@ -486,6 +498,7 @@ fn address_field(
     url: &str,
     label: AnyElement,
     (site, (start, end)): (Vec<AnyElement>, (f32, f32)),
+    cx: &gpui::App,
 ) -> AnyElement {
     let (shell, w) = (view.shell.clone(), view.id.clone());
     let page = url.to_owned();
@@ -497,7 +510,7 @@ fn address_field(
         .left(px(layout::SIDEBAR_INSET))
         .right(px(layout::SIDEBAR_INSET))
         .top(px(FIELD_TOP))
-        .h(px(FIELD_HEIGHT))
+        .h(px(field_height(&view.shell.read(cx).store)))
         .pl(px(start))
         .pr(px(end))
         .flex()

@@ -98,7 +98,11 @@ pub fn sidebar_controls(
         return None;
     }
     let (field_left, field_top, field_width, field_height) =
-        crate::site::address::sidebar_field_frame(sidebar_left, sidebar_width);
+        crate::site::address::sidebar_field_frame(
+            sidebar_left,
+            sidebar_width,
+            crate::sidebar::field_height(&view.shell.read(cx).store),
+        );
     let (left, top, width, arrow_at, max) = sidebar_geometry(
         field_left,
         field_top,

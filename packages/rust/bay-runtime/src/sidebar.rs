@@ -24,6 +24,33 @@ pub const PINNED_GROUPS_GAP: f64 = 7.;
 pub const TOP_GAP_FIELD: f64 = 6.;
 pub const TOP_GAP_NO_FIELD: f64 = 54. - 46.;
 
+/// Controls that compact density shrinks together (lib/sidebarDensity.ts).
+#[derive(Clone, Copy, Debug)]
+pub struct Metrics {
+    pub row: f64,
+    pub icon: f64,
+    pub tile: f64,
+    pub address: f64,
+}
+
+pub fn metrics(b: &Browser) -> Metrics {
+    if b.settings.str("density") == Some("compact") {
+        Metrics {
+            row: 30.,
+            icon: 14.,
+            tile: 35.,
+            address: 30.,
+        }
+    } else {
+        Metrics {
+            row: ROW_HEIGHT,
+            icon: 16.,
+            tile: PINNED_HEIGHT,
+            address: 32.,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Pinned,
@@ -467,11 +494,26 @@ pub fn sidebar_layout_files(
             Vec::new(),
         );
     }
-    let height = s.y;
-    SidebarLayout {
+    let mut layout = SidebarLayout {
         rows: s.rows,
-        height,
+        height: s.y,
+    };
+    if b.settings.str("density") == Some("compact") {
+        let mut removed = 0.;
+        for row in &mut layout.rows {
+            row.y -= removed;
+            let shrink = match &row.kind {
+                RowKind::Tiles { ids, columns, .. } => ids.len().div_ceil(*columns) as f64 * 6.,
+                RowKind::Divider | RowKind::Live(_) => 0.,
+                _ if row.height == ROW_HEIGHT => 6.,
+                _ => 0.,
+            };
+            row.height -= shrink;
+            removed += shrink;
+        }
+        layout.height -= removed;
     }
+    layout
 }
 
 // MARK: Dragging
