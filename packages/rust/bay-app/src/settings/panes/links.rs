@@ -5,7 +5,7 @@ use bay_runtime::links_pane as links;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
@@ -436,17 +436,16 @@ fn link_rules(
             ],
         ));
     }
-    let add = div()
-        .id("rule-add")
-        .child(
-            crate::pages::button("rule-add-button", "Add…", false, theme).child(
-                bay_widgets::Icon::new("plus")
-                    .size(11.)
-                    .color(bay_widgets::color(&theme.text_primary)),
-            ),
-        )
-        .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
-        .into_any_element();
+    let add = crate::settings::controls::button(
+        "rule-add",
+        "Add…",
+        crate::settings::controls::ButtonKind::Default,
+        Some("plus"),
+        true,
+        theme,
+    )
+    .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
+    .into_any_element();
     vec![
         parts::header_with_action(
             theme,

@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::settings::SettingsWindow;
-use crate::settings::controls::section_header;
+use crate::settings::controls::{ButtonKind, button, section_header};
 
 /// The orange a clash is written in (#FF9F0A).
 pub const WARNING: &str = "#FF9F0A";
@@ -100,8 +100,12 @@ pub fn push_button(
     theme: &Theme,
     pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    crate::pages::button(id, title, primary, theme)
-        .when(disabled, |d| d.opacity(0.45))
+    let kind = if primary {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Default
+    };
+    button(id, title, kind, None, !disabled, theme)
         .when(!disabled, |d| {
             d.on_click(move |_, window, cx| pressed(window, cx))
         })
@@ -115,8 +119,7 @@ pub fn destructive_button(
     theme: &Theme,
     pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    crate::pages::button(id, title, false, theme)
-        .text_color(color(form_colors(theme.dark).destructive))
+    button(id, title, ButtonKind::Destructive, None, true, theme)
         .on_click(move |_, window, cx| pressed(window, cx))
         .into_any_element()
 }
@@ -217,19 +220,7 @@ pub fn text_field(
 
 /// A field's box (TextField), the field in it.
 pub fn field_box(theme: &Theme, field: &Entity<TextInput>) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .h(px(28.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(field.clone()))
-        .into_any_element()
+    crate::settings::controls::field_box(theme, field, None)
 }
 
 /// A label over a sheet's control, with help under it.
@@ -280,7 +271,7 @@ pub fn sheet(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(crate::settings::controls::sheet_shadow(theme))
         .on_click(|_, _, cx| cx.stop_propagation())
         .children(body);
     div()

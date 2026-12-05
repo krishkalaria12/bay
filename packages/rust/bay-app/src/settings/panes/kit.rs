@@ -48,20 +48,23 @@ pub fn button(
     enabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
-    crate::pages::button(id, title, kind == Kind::Primary, theme)
-        .flex_none()
-        .when(kind == Kind::Destructive, |b| {
-            b.text_color(color(form.destructive))
-        })
-        .when(!enabled, |b| b.opacity(0.45))
+    use crate::settings::controls::ButtonKind;
+    let kind = match kind {
+        Kind::Plain => ButtonKind::Default,
+        Kind::Primary => ButtonKind::Primary,
+        Kind::Destructive => ButtonKind::Destructive,
+        Kind::Link => ButtonKind::Link,
+    };
+    crate::settings::controls::button(id, title, kind, None, enabled, theme)
 }
 
+/// A button's kind: `Plain` is React's "default", `Link` its "plain" (accent text without a box).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Plain,
     Primary,
     Destructive,
+    Link,
 }
 
 /// A row that opens something: its hover fill and the chevron at its end (Row's `onPress`).
@@ -243,7 +246,7 @@ pub fn sheet_frame(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(crate::settings::controls::sheet_shadow(theme))
         .text_color(color(&theme.text_primary))
         .on_click(|_, _, cx| cx.stop_propagation())
         .children(body);
@@ -297,21 +300,7 @@ pub fn note(text: &str, size: f32, ink: &str) -> Div {
 
 /// A text field's box (TextField), `width` wide or the row's.
 pub fn field(input: &Entity<TextInput>, width: Option<f32>, theme: &Theme) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .when_some(width, |d, w| d.w(px(w)).flex_none())
-        .when(width.is_none(), |d| d.w_full())
-        .h(px(26.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(input.clone()))
-        .into_any_element()
+    crate::settings::controls::field_box(theme, input, width)
 }
 
 /// A labelled field in a sheet: the label over the box.

@@ -182,12 +182,18 @@ pub(super) fn pane(
             ],
         ),
     ];
-    let add = crate::pages::button("engine-rule-add", "Add Rule…", false, theme)
-        .when(!automatic, |d| d.opacity(0.45))
-        .when(automatic, |d| {
-            d.on_click(cx.listener(|view, _, window, cx| open_rule(view, None, window, cx)))
-        })
-        .into_any_element();
+    let add = crate::settings::controls::button(
+        "engine-rule-add",
+        "Add Rule…",
+        crate::settings::controls::ButtonKind::Default,
+        Some("plus"),
+        automatic,
+        theme,
+    )
+    .when(automatic, |d| {
+        d.on_click(cx.listener(|view, _, window, cx| open_rule(view, None, window, cx)))
+    })
+    .into_any_element();
     out.push(parts::header_with_action(
         theme,
         "Site rules",

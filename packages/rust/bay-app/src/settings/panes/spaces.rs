@@ -193,7 +193,7 @@ pub(super) fn spaces(
             .flex()
             .items_end()
             .child(div().flex_1().child(section_header(theme, "Spaces", Some("⌃1–⌃9 switch to the first nine."))))
-            .child(div().mb(px(8.)).child(button("space-create", "Create Space", false, theme).on_click({
+            .child(div().mb(px(8.)).child(crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
                 let shell = shell.clone();
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
             })))
@@ -334,12 +334,18 @@ pub(super) fn space_details(
             .mt(px(6.))
             .flex()
             .child(
-                button("spaces-all", "All Spaces", false, theme).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.nav.go("spaces", None);
-                        cx.notify();
-                    },
-                )),
+                crate::settings::controls::button(
+                    "spaces-all",
+                    "All Spaces",
+                    crate::settings::controls::ButtonKind::Link,
+                    Some("chevron.left"),
+                    true,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.nav.go("spaces", None);
+                    cx.notify();
+                })),
             )
             .into_any_element(),
         div()

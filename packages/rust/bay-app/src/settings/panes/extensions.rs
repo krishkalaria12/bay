@@ -5,7 +5,7 @@ use bay_runtime::settings_panes::extensions::{self as model, Extension};
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
@@ -268,24 +268,22 @@ fn details(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let back = div()
-        .id("extensions-back")
         .mt(px(18.))
         .flex()
-        .items_center()
-        .gap(px(5.))
-        .text_size(px(13.))
-        .text_color(color(bay_theme::form::form_colors(theme.dark).accent))
         .child(
-            Icon::new("chevron.left")
-                .size(11.)
-                .weight(600)
-                .color(color(bay_theme::form::form_colors(theme.dark).accent)),
+            crate::settings::controls::button(
+                "extensions-back",
+                "All Extensions",
+                crate::settings::controls::ButtonKind::Link,
+                Some("chevron.left"),
+                true,
+                theme,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.data.extension = None;
+                cx.notify();
+            })),
         )
-        .child("All Extensions")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.data.extension = None;
-            cx.notify();
-        }))
         .into_any_element();
     let picture = icon(view, ext, 48., false, theme);
     let heading = div()

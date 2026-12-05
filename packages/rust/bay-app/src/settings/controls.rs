@@ -194,39 +194,85 @@ pub fn icon_row(
         .into_any_element()
 }
 
-/// The switch (Toggle).
+thread_local! {
+    /// Each switch's last value and how often it has flipped: a flip slides (Toggle's timing), a first draw doesn't.
+    static FLIPS: std::cell::RefCell<std::collections::HashMap<String, (bool, u32)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Toggle's slide: 160 ms, easing out on a cubic.
+const TOGGLE_MS: u64 = 160;
+
+fn mix(from: gpui::Rgba, to: gpui::Rgba, t: f32) -> gpui::Rgba {
+    gpui::Rgba {
+        r: from.r + (to.r - from.r) * t,
+        g: from.g + (to.g - from.g) * t,
+        b: from.b + (to.b - from.b) * t,
+        a: from.a + (to.a - from.a) * t,
+    }
+}
+
+/// The switch (Toggle): its track fades to the accent and its knob slides over as it flips.
 pub fn toggle(
     id: impl Into<gpui::ElementId>,
     on: bool,
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    use gpui::{Animation, AnimationExt};
     let form = form_colors(theme.dark);
+    let id: gpui::ElementId = id.into();
+    let key = id.to_string();
+    let flips = FLIPS.with_borrow_mut(|m| {
+        let seen = m.entry(key.clone()).or_insert((on, 0));
+        if seen.0 != on {
+            *seen = (on, seen.1 + 1);
+        }
+        seen.1
+    });
+    let (off, accent) = (color(form.switch_off), color(form.accent));
+    let track = move |d: Div, t: f32| {
+        d.size_full()
+            .p(px(1.5))
+            .rounded(px(9.))
+            .bg(mix(off, accent, t))
+            .child(
+                div()
+                    .ml(px(14. * t))
+                    .size(px(15.))
+                    .rounded(px(7.5))
+                    .bg(gpui::white())
+                    .border(px(0.5))
+                    .border_color(color("rgba(0,0,0,0.12)")),
+            )
+    };
+    let at = if on { 1. } else { 0. };
+    let body = if flips == 0 {
+        track(div(), at).into_any_element()
+    } else {
+        div()
+            .size_full()
+            .with_animation(
+                SharedString::from(format!("{key}-flip-{flips}")),
+                Animation::new(std::time::Duration::from_millis(TOGGLE_MS))
+                    .with_easing(|t| 1. - (1. - t).powi(3)),
+                move |d, t| track(d, if on { t } else { 1. - t }),
+            )
+            .into_any_element()
+    };
     div()
-        .id(id.into())
+        .id(id)
         .flex_none()
         .w(px(32.))
         .h(px(18.))
-        .p(px(1.5))
-        .rounded(px(9.))
-        .bg(color(if on { form.accent } else { form.switch_off }))
         .when(disabled, |d| d.opacity(0.45))
-        .flex()
-        .when(on, |d| d.justify_end())
         .role(gpui::Role::Switch)
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {
             gpui::Toggled::False
         })
-        .child(
-            div()
-                .size(px(15.))
-                .rounded(px(7.5))
-                .bg(gpui::white())
-                .border(px(0.5))
-                .border_color(color("rgba(0,0,0,0.12)")),
-        )
+        .child(body)
 }
 
 /// A setting's value as a switch reads it.
@@ -322,6 +368,116 @@ pub fn pop_up_row(
     })
     .into_any_element();
     row(theme, title, description, Some(control))
+}
+
+/// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    Default,
+    Primary,
+    Destructive,
+    Link,
+}
+
+/// A push button (Button), a symbol before its title when given; one that's off is dimmed, and its caller leaves it
+/// without a click.
+pub fn button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    kind: ButtonKind,
+    icon: Option<&str>,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    let ink = match kind {
+        ButtonKind::Primary => gpui::white().into(),
+        ButtonKind::Destructive => color(form.destructive),
+        ButtonKind::Link => color(form.accent),
+        ButtonKind::Default => color(&theme.text_primary),
+    };
+    let base = div()
+        .id(id.into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .text_size(px(13.))
+        .text_color(ink)
+        .role(gpui::Role::Button)
+        .when(!enabled, |d| d.opacity(0.45))
+        .when_some(icon, |d, icon| {
+            d.child(
+                div()
+                    .size(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(11.).color(ink)),
+            )
+        });
+    let title = SharedString::from(title.to_owned());
+    match kind {
+        ButtonKind::Link => base.child(
+            div()
+                .when(enabled, |d| d.hover(|d| d.underline()))
+                .child(title),
+        ),
+        ButtonKind::Primary => base
+            .h(px(22.))
+            .px(px(10.))
+            .rounded(px(5.5))
+            .bg(color(form.accent))
+            .when(enabled, |d| d.active(|d| d.bg(color("#0060D0"))))
+            .child(title),
+        ButtonKind::Default | ButtonKind::Destructive => base
+            .h(px(22.))
+            .px(px(10.))
+            .rounded(px(5.5))
+            .bg(color(form.control))
+            .border(px(1.))
+            .border_color(color(form.control_border))
+            .when(enabled, |d| {
+                d.hover(|d| d.bg(color(form.control_hover)))
+                    .active(|d| d.bg(color(form.control_pressed)))
+            })
+            .child(title),
+    }
+}
+
+/// A text field's box (TextField): 24 points tall, `width` wide or the row's.
+pub fn field_box(
+    theme: &Theme,
+    field: &Entity<bay_widgets::text_input::TextInput>,
+    width: Option<f32>,
+) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .when_some(width, |d, w| d.w(px(w)).flex_none())
+        .when(width.is_none(), |d| d.w_full())
+        .h(px(24.))
+        .px(px(7.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .into_any_element()
+}
+
+/// The shadow under a sheet's panel (Sheet's Surface: radius 30, 12 down, the theme's panel shadow).
+pub fn sheet_shadow(theme: &Theme) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+        offset: gpui::point(px(0.), px(12.)),
+        blur_radius: px(30.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 /// A pane not drawn yet: what it holds, and that it comes later.

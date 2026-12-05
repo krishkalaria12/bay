@@ -97,15 +97,16 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+    // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
+    let bounds = Bounds::centered(None, size(px(820.), px(640.)), cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(18.))),
+            traffic_light_position: None,
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(680.), px(420.))),
+        window_min_size: Some(size(px(720.), px(480.))),
         ..WindowOptions::default()
     };
     let (shell_for_view, pane, space_id) = (
@@ -545,7 +546,6 @@ impl SettingsWindow {
 
     fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let sheet = self.engine_sheet.as_ref()?;
-        let form = bay_theme::form::form_colors(theme.dark);
         let title = match (&sheet.editing, sheet.preset) {
             (Some(_), _) => "Edit Search Engine",
             (None, true) => "Customize Search Shortcut",
@@ -563,19 +563,7 @@ impl SettingsWindow {
                         .text_color(color(&theme.text_secondary))
                         .child(SharedString::from(label.to_owned())),
                 )
-                .child(
-                    div()
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .bg(color(form.field))
-                        .border(px(1.))
-                        .border_color(color(form.field_border))
-                        .text_size(px(13.))
-                        .child(div().flex_1().min_w_0().child(input.clone())),
-                )
+                .child(controls::field_box(theme, input, None))
         };
         let editing = sheet.editing.is_some();
         let panel = div()
@@ -588,7 +576,7 @@ impl SettingsWindow {
             .bg(color(&theme.panel))
             .border(px(0.5))
             .border_color(color(&theme.panel_border))
-            .shadow_lg()
+            .shadow(controls::sheet_shadow(theme))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
             .child(field("Name", &sheet.name))
@@ -606,7 +594,7 @@ impl SettingsWindow {
                     div()
                         .mt(px(10.))
                         .text_size(px(12.))
-                        .text_color(color(form.destructive))
+                        .text_color(color("#FF453A"))
                         .child(SharedString::from(error)),
                 )
             })
@@ -617,8 +605,7 @@ impl SettingsWindow {
                     .gap(px(8.))
                     .when(editing, |d| {
                         d.child(
-                            crate::pages::button("engine-delete", "Delete", false, theme)
-                                .text_color(color(form.destructive))
+                            controls::button("engine-delete", "Delete", controls::ButtonKind::Destructive, None, true, theme)
                                 .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
                         )
                     })
@@ -930,6 +917,7 @@ impl SettingsWindow {
                 .items_center()
                 .justify_center()
                 .role(gpui::Role::Button)
+                .when(enabled, |d| d.active(|d| d.opacity(0.6)))
                 .child(
                     Icon::new(icon)
                         .size(13.)
@@ -1017,6 +1005,8 @@ impl Render for SettingsWindow {
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
+            // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
+            .line_height(gpui::relative(1.2))
             .on_key_down(
                 cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
             )

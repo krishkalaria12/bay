@@ -13,7 +13,9 @@ use super::engine_icons::render as site_icon;
 use crate::app::update_store;
 use crate::pages::button;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, setting_pop_up, setting_toggle};
+use crate::settings::controls::{
+    group, pop_up_row, row, section_header, set_setting, setting_toggle,
+};
 
 /// Settings › Search (SearchPane): shortcut style, the default engine, custom engines and common shortcuts,
 /// suggestions and the calculator.
@@ -61,7 +63,7 @@ pub(super) fn search(
         } else {
             e.keyword.clone()
         };
-        let mut controls = div().flex().items_center().gap(px(8.));
+        let mut controls = div().flex().items_center().gap(px(12.));
         if editable {
             let (id, name, keyword, url) = (
                 e.id.clone(),
@@ -125,6 +127,7 @@ pub(super) fn search(
                     false,
                     theme,
                 )
+                .min_w(px(92.))
                 .when(extensions_default, |b| b.opacity(0.45))
                 .on_click(move |_, _, cx| {
                     if !extensions_default {
@@ -205,19 +208,22 @@ pub(super) fn search(
         section_header(theme, "Search shortcuts", None),
         group(
             theme,
-            vec![setting_pop_up(
-                &shell,
-                theme,
-                "searchShortcutMode",
-                "Shortcut mode",
-                Some(if ddg {
-                    "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
-                } else {
-                    "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
-                }),
-                &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
-                cx,
-            )],
+            vec![{
+                let shell = shell.clone();
+                pop_up_row(
+                    theme,
+                    "Shortcut mode",
+                    Some(if ddg {
+                        "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
+                    } else {
+                        "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
+                    }),
+                    &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
+                    if ddg { "duckduckgo" } else { "arc" },
+                    160.,
+                    move |v, cx| set_setting(&shell, "searchShortcutMode", Value::String(v.to_owned()), cx),
+                )
+            }],
         ),
         section_header(theme, "Default search engine", Some("Used by the command bar and the New Tab page.")),
         group(theme, built_in),
@@ -235,7 +241,7 @@ pub(super) fn search(
             )))
             .child(
                 div().mb(px(8.)).child(
-                    button("engine-add", "Add…", false, theme)
+                    crate::settings::controls::button("engine-add", "Add…", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme)
                         .on_click(cx.listener(|this, _, window, cx| this.open_engine_sheet(None, false, ("", "", ""), window, cx))),
                 ),
             )

@@ -74,7 +74,7 @@ fn sheet_frame(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(crate::settings::controls::sheet_shadow(theme))
         .text_color(color(&theme.text_primary))
         .whitespace_normal()
         .on_click(|_, _, cx| cx.stop_propagation())
@@ -327,7 +327,7 @@ fn phrase_sheet(
             )
             .when(!crate::sync::ui().enabled, |d| {
                 d.child(
-                    kit::button("sync-phrase-folder", "Change…", Kind::Plain, true, theme)
+                    kit::button("sync-phrase-folder", "Change…", Kind::Link, true, theme)
                         .on_click(cx.listener(|_, _, _, cx| choose_folder(cx))),
                 )
             })

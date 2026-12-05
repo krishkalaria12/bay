@@ -330,22 +330,29 @@ fn own_filters(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ready = state.is_some();
-    let add = kit::button("add-list", "Add List…", Kind::Plain, ready, theme)
-        .when(ready, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| {
-                let url = kit::new_field("https://example.com/filters.txt", "", cx);
-                let title = kit::new_field("My list", "", cx);
-                gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
-                this.data.sheet = Some(Sheet::AddList(AddListSheet {
-                    url,
-                    title,
-                    error: None,
-                    adding: false,
-                }));
-                cx.notify();
-            }))
-        })
-        .into_any_element();
+    let add = crate::settings::controls::button(
+        "add-list",
+        "Add List…",
+        crate::settings::controls::ButtonKind::Default,
+        Some("plus"),
+        ready,
+        theme,
+    )
+    .when(ready, |b| {
+        b.on_click(cx.listener(|this, _, window, cx| {
+            let url = kit::new_field("https://example.com/filters.txt", "", cx);
+            let title = kit::new_field("My list", "", cx);
+            gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
+            this.data.sheet = Some(Sheet::AddList(AddListSheet {
+                url,
+                title,
+                error: None,
+                adding: false,
+            }));
+            cx.notify();
+        }))
+    })
+    .into_any_element();
     let mut rows: Vec<AnyElement> = Vec::new();
     for l in state.into_iter().flat_map(|s| s.own_lists()) {
         let (id, on, url) = (l.id.clone(), l.enabled, l.url.clone().unwrap_or_default());
