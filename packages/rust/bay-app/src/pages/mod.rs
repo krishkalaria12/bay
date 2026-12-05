@@ -207,6 +207,18 @@ pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
 
 /// Nothing to list (PageLayout.tsx EmptyState).
 pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str>) -> AnyElement {
+    empty_state_sized(theme, icon, 30., 40., title, subtitle)
+}
+
+/// EmptyState with its symbol's size and the box it sits in (History and Downloads 30 in 40, Bookmarks 26 in 36).
+pub fn empty_state_sized(
+    theme: &Theme,
+    icon: &str,
+    size: f32,
+    frame: f32,
+    title: &str,
+    subtitle: Option<&str>,
+) -> AnyElement {
     div()
         .flex_1()
         .flex()
@@ -215,7 +227,19 @@ pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str
         .justify_center()
         .pb(px(80.))
         .gap(px(8.))
-        .child(Icon::new(icon).size(30.).color(color(&theme.text_tertiary)))
+        .line_height(gpui::relative(1.2))
+        .child(
+            div()
+                .size(px(frame))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(icon)
+                        .size(size)
+                        .color(color(&theme.text_tertiary)),
+                ),
+        )
         .child(
             div()
                 .text_size(px(15.))

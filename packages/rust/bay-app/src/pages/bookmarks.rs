@@ -23,7 +23,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 
-use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
+use super::{
+    button, empty_state, empty_state_sized, open_from_page, page_header, page_theme, search_box,
+};
 use crate::app::{Shell, update_store};
 use crate::prompts::{ConfirmOptions, change_store, when_confirmed};
 
@@ -729,13 +731,15 @@ impl Render for BookmarksPage {
             )
             .child(div().h(px(1.)).flex_none().bg(color(form.separator)));
         if rows.is_empty() {
-            group = group.child(empty_state(
+            group = group.child(empty_state_sized(
                 &theme,
                 if searching {
                     "magnifyingglass"
                 } else {
                     "bookmark"
                 },
+                26.,
+                36.,
                 if searching {
                     "No search results found"
                 } else {
