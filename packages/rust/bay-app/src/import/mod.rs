@@ -136,7 +136,7 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         titlebar: Some(TitlebarOptions {
             title: Some("Import from Another Browser".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(18.))),
+            traffic_light_position: Some(point(px(9.), px(9.))),
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(600.))),
