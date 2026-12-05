@@ -23,21 +23,12 @@ pub fn header(
     description: Option<&str>,
     action: Option<AnyElement>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_end()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(crate::settings::controls::section_header(
-                    theme,
-                    title,
-                    description,
-                )),
-        )
-        .when_some(action, |d, a| d.child(div().mb(px(8.)).child(a)))
-        .into_any_element()
+    crate::settings::controls::section_header_action(
+        theme,
+        title,
+        description.map(|text| SharedString::from(text.to_owned()).into_any_element()),
+        action,
+    )
 }
 
 /// A push button, primary, destructive or plain; one that's off is dimmed (and its caller leaves it without a click).
@@ -106,7 +97,8 @@ pub fn icon_button(
     tip: &'static str,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
+    let hover = color(&theme.toolbar_hover);
+    let pressed = color(&theme.toolbar_pressed);
     div()
         .id(id.into())
         .flex_none()
@@ -115,15 +107,12 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .hover(|d| d.bg(color(form.control_hover)))
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
         .role(gpui::Role::Button)
         .aria_label(tip)
         .tooltip(bay_widgets::tooltip(tip))
-        .child(
-            Icon::new(icon)
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
+        .child(Icon::new(icon).size(11.).color(color(&theme.icon)))
 }
 
 /// A pop-up of owned `options` (value, title), `current` chosen; `chosen` hears a different one.
@@ -247,7 +236,7 @@ pub fn sheet_frame(
     let panel = div()
         .id(SharedString::from(format!("{id}-panel")))
         .w(px(width))
-        .max_h(px(600.))
+        .max_h(gpui::relative(0.9))
         .p(px(20.))
         .flex()
         .flex_col()

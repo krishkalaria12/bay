@@ -3,7 +3,6 @@
 //! labelled text fields and the sheet a pane's editor opens in.
 
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{
@@ -13,7 +12,7 @@ use gpui::{
 };
 
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{ButtonKind, button, section_header};
+use crate::settings::controls::{ButtonKind, button};
 
 /// The orange a clash is written in (#FF9F0A).
 pub const WARNING: &str = "#FF9F0A";
@@ -77,18 +76,12 @@ pub fn header_with_action(
     text: Option<&str>,
     action: Vec<AnyElement>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_end()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(section_header(theme, title, text)),
-        )
-        .child(div().mb(px(8.)).flex().gap(px(6.)).children(action))
-        .into_any_element()
+    crate::settings::controls::section_header_action(
+        theme,
+        title,
+        text.map(|text| SharedString::from(text.to_owned()).into_any_element()),
+        Some(div().flex().gap(px(6.)).children(action).into_any_element()),
+    )
 }
 
 /// A push button that may be off: dimmed, and its clicks not heard.
@@ -132,7 +125,8 @@ pub fn icon_button(
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
+    let hover = color(&theme.toolbar_hover);
+    let pressed = color(&theme.toolbar_pressed);
     div()
         .id(id.into())
         .flex_none()
@@ -142,16 +136,15 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .when(!disabled, |d| {
-            d.hover(move |d| d.bg(color(form.control_hover)))
+            d.hover(move |d| d.bg(hover)).active(move |d| d.bg(pressed))
         })
-        .when(disabled, |d| d.opacity(0.35))
         .role(gpui::Role::Button)
         .tooltip(bay_widgets::tooltip(tip.to_owned()))
-        .child(
-            Icon::new(icon)
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
+        .child(Icon::new(icon).size(11.).color(color(if disabled {
+            &theme.icon_disabled
+        } else {
+            &theme.icon
+        })))
 }
 
 /// An option of a pop-up made at run time: (value, title), or a line between options.
@@ -264,7 +257,6 @@ pub fn sheet(
         .id(id)
         .w(px(width))
         .max_h(gpui::relative(0.9))
-        .overflow_y_scroll()
         .p(px(20.))
         .flex()
         .flex_col()

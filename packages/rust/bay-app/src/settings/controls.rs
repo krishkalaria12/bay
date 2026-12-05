@@ -106,6 +106,16 @@ pub fn section_header_with(
     title: &str,
     description: Option<AnyElement>,
 ) -> AnyElement {
+    section_header_action(theme, title, description, None)
+}
+
+/// A section header's text and optional trailing action share the same horizontal inset.
+pub fn section_header_action(
+    theme: &Theme,
+    title: &str,
+    description: Option<AnyElement>,
+    action: Option<AnyElement>,
+) -> AnyElement {
     let mark = marked(title);
     div()
         .relative()
@@ -115,28 +125,36 @@ pub fn section_header_with(
         .mb(px(8.))
         .px(px(2.))
         .flex()
-        .flex_col()
+        .items_end()
         .child(
             div()
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if mark {
-                    color(form_colors(theme.dark).accent)
-                } else {
-                    color(&theme.text_primary)
-                })
-                .child(SharedString::from(title.to_owned())),
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(if mark {
+                            color(form_colors(theme.dark).accent)
+                        } else {
+                            color(&theme.text_primary)
+                        })
+                        .child(SharedString::from(title.to_owned())),
+                )
+                .when_some(description, |d, text| {
+                    d.child(
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(color(&theme.text_secondary))
+                            .child(text),
+                    )
+                }),
         )
-        .when_some(description, |d, text| {
-            d.child(
-                div()
-                    .mt(px(3.))
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(text),
-            )
-        })
+        .children(action)
         .into_any_element()
 }
 
