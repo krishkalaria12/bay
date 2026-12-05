@@ -52,7 +52,7 @@ pub fn rich_row(
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(12.))
                     .children(controls),
             )
         })

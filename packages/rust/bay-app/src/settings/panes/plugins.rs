@@ -150,9 +150,16 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     )
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
-    let icon = Icon::new("puzzlepiece.extension")
-        .size(14.)
-        .color(color(&theme.text_secondary))
+    let icon = div()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new("puzzlepiece.extension")
+                .size(14.)
+                .color(color(&theme.text_secondary)),
+        )
         .into_any_element();
     icon_row(
         theme,

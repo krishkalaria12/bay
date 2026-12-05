@@ -270,6 +270,7 @@ impl SettingsWindow {
             let value = value.to_owned();
             cx.new(|cx| {
                 let mut f = TextInput::new(placeholder, cx);
+                f.set_text_size(13., cx);
                 f.set_text(value, cx);
                 f.move_to_end(cx);
                 f
@@ -349,6 +350,7 @@ impl SettingsWindow {
                 .unwrap_or_default();
             let field = cx.new(|cx| {
                 let mut f = TextInput::new("Name", cx);
+                f.set_text_size(13., cx);
                 f.set_text(name, cx);
                 f.move_to_end(cx);
                 f
@@ -980,7 +982,20 @@ impl Render for SettingsWindow {
             self.clear = None;
         }
         crate::telemetry::settings(&self.nav.pane);
+        controls::prepare(
+            format!("{}:{:?}", self.nav.pane, self.nav.space_id),
+            cx.reduce_motion(),
+        );
         let theme = self.theme(window, cx);
+        // The sidebar's search and Keep awake's field at 13 points, their placeholders in the theme's greys.
+        let (placeholder, tertiary) = (
+            gpui::Hsla::from(color(&theme.placeholder)),
+            gpui::Hsla::from(color(&theme.text_tertiary)),
+        );
+        self.search
+            .update(cx, |f, cx| f.style(placeholder, 13., cx));
+        self.awake_field
+            .update(cx, |f, cx| f.style(tertiary, 13., cx));
         let title = {
             let b = &self.shell.read(cx).store;
             match (&self.nav.space_id, self.nav.pane.as_str()) {
@@ -1006,7 +1021,7 @@ impl Render for SettingsWindow {
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
             // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
-            .line_height(gpui::relative(1.2))
+            .line_height(gpui::relative(1.23))
             .on_key_down(
                 cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
             )

@@ -5,7 +5,7 @@ use bay_theme::form::form_colors;
 use bay_widgets::color;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px, relative,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
 };
 use serde_json::json;
 
@@ -44,10 +44,10 @@ pub(super) fn appearance(
             let picture = match value {
                 "auto" => div()
                     .flex()
-                    .child(mini_window(false, None, accent))
-                    .child(mini_window(true, None, accent)),
-                "light" => div().flex().child(mini_window(false, None, accent)),
-                _ => div().flex().child(mini_window(true, None, accent)),
+                    .child(mode_window(false))
+                    .child(mode_window(true)),
+                "light" => div().flex().child(mode_window(false)),
+                _ => div().flex().child(mode_window(true)),
             };
             choice_card(
                 format!("mode-{value}"),
@@ -97,55 +97,53 @@ pub(super) fn appearance(
             )
             .into_any_element()
     });
-    let materials = [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
-        let picture = if value == "glass" {
-            div()
-                .relative()
-                .bg(color(if theme.dark { "#3A2F45" } else { "#D9D2EC" }))
-                .child(
+    let materials =
+        [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
+            let picture =
+                if value == "glass" {
                     div()
-                        .absolute()
-                        .left(px(-18.))
-                        .top(px(-20.))
-                        .size(px(90.))
-                        .rounded(px(45.))
-                        .bg(color("#E58BB073")),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(30.))
-                        .bottom(px(-36.))
-                        .size(px(90.))
-                        .rounded(px(45.))
-                        .bg(color("#6FA8F266")),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .child(mini_window(theme.dark, None, accent).opacity(0.75)),
-                )
-        } else {
-            div().flex().child(mini_window(theme.dark, None, accent))
-        };
-        choice_card(
-            format!("material-{value}"),
-            theme,
-            picture,
-            title,
-            material == value,
-            set("windowMaterial", value),
-        )
-    });
+                        .relative()
+                        .bg(color(if theme.dark { "#3A2F45" } else { "#D9D2EC" }))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(-18.))
+                                .top(px(-20.))
+                                .size(px(90.))
+                                .rounded(px(45.))
+                                .bg(color("#E58BB073")),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(30.))
+                                .bottom(px(-36.))
+                                .size(px(90.))
+                                .rounded(px(45.))
+                                .bg(color("#6FA8F266")),
+                        )
+                        .child(div().absolute().inset_0().bg(color(if theme.dark {
+                            "rgba(30,30,33,0.45)"
+                        } else {
+                            "rgba(235,235,237,0.45)"
+                        })))
+                        .child(div().absolute().inset_0().flex().child(
+                            mini_window(theme.dark, None, accent).bg(gpui::transparent_black()),
+                        ))
+                } else {
+                    div().flex().child(mini_window(theme.dark, None, accent))
+                };
+            choice_card(
+                format!("material-{value}"),
+                theme,
+                picture,
+                title,
+                material == value,
+                set("windowMaterial", value),
+            )
+        });
     let sides = [("left", "On the left"), ("right", "On the right")].map(|(value, title)| {
-        let window = mini_window(theme.dark, Some(0), accent);
-        let picture = if value == "right" {
-            div().flex().flex_row_reverse().child(window)
-        } else {
-            div().flex().child(window)
-        };
+        let picture = side_picture(theme, value == "right", accent);
         let selected = if value == "right" {
             side == "right"
         } else {
@@ -162,39 +160,7 @@ pub(super) fn appearance(
     });
     let addresses =
         [("sidebar", "In the sidebar"), ("toolbar", "Above the page")].map(|(value, title)| {
-            let field = color(if theme.dark {
-                "rgba(255,255,255,0.14)"
-            } else {
-                "rgba(0,0,0,0.08)"
-            });
-            let window = mini_window(theme.dark, None, accent);
-            let picture = if value == "sidebar" {
-                div().relative().flex().child(window).child(
-                    div()
-                        .absolute()
-                        .left(px(6.))
-                        .top(px(4.))
-                        .w(relative(0.25))
-                        .h(px(8.))
-                        .rounded(px(3.))
-                        .bg(field)
-                        .border(px(1.))
-                        .border_color(accent),
-                )
-            } else {
-                div().relative().flex().child(window).child(
-                    div()
-                        .absolute()
-                        .right(px(10.))
-                        .top(px(9.))
-                        .w(relative(0.5))
-                        .h(px(7.))
-                        .rounded(px(2.5))
-                        .bg(field)
-                        .border(px(1.))
-                        .border_color(accent),
-                )
-            };
+            let picture = address_picture(theme, value == "sidebar", accent);
             let selected = if value == "sidebar" {
                 address == "sidebar"
             } else {
@@ -283,4 +249,152 @@ pub(super) fn appearance(
     out.push(row_of(addresses.into_iter().collect()));
     out.extend(super::app_icon::section(theme, cx));
     out
+}
+
+/// A window in miniature for the appearance modes, light or dark: a sidebar's rows beside a page (MiniWindow).
+fn mode_window(dark: bool) -> gpui::Div {
+    let bar = color(if dark {
+        "rgba(255,255,255,0.2)"
+    } else {
+        "rgba(0,0,0,0.12)"
+    });
+    div()
+        .flex_1()
+        .h_full()
+        .p(px(6.))
+        .flex()
+        .gap(px(5.))
+        .bg(color(if dark { "#2B2226" } else { "#EDE6EA" }))
+        .child(
+            div()
+                .w(relative(0.24))
+                .pt(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .rounded(px(4.))
+                .bg(color(if dark { "#1A1618" } else { "#FFFFFF" })),
+        )
+}
+
+/// The bars and page the sidebar and address bar pictures share: their colours, light or dark.
+fn picture_inks(theme: &Theme) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
+    let pick = |dark: &str, light: &str| color(if theme.dark { dark } else { light });
+    (
+        pick("rgba(255,255,255,0.22)", "rgba(0,0,0,0.16)"),
+        pick("rgba(255,255,255,0.08)", "#FFFFFF"),
+        pick("#2A2A2C", "#E9E9EB"),
+    )
+}
+
+/// The sidebar on one side (SidebarPositionChoice): the window buttons top left either way, faint over the page.
+fn side_picture(theme: &Theme, right: bool, accent: gpui::Rgba) -> gpui::Div {
+    let (bar, page, fill) = picture_inks(theme);
+    div()
+        .relative()
+        .p(px(6.))
+        .flex()
+        .when(right, |d| d.flex_row_reverse())
+        .gap(px(5.))
+        .bg(fill)
+        .child(
+            traffic_lights()
+                .absolute()
+                .left(px(if right { 9. } else { 6. }))
+                .top(px(if right { 8. } else { 5. }))
+                .when(right, |d| d.opacity(0.45)),
+        )
+        .child(
+            div()
+                .w(relative(0.28))
+                .pt(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .children((0..3).map(|i| {
+                    div()
+                        .h(px(5.))
+                        .rounded(px(2.5))
+                        .bg(if i == 0 { accent } else { bar })
+                })),
+        )
+        .child(div().flex_1().rounded(px(4.)).bg(page))
+}
+
+/// The address bar in the sidebar or above the page (AddressBarChoice).
+fn address_picture(theme: &Theme, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
+    let (bar, page, fill) = picture_inks(theme);
+    let field = color(if theme.dark {
+        "rgba(255,255,255,0.14)"
+    } else {
+        "rgba(0,0,0,0.08)"
+    });
+    div()
+        .p(px(6.))
+        .flex()
+        .gap(px(5.))
+        .bg(fill)
+        .child(
+            div()
+                .w(relative(0.28))
+                .pt(px(if sidebar { 3. } else { 8. }))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .when(sidebar, |d| {
+                    d.child(
+                        div()
+                            .h(px(8.))
+                            .mb(px(2.))
+                            .rounded(px(3.))
+                            .bg(field)
+                            .border(px(1.))
+                            .border_color(accent),
+                    )
+                })
+                .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .rounded(px(4.))
+                .overflow_hidden()
+                .bg(page)
+                .when(!sidebar, |d| {
+                    d.child(
+                        div()
+                            .h(px(13.))
+                            .px(px(5.))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .border_b(px(1.))
+                            .border_color(field)
+                            .child(div().w(px(14.)).h(px(4.)).rounded(px(2.)).bg(bar))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(7.))
+                                    .rounded(px(2.5))
+                                    .bg(field)
+                                    .border(px(1.))
+                                    .border_color(accent),
+                            ),
+                    )
+                }),
+        )
+}
+
+/// The window buttons in a miniature window (PreviewTrafficLights at size 5).
+fn traffic_lights() -> gpui::Div {
+    div().flex().gap(px(2.5)).children(
+        ["#FF5F57", "#FEBC2E", "#28C840"].map(|c| div().size(px(5.)).rounded(px(2.5)).bg(color(c))),
+    )
 }

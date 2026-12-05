@@ -517,20 +517,26 @@ pub(super) fn pane(
                     SharedString::from(f.name.clone()),
                     Some(parts::description(theme, text, None)),
                     vec![
-                        push_button(
-                            SharedString::from(format!("live-refresh-{}", f.id)),
-                            "Refresh",
-                            false,
-                            false,
-                            theme,
-                            move |_, cx| live::refresh_folder(&refresh_id, cx),
-                        ),
-                        parts::destructive_button(
-                            SharedString::from(format!("live-delete-{}", f.id)),
-                            "Delete",
-                            theme,
-                            move |_, cx| live::delete_folder(&delete_shell, &delete_id, cx),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .children([
+                                push_button(
+                                    SharedString::from(format!("live-refresh-{}", f.id)),
+                                    "Refresh",
+                                    false,
+                                    false,
+                                    theme,
+                                    move |_, cx| live::refresh_folder(&refresh_id, cx),
+                                ),
+                                parts::destructive_button(
+                                    SharedString::from(format!("live-delete-{}", f.id)),
+                                    "Delete",
+                                    theme,
+                                    move |_, cx| live::delete_folder(&delete_shell, &delete_id, cx),
+                                ),
+                            ])
+                            .into_any_element(),
                     ],
                 )
             })

@@ -14,6 +14,8 @@ use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 
+type SpaceSummary = (String, String, Option<String>, String, Option<String>);
+
 /// Opens the New Space panel, or a space's look, in the frontmost browser window (the editor shows there, on the
 /// window it tints).
 fn edit_space_in_window(
@@ -41,11 +43,24 @@ pub(super) fn spaces(
     let form = form_colors(theme.dark);
     let (list, default) = {
         let b = &shell.read(cx).store;
-        let list: Vec<(String, String, Option<String>)> = b
+        let list: Vec<SpaceSummary> = b
             .space_order
             .iter()
             .filter_map(|id| b.spaces.get(id))
-            .map(|s| (s.id.clone(), s.name.clone(), s.icon.clone()))
+            .map(|s| {
+                let first = s
+                    .theme
+                    .clone()
+                    .flatten()
+                    .and_then(|t| t.colors.first().cloned());
+                (
+                    s.id.clone(),
+                    s.name.clone(),
+                    s.icon.clone(),
+                    s.color.clone(),
+                    first,
+                )
+            })
             .collect();
         (
             list,
@@ -57,8 +72,8 @@ pub(super) fn spaces(
     };
     let default_name = list
         .iter()
-        .find(|(id, _, _)| *id == default)
-        .map_or("", |(_, n, _)| n.as_str())
+        .find(|(id, ..)| *id == default)
+        .map_or("", |(_, n, ..)| n.as_str())
         .to_owned();
     let picker = {
         let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
@@ -66,7 +81,7 @@ pub(super) fn spaces(
             .on_click(move |_, _, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
-                    .map(|(id, name, _)| {
+                    .map(|(id, name, ..)| {
                         bay_widgets::MenuItem::action(id.clone(), name.clone())
                             .checked(*id == default)
                     })
@@ -79,7 +94,8 @@ pub(super) fn spaces(
     };
     let rows: Vec<AnyElement> = list
         .iter()
-        .map(|(id, name, icon)| {
+        .enumerate()
+        .map(|(index, (id, name, icon, colour, theme_colour))| {
             let is_default = *id == default;
             let (open_id, menu_id, shell_menu) = (id.clone(), id.clone(), shell.clone());
             let drag = SpaceDrag {
@@ -91,7 +107,7 @@ pub(super) fn spaces(
                 .on_drag(drag, |drag, _, _, cx| {
                     gpui::AppContext::new(cx, |_| SpaceGhost(drag.name.clone()))
                 })
-                .h(px(44.))
+                .h(px(SPACE_ROW - if index == 0 { 0. } else { 1. }))
                 .pl(px(8.))
                 .pr(px(12.))
                 .flex()
@@ -131,25 +147,23 @@ pub(super) fn spaces(
                         .flex_none()
                         .id(SharedString::from(format!("space-handle-{id}")))
                         .tooltip(bay_widgets::tooltip("Drag to reorder"))
+                        .size(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .child(
                             Icon::new("line.3.horizontal")
                                 .size(11.)
                                 .color(color(&theme.text_tertiary)),
                         ),
                 )
-                .child(
-                    div()
-                        .size(px(22.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(crate::sidebar::space_glyph(
-                            icon.as_deref(),
-                            name,
-                            15.,
-                            theme,
-                        )),
-                )
+                .child(super::kit::space_badge(
+                    name,
+                    colour,
+                    theme_colour.as_deref(),
+                    icon.as_deref(),
+                    26.,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -164,6 +178,7 @@ pub(super) fn spaces(
                         .when(is_default, |d| {
                             d.child(
                                 div()
+                                    .mt(px(2.))
                                     .text_size(px(11.5))
                                     .text_color(color(&theme.text_secondary))
                                     .child("Default"),
@@ -171,10 +186,18 @@ pub(super) fn spaces(
                         }),
                 )
                 .child(
-                    Icon::new("chevron.right")
-                        .size(11.)
-                        .weight(600)
-                        .color(color(&theme.text_tertiary)),
+                    div()
+                        .w(px(12.))
+                        .h(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("chevron.right")
+                                .size(11.)
+                                .weight(600)
+                                .color(color(&theme.text_tertiary)),
+                        ),
                 )
                 .into_any_element()
         })
@@ -192,14 +215,14 @@ pub(super) fn spaces(
         div()
             .flex()
             .items_end()
-            .child(div().flex_1().child(section_header(theme, "Spaces", Some("⌃1–⌃9 switch to the first nine."))))
+            .child(div().flex_1().child(section_header(theme, "Spaces", Some("Drag to reorder. ⌃1–⌃9 switch to the first nine."))))
             .child(div().mb(px(8.)).child(crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
                 let shell = shell.clone();
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
             })))
             .into_any_element(),
         {
-            let ids: Vec<String> = list.iter().map(|(id, _, _)| id.clone()).collect();
+            let ids: Vec<String> = list.iter().map(|(id, ..)| id.clone()).collect();
             let drop_at = view.space_drop;
             let line = color(form.accent);
             div()
@@ -227,7 +250,7 @@ pub(super) fn spaces(
                         cx.notify();
                     }
                 }))
-                .child(group(theme, rows))
+                .child(space_list(theme, rows))
                 .when_some(drop_at, |d, at| {
                     d.child(
                         div()
@@ -349,17 +372,30 @@ pub(super) fn space_details(
             )
             .into_any_element(),
         div()
-            .mt(px(18.))
+            .mt(px(24.))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(8.))
-            .child(crate::sidebar::space_glyph(
-                profile.icon.as_deref(),
-                &profile.name,
-                48.,
-                theme,
-            ))
+            .gap(px(10.))
+            .child(
+                div()
+                    .id("space-detail-icon")
+                    .tooltip(bay_widgets::tooltip("Change Icon"))
+                    .on_click(cx.listener({
+                        let space = space_owned.clone();
+                        move |this, _, window, cx| this.toggle_icon_grid(&space, window, cx)
+                    }))
+                    .child(super::kit::space_badge(
+                        &profile.name,
+                        &profile.color,
+                        custom_theme
+                            .as_ref()
+                            .and_then(|t| t.colors.first())
+                            .map(String::as_str),
+                        profile.icon.as_deref(),
+                        64.,
+                    )),
+            )
             .child(
                 div()
                     .text_size(px(12.))
@@ -379,19 +415,7 @@ pub(super) fn space_details(
                     "Name",
                     None,
                     name_field.map(|field| {
-                        div()
-                            .w(px(220.))
-                            .h(px(26.))
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .bg(color(form.field))
-                            .border(px(1.))
-                            .border_color(color(form.field_border))
-                            .text_size(px(13.))
-                            .child(div().flex_1().min_w_0().child(field))
-                            .into_any_element()
+                        crate::settings::controls::field_box(theme, &field, Some(220.))
                     }),
                 ),
                 {
@@ -426,7 +450,7 @@ pub(super) fn space_details(
                         .flex_col()
                         .child(icon_row)
                         .when_some(grid, |d, grid| {
-                            d.child(div().pb(px(12.)).flex().justify_center().child(grid))
+                            d.child(div().p(px(12.)).flex().justify_center().child(grid))
                         })
                         .into_any_element()
                 },
@@ -598,8 +622,30 @@ fn space_stats(b: &bay_state::Browser, space: &str) -> String {
     )
 }
 
-/// A space row's height with the hairline above it.
-const SPACE_ROW: f32 = 45.;
+/// A row including its separator (PROFILE_ROW_HEIGHT).
+const SPACE_ROW: f32 = 46.;
+
+/// The spaces' box (SpaceList): a group with a 10-point radius, a line between rows.
+fn space_list(theme: &Theme, rows: Vec<AnyElement>) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .rounded(px(10.))
+        .bg(color(form.group))
+        .border(px(1.))
+        .border_color(color(form.group_border))
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().flat_map(move |(i, row)| {
+            let line = (i > 0).then(|| {
+                div()
+                    .h(px(1.))
+                    .mx(px(12.))
+                    .bg(color(form.separator))
+                    .into_any_element()
+            });
+            line.into_iter().chain([row])
+        }))
+        .into_any_element()
+}
 
 /// A space being dragged in Settings › Spaces.
 #[derive(Clone)]

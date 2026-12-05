@@ -249,6 +249,7 @@ pub fn pop_up(
     let form = form_colors(theme.dark);
     div()
         .id(id.into())
+        .flex_none()
         .min_w(px(min_width))
         .h(px(22.))
         .pl(px(9.))

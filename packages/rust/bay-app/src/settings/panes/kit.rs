@@ -391,3 +391,52 @@ pub fn wide_icon_row(
         )
         .into_any_element()
 }
+
+/// A space's round badge (SpaceBadge): its theme's first colour (else its colour's swatch), with its symbol in white
+/// at half the size, or its emoji, or its initial.
+pub fn space_badge(
+    name: &str,
+    color_id: &str,
+    theme_color: Option<&str>,
+    icon: Option<&str>,
+    size: f32,
+) -> AnyElement {
+    let swatch = theme_color.unwrap_or(bay_theme::space_color(color_id).swatch);
+    let badge = div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size / 2.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(color(swatch))
+        .when(size >= 22., |d| {
+            d.border(px(0.5)).border_color(color("rgba(0,0,0,0.12)"))
+        });
+    let badge = match icon.and_then(|i| i.strip_prefix("symbol:")) {
+        Some(symbol) => badge.child(
+            Icon::new(symbol)
+                .size(size * 0.5)
+                .weight(600)
+                .color(gpui::white().into()),
+        ),
+        None => {
+            let text = icon.map(str::to_owned).unwrap_or_else(|| {
+                name.trim()
+                    .chars()
+                    .next()
+                    .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
+            });
+            badge
+                .text_size(px(if icon.is_some() {
+                    size * 0.55
+                } else {
+                    size * 0.46
+                }))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(gpui::white())
+                .child(SharedString::from(text))
+        }
+    };
+    badge.into_any_element()
+}

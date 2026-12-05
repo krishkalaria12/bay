@@ -101,8 +101,10 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
         let selected = *id == chosen;
         let preview = PREVIEWS.with(|p| p[i].clone());
         let id = (*id).to_owned();
+        let group = SharedString::from(format!("app-icon-{id}"));
         div()
-            .id(SharedString::from(format!("app-icon-{id}")))
+            .id(group.clone())
+            .group(group.clone())
             .w(px(72.))
             .flex()
             .flex_col()
@@ -133,7 +135,9 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     } else {
                         gpui::transparent_black().into()
                     })
-                    .when(!selected, |d| d.hover(move |d| d.bg(color(form.selected))))
+                    .when(!selected, |d| {
+                        d.group_hover(group, move |d| d.bg(color(form.selected)))
+                    })
                     .child(gpui::img(preview).size(px(CHOICE_SIZE))),
             )
             .child(

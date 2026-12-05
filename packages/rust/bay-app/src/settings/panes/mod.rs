@@ -182,11 +182,43 @@ pub(super) fn site_icon(
             .size(px(16.))
             .rounded(px(3.))
             .into_any_element(),
-        None => Icon::new("globe")
-            .size(14.)
-            .color(color(&theme.text_secondary))
-            .into_any_element(),
+        None => favicon_fallback(url, theme),
     }
+}
+
+/// A site's icon before its page's is known (FaviconFallback): the host's initial on a tile, else a globe.
+fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
+    let Some(initial) = bay_runtime::settings_panes::host_initial(url) else {
+        return Icon::new("globe")
+            .size(13.)
+            .color(color(&theme.text_secondary))
+            .into_any_element();
+    };
+    // 16 points: a 14-point tile, its letter 9 points.
+    div()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(14.))
+                .rounded(px(14. * 0.32))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color(if theme.dark {
+                    "rgba(247,245,255,0.2)"
+                } else {
+                    "rgba(0,0,0,0.13)"
+                }))
+                .text_size(px(9.))
+                .line_height(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(initial)),
+        )
+        .into_any_element()
 }
 
 /// The sheet one of the later panes has open over the window (a link rule's editor, a plugin's details), if any.

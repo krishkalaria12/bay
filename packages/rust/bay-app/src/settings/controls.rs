@@ -179,7 +179,8 @@ pub fn icon_row(
         .child(
             div()
                 .flex_none()
-                .size(px(16.))
+                .min_w(px(16.))
+                .min_h(px(16.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -195,19 +196,29 @@ pub fn icon_row(
 }
 
 thread_local! {
-    /// Each switch's last value and how often it has flipped: a flip slides (Toggle's timing), a first draw doesn't.
-    static FLIPS: std::cell::RefCell<std::collections::HashMap<String, (bool, u32)>> =
+    static FLIPS: std::cell::RefCell<std::collections::HashMap<String, bay_runtime::settings_panes::toggle::Toggle>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    static PANE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static REDUCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Toggle's slide: 160 ms, easing out on a cubic.
-const TOGGLE_MS: u64 = 160;
+/// A pane remount starts each switch at its current value, as useSharedValue does.
+pub fn prepare(pane: String, reduced: bool) {
+    PANE.with_borrow_mut(|previous| {
+        if *previous != pane {
+            FLIPS.with_borrow_mut(|switches| switches.clear());
+            *previous = pane;
+        }
+    });
+    REDUCED.set(reduced);
+}
 
 fn mix(from: gpui::Rgba, to: gpui::Rgba, t: f32) -> gpui::Rgba {
+    use bay_runtime::settings_panes::toggle::color_channel;
     gpui::Rgba {
-        r: from.r + (to.r - from.r) * t,
-        g: from.g + (to.g - from.g) * t,
-        b: from.b + (to.b - from.b) * t,
+        r: color_channel(from.r, to.r, t),
+        g: color_channel(from.g, to.g, t),
+        b: color_channel(from.b, to.b, t),
         a: from.a + (to.a - from.a) * t,
     }
 }
@@ -219,16 +230,16 @@ pub fn toggle(
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    use bay_runtime::settings_panes::toggle::Toggle;
     use gpui::{Animation, AnimationExt};
     let form = form_colors(theme.dark);
     let id: gpui::ElementId = id.into();
     let key = id.to_string();
-    let flips = FLIPS.with_borrow_mut(|m| {
-        let seen = m.entry(key.clone()).or_insert((on, 0));
-        if seen.0 != on {
-            *seen = (on, seen.1 + 1);
-        }
-        seen.1
+    let now = crate::motion::now();
+    let motion = FLIPS.with_borrow_mut(|m| {
+        let seen = m.entry(key.clone()).or_insert_with(|| Toggle::new(on));
+        seen.update(on, REDUCED.get(), now);
+        *seen
     });
     let (off, accent) = (color(form.switch_off), color(form.accent));
     let track = move |d: Div, t: f32| {
@@ -246,17 +257,20 @@ pub fn toggle(
                     .border_color(color("rgba(0,0,0,0.12)")),
             )
     };
-    let at = if on { 1. } else { 0. };
-    let body = if flips == 0 {
-        track(div(), at).into_any_element()
+    let body = if !motion.moving(now) {
+        track(div(), motion.to as f32).into_any_element()
     } else {
         div()
             .size_full()
             .with_animation(
-                SharedString::from(format!("{key}-flip-{flips}")),
-                Animation::new(std::time::Duration::from_millis(TOGGLE_MS))
-                    .with_easing(|t| 1. - (1. - t).powi(3)),
-                move |d, t| track(d, if on { t } else { 1. - t }),
+                SharedString::from(format!("{key}-flip-{}", motion.generation)),
+                Animation::new(std::time::Duration::from_secs_f64(Toggle::SECONDS)),
+                move |d, t| {
+                    track(
+                        d,
+                        motion.value(motion.start + f64::from(t) * Toggle::SECONDS) as f32,
+                    )
+                },
             )
             .into_any_element()
     };

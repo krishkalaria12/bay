@@ -29,17 +29,25 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
         .border(px(1.))
         .border_color(color(form.group_border))
         .child(
-            Icon::new(if is_default {
-                "checkmark.seal.fill"
-            } else {
-                "safari"
-            })
-            .size(20.)
-            .color(if is_default {
-                color("#34C759")
-            } else {
-                color(&theme.icon)
-            }),
+            div()
+                .flex_none()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(if is_default {
+                        "checkmark.seal.fill"
+                    } else {
+                        "safari"
+                    })
+                    .size(20.)
+                    .color(if is_default {
+                        color("#34C759")
+                    } else {
+                        color(&theme.icon)
+                    }),
+                ),
         )
         .child(
             div()
