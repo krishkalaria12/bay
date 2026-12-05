@@ -10,7 +10,7 @@ use bay_runtime::import_flow::{
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
-use gpui::{AnimationExt, AppContext};
+use gpui::{AnimationExt, AppContext, Focusable};
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
@@ -23,6 +23,7 @@ use crate::pages::{checkbox, pop_up};
 pub struct ImportWindow {
     pub flow: Entity<ImportFlow>,
     password: Entity<bay_widgets::text_input::TextInput>,
+    last_step: Option<Step>,
     pub scroll: gpui::ScrollHandle,
 }
 
@@ -62,6 +63,7 @@ impl ImportWindow {
         Self {
             flow,
             password,
+            last_step: None,
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -103,6 +105,13 @@ impl Render for ImportWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let theme = self.theme(window, cx);
         let step = self.flow.read(cx).step;
+        if self.last_step != Some(step) {
+            self.password.update(cx, |p, cx| p.set_text("", cx));
+            if step == Step::PrimaryPassword {
+                window.focus(&self.password.focus_handle(cx), cx);
+            }
+            self.last_step = Some(step);
+        }
         let (content, footer) = match step {
             Step::Loading => (
                 vec![spinner(&theme, 18.).mt(px(80.)).into_any_element()],
@@ -127,7 +136,6 @@ impl Render for ImportWindow {
                 {
                     let text = this.password.read(cx).text().to_owned();
                     this.flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
-                    this.password.update(cx, |p, cx| p.set_text("", cx));
                     cx.stop_propagation();
                 }
             }))
@@ -695,6 +703,12 @@ impl ImportWindow {
     }
 
     fn primary_password(&self, theme: &Theme, cx: &mut Cx) -> Screen {
+        self.password.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_selection_color(color(&theme.selection).into(), cx);
+        });
+        let focus = self.password.focus_handle(cx);
         let flow = self.flow.read(cx);
         let Some(source) = flow.source.clone() else {
             return (Vec::new(), Some(Vec::new()));
@@ -704,7 +718,12 @@ impl ImportWindow {
                 theme,
                 &format!("Enter {}'s primary password", source.name),
                 Some(&format!(
-                    "Everything else is in Bay. Its saved passwords are locked with the primary password you set in {}.",
+                    "Everything else from {} is in Bay. Its saved passwords are locked with the primary password you set in {}.",
+                    flow.locked
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     source.name
                 )),
                 false,
@@ -719,15 +738,18 @@ impl ImportWindow {
                 .child(
                     div()
                         .w(px(280.))
-                        .h(px(26.))
-                        .px(px(8.))
-                        .rounded(px(6.))
+                        .h(px(24.))
+                        .px(px(7.))
+                        .rounded(px(5.))
                         .bg(color(form_colors(theme.dark).field))
                         .border(px(1.))
                         .border_color(color(form_colors(theme.dark).field_border))
                         .flex()
                         .items_center()
                         .text_size(px(13.))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            window.focus(&focus, cx)
+                        })
                         .child(self.password.clone()),
                 )
                 .child(centered(
@@ -747,11 +769,11 @@ impl ImportWindow {
                 theme,
                 "import",
                 if flow.unlocking {
-                    "Importing…"
+                    "Importing..."
                 } else {
                     "Import Passwords"
                 },
-                flow.unlocking,
+                flow.unlocking || self.password.read(cx).text().is_empty(),
             )
             .on_click({
                 let flow = self.flow.clone();
@@ -759,7 +781,6 @@ impl ImportWindow {
                 move |_, _, cx| {
                     let text = password.read(cx).text().to_owned();
                     flow.update(cx, |f, cx| f.unlock_primary(&text, cx));
-                    password.update(cx, |p, cx| p.set_text("", cx));
                 }
             })
             .into_any_element(),

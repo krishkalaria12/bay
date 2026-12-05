@@ -50,7 +50,7 @@ pub struct ImportFlow {
     choice: u64,
     job: String,
     ready_job: Option<String>,
-    locked: Vec<Locked>,
+    pub(super) locked: Vec<Locked>,
     dia: DiaTabs,
 }
 
