@@ -65,7 +65,7 @@ fn leave(
     }
     state.leaving = true;
     let (shell, window) = (shell.clone(), window.to_owned());
-    let duration = if cx.reduce_motion() {
+    let duration = if motion::reduced(cx) {
         Duration::ZERO
     } else {
         Duration::from_millis(220)
@@ -220,6 +220,7 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
     let primary = color(if theme.dark { "#FFFFFFCC" } else { "#000000CC" });
     let secondary = color(if theme.dark { "#FFFFFF99" } else { "#00000087" });
     let card = div()
+        .child(motion::probe(&view.id, id))
         .id(SharedString::from(format!("new-tab-{id}")))
         .absolute()
         .left(px(8.))
@@ -237,6 +238,7 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
             inset: false,
         }])
         .opacity(opacity)
+        .when(s.leaving, |d| d.pointer_events_none())
         .scale(scale)
         .occlude()
         .on_hover(move |over, _, cx| hover(&w, check_in, *over, cx));
@@ -250,6 +252,7 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
             .child(
                 div()
                     .id("check-in-feedback")
+                    .child(motion::probe(&view.id, "check-in-feedback"))
                     .size_full()
                     .px(px(10.))
                     .flex()

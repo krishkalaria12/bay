@@ -78,6 +78,7 @@ pub fn extras(
     let hover = color(&theme.toolbar_hover);
     let button = div()
         .id("personalize")
+        .child(motion::probe(&view.id, "personalize"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET - GLYPH_DROP))
@@ -124,7 +125,7 @@ pub fn extras(
         div()
             .absolute()
             .inset_0()
-            .line_height(relative(1.23))
+            .line_height(relative(1.2))
             .children(cards::render(view, theme, size, cx))
             .when(open, |d| d.children(panel(view, theme, cx)))
             .child(button)
@@ -175,6 +176,7 @@ fn panel(view: &BrowserWindow, theme: &Theme, cx: &mut App) -> Vec<AnyElement> {
     );
     let card = div()
         .id("personalize-panel")
+        .child(motion::probe(&view.id, "personalize-panel"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET + BUTTON + 8. - (1. - appear) * 8.))
@@ -292,6 +294,7 @@ fn swatch(
     let group: SharedString = format!("swatch-{name}").into();
     div()
         .id(SharedString::from(format!("personalize-{name}")))
+        .child(motion::probe(&view.id, &format!("personalize-{name}")))
         .group(group.clone())
         .size(px(SWATCH))
         .flex()
@@ -326,9 +329,46 @@ fn swatch(
                 .rounded_full()
                 .overflow_hidden()
                 .flex()
-                .children(colors.iter().map(|c| div().flex_1().h_full().bg(color(c)))),
+                .child(swatch_ink(colors)),
         )
         .into_any_element()
+}
+
+/// GPUI's rounded bounds don't clip children. Draw the colour strips inside the circle.
+fn swatch_ink(colors: &[&str]) -> impl IntoElement {
+    let colors: Vec<_> = colors.iter().map(|c| color(c)).collect();
+    gpui::canvas(
+        |bounds, _, _| bounds,
+        move |bounds, _, window, _| {
+            let center = bounds.center();
+            let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
+            for (index, ink) in colors.iter().enumerate() {
+                let lo = -radius + 2. * radius * index as f32 / colors.len() as f32;
+                let hi = -radius + 2. * radius * (index + 1) as f32 / colors.len() as f32;
+                let mut path = gpui::PathBuilder::fill();
+                for step in 0..=64 {
+                    let x = lo + (hi - lo) * step as f32 / 64.;
+                    let y = -(radius * radius - x * x).max(0.).sqrt();
+                    let point = center + gpui::point(px(x), px(y));
+                    if step == 0 {
+                        path.move_to(point);
+                    } else {
+                        path.line_to(point);
+                    }
+                }
+                for step in (0..=64).rev() {
+                    let x = lo + (hi - lo) * step as f32 / 64.;
+                    let y = (radius * radius - x * x).max(0.).sqrt();
+                    path.line_to(center + gpui::point(px(x), px(y)));
+                }
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, *ink);
+                }
+            }
+        },
+    )
+    .size_full()
 }
 
 /// The onboarding's colours that the layout cards use (onboarding/ui.tsx onboardingColors).
@@ -443,6 +483,10 @@ fn layout_button(
     let hover = color(c.button);
     div()
         .id(SharedString::from(format!("personalize-layout-{kind}")))
+        .child(motion::probe(
+            &view.id,
+            &format!("personalize-layout-{kind}"),
+        ))
         .flex_1()
         .p(px(10.))
         .flex()

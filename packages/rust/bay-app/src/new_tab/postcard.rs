@@ -69,6 +69,64 @@ fn mix(a: &str, b: &str, t: f32) -> gpui::Rgba {
     }
 }
 
+/// The postcard's fixed labels use React's letter spacing on the shaped glyph positions.
+fn tracked_text(
+    text: &'static str,
+    size: f32,
+    spacing: f32,
+    weight: gpui::FontWeight,
+    italic: bool,
+    ink: gpui::Rgba,
+) -> AnyElement {
+    let height = (size * 1.2).round();
+    gpui::canvas(
+        move |_, window, _| {
+            let mut style = window.text_style();
+            style.font_weight = weight;
+            style.font_style = if italic {
+                gpui::FontStyle::Italic
+            } else {
+                gpui::FontStyle::Normal
+            };
+            style.color = ink.into();
+            let mut line = window.text_system().shape_line(
+                gpui::SharedString::from(text),
+                px(size),
+                &[style.to_run(text.len())],
+                None,
+            );
+            let mut runs = line.runs.clone();
+            for run in &mut runs {
+                for glyph in &mut run.glyphs {
+                    glyph.position.x += px(glyph.index as f32 * spacing);
+                }
+            }
+            *line = Arc::new(gpui::LineLayout {
+                font_size: line.font_size,
+                width: line.width() + px(text.len().saturating_sub(1) as f32 * spacing),
+                ascent: line.ascent,
+                descent: line.descent,
+                len: text.len(),
+                runs,
+            });
+            line
+        },
+        move |bounds, line, window, cx| {
+            let _ = line.paint(
+                bounds.origin,
+                px(height),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        },
+    )
+    .w_full()
+    .h(px(height))
+    .into_any_element()
+}
+
 fn artwork(
     view: &BrowserWindow,
     title_size: f32,
@@ -107,7 +165,10 @@ fn artwork(
             d.child(
                 div()
                     .absolute()
-                    .inset_0()
+                    .top_0()
+                    .left_0()
+                    .w(px(1024.))
+                    .h(px(1024.))
                     .opacity(0.1)
                     .flex()
                     .flex_wrap()
@@ -123,21 +184,22 @@ fn artwork(
                 .flex()
                 .flex_col()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.5 * k))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(color("#FFFFFFCC"))
-                        .child("BAY 1.0"),
-                )
-                .child(
-                    div()
-                        .text_size(px(title_size))
-                        .font_weight(gpui::FontWeight::LIGHT)
-                        .italic()
-                        .text_color(color("#FFFFFF"))
-                        .child("What's new"),
-                ),
+                .child(tracked_text(
+                    "BAY 1.0",
+                    11.5 * k,
+                    1.4 * k,
+                    gpui::FontWeight::BOLD,
+                    false,
+                    color("#FFFFFFCC"),
+                ))
+                .child(tracked_text(
+                    "What's new",
+                    title_size,
+                    -1.1 * k,
+                    gpui::FontWeight::LIGHT,
+                    true,
+                    color("#FFFFFF"),
+                )),
         )
         .into_any_element()
 }
@@ -159,7 +221,7 @@ fn later(window: String, page: bool, cx: &mut App) {
         }
         s.leaving = true;
     }
-    let ms = if cx.reduce_motion() {
+    let ms = if motion::reduced(cx) {
         0
     } else if page {
         240
@@ -267,6 +329,7 @@ pub fn card(
     );
     let card = div()
         .id("new-tab-release")
+        .when(leaving, |d| d.pointer_events_none())
         .absolute()
         .left(px(size.0 + 40. - 320. - 24.))
         .top(px(-30. - 24. - drop * 280.))
@@ -284,6 +347,7 @@ pub fn card(
         .child(
             div()
                 .id("release-read")
+                .child(motion::probe(&view.id, "release-read"))
                 .absolute()
                 .left(px(24.))
                 .top(px(24.))
@@ -316,9 +380,11 @@ pub fn card(
                 .flex()
                 .justify_center()
                 .opacity(tooltip)
+                .when(!hovered || leaving, |d| d.pointer_events_none())
                 .child(
                     div()
                         .id("release-tooltip")
+                        .child(motion::probe(&view.id, "release-tooltip"))
                         .on_click(move |_, _, cx| {
                             if hovered && !leaving {
                                 cards::open_page(&tooltip_window, cx);
@@ -342,6 +408,7 @@ pub fn card(
                         .child(
                             div()
                                 .id("release-dismiss")
+                                .child(motion::probe(&view.id, "release-dismiss"))
                                 .size(px(22.))
                                 .rounded(px(8.))
                                 .flex()
@@ -446,7 +513,7 @@ pub fn page(view: &BrowserWindow, theme: &Theme, size: (f32, f32), cx: &mut App)
     let split = width >= 640.;
     let from = (size.0 + 40. - 160. - size.0 / 2., -30. + 100. - size.1 / 2.);
     let (back, close) = (view.id.clone(), view.id.clone());
-    div().id("release-notes-page").absolute().inset_0().occlude()
+    div().id("release-notes-page").when(closing, |d| d.pointer_events_none()).absolute().inset_0().occlude()
         .child(div().id("release-page-backdrop").absolute().inset_0().opacity(p.clamp(0., 1.)).bg(color(if theme.dark { "#0A0A0A59" } else { "#FFFFFF59" })).on_click(move |_, _, cx| later(back.clone(), true, cx)))
         .child(div().absolute().left(px((size.0 - width) / 2. + from.0 * (1. - p))).top(px((size.1 - height) / 2. + from.1 * (1. - p))).w(px(width)).h(px(height))
             .opacity((p / 0.3).clamp(0., 1.)).scale(320. / width + (1. - 320. / width) * p).rotate(gpui::radians((2. - 3. * p).to_radians()))
@@ -464,7 +531,7 @@ pub fn page(view: &BrowserWindow, theme: &Theme, size: (f32, f32), cx: &mut App)
                             .child(div().text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color(INK)).child(*title))
                             .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(color("#1D1B1A99")).child(*body))
                     })))))
-            .child(div().id("release-close").absolute().right(px(-13.)).top(px(-13.)).size(px(26.)).rounded_full().bg(color(&theme.panel)).border(px(0.5)).border_color(color(&theme.panel_border)).flex().items_center().justify_center().active(|d| d.scale(0.94)).tooltip(bay_widgets::tooltip("Close release notes"))
+            .child(div().id("release-close").child(motion::probe(&view.id,"release-close")).absolute().right(px(-13.)).top(px(-13.)).size(px(26.)).rounded_full().bg(color(&theme.panel)).border(px(0.5)).border_color(color(&theme.panel_border)).flex().items_center().justify_center().active(|d| d.scale(0.94)).tooltip(bay_widgets::tooltip("Close release notes"))
                 .on_click(move |_, _, cx| later(close.clone(), true, cx))
                 .child(Icon::new("xmark").size(10.).weight(600).color(color(&theme.text_secondary)))))
         .into_any_element()

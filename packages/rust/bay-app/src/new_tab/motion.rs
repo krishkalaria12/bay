@@ -3,7 +3,33 @@
 use std::collections::HashMap;
 
 use bay_runtime::motion::{Animated, Spring, Tween};
-use gpui::{App, Global};
+use gpui::{App, Global, IntoElement, Styled};
+
+thread_local! {
+    static FRAMES: std::cell::RefCell<HashMap<String, [f32; 4]>> = std::cell::RefCell::default();
+}
+
+pub fn probe(window: &str, id: &str) -> impl IntoElement {
+    let key = format!("{window}|{id}");
+    gpui::canvas(
+        move |bounds, _, _| {
+            FRAMES.with_borrow_mut(|frames| {
+                frames.insert(
+                    key,
+                    [
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                    ],
+                )
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
 
 pub const QUAD_OUT: [f64; 4] = [1. / 3., 2. / 3., 2. / 3., 1.];
 pub const QUAD_IN: [f64; 4] = [1. / 3., 0., 2. / 3., 1. / 3.];
@@ -38,7 +64,16 @@ pub fn describe(window: &str, cx: &App) -> serde_json::Value {
     };
     let timings: serde_json::Map<String, serde_json::Value> = state.timings.iter().filter(|((w, _), _)| w == window).map(|((_, id), t)| (id.clone(), serde_json::json!({"value":t.value(now),"target":t.to,"duration":t.duration,"done":t.done(now)}))).collect();
     let springs: serde_json::Map<String, serde_json::Value> = state.springs.iter().filter(|((w, _), _)| w == window).map(|((_, id), t)| (id.clone(), serde_json::json!({"value":t.value(now),"target":t.target(),"moving":t.moving(now)}))).collect();
-    serde_json::json!({"reduced":reduced(cx),"timings":timings,"springs":springs})
+    let frames: serde_json::Map<String, serde_json::Value> = FRAMES.with_borrow(|frames| {
+        frames
+            .iter()
+            .filter_map(|(key, frame)| {
+                key.strip_prefix(&format!("{window}|"))
+                    .map(|id| (id.to_owned(), serde_json::json!(frame)))
+            })
+            .collect()
+    });
+    serde_json::json!({"reduced":reduced(cx),"timings":timings,"springs":springs,"frames":frames})
 }
 
 fn tick(cx: &mut App) {
