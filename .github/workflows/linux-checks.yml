@@ -31,12 +31,9 @@ jobs:
       - name: Rust toolchain for packages/rust
         working-directory: packages/rust
         run: rustup toolchain install
-      - name: Test the standalone CLI
-        working-directory: apps/cli
-        run: |
-          bun install --frozen-lockfile
-          bun run typecheck
-          bun test tests/
+      - name: Test the Rust CLI
+        working-directory: packages/rust
+        run: cargo test --locked -p bay-cli
       # Bay's desktop Rust library, on this OS: the readers, sync format and blocker lists both desktop hosts link.
       # Clippy here is the only lint of the code compiled for this OS alone.
       - name: Desktop Rust library

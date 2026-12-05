@@ -21,6 +21,7 @@ trap 'rm -rf "$stage"' EXIT
 # rustup's toolchain (packages/rust/rust-toolchain.toml) ahead of any system Rust on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
 export BAY_CLI_VERSION="$version"
+cd "$workspace"
 cargo build --locked --profile release -p bay-cli --target aarch64-apple-darwin --manifest-path "$workspace/Cargo.toml"
 
 install -m 0755 "$workspace/target/aarch64-apple-darwin/release/bay" "$out_dir/bay"

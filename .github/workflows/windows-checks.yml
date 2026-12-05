@@ -27,17 +27,12 @@ jobs:
       - name: Rust toolchain for packages/rust
         working-directory: packages/rust
         run: rustup toolchain install
-      - name: Test the standalone CLI
-        working-directory: apps/cli
-        run: |
-          bun install --frozen-lockfile
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bun run typecheck
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bun test tests/
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Test the Rust CLI
+        working-directory: packages/rust
+        run: cargo test --locked -p bay-cli
       # Bay's desktop Rust library, on this OS: the readers, sync format and blocker lists both desktop hosts link.
       # Clippy here is the only lint of the code compiled for this OS alone. PowerShell fails a step only on its last
       # command, so each command's exit code is checked.
