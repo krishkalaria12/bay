@@ -38,6 +38,10 @@ impl ImportWindow {
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let shell = flow.read(cx).shell().clone();
         cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
+        window
+            .observe_window_appearance(|window, _| window.refresh())
+            .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 return;
