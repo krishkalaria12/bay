@@ -284,11 +284,40 @@ fn rail_button(theme: &Theme, section: Section, selected: bool) -> gpui::Statefu
         .when(!selected, |d| {
             d.hover(move |d| d.bg(hover).text_color(hover_ink))
         })
+        .active(|d| d.opacity(0.7))
         .text_color(ink)
-        .child(Icon::new(section.icon()).size(17.).color(ink))
+        // The symbol in its 24×22 box, turning textSecondary with the title on hover.
+        .child(
+            div()
+                .relative()
+                .w(px(24.))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .when(!selected, |d| d.group_hover("rail", |d| d.invisible()))
+                        .child(Icon::new(section.icon()).size(17.).color(ink)),
+                )
+                .when(!selected, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .invisible()
+                            .group_hover("rail", |d| d.visible())
+                            .child(Icon::new(section.icon()).size(17.).color(hover_ink)),
+                    )
+                }),
+        )
         .child(
             div()
                 .text_size(px(10.))
+                .line_height(relative(1.2))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_center()
                 .child(section.title()),
