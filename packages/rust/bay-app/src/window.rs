@@ -819,7 +819,7 @@ impl Render for BrowserWindow {
         self.rename_field
             .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
-        let library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
+        let library = crate::library::slide(&self.shell, &self.id, window, cx);
         if self.animating(cx) {
             window.request_animation_frame();
         }
@@ -854,7 +854,8 @@ impl Render for BrowserWindow {
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .map_or(layout::SIDEBAR_WIDTH, |v| v as f32);
-        let sidebar_width = library.as_ref().map_or(sidebar_width, |(width, _)| *width);
+        let tabs_width = sidebar_width;
+        let sidebar_width = library.as_ref().map_or(sidebar_width, |slide| slide.slot);
         let slot = if small && !fullscreen_page {
             crate::little_bay::INSET
         } else if sidebar_open {
@@ -941,7 +942,11 @@ impl Render for BrowserWindow {
             }
         };
         let sidebar = sidebar_open.then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            Some(slide) => {
+                let tabs = (slide.progress < 1.)
+                    .then(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                crate::library::slide_layers(slide, tabs, tabs_width, right)
+            }
             None => sidebar::render(self, &theme, sidebar_width, window, cx),
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
@@ -950,7 +955,10 @@ impl Render for BrowserWindow {
             self.peek_out = false;
         }
         let peek = (can_peek && self.peek_out).then(|| match &library {
-            Some((_, view)) => div().size_full().child(view.clone()).into_any_element(),
+            Some(slide) => div()
+                .size_full()
+                .child(slide.view.clone())
+                .into_any_element(),
             None => sidebar::render(self, &theme, sidebar_width, window, cx),
         });
         // Sidebar layout can start a fold after the earlier motion step.
