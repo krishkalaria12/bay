@@ -68,6 +68,7 @@ pub struct TextInput {
     placeholder: SharedString,
     placeholder_color: Option<gpui::Hsla>,
     selection_color: Option<gpui::Hsla>,
+    cursor_color: Option<gpui::Hsla>,
     tab_navigation: bool,
     text_size: f32,
     selected_range: Range<usize>,
@@ -97,6 +98,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             placeholder_color: None,
             selection_color: None,
+            cursor_color: None,
             tab_navigation: false,
             text_size: 15.,
             selected_range: 0..0,
@@ -167,6 +169,14 @@ impl TextInput {
     pub fn set_selection_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
         if self.selection_color != Some(color) {
             self.selection_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    /// The insertion point's color (TextInput cursorColor).
+    pub fn set_cursor_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.cursor_color != Some(color) {
+            self.cursor_color = Some(color);
             cx.notify();
         }
     }

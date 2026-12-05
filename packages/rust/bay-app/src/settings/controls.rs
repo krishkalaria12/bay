@@ -33,6 +33,7 @@ pub fn style_fields(theme: &Theme, cx: &mut App) {
             };
             field.update(cx, |field, cx| {
                 field.set_selection_color(color(&theme.selection).into(), cx);
+                field.set_cursor_color(color(&theme.text_primary).into(), cx);
                 field.set_placeholder_color(color(&theme.text_tertiary).into(), cx);
                 field.set_tab_navigation(true, cx);
             });

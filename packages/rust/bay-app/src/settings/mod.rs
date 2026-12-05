@@ -1069,6 +1069,7 @@ impl Render for SettingsWindow {
         self.search.update(cx, |f, cx| {
             f.style(placeholder, 13., cx);
             f.set_selection_color(color(&theme.selection).into(), cx);
+            f.set_cursor_color(color(&theme.text_primary).into(), cx);
             f.set_tab_navigation(true, cx);
         });
         self.awake_field
