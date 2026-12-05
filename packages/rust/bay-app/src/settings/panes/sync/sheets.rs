@@ -67,6 +67,7 @@ fn sheet_frame(
     let panel = div()
         .id(SharedString::from(format!("{id}-panel")))
         .w(px(width))
+        .max_h(gpui::relative(0.9))
         .p(px(20.))
         .flex()
         .flex_col()
@@ -74,7 +75,14 @@ fn sheet_frame(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+            offset: gpui::point(px(0.), px(12.)),
+            blur_radius: px(30.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .line_height(gpui::relative(1.2))
         .text_color(color(&theme.text_primary))
         .whitespace_normal()
         .on_click(|_, _, cx| cx.stop_propagation())
@@ -125,15 +133,13 @@ fn kit_sheet(
             "rgba(255,149,0,0.1)"
         }))
         .child(
-            Icon::new("exclamationmark.triangle.fill")
-                .size(12.)
-                .color(color("#FF9500")),
+            div().size(px(16.)).flex_none().flex().items_center().justify_center().child(Icon::new("exclamationmark.triangle.fill").size(12.).color(color("#FF9500"))),
         )
         .child(kit::note(
             "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.",
             12.,
             &theme.text_primary,
-        ).flex_1().min_w_0());
+        ).line_height(px(16.)).flex_1().min_w_0());
     let text = div()
         .flex_1()
         .min_w_0()
@@ -173,11 +179,13 @@ fn kit_sheet(
         |view, cx| {
             let items = [
                 MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
+                MenuItem::action("share", "Share…").symbol("square.and.arrow.up"),
                 MenuItem::separator(),
                 MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
             ];
             match show_menu(&items).as_deref() {
                 Some("copy") => crate::sync::kit::copy_kit(cx),
+                Some("share") => crate::sync::kit::share_kit(cx),
                 Some("text") => save_kit(view, true, cx),
                 _ => {}
             }
@@ -313,9 +321,17 @@ fn phrase_sheet(
             .items_center()
             .gap(px(6.))
             .child(
-                Icon::new("folder")
-                    .size(11.)
-                    .color(color(&theme.text_secondary)),
+                div()
+                    .size(px(14.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("folder")
+                            .size(11.)
+                            .color(color(&theme.text_secondary)),
+                    ),
             )
             .child(
                 kit::note(
@@ -323,11 +339,18 @@ fn phrase_sheet(
                     11.5,
                     &theme.text_secondary,
                 )
+                .line_height(px(16.))
                 .flex_1(),
             )
             .when(!crate::sync::ui().enabled, |d| {
                 d.child(
                     kit::button("sync-phrase-folder", "Change…", Kind::Plain, true, theme)
+                        .h(px(16.))
+                        .px_0()
+                        .border_0()
+                        .bg(gpui::transparent_black())
+                        .text_color(color(form.accent))
+                        .hover(|s| s.bg(gpui::transparent_black()).underline())
                         .on_click(cx.listener(|_, _, _, cx| choose_folder(cx))),
                 )
             })
@@ -409,7 +432,7 @@ fn connect_sheet(
                         .w(gpui::relative(0.25))
                         .py(px(3.))
                         .flex()
-                        .gap(px(4.))
+                        .gap(px(7.5))
                         .text_size(px(12.5))
                         .font_family("Menlo")
                         .child(
@@ -486,10 +509,12 @@ fn phone_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
+    let has_digits = digits.is_some();
     let error_line = |error: Option<String>| {
         error.map(|e| {
             kit::note(&e, 11.5, form.destructive)
-                .mt(px(8.))
+                .line_height(px(15.))
+                .mt(px(if has_digits { 10. } else { 6. }))
                 .into_any_element()
         })
     };
@@ -527,13 +552,17 @@ fn phone_sheet(
                 .justify_center()
                 .text_size(px(34.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(
+                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                    "tnum".into(),
+                    1,
+                )])))
+                .gap(px(6.))
+                .pr(px(6.))
+                .children(
                     digits
                         .chars()
-                        .map(String::from)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ))
+                        .map(|digit| div().child(SharedString::from(digit.to_string()))),
+                )
                 .into_any_element(),
         ];
         out.extend(error_line(error));
@@ -800,6 +829,62 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
     };
     let name = name.to_owned();
     let _ = handle.update(cx, |view, _, cx| {
+        if let Some(fixture) = name
+            .strip_prefix("fixture:")
+            .filter(|_| std::env::var_os("BAY_BACKGROUND").is_some())
+        {
+            let base = if fixture.starts_with("phone") {
+                "addPhone"
+            } else if fixture.starts_with("phrase") {
+                "phrase"
+            } else if fixture.starts_with("connect") {
+                "connect"
+            } else {
+                "kit"
+            };
+            show(view, base, cx);
+            match view.pane_state.sync_sheet.as_mut() {
+                Some(SyncSheet::AddPhone {
+                    input,
+                    busy,
+                    error,
+                    digits,
+                    done,
+                }) => {
+                    if fixture == "phoneCode" {
+                        input.update(cx, |f, cx| f.set_text("ABCD-EFGH", cx));
+                    }
+                    *busy = fixture == "phoneBusy";
+                    if fixture == "phoneError" {
+                        *error = Some(
+                            "That code wasn’t found. Check it on your phone and try again.".into(),
+                        );
+                    }
+                    if fixture == "phoneDigits" {
+                        *digits = Some("1234".into());
+                    }
+                    *done = fixture == "phoneDone";
+                }
+                Some(SyncSheet::Phrase { input, busy, error }) => {
+                    if fixture == "phraseCount" {
+                        input.update(cx, |f, cx| f.set_text("abandon ".repeat(24), cx));
+                    }
+                    *busy = fixture == "phraseBusy";
+                    if fixture == "phraseError" {
+                        *error = Some("Recovery phrase must be exactly 24 words.".into());
+                    }
+                }
+                Some(SyncSheet::Connect { words, .. }) if fixture == "connectWords" => {
+                    *words = Some(vec!["abandon".into(); 24]);
+                }
+                Some(SyncSheet::Kit { saved, .. }) if fixture == "kitSaved" => {
+                    *saved = Some("/fixture/Bay Recovery Kit.pdf".into());
+                }
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
         if name == "close" {
             close(view, cx);
         } else {
