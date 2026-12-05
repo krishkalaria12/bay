@@ -31,6 +31,7 @@ const INSET: f32 = 12.;
 /// in image pixels, and its colour.
 struct Typing {
     field: Entity<TextInput>,
+    _blur: gpui::Subscription,
     view: (f32, f32),
     at: Point,
     size: f64,
@@ -125,6 +126,9 @@ impl Editor {
     }
 
     pub fn set_pane(&mut self, pane: (f64, f64), theme: Theme, cx: &mut Context<Self>) {
+        if self.pane != pane {
+            self.keep_text(cx);
+        }
         if self.pane != pane || self.theme.as_ref() != Some(&theme) {
             self.pane = pane;
             self.theme = Some(theme);
@@ -191,16 +195,23 @@ impl Editor {
         ((p.0 - rect[0]) * ppp, (p.1 - rect[1]) * ppp)
     }
 
-    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn keep_text(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.typing.take() {
             let text = t.field.read(cx).text().to_owned();
             self.marks.add_text(t.at, &text, t.size, &t.color);
-            window.focus(&self.focus, cx);
             cx.notify();
         }
     }
 
+    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.typing.is_some() {
+            self.keep_text(cx);
+            window.focus(&self.focus, cx);
+        }
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
         let (rect, ppp) = self.fit(window);
         let Some(p) = self.local(event.position, rect) else {
             return self.commit_text(window, cx);
@@ -211,10 +222,22 @@ impl Editor {
             let field = cx.new(|cx| TextInput::new("Text", cx));
             let placeholder = hsla(self.color, 0.5);
             field.update(cx, |f, cx| f.style(placeholder, points as f32, cx));
-            window.focus(&field.focus_handle(cx), cx);
+            let focus = field.focus_handle(cx);
+            let field_id = field.entity_id();
+            let blur = cx.on_blur(&focus, window, move |this, _, cx| {
+                if this
+                    .typing
+                    .as_ref()
+                    .is_some_and(|t| t.field.entity_id() == field_id)
+                {
+                    this.keep_text(cx);
+                }
+            });
+            window.focus(&focus, cx);
             let top = p.1 - points * 0.7;
             self.typing = Some(Typing {
                 field,
+                _blur: blur,
                 view: (p.0 as f32 - 2., top as f32),
                 at: Self::to_image((p.0, top), rect, ppp),
                 size: points * ppp,
@@ -791,11 +814,12 @@ impl Render for Editor {
                 .absolute()
                 .left(px(t.view.0))
                 .top(px(t.view.1))
-                .w(px(80_f32.max((rect[0] + rect[2]) as f32 - t.view.0)))
+                .w(px(80_f32.max((rect[0] + rect[2]) as f32 - t.view.0 - 2.)))
                 .h(px(points * 1.4))
                 .text_size(px(points))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(&t.color))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(t.field.clone())
         });
         let canvas_area = div()
