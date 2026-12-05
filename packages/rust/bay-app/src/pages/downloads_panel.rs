@@ -142,6 +142,7 @@ impl DownloadsPanel {
         if open && !self.shown {
             self.opened += 1;
             self.menu = None;
+            crate::new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
             self.filter = Filter::All;
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
@@ -292,7 +293,7 @@ impl DownloadsPanel {
     /// ⌘K: what can be done with the selected download, then the panel's own (downloadActions), in the palette's
     /// menu.
     fn actions(&mut self, _: &Actions, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() {
+        if self.menu.as_ref().is_some_and(|menu| !menu.closing) {
             return self.close_menu(window, cx);
         }
         let d = self.current(cx);
