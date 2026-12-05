@@ -538,6 +538,8 @@ pub fn field_box(
 ) -> AnyElement {
     let form = form_colors(theme.dark);
     div()
+        .relative()
+        .child(probe(format!("field-{:?}", field.entity_id())))
         .when_some(width, |d, w| d.w(px(w)).flex_none())
         .when(width.is_none(), |d| d.w_full())
         .h(px(24.))

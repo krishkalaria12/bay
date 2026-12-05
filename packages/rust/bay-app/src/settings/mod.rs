@@ -149,6 +149,13 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
             "scrolling": view.scroll_to_mark,
             "scrollY": f32::from(view.scroll.offset().y),
             "sheet": view.data.sheet.is_some(),
+            "engineSheet": view.engine_sheet.is_some(),
+            "engineRule": view.pane_state.engine_rule.is_some(),
+            "liveSheet": view.pane_state.live_sheet.is_some(),
+            "pluginSheet": view.pane_state.plugin_sheet.is_some(),
+            "recording": view.pane_state.recording.is_some(),
+            "searchLength": view.search.read(cx).text().len(),
+            "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
             "geometry": controls::geometry(),
         })
     })

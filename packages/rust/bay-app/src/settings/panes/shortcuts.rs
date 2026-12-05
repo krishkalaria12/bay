@@ -105,6 +105,10 @@ pub(super) fn shortcut_field(
     let accent = form.accent;
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
+        .relative()
+        .child(crate::settings::controls::probe(format!(
+            "shortcut-{field_id}"
+        )))
         .min_w(px(110.))
         .h(px(24.))
         .px(px(8.))
