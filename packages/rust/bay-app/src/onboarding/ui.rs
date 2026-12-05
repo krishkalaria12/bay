@@ -297,6 +297,7 @@ pub fn back_button(colors: &Colors) -> Stateful<Div> {
 
 /// A round check, filled when on (CheckMark).
 pub fn check_mark(colors: &Colors, on: bool, size: f32) -> AnyElement {
+    let colors = *colors;
     div()
         .size(px(size))
         .rounded(px(size / 2.))
@@ -304,19 +305,37 @@ pub fn check_mark(colors: &Colors, on: bool, size: f32) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .when(on, |d| {
-            d.bg(colors.checkbox_on).child(
-                Icon::new("checkmark")
-                    .size(size * 0.5)
-                    .weight(700)
-                    .color(colors.checkmark),
-            )
-        })
-        .when(!on, |d| {
-            d.bg(colors.checkbox)
-                .border(px(1.5))
-                .border_color(colors.checkbox_border)
-        })
+        .relative()
+        .overflow_hidden()
+        .bg(colors.checkbox)
+        .border(px(1.5))
+        .border_color(colors.checkbox_border)
+        .child(super::tween::selection(
+            "check-selection",
+            on,
+            140,
+            move |t| {
+                div()
+                    .absolute()
+                    .left(px(-1.5))
+                    .top(px(-1.5))
+                    .size(px(size))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(colors.checkbox_on)
+                    .opacity(t)
+                    .scale(0.6 + 0.4 * t)
+                    .child(
+                        Icon::new("checkmark")
+                            .size(size * 0.5)
+                            .weight(700)
+                            .color(colors.checkmark),
+                    )
+                    .into_any_element()
+            },
+        ))
         .into_any_element()
 }
 

@@ -7,6 +7,7 @@ mod intro;
 mod steps;
 pub(crate) mod tour;
 mod tracked;
+mod tween;
 mod ui;
 
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};
@@ -250,6 +251,8 @@ pub fn describe(cx: &App) -> serde_json::Value {
         "picked": view.state.postcard_lines(),
         "import": view.handoff.flow.read(cx).describe(),
         "phase": format!("{:?}", view.handoff.phase(cx)),
+        "motion": view.handoff.describe_motion(),
+        "intro":view.intro.as_ref().map(intro::Intro::describe),
     })
 }
 
@@ -273,18 +276,11 @@ impl OnboardingView {
         let seen = read_saved()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .is_some_and(|s| s["introSeen"] == true);
-        let reduced =
-            bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
+        let reduced = cx.reduce_motion()
+            || bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
                 == true;
         let intro = (state.step == logic::FIRST_STEP && !seen && !reduced)
             .then(|| intro::Intro::new(state.session));
-        if intro.is_some() {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(intro::END).await;
-                let _ = this.update(cx, |v, cx| v.finish_intro(cx));
-            })
-            .detach();
-        }
         Self {
             shell,
             state,
@@ -371,7 +367,7 @@ impl OnboardingView {
     fn dev(&mut self, command: &serde_json::Value, cx: &mut Context<Self>) {
         let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).unwrap_or("");
         if arg("do") == "skipIntro" {
-            return self.finish_intro(cx);
+            return intro::skip(self, cx);
         }
         if let Some(step) = Step::parse(arg("go")) {
             return self.go(step, cx);
@@ -433,7 +429,21 @@ impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(self.dark(window, cx));
         if self.intro.is_some() {
-            return intro::render(self, &colors, window, cx);
+            let intro = intro::render(self, &colors, window, cx);
+            return div()
+                .id("onboarding")
+                .absolute()
+                .inset_0()
+                .child(
+                    gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
+                        .blending(gpui::VisualEffectBlending::WithinWindow)
+                        .state(gpui::VisualEffectState::Active)
+                        .absolute()
+                        .inset_0(),
+                )
+                .child(div().absolute().inset_0().bg(colors.overlay))
+                .child(intro)
+                .into_any_element();
         }
         if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);

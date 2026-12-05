@@ -379,6 +379,7 @@ fn color_button(
     let group = SharedString::from(format!("color-button-{name}"));
     let ring = color(swatch[0]);
     let _ = colors;
+    let swatch: Vec<String> = swatch.iter().map(|s| (*s).to_owned()).collect();
     div()
         .id(id)
         .group(group.clone())
@@ -387,29 +388,44 @@ fn color_button(
         .flex()
         .items_center()
         .justify_center()
+        .active(|d| d.scale(0.94))
         .tooltip(bay_widgets::tooltip(name.to_owned()))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(name.to_owned()))
-        .when(selected, |d| {
-            d.child(
+        .child(super::tween::selection(
+            "color-selection",
+            selected,
+            160,
+            move |t| {
+                let refs: Vec<&str> = swatch.iter().map(String::as_str).collect();
                 div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
+                    .relative()
                     .size_full()
-                    .rounded_full()
-                    .border(px(2.))
-                    .border_color(ring),
-            )
-        })
-        .child(
-            swatch_dot(swatch)
-                .size(px(if selected { size - 12. } else { size - 8. }))
-                .when(!selected, |d| {
-                    d.opacity(0.85)
-                        .group_hover(group, |d| d.size(px(size - 6.)).opacity(1.))
-                }),
-        )
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .border(px(2.))
+                            .border_color(ring)
+                            .opacity(t),
+                    )
+                    .child(
+                        swatch_dot(&refs)
+                            .size(px(size - 8. - 4. * t))
+                            .opacity(if selected { 1. } else { 0.85 })
+                            .when(!selected, |d| {
+                                d.group_hover(group, move |d| {
+                                    d.size(px(size - 6. - 6. * t)).opacity(1.)
+                                })
+                            }),
+                    )
+                    .into_any_element()
+            },
+        ))
 }
 
 fn radio(colors: &Colors, on: bool) -> AnyElement {
@@ -1198,6 +1214,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
     ];
     let chip = |on: bool, icon: &str, label: &str| {
         div()
+            .id(SharedString::from(label.to_owned()))
             .h(px(34.))
             .pl(px(12.))
             .pr(px(10.))

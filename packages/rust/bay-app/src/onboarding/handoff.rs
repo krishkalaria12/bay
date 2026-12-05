@@ -3,6 +3,7 @@
 //! the import runs right here on the import window's flow, then the summary welcomes you in.
 
 use std::time::Duration;
+use std::{cell::Cell, rc::Rc};
 
 use bay_runtime::import_flow::{
     self as logic, Leaving, Phase, Status, Step as FlowStep, cargo_of, chips_hint, handoff_colors,
@@ -63,10 +64,13 @@ pub struct Handoff {
     dropping: Option<(f32, f32, u64)>,
     /// The import carries on behind the later steps (Keep Setting Up).
     pub background: bool,
-    folding: bool,
-    nudge: usize,
-    gulp: usize,
-    travel: u64,
+    motion: logic::motion::HandoffMotion,
+    half: f64,
+    drop_version: usize,
+    last_phase: Option<Phase>,
+    phase_at: f64,
+    icon_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
+    trace: Option<(f64, Vec<Value>)>,
 }
 
 impl Handoff {
@@ -97,10 +101,13 @@ impl Handoff {
             near: false,
             dropping: None,
             background: false,
-            folding: false,
-            nudge: 0,
-            gulp: 0,
-            travel: 520,
+            motion: logic::motion::HandoffMotion::default(),
+            half: 440.,
+            drop_version: 0,
+            last_phase: None,
+            phase_at: 0.,
+            icon_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
+            trace: None,
         }
     }
 
@@ -197,17 +204,6 @@ impl Handoff {
         let Some(source) = self.flow.read(cx).source.clone() else {
             return;
         };
-        self.folding = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(500))
-                .await;
-            let _ = this.update(cx, |v, cx| {
-                v.handoff.folding = false;
-                cx.notify();
-            });
-        })
-        .detach();
         if logic::needs_window(&source) {
             crate::import::open(Some(source.id.clone()), cx);
             self.handed_off = true;
@@ -229,20 +225,33 @@ impl Handoff {
             (f32::from(b.x - a.x), f32::from(b.y - a.y))
         });
         let travel = if from_drag { 220 } else { 520 };
-        self.gulp += 1;
-        self.travel = travel;
+        self.drop_version += 1;
+        let version = self.drop_version;
+        let delay = self.motion.drop(
+            self.half,
+            from_drag,
+            crate::motion::now(),
+            cx.reduce_motion(),
+        );
         self.dropping = Some((dx, dy, travel));
         self.drag = None;
         cx.notify();
         let detail = self.detail(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(travel + 80))
+                .timer(Duration::from_millis(delay))
                 .await;
             let _ = this.update(cx, |view, cx| {
                 let h = &mut view.handoff;
+                if h.drop_version != version || h.dropping.is_none() {
+                    return;
+                }
                 h.dropping = None;
                 h.near = false;
+                // The drop always moves on (importStep's begin or setQueued): fold now, so a refusal that comes back
+                // before the next frame still returns the icon to its side.
+                h.motion
+                    .open(false, crate::motion::now(), cx.reduce_motion());
                 if detail {
                     h.begin(cx);
                 } else {
@@ -255,6 +264,27 @@ impl Handoff {
     }
 
     pub fn dev(&mut self, command: &Value, cx: &mut Cx) {
+        if std::env::var_os("BAY_BACKGROUND").is_some() {
+            if let Some(on) = command["motionTrace"].as_bool() {
+                self.trace = on.then(|| (crate::motion::now(), Vec::new()));
+            }
+            if let Some(found) = command["found"].as_array() {
+                self.found = found
+                    .iter()
+                    .filter_map(|b| {
+                        Some(Leaving {
+                            id: b["id"].as_str()?.to_owned(),
+                            name: b["name"].as_str()?.to_owned(),
+                        })
+                    })
+                    .collect();
+            }
+            if let Some(flow) = command.get("flow") {
+                self.flow.update(cx, |f, cx| {
+                    let _ = f.dev(flow, cx);
+                });
+            }
+        }
         let arg = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
         if let Some(id) = arg("choose") {
             self.chosen = Some(id);
@@ -277,6 +307,13 @@ impl Handoff {
             self.flow.update(cx, |f, cx| f.skip_encrypted(cx));
         }
         cx.notify();
+    }
+
+    pub fn describe_motion(&self) -> Value {
+        let b = self.icon_bounds.get();
+        serde_json::json!({"frame":self.motion.frame(crate::motion::now()),"dropping":self.dropping.is_some(),
+            "iconBounds":[f32::from(b.origin.x),f32::from(b.origin.y),f32::from(b.size.width),f32::from(b.size.height)],
+            "trace":self.trace.as_ref().map(|(_,frames)|frames)})
     }
 }
 
@@ -504,26 +541,46 @@ pub fn render(
     cx: &mut Cx,
 ) -> AnyElement {
     view.handoff.follow(cx);
+    let now = crate::motion::now();
+    let phase = view.handoff.phase(cx);
+    view.handoff.half = f64::from(width / 2.);
+    view.handoff
+        .motion
+        .open(phase == Phase::Handoff, now, cx.reduce_motion());
+    if view.handoff.last_phase != Some(phase) {
+        view.handoff.last_phase = Some(phase);
+        view.handoff.phase_at = now;
+    }
+    if view.handoff.motion.moving(now)
+        || (!cx.reduce_motion() && matches!(phase, Phase::Handoff | Phase::Moving))
+    {
+        window.request_animation_frame();
+    }
+    if let Some((start, frames)) = &mut view.handoff.trace
+        && frames.len() < 256
+    {
+        frames.push(serde_json::json!({"at":now - *start,"frame":view.handoff.motion.frame(now)}));
+    }
     let h = &view.handoff;
+    let frame = h.motion.frame(now);
+    let split = frame.split as f32;
+    let lift = frame.lift as f32;
+    let near = frame.near as f32;
     let half = width / 2.;
     let icon_top = (height * 0.24).round();
-    let phase = h.phase(cx);
     let leaving = h.leaving(cx);
     let offered = h.offered(cx);
     let name = h.name(cx);
     let ready = h.ready(cx);
     let detail = h.detail(cx);
-    let near = h.near;
-    let lifted = h.drag.is_some();
     let open = phase == Phase::Handoff;
-    let dropping = h.dropping;
-    let (folding, nudge, gulp, travel) = (h.folding, h.nudge, h.gulp, h.travel);
-    let colors = Colors::of(true);
-    let breathe_animation = if phase == Phase::Moving {
-        gpui::Animation::new(Duration::from_millis(1800)).repeat()
+    let breathe = if phase == Phase::Moving && !cx.reduce_motion() {
+        (1. - ((now - h.phase_at) * std::f64::consts::PI / 0.9).cos()) / 2.
     } else {
-        gpui::Animation::new(Duration::from_millis(1))
+        0.
     };
+    let bay_scale = 1. + near * 0.1 + frame.gulp as f32 * 0.14 + breathe as f32 * 0.04;
+    let colors = Colors::of(true);
 
     let mut root = div()
         .id("handoff")
@@ -531,6 +588,8 @@ pub fn render(
         .size_full()
         .flex()
         .overflow_hidden()
+        // GPUI clips to rectangles, so the card's radius 20 is drawn by the fills themselves.
+        .rounded(px(20.))
         .bg(color(BAY_SKY))
         .on_mouse_move(
             cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -539,6 +598,13 @@ pub fn render(
                     h.drag = Some((start, event.position));
                     let dx = f32::from(event.position.x - start.x);
                     let over = ready && half / 2. + dx > half;
+                    h.motion.drag(
+                        f64::from(dx),
+                        f64::from(f32::from(event.position.y - start.y)),
+                        over,
+                        crate::motion::now(),
+                        cx.reduce_motion(),
+                    );
                     h.near = over;
                     cx.notify();
                 }
@@ -554,11 +620,11 @@ pub fn render(
                 if h.near {
                     h.drop(true, cx);
                 } else {
-                    if h.drag.is_some_and(|(a, b)| {
-                        f32::from((b.x - a.x).abs()) < 4. && f32::from((b.y - a.y).abs()) < 4.
-                    }) {
-                        h.nudge += 1;
-                    }
+                    let nudge = h.drag.is_some_and(|(a, b)| {
+                        f32::from((b.x - a.x).abs()) + f32::from((b.y - a.y).abs()) <= 3.
+                    });
+                    h.motion
+                        .settle(nudge, crate::motion::now(), cx.reduce_motion());
                     h.drag = None;
                     h.near = false;
                     cx.notify();
@@ -567,7 +633,7 @@ pub fn render(
         );
 
     // The browser you're leaving.
-    if (open || folding)
+    if split < 1.
         && let Some(l) = &leaving
     {
         let [top_right, bottom_left] = handoff_colors(&l.id);
@@ -582,17 +648,7 @@ pub fn render(
         } else {
             chips_hint(None)
         };
-        let (title, subtitle) = if lifted {
-            (
-                "Thanks for\nthe memories".to_owned(),
-                "Bay will take it from here.".to_owned(),
-            )
-        } else {
-            (
-                format!("A farewell\nto {}", short_name(&l.name)),
-                hint.to_owned(),
-            )
-        };
+        let title = format!("A farewell\nto {}", short_name(&l.name));
         let chips: Vec<AnyElement> = if detail {
             chips(&picked, cx)
         } else {
@@ -602,45 +658,70 @@ pub fn render(
         root = root.child(
             div()
                 .relative()
-                .w(px(half))
+                .w(px(half * (1. - split)))
                 .h_full()
                 .flex_none()
                 .overflow_hidden()
-                .bg(linear_gradient(
-                    215.,
-                    linear_color_stop(color(top_right), 0.),
-                    linear_color_stop(color(bottom_left), 1.),
-                ))
-                .children(bay_widgets::grain(0.07, 1., window))
-                .child(glow("#FFFFFF", 0.35, icon_top))
                 .child(
                     div()
                         .absolute()
-                        .top(px(icon_top + ICON + 26.))
-                        .left(px(28.))
-                        .right(px(28.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(headline(&title, Some(&subtitle)))
-                        .when(!chips.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .mt(px(18.))
-                                    .flex()
-                                    .flex_wrap()
-                                    .justify_center()
-                                    .gap(px(6.))
-                                    .children(chips),
-                            )
-                        }),
-                )
-                .children(switcher)
-                .with_animation(
-                    gpui::ElementId::Name(format!("handoff-fold-{folding}").into()),
-                    gpui::Animation::new(Duration::from_millis(if folding { 500 } else { 620 }))
-                        .with_easing(gpui::ease_in_out),
-                    move |d, t| d.w(px(half * if folding { 1. - t } else { t })),
+                        .right_0()
+                        .top_0()
+                        .w(px(half))
+                        .h_full()
+                        .rounded_l(px(20.))
+                        .bg(linear_gradient(
+                            215.,
+                            linear_color_stop(color(top_right), 0.),
+                            linear_color_stop(color(bottom_left), 1.),
+                        ))
+                        .children(bay_widgets::grain(0.07, 1., window))
+                        .child(glow("#FFFFFF", 0.35, icon_top))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(icon_top + ICON + 26.))
+                                .left(px(28.))
+                                .right(px(28.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .top(px(-6. * lift))
+                                                .opacity(1. - lift)
+                                                .child(headline(&title, Some(hint))),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .top(px(6. * (1. - lift)))
+                                                .opacity(lift)
+                                                .child(headline(
+                                                    "Thanks for\nthe memories",
+                                                    Some("Bay will take it from here."),
+                                                )),
+                                        ),
+                                )
+                                .when(!chips.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .mt(px(18.))
+                                            .flex()
+                                            .flex_wrap()
+                                            .justify_center()
+                                            .gap(px(6.))
+                                            .children(chips),
+                                    )
+                                }),
+                        )
+                        .children(switcher),
                 ),
         );
     }
@@ -653,7 +734,6 @@ pub fn render(
             .relative()
             .flex_1()
             .h_full()
-            .bg(color(BAY_SKY))
             .children(STARS.map(|(x, y, r)| {
                 div()
                     .absolute()
@@ -674,61 +754,34 @@ pub fn render(
                     .flex()
                     .justify_center()
                     .child(
-                        div()
-                            .child(
-                                div()
-                                    .relative()
-                                    .size(px(ICON))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(near, |d| {
-                                        d.child(
-                                            div()
-                                                .absolute()
-                                                .top(px(-12.))
-                                                .left(px(-12.))
-                                                .size(px(ICON + 24.))
-                                                .rounded(px(30.))
-                                                .border(px(1.5))
-                                                .border_dashed()
-                                                .border_color(color("rgba(255,255,255,0.7)")),
-                                        )
-                                    })
-                                    .child(img(crate::import::app_icon()).size(px(if near {
-                                        ICON * 1.1
-                                    } else {
-                                        ICON
-                                    })))
-                                    .with_animation(
-                                        gpui::ElementId::Name(format!("bay-gulp-{gulp}").into()),
-                                        gpui::Animation::new(Duration::from_millis(travel + 700)),
-                                        move |d, t| {
-                                            let at = f64::from(t) * (travel + 700) as f64 / 1000.
-                                                - (travel as f64 / 1000. - 0.04);
-                                            let pulse = if gulp == 0 || at < 0. {
-                                                0.
-                                            } else if at < 0.11 {
-                                                at / 0.11
-                                            } else {
-                                                bay_runtime::motion::Spring {
-                                                    stiffness: 519.8,
-                                                    damping: 25.,
-                                                    mass: 1.,
-                                                }
-                                                .displacement(1., 0., at - 0.11)
-                                            };
-                                            d.scale(1. + 0.14 * pulse as f32)
-                                        },
-                                    ),
-                            )
-                            .with_animation("bay-breathe", breathe_animation, move |d, t| {
-                                d.scale(if phase == Phase::Moving {
-                                    1. + 0.04 * (t * std::f32::consts::PI).sin().powi(2)
-                                } else {
-                                    1.
+                        div().child(
+                            div()
+                                .relative()
+                                .size(px(ICON))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(near > 0., |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(-12.))
+                                            .left(px(-12.))
+                                            .size(px(ICON + 24.))
+                                            .rounded(px(30.))
+                                            .border(px(1.5))
+                                            .border_dashed()
+                                            .border_color(color("rgba(255,255,255,0.7)"))
+                                            .opacity(near)
+                                            .scale(0.9 + 0.1 * near),
+                                    )
                                 })
-                            }),
+                                .child(
+                                    img(crate::import::app_icon())
+                                        .size(px(ICON))
+                                        .scale(bay_scale),
+                                ),
+                        ),
                     ),
             )
             .child(
@@ -742,9 +795,23 @@ pub fn render(
                     .items_center()
                     .child(content)
                     .with_animation(
-                        gpui::ElementId::Name(format!("bay-{phase:?}").into()),
-                        gpui::Animation::new(Duration::from_millis(420))
-                            .with_easing(gpui::ease_out_quint()),
+                        gpui::ElementId::Name(
+                            format!(
+                                "bay-{phase:?}-{}-{}",
+                                h.queued.is_some(),
+                                h.flow.read(cx).unlocking
+                            )
+                            .into(),
+                        ),
+                        gpui::Animation::new(Duration::from_millis(if open { 420 } else { 680 }))
+                            .with_easing(move |t| {
+                                let p = if open {
+                                    t
+                                } else {
+                                    ((t * 680. - 260.) / 420.).clamp(0., 1.)
+                                };
+                                1. - (1. - p).powi(3)
+                            }),
                         |d, t| d.opacity(t).mt(px((1. - t) * 8.)),
                     ),
             )
@@ -758,14 +825,14 @@ pub fn render(
             }),
     );
 
-    if open {
+    if split < 1. {
         // The tear: diamonds of Bay's sky biting into the other side.
         root = root.child(
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
                     let step = TOOTH * std::f32::consts::SQRT_2;
-                    let x = bounds.origin.x + px(half);
+                    let x = bounds.origin.x + px(half * (1. - split));
                     let mut y = 0.;
                     while y < height + step {
                         let mut path = gpui::PathBuilder::fill();
@@ -785,7 +852,12 @@ pub fn render(
             .absolute()
             .top_0()
             .left_0()
-            .size_full(),
+            .size_full()
+            .opacity(if split < 0.92 {
+                1.
+            } else {
+                (1. - split) / 0.08
+            }),
         );
         // The way across: dots dipping from one icon to the other, a brighter run travelling toward Bay.
         let (from, to) = (half / 2. + ICON / 2. + 16., half * 1.5 - ICON / 2. - 16.);
@@ -799,24 +871,25 @@ pub fn render(
                 .size(px(3.))
                 .rounded(px(1.5))
                 .bg(color("#FFFFFF"))
-                .opacity(if lifted { 0.5 } else { 1. })
-                .with_animation(
-                    ("handoff-dot", i),
-                    gpui::Animation::new(Duration::from_millis(1800)).repeat(),
-                    move |d, march| {
-                        let behind = (march - t + 1.).rem_euclid(1.);
-                        d.opacity(0.3 + 0.6 * (1.0_f32 - behind * 4.).max(0.))
-                    },
-                )
+                .opacity({
+                    let march = if cx.reduce_motion() {
+                        0.
+                    } else {
+                        ((now - h.phase_at) / 1.8).fract() as f32
+                    };
+                    let behind = (march - t + 1.).rem_euclid(1.);
+                    let path = (1. - split / 0.12).clamp(0., 1.)
+                        * (1. - frame.absorb as f32)
+                        * (1. - lift * 0.5);
+                    path * (0.3 + 0.6 * (1.0_f32 - behind * 4.).max(0.))
+                })
         }));
     }
 
     // The icon to drag.
-    if let Some(l) = leaving.filter(|_| open) {
-        let (dx, dy) = h.drag.map_or((0., 0.), |(a, b)| {
-            (f32::from(b.x - a.x), f32::from(b.y - a.y))
-        });
+    if let Some(l) = leaving.filter(|_| split < 0.3) {
         let left = half / 2. - ICON / 2.;
+        let bounds = h.icon_bounds.clone();
         let icon = div()
             .id("handoff-icon")
             .absolute()
@@ -831,54 +904,35 @@ pub fn render(
                 "Bring your things from {} to Bay",
                 l.name
             )))
-            .child(app_icon(&l.id, if lifted { ICON * 1.08 } else { ICON }))
+            .child(
+                div()
+                    .id("handoff-source-icon")
+                    .child(app_icon(&l.id, ICON))
+                    .hover(|d| d.scale(1.04)),
+            )
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .scale((1. + lift * 0.08) * (1. - frame.absorb as f32 * 0.65) * (1. - near * 0.08))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                     let h = &mut this.handoff;
                     if h.dropping.is_none() {
                         h.drag = Some((event.position, event.position));
+                        h.motion.grab(crate::motion::now(), cx.reduce_motion());
                         cx.notify();
                     }
                     cx.stop_propagation();
                 }),
             );
-        root = root.child(match dropping {
-            Some((fx, fy, travel)) => icon
-                .with_animation(
-                    "handoff-drop",
-                    gpui::Animation::new(Duration::from_millis(travel))
-                        .with_easing(gpui::ease_in_out),
-                    move |d, t| {
-                        let x = fx + (half - fx) * t;
-                        let dip = if travel > 300 {
-                            (t * std::f32::consts::PI).sin() * DIP
-                        } else {
-                            0.
-                        };
-                        let y = fy * (1. - t) + dip;
-                        d.left(px(left + x))
-                            .top(px(icon_top + y))
-                            .opacity(1. - t * t)
-                    },
-                )
-                .into_any_element(),
-            None => icon
-                .top(px(icon_top + dy))
-                .with_animation(
-                    gpui::ElementId::Name(format!("handoff-nudge-{nudge}").into()),
-                    gpui::Animation::new(Duration::from_millis(700)),
-                    move |d, t| {
-                        let bump = if nudge == 0 {
-                            0.
-                        } else {
-                            32. * (t * std::f32::consts::PI).sin() * (1. - t)
-                        };
-                        d.left(px(left + dx + bump))
-                    },
-                )
-                .into_any_element(),
-        });
+        root = root.child(
+            icon.left(px(left + frame.x as f32 - split * half))
+                .top(px(icon_top + frame.y as f32))
+                .opacity((1. - frame.absorb as f32) * (1. - split / 0.3).clamp(0., 1.)),
+        );
     }
     root.child(div().absolute().top(px(26.)).left(px(30.)).child(progress(
         &colors,
