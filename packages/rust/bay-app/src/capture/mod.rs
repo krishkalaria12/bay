@@ -778,6 +778,35 @@ pub fn describe(cx: &App) -> Value {
 /// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
 /// notes what it would share.
 pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
+    if let Some(fixture) = dev
+        .get("fixture")
+        .filter(|_| std::env::var_os("BAY_BACKGROUND").is_some())
+    {
+        let Some(tab) = fixture["tab"]
+            .as_str()
+            .filter(|id| shell.store.tabs.contains_key(*id))
+        else {
+            return;
+        };
+        let Some(image) = CapturedImage::from_json(&fixture["image"]) else {
+            return;
+        };
+        let Some(root) = std::env::var_os("BAY_DATA_DIR") else {
+            return;
+        };
+        if !std::path::Path::new(&image.path).starts_with(root) {
+            return;
+        }
+        let captures = &mut state(cx).captures;
+        let generation = captures.start_selecting(tab, "https://fixture.example/");
+        captures.installed(tab, generation, false);
+        captures.shot(tab, generation, Some(image), None, "Parity Capture".into());
+        if fixture["markup"] == true {
+            captures.set_markup(tab, true);
+        }
+        cx.refresh_windows();
+        return;
+    }
     if let Some(args) = dev.get("editor") {
         if let Some(layer) = args["tab"]
             .as_str()

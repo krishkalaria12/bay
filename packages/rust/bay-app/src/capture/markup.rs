@@ -864,8 +864,8 @@ impl Render for Editor {
             .child(canvas_area)
             .with_animation(
                 "markup-appear",
-                Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
-                |panel, t| panel.opacity(t),
+                Animation::new(Duration::from_millis(180)).with_easing(|t| 1. - (1. - t).powi(3)),
+                |panel, t| panel.opacity(t).scale(0.97 + 0.03 * t),
             );
         div()
             .id("markup")

@@ -286,7 +286,7 @@ impl CaptureLayer {
         } else {
             gpui::hsla(0., 0., 0., 0.3)
         };
-        let lift = Animation::new(Duration::from_millis(420)).with_easing(lift_easing);
+        let lift = Animation::new(Duration::from_millis(900)).with_easing(lift_easing);
         let key = SharedString::from(format!("capture-lift:{}", image.path));
         let shade_click = (self.shell.clone(), self.tab_id.clone());
         let picture = div()
@@ -392,10 +392,9 @@ impl CaptureLayer {
             .child(row.child(measure(self.measured.clone(), cx.entity().downgrade())))
             .with_animation(
                 SharedString::from(format!("capture-bar:{}", image.path)),
-                Animation::new(Duration::from_millis(300)).with_easing(gpui::ease_out_quint()),
+                lift.clone(),
                 move |bar, t| {
-                    let t = (t * 1.4).min(1.);
-                    bar.opacity(t)
+                    bar.opacity((t * 1.4).clamp(0., 1.))
                         .mt(px(if above { 6. } else { -6. } * (1. - t)))
                 },
             );
@@ -420,8 +419,8 @@ impl CaptureLayer {
                     })
                     .with_animation(
                         SharedString::from(format!("capture-shade:{}", image.path)),
-                        Animation::new(Duration::from_millis(220)),
-                        |shade, t| shade.opacity(t),
+                        lift,
+                        |shade, t| shade.opacity(t.clamp(0., 1.)),
                     ),
             )
             .child(picture)
@@ -450,8 +449,7 @@ fn measure(measured: Rc<Cell<f32>>, layer: gpui::WeakEntity<CaptureLayer>) -> im
 
 /// The lift's spring, as bouncySpring(14, 4): out quickly, a little past, and back.
 fn lift_easing(t: f32) -> f32 {
-    let (c1, u) = (1.2, t.clamp(0., 1.) - 1.);
-    1. + (c1 + 1.) * u.powi(3) + c1 * u.powi(2)
+    bay_runtime::motion::Spring::bouncy(14., 4.).progress(f64::from(t) * 0.9) as f32
 }
 
 impl Render for CaptureLayer {
