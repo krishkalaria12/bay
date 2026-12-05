@@ -37,24 +37,32 @@ pub fn sample(
     if view.sidebar.rows.moving(now) {
         window.request_animation_frame();
     }
+    let list_top = if super::field_shown(b, &view.id) {
+        super::FIELD_TOP + super::field_height(b)
+    } else {
+        crate::window::layout::SIDEBAR_HEADER
+    };
+    super::drag_motion::sample(view, &mut frames, window, cx);
     let mut rows = Vec::new();
     let mut y = expanded.rows.first().map_or(0., |r| r.y);
     for frame in &mut frames {
         frame.place(y, &mut rows);
-        y += frame.height + frame.gap;
+        y += frame.height + frame.gap + frame.lead;
     }
     super::dev::record(serde_json::json!({
         "kind": "rows", "window": view.id, "at": now,
-        "listTop": if super::field_shown(b, &view.id) { super::FIELD_TOP + super::field_height(b) } else { crate::window::layout::SIDEBAR_HEADER },
+        "listTop": list_top,
         "scrollY": f32::from(view.sidebar.scroll.offset().y),
         "rows": rows.iter().map(|row| serde_json::json!({"key": row.key, "y": row.y, "height": row.height, "indent": row.indent})).collect::<Vec<_>>(),
         "blocks": frames.iter().map(describe).collect::<Vec<_>>(),
     }));
-    (frames, SidebarLayout { rows, height: y })
+    let layout = SidebarLayout { rows, height: y };
+    super::drag_motion::retarget_scroll(view, &layout, cx);
+    (frames, layout)
 }
 
 fn describe(frame: &Frame) -> serde_json::Value {
-    serde_json::json!({ "key": frame.key, "height": frame.height, "gap": frame.gap, "body": frame.body, "alpha": frame.opacity, "bodyAlpha": frame.body_opacity, "fold": frame.progress, "interactive": frame.interactive, "closing": frame.ghost.is_some(), "children": frame.children.iter().map(describe).collect::<Vec<_>>() })
+    serde_json::json!({ "key": frame.key, "height": frame.height, "gap": frame.gap, "lead": frame.lead, "body": frame.body, "alpha": frame.opacity, "bodyAlpha": frame.body_opacity, "fold": frame.progress, "interactive": frame.interactive, "closing": frame.ghost.is_some(), "children": frame.children.iter().map(describe).collect::<Vec<_>>() })
 }
 
 pub fn render(
@@ -74,9 +82,17 @@ pub fn render(
         .collect::<Vec<_>>();
     div()
         .relative()
-        .h(px((frame.height + frame.gap) as f32))
+        .h(px((frame.height + frame.gap + frame.lead) as f32))
         .w_full()
         .flex_none()
+        .pt(px(frame.lead as f32))
+        .child(super::drag_motion::anchor(
+            &context.window_id,
+            &frame.key,
+            frame.row.as_ref().map_or(0., |r| r.indent),
+            frame.gap,
+            frame.lead,
+        ))
         .opacity(frame.opacity as f32)
         .when(!frame.interactive, |d| d.pointer_events_none())
         .child(

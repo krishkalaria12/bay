@@ -33,7 +33,6 @@ pub mod layout {
     pub const SIDEBAR_WIDTH: f32 = 228.;
     pub const SIDEBAR_HEADER: f32 = 46.;
     pub const SIDEBAR_INSET: f32 = 6.;
-    pub const ROW_HEIGHT: f32 = 36.;
     pub const CARD_TOP: f32 = 6.;
     pub const CARD_INSET: f32 = 7.;
     pub const CARD_RADIUS: f32 = 10.;
@@ -515,6 +514,9 @@ impl BrowserWindow {
             }
             Some("cancelStripDrag") => {
                 crate::tab_strip::drag::cancel(self, window, cx);
+            }
+            Some("cancelSidebarDrag") => {
+                sidebar::drag_motion::cancel(self, window, cx);
             }
             Some("cancelSpaceDrag") => sidebar::space_switcher::release(self, false, cx),
             Some("resize") => {
@@ -1140,7 +1142,8 @@ impl Render for BrowserWindow {
             .key_context("BrowserWindow")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
-                    && crate::tab_strip::drag::cancel(this, window, cx)
+                    && (crate::tab_strip::drag::cancel(this, window, cx)
+                        || sidebar::drag_motion::cancel(this, window, cx))
                 {
                     cx.stop_propagation();
                 }
@@ -1166,7 +1169,8 @@ impl Render for BrowserWindow {
                     crate::tab_strip::drag::pointer_move(this, event, window, cx);
                 }),
             )
-            .capture_any_mouse_up(cx.listener(|this, event, window, cx| {
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                sidebar::drag_motion::end(this, event.position, true, cx);
                 crate::tab_strip::drag::release(this, event, cx);
                 sidebar::space_switcher::release(this, true, cx);
                 this.sidebar.pressed_tile = None;
@@ -1444,6 +1448,7 @@ impl Render for BrowserWindow {
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
             .children(media_tabs)
+            .children(sidebar::drag_motion::landing(self))
             .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(panel_open, |root| {
                 self.command_bar

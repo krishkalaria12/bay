@@ -4,6 +4,7 @@
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
 pub(crate) mod dev;
+pub(crate) mod drag_motion;
 pub(crate) mod hover;
 pub(crate) mod library_slide;
 pub(crate) mod menus;
@@ -92,37 +93,11 @@ pub struct SidebarDrag {
     pub window_id: String,
 }
 
-/// The card that follows the pointer while dragging.
-pub struct DragGhost {
-    title: SharedString,
-    fill: gpui::Rgba,
-    text: gpui::Rgba,
-}
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(layout::ROW_HEIGHT))
-            .w(px(200.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(px(10.))
-            .bg(self.fill)
-            .shadow_lg()
-            .text_size(px(13.))
-            .text_color(self.text)
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(self.title.clone())
-    }
-}
-
 /// The sidebar's own state in its window.
 #[derive(Default)]
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
+    pub drag: drag_motion::State,
     pub spaces: bay_runtime::space_switcher::Switcher,
     pub badges: bay_runtime::sidebar_tiles::Badges,
     pub hovered_tile: Option<String>,
@@ -598,17 +573,17 @@ fn list(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let (frames, animated_layout) = row_motion::sample(view, width, window, cx);
-    let rows = &animated_layout.rows;
     // The room over the first row (window/layout.ts listTopGap) scrolls with the rows: an item of its own.
-    let top_gap = rows.first().map_or(0., |r| r.y as f32);
+    let top_gap = layout_rows.rows.first().map_or(0., |r| r.y as f32);
     let items: Vec<ListItem> = (top_gap > 0.)
         .then(|| ListItem::new("top-gap".to_owned(), top_gap))
         .into_iter()
-        .chain(
-            frames
-                .iter()
-                .map(|frame| ListItem::new(frame.key.clone(), (frame.height + frame.gap) as f32)),
-        )
+        .chain(frames.iter().map(|frame| {
+            ListItem::new(
+                frame.key.clone(),
+                (frame.height + frame.gap + frame.lead) as f32,
+            )
+        }))
         .chain(std::iter::once(ListItem::new("bottom-gap", 24.)))
         .collect();
     let ctx = rows::RowContext::new(view, theme, width, cx);
@@ -643,8 +618,10 @@ fn list(
             move |this, event: &DragMoveEvent<SidebarDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
                 let pos = event.event.position;
+                drag_motion::scroll(this, pos, event.bounds);
                 if !event.bounds.contains(&pos) || drag.window_id != this.id {
                     if this.sidebar.target.take().is_some() {
+                        drag_motion::retarget(this, &layout_for_drag, cx);
                         cx.notify();
                     }
                     return;
@@ -1050,6 +1027,7 @@ impl BrowserWindow {
         );
         if self.sidebar.target.as_ref() != Some(&target) {
             self.sidebar.target = Some(target);
+            drag_motion::retarget(self, layout, cx);
             cx.notify();
         }
     }

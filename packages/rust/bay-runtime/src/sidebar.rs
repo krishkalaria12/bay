@@ -35,6 +35,15 @@ pub struct Metrics {
     pub address: f64,
 }
 
+/// model.ts spaceHeaderHidden also prevents an inaccessible folded section.
+pub fn header_hidden(b: &Browser) -> bool {
+    b.settings
+        .value("hideSingleSpaceHeader")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+        && b.space_order.len() <= 1
+}
+
 pub fn metrics(b: &Browser) -> Metrics {
     if b.settings.str("density") == Some("compact") {
         Metrics {
@@ -452,13 +461,13 @@ fn build_layout(
         );
         s.y += TILE_GAP - ROW_GAP;
     }
-    let space_folded = b
-        .spaces
-        .get(&space)
-        .and_then(|sp| sp.folded)
-        .unwrap_or(false);
+    let space_folded = !header_hidden(b)
+        && b.spaces
+            .get(&space)
+            .and_then(|sp| sp.folded)
+            .unwrap_or(false);
     let folded = !unfolded && space_folded;
-    let titled = b.spaces.contains_key(&space);
+    let titled = b.spaces.contains_key(&space) && !header_hidden(b);
     if titled {
         s.push(
             "space-title".into(),

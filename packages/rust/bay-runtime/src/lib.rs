@@ -57,6 +57,7 @@ pub mod settings_panes;
 pub mod sharing;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_drag;
 pub mod sidebar_export;
 pub mod sidebar_motion;
 pub mod sidebar_overflow;

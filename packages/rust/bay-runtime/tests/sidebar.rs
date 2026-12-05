@@ -333,3 +333,25 @@ fn an_empty_pinned_section_keeps_its_drop_zone_above_the_line() {
     let line = layout.row("divider").unwrap();
     assert_eq!(line.y, title.y + title.height + 12.);
 }
+
+#[test]
+fn hiding_the_only_space_header_keeps_its_folded_pins_accessible() {
+    let (mut s, f) = fixture();
+    let space = s.windows[&f.w].space_id.clone();
+    s.spaces.get_mut(&space).unwrap().folded = Some(true);
+    s.update_settings([("hideSingleSpaceHeader".into(), json!(true))]);
+    let layout = sidebar_layout(&s, &f.w, None, INNER, true);
+    assert!(
+        !layout
+            .rows
+            .iter()
+            .any(|r| matches!(r.kind, RowKind::SpaceTitle))
+    );
+    assert!(layout.rows.iter().any(|r| r.tab_ids.contains(&f.favorite)));
+    assert!(
+        layout
+            .rows
+            .iter()
+            .any(|r| matches!(r.kind, RowKind::Folder { .. }))
+    );
+}

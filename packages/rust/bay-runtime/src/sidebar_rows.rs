@@ -61,6 +61,7 @@ pub struct Frame {
     pub pad: f64,
     pub height: f64,
     pub gap: f64,
+    pub lead: f64,
     pub opacity: f64,
     pub body_opacity: f64,
     pub interactive: bool,
@@ -84,6 +85,7 @@ impl Frame {
     }
 
     fn place_in(&mut self, y: f64, rows: &mut Vec<Row>, enabled: bool) {
+        let y = y + self.lead;
         if let Some(row) = &mut self.row {
             row.y = y;
             if enabled && self.interactive && self.height > 0.01 && self.ghost.is_none() {
@@ -93,7 +95,7 @@ impl Frame {
         let mut y = y + self.header + self.pad;
         for child in &mut self.children {
             child.place_in(y, rows, enabled && self.interactive);
-            y += child.height + child.gap;
+            y += child.height + child.gap + child.lead;
         }
     }
 }
@@ -509,13 +511,13 @@ impl Rows {
             now,
             reduced,
         } = *input;
-        let collapsed = node.space_fold
-            && b.spaces.get(space).is_some_and(|s| s.folded == Some(true))
+        let space_folded = !crate::sidebar::header_hidden(b)
+            && b.spaces.get(space).is_some_and(|s| s.folded == Some(true));
+        let collapsed = node.space_fold && space_folded
             || node.row.as_ref().is_some_and(|r| match &r.kind {
                 RowKind::Group { collapsed, .. } | RowKind::Folder { collapsed, .. } => *collapsed,
                 RowKind::Divider => {
-                    b.spaces.get(space).is_some_and(|s| s.folded == Some(true))
-                        && b.sidebar_entries(window, Some(space)).list.is_empty()
+                    space_folded && b.sidebar_entries(window, Some(space)).list.is_empty()
                 }
                 _ => false,
             });
@@ -587,6 +589,7 @@ impl Rows {
             pad: node.pad,
             height: header + body,
             gap: node.gap,
+            lead: 0.,
             opacity: 1.,
             body_opacity: if folding { 1. } else { p },
             interactive: true,

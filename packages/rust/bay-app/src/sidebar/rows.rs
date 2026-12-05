@@ -9,7 +9,7 @@ use gpui::{
     WeakEntity, Window, div, img, prelude::*, px, rgb,
 };
 
-use super::{DragGhost, SidebarDrag, menus, space_glyph, tab_title};
+use super::{SidebarDrag, menus, space_glyph, tab_title};
 use crate::app::{Shell, update_store};
 use crate::tokens::{group_color, sidebar_tokens};
 use crate::window::BrowserWindow;
@@ -20,7 +20,7 @@ const SLEEPING_OPACITY: f32 = 0.45;
 pub struct RowContext {
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
-    window_id: String,
+    pub(super) window_id: String,
     /// Another space than the window's (a neighbour the pager shows).
     space_id: Option<String>,
     theme: Theme,
@@ -42,6 +42,7 @@ pub struct RowContext {
     hovered_tile: Option<String>,
     pressed_tile: Option<String>,
     badges: std::collections::HashMap<String, f64>,
+    drag: bay_runtime::sidebar_drag::Motion,
 }
 
 impl RowContext {
@@ -124,6 +125,7 @@ impl RowContext {
             highlights,
             hovered_tile: view.sidebar.hovered_tile.clone(),
             pressed_tile: view.sidebar.pressed_tile.clone(),
+            drag: view.sidebar.drag.motion.clone(),
             badges: b
                 .tabs
                 .keys()
@@ -317,10 +319,50 @@ impl RowContext {
         crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
 
+    pub(super) fn ghost_icon(
+        &self,
+        source: &DragSource,
+        size: f32,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        if let DragSource::Folder(id) = source {
+            let icon = self
+                .shell
+                .read(cx)
+                .store
+                .pinned_folders
+                .get(id)
+                .and_then(|f| f.icon.clone());
+            return custom_icon(
+                icon.as_deref().unwrap_or("symbol:folder"),
+                size,
+                Some(color(&self.theme.text_tab)),
+                &self.theme,
+            );
+        }
+        source
+            .tab_ids(&self.shell.read(cx).store)
+            .first()
+            .map_or_else(
+                || div().size(px(size)).into_any_element(),
+                |id| self.favicon_inner(id, size, !matches!(source, DragSource::Group(_)), cx),
+            )
+    }
+
     pub(crate) fn favicon(
         &self,
         tab_id: &str,
         size: f32,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        self.favicon_inner(tab_id, size, true, cx)
+    }
+
+    fn favicon_inner(
+        &self,
+        tab_id: &str,
+        size: f32,
+        custom: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let (profile, url, icon, custom) = {
@@ -330,7 +372,7 @@ impl RowContext {
                     b.engine_profile(&t.space_id),
                     t.url.clone(),
                     t.favicon.clone(),
-                    t.custom_icon.clone(),
+                    custom.then(|| t.custom_icon.clone()).flatten(),
                 ),
                 None => return div().size(px(size)).into_any_element(),
             }
@@ -384,6 +426,7 @@ impl RowContext {
         );
         let selection = self.selection.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let drag_view = self.view.clone();
         let ghost = (
@@ -420,7 +463,7 @@ impl RowContext {
             menus::tab_menu(&s3, &w2, &t3, cx);
         })
         .drag_threshold(4.)
-        .on_drag(drag, move |_, _, window, cx| {
+        .on_drag(drag, move |drag, grab, window, cx| {
             if tile {
                 let _ = drag_view.update(cx, |view, cx| {
                     view.sidebar.pressed_tile = None;
@@ -428,11 +471,7 @@ impl RowContext {
                 });
             }
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-            cx.new(|_| DragGhost {
-                title: ghost.0.clone(),
-                fill: ghost.1,
-                text: ghost.2,
-            })
+            super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
         })
     }
 
@@ -651,7 +690,10 @@ impl RowContext {
                     let _ = press_view.update(cx, |view, cx| { view.sidebar.pressed_tile = Some(press_id.clone()); cx.notify(); });
                 });
                 super::dev::record(serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
-                self.tab_handlers(tile, id, &title, true).into_any_element()
+                let cell=self.drag.cell(&format!("t:{id}"),tile_width,crate::motion::now());
+                div().relative().flex_none().w(px(cell.width as f32)).h(px(self.metrics.tile as f32)).ml(px(cell.lead as f32)).mr(px(if cell.source {-6.}else{0.})).overflow_hidden().opacity(if cell.source {0.}else{1.})
+                    .child(self.tab_handlers(tile,id,&title,true))
+                    .child(super::drag_motion::anchor(&self.window_id,&format!("t:{id}"),0.,0.,0.)).into_any_element()
             })
             .collect();
         let tail = self.line_after.as_deref() == Some("tiles");
@@ -1000,6 +1042,7 @@ impl RowContext {
         let first = tabs.first().cloned().unwrap_or_default();
         let (shell, w) = (self.shell.clone(), self.window_id.clone());
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(title.clone()),
@@ -1085,13 +1128,9 @@ impl RowContext {
             menus::tab_menu(&menu_shell, &menu_w, &menu_tab, cx);
         })
         .drag_threshold(4.)
-        .on_drag(drag, move |_, _, window, cx| {
+        .on_drag(drag, move |drag, grab, window, cx| {
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-            cx.new(|_| DragGhost {
-                title: ghost.0.clone(),
-                fill: ghost.1,
-                text: ghost.2,
-            })
+            super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
         })
         .into_any_element()
     }
@@ -1134,6 +1173,7 @@ impl RowContext {
         let rename_view = self.view.clone();
         let key = r.key.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
@@ -1218,13 +1258,9 @@ impl RowContext {
                 }
             })
             .drag_threshold(4.)
-            .on_drag(drag, move |_, _, window, cx| {
+            .on_drag(drag, move |drag, grab, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-                cx.new(|_| DragGhost {
-                    title: ghost.0.clone(),
-                    fill: ghost.1,
-                    text: ghost.2,
-                })
+                super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
             })
             .into_any_element()
     }
@@ -1276,6 +1312,7 @@ impl RowContext {
         let rename_view = self.view.clone();
         let key = r.key.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
@@ -1334,13 +1371,9 @@ impl RowContext {
                 }
             })
             .drag_threshold(4.)
-            .on_drag(drag, move |_, _, window, cx| {
+            .on_drag(drag, move |drag, grab, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-                cx.new(|_| DragGhost {
-                    title: ghost.0.clone(),
-                    fill: ghost.1,
-                    text: ghost.2,
-                })
+                super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
             })
             .into_any_element()
     }
@@ -1458,7 +1491,7 @@ impl RowContext {
 }
 
 /// The row a drop at a section's end draws its line under.
-fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
+pub(super) fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
     let last =
         |test: &dyn Fn(&Row) -> bool| rows.iter().rev().find(|r| test(r)).map(|r| r.key.clone());
     match tail {
