@@ -145,6 +145,7 @@ pub struct Icon {
     weight: u16,
     color: Rgba,
     spinning: bool,
+    spin_duration: std::time::Duration,
 }
 
 impl Icon {
@@ -155,12 +156,20 @@ impl Icon {
             weight: 400,
             color: gpui::rgba(0xffffffc7),
             spinning: false,
+            spin_duration: std::time::Duration::from_secs(1),
         }
     }
 
     /// Turns once a second, without making the view redraw; reduced motion keeps it still.
     pub fn spinning(mut self) -> Self {
         self.spinning = true;
+        self
+    }
+
+    /// Turns once per duration; reduced motion keeps it still.
+    pub fn spinning_for(mut self, duration: std::time::Duration) -> Self {
+        self.spinning = true;
+        self.spin_duration = duration;
         self
     }
 
@@ -197,7 +206,7 @@ impl RenderOnce for Icon {
                 let height = px(pixels.height.0 as f32 / PIXEL_SCALE);
                 if self.spinning {
                     let animation = gpui::TimedTransformation::rotation(
-                        std::time::Duration::from_secs(1),
+                        self.spin_duration,
                         gpui::Transformation::default(),
                     );
                     let tint = self.color.into();
@@ -215,11 +224,12 @@ impl RenderOnce for Icon {
                                 );
                             },
                         )
+                        .flex_none()
                         .w(width)
                         .h(height),
                     )
                 } else {
-                    frame.child(img(symbol).w(width).h(height))
+                    frame.child(img(symbol).flex_none().w(width).h(height))
                 }
             }
             None => frame,

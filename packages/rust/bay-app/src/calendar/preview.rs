@@ -158,7 +158,13 @@ pub fn card(
             })
             .child(
                 Icon::new("arrow.clockwise")
-                    .map(|icon| if loading { icon.spinning() } else { icon })
+                    .map(|icon| {
+                        if loading {
+                            icon.spinning_for(std::time::Duration::from_millis(900))
+                        } else {
+                            icon
+                        }
+                    })
                     .size(10.)
                     .weight(600)
                     .color(color(&theme.icon)),

@@ -301,7 +301,11 @@ pub fn render(
                 1.,
                 0.,
             );
-            let shown = spring.value(f64::from(t) * 0.65) as f32;
+            let shown = if t == 1. {
+                1.
+            } else {
+                spring.value(f64::from(t) * 0.65) as f32
+            };
             card.opacity(shown.clamp(0., 1.))
                 .scale(0.97 + shown * 0.03)
                 .mt(px(-10. * (1. - shown)))
