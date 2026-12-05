@@ -100,6 +100,12 @@ impl Render for LibraryPage {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
         self.search.update(cx, |field, cx| {
             field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
         });
         let form = form_colors(theme.dark);
         let title = div()

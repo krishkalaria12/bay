@@ -192,6 +192,14 @@ impl DownloadsPanel {
             return None;
         }
         let menu = self.menu.as_ref()?;
+        menu.field.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let kind = menu.kind;
         let filter = kind == MenuKind::Filter;
         let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);

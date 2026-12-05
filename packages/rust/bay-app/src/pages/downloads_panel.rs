@@ -497,8 +497,14 @@ impl Render for DownloadsPanel {
         }
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
         let placeholder = color(&theme.placeholder);
-        self.field
-            .update(cx, |field, cx| field.style(placeholder.into(), 20., cx));
+        self.field.update(cx, |field, cx| {
+            field.style(placeholder.into(), 20., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let reduced = crate::new_tab::motion::reduced(cx);
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));

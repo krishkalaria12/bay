@@ -72,6 +72,7 @@ pub struct TextInput {
     text_size: f32,
     metrics: Option<(f32, f32)>,
     tracking: f32,
+    height_bounds: Option<(f32, f32)>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -89,6 +90,7 @@ pub struct TextInput {
     reveal_cursor: bool,
     /// The column ↑ and ↓ keep while they repeat.
     goal_x: Option<Pixels>,
+    ink: Option<(gpui::Hsla, gpui::Hsla)>,
 }
 
 impl TextInput {
@@ -103,6 +105,7 @@ impl TextInput {
             text_size: 15.,
             metrics: None,
             tracking: 0.,
+            height_bounds: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -116,6 +119,15 @@ impl TextInput {
             scroll_y: px(0.),
             reveal_cursor: true,
             goal_x: None,
+            ink: None,
+        }
+    }
+
+    /// The caret's and the selection's colours (a TextInput's caretColor and selectionColor).
+    pub fn set_ink(&mut self, caret: gpui::Hsla, selection: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.ink != Some((caret, selection)) {
+            self.ink = Some((caret, selection));
+            cx.notify();
         }
     }
 
@@ -169,6 +181,28 @@ impl TextInput {
             self.reveal_cursor = true;
             cx.notify();
         }
+    }
+
+    /// Grows a multiline field with its wrapped rows, then scrolls within these content heights.
+    pub fn set_multiline_height(&mut self, min: f32, max: f32, cx: &mut Context<Self>) {
+        let min = min.max(1.);
+        let bounds = (min, max.max(min));
+        if self.height_bounds != Some(bounds) {
+            self.height_bounds = Some(bounds);
+            self.rows = self.rows.max(2);
+            self.reveal_cursor = true;
+            cx.notify();
+        }
+    }
+
+    /// The visible text area, before this field's inset.
+    pub fn viewport_height(&self) -> Pixels {
+        let line = f32::from(self.line_height());
+        px(self
+            .height_bounds
+            .map_or(line * self.rows as f32, |(min, max)| {
+                (line * self.layout.len() as f32).clamp(min, max)
+            }))
     }
 
     /// The placeholder's colour (the theme's), and the text's size in points.
@@ -374,7 +408,7 @@ impl TextInput {
     /// A multi-line field scrolls its rows; when they all fit, the scroll goes to what holds the field.
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = self.line_height();
-        let most = (line_height * (self.layout.len() as f32 - self.rows as f32)).max(px(0.));
+        let most = (line_height * self.layout.len() as f32 - self.viewport_height()).max(px(0.));
         if self.rows == 1 || most <= px(0.) {
             cx.propagate();
             return;
@@ -956,7 +990,7 @@ impl Render for TextInput {
             .text_size(px(self.text_size))
             .child(
                 div()
-                    .h(px(line * self.rows as f32 + padding * 2.))
+                    .h(self.viewport_height() + px(padding * 2.))
                     .w_full()
                     .p(px(padding))
                     .child(element::TextElement { input: cx.entity() }),

@@ -45,7 +45,7 @@ impl Element for TextElement {
         let input = self.input.read(cx);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = (input.line_height() * input.rows as f32).into();
+        style.size.height = input.viewport_height().into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -189,7 +189,7 @@ impl Element for TextElement {
             scroll_x = scroll_x.min((width - room).max(px(0.))).max(px(0.));
             scroll_y = px(0.);
         } else {
-            let height = line_height * input.rows as f32;
+            let height = bounds.size.height;
             let top = line_height * cursor_row as f32;
             if input.reveal_cursor {
                 if top < scroll_y {
@@ -229,7 +229,7 @@ impl Element for TextElement {
                     ),
                     input
                         .selection_color
-                        .unwrap_or_else(|| rgba(0x3311ff30).into()),
+                        .unwrap_or_else(|| input.ink.map_or(rgba(0x3311ff30).into(), |ink| ink.1)),
                 ));
             }
         }
@@ -242,7 +242,7 @@ impl Element for TextElement {
                     ),
                     size(px(2.), line_height),
                 ),
-                gpui::blue(),
+                input.ink.map_or(gpui::blue(), |ink| ink.0),
             )
         });
         PrepaintState {
@@ -303,13 +303,17 @@ impl Element for TextElement {
                 window.paint_quad(cursor);
             }
         });
-        self.input.update(cx, |input, _| {
+        self.input.update(cx, |input, cx| {
+            let before = input.viewport_height();
             input.layout = std::mem::take(&mut prepaint.lines);
             input.laid_out = laid_out;
             input.last_bounds = Some(bounds);
             input.scroll_x = prepaint.scroll_x;
             input.scroll_y = prepaint.scroll_y;
             input.reveal_cursor = false;
+            if before != input.viewport_height() {
+                cx.notify();
+            }
         });
     }
 }

@@ -563,6 +563,18 @@ impl Render for Editor {
         let Some(b) = boost(&self.id, cx) else {
             return div().into_any_element();
         };
+        for field in [&self.css, &self.script] {
+            field.update(cx, |field, cx| {
+                field.style(bay_widgets::color(&theme.text_tertiary).into(), 11., cx);
+                field.set_metrics(15., 0., cx);
+                field.set_ink(
+                    bay_widgets::color(&theme.text_primary).into(),
+                    bay_widgets::color(&theme.selection).into(),
+                    cx,
+                );
+                field.set_multiline_height(134., 264., cx);
+            });
+        }
         view::panel(self, &b, &theme, window, cx)
     }
 }
@@ -629,7 +641,7 @@ pub fn dev(shell: &Entity<Shell>, args: &Value, cx: &mut App) -> Value {
 pub fn describe(cx: &App) -> Value {
     let editors: serde_json::Map<String, Value> = cx.try_global::<Editors>().map(|s| s.0.iter().map(|(window, e)| {
         let e = e.read(cx);
-        (window.clone(), json!({"id":e.id,"tab":e.tab,"wheel":e.wheel_bounds.get().map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)])}))
+        (window.clone(), json!({"id":e.id,"tab":e.tab,"wheel":e.wheel_bounds.get().map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]),"codeFieldHeights":[f32::from(e.css.read(cx).viewport_height()),f32::from(e.script.read(cx).viewport_height())]}))
     }).collect()).unwrap_or_default();
     json!({"document":crate::library::state(cx).map(|s| &s.boosts.0),"editors":editors})
 }

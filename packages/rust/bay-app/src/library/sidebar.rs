@@ -300,6 +300,12 @@ impl Render for LibrarySidebar {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
         self.search.update(cx, |field, cx| {
             field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
         });
         if let Some(section) = sidebar_section(&self.window_id, cx) {
             self.follow(section, cx);

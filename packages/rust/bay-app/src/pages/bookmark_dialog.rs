@@ -111,6 +111,7 @@ impl BookmarkDialogView {
             .unwrap_or_default();
         let placeholder = match &request.dialog {
             Dialog::AllTabs { .. } => "Tabs",
+            Dialog::Editor { .. } => "",
             _ => "Name",
         };
         let name = cx.new(|cx| {
@@ -375,7 +376,15 @@ impl Render for BookmarkDialogView {
         let theme = page_theme(&self.shell, &self.request.window_id, window, cx);
         let placeholder = color(&theme.text_tertiary);
         for input in [&self.name, &self.url] {
-            input.update(cx, |input, cx| input.style(placeholder.into(), 13., cx));
+            input.update(cx, |input, cx| {
+                input.style(placeholder.into(), 13., cx);
+                input.set_metrics(16., 0., cx);
+                input.set_ink(
+                    color(&theme.text_primary).into(),
+                    color(&theme.selection).into(),
+                    cx,
+                );
+            });
         }
         // The page panel's shadow is 24 round, 10 down; the editor sheet's 30 and 12.
         let panel = |d: gpui::Div, radius: f32, y: f32| {
