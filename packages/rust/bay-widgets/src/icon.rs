@@ -215,11 +215,14 @@ impl RenderOnce for Icon {
                                 );
                             },
                         )
+                        .flex_none()
                         .w(width)
                         .h(height),
                     )
                 } else {
-                    frame.child(img(symbol).w(width).h(height))
+                    // At its own size even when it's wider or taller than the frame: shrunk to the frame, a
+                    // symbol drew at about four fifths of its point size.
+                    frame.child(img(symbol).flex_none().w(width).h(height))
                 }
             }
             None => frame,
