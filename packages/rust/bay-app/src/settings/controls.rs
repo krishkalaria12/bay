@@ -18,6 +18,27 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static BOUNDS: std::cell::RefCell<std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static FIELDS: std::cell::RefCell<Vec<gpui::WeakEntity<bay_widgets::text_input::TextInput>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn remember_field(field: &Entity<bay_widgets::text_input::TextInput>) {
+    FIELDS.with_borrow_mut(|fields| fields.push(field.downgrade()));
+}
+
+pub fn style_fields(theme: &Theme, cx: &mut App) {
+    FIELDS.with_borrow_mut(|fields| {
+        fields.retain(|field| {
+            let Some(field) = field.upgrade() else {
+                return false;
+            };
+            field.update(cx, |field, cx| {
+                field.set_selection_color(color(&theme.selection).into(), cx);
+                field.set_placeholder_color(color(&theme.text_tertiary).into(), cx);
+                field.set_tab_navigation(true, cx);
+            });
+            true
+        })
+    });
 }
 
 /// Layout measurements for the background harness, with no input or field contents.

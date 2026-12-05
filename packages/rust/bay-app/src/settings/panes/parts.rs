@@ -213,6 +213,7 @@ pub fn text_field(
         f.move_to_end(cx);
         f
     });
+    crate::settings::controls::remember_field(&field);
     cx.subscribe(&field, |_, _, _: &TextChanged, cx| cx.notify())
         .detach();
     field

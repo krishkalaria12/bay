@@ -337,6 +337,7 @@ pub fn new_field(
         f.move_to_end(cx);
         f
     });
+    crate::settings::controls::remember_field(&input);
     cx.subscribe(
         &input,
         |_, _, _: &bay_widgets::text_input::TextChanged, cx| cx.notify(),

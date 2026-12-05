@@ -35,7 +35,7 @@ fn edit_space_in_window(
 
 /// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
 pub(super) fn spaces(
-    view: &SettingsWindow,
+    view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
@@ -92,29 +92,49 @@ pub(super) fn spaces(
             })
             .into_any_element()
     };
-    let rows: Vec<AnyElement> = list
+    let ids: Vec<String> = list.iter().map(|(id, ..)| id.clone()).collect();
+    view.space_reorder.follow(&ids);
+    let now = crate::motion::now();
+    let rows: Vec<(bool, AnyElement)> = list
         .iter()
         .enumerate()
         .map(|(index, (id, name, icon, colour, theme_colour))| {
             let is_default = *id == default;
             let (open_id, menu_id, shell_menu) = (id.clone(), id.clone(), shell.clone());
-            let drag = SpaceDrag {
-                id: id.clone(),
-                name: SharedString::from(name.clone()),
-            };
-            div()
+            let press_id = id.clone();
+            let lifted = view.space_reorder.lifted(id);
+            let offset = view.space_reorder.offset(id, now) as f32;
+            let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
-                .on_drag(drag, |drag, _, _, cx| {
-                    gpui::AppContext::new(cx, |_| SpaceGhost(drag.name.clone()))
+                .relative()
+                .top(px(offset))
+                .child(crate::settings::controls::probe(format!("space-row-{id}")))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                        this.space_reorder
+                            .press(&press_id, f64::from(f32::from(event.position.y)));
+                    }),
+                )
+                .h(px(
+                    SPACE_ROW - if index == 0 { 0. } else { 1. } + if lifted { 2. } else { 0. }
+                ))
+                .when(lifted, |d| {
+                    d.rounded(px(8.))
+                        .border(px(1.))
+                        .border_color(color(form.group_border))
+                        .bg(color(&theme.panel))
                 })
-                .h(px(SPACE_ROW - if index == 0 { 0. } else { 1. }))
                 .pl(px(8.))
                 .pr(px(12.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .hover(|d| d.bg(color(form.selected)))
+                .when(!lifted, |d| d.hover(|d| d.bg(color(form.selected))))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.space_reorder.suppress_click {
+                        return;
+                    }
                     this.nav.go("spaces", Some(&open_id));
                     cx.notify();
                 }))
@@ -199,7 +219,15 @@ pub(super) fn spaces(
                                 .color(color(&theme.text_tertiary)),
                         ),
                 )
-                .into_any_element()
+                .into_any_element();
+            (
+                lifted,
+                if lifted {
+                    gpui::deferred(row).with_priority(1).into_any_element()
+                } else {
+                    row
+                },
+            )
         })
         .collect();
     vec![
@@ -221,50 +249,7 @@ pub(super) fn spaces(
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
             })))
             .into_any_element(),
-        {
-            let ids: Vec<String> = list.iter().map(|(id, ..)| id.clone()).collect();
-            let drop_at = view.space_drop;
-            let line = color(form.accent);
-            div()
-                .id("space-list")
-                .relative()
-                .on_drag_move::<SpaceDrag>(cx.listener(|this, event: &gpui::DragMoveEvent<SpaceDrag>, _, cx| {
-                    let pos = event.event.position;
-                    let next = event.bounds.contains(&pos).then(|| {
-                        let y = f32::from(pos.y - event.bounds.top());
-                        (y / SPACE_ROW).round().max(0.) as usize
-                    });
-                    if this.space_drop != next {
-                        this.space_drop = next;
-                        cx.notify();
-                    }
-                }))
-                .on_drop::<SpaceDrag>(cx.listener({
-                    let ids = ids.clone();
-                    move |this, drag: &SpaceDrag, _, cx| {
-                        let Some(at) = this.space_drop.take() else {
-                            return;
-                        };
-                        let order = bay_runtime::settings_nav::reordered(&ids, &drag.id, at);
-                        update_store(&this.shell, cx, |b| b.reorder_spaces(&order));
-                        cx.notify();
-                    }
-                }))
-                .child(space_list(theme, rows))
-                .when_some(drop_at, |d, at| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(8.))
-                            .right(px(8.))
-                            .top(px(at as f32 * SPACE_ROW - 1.))
-                            .h(px(2.))
-                            .rounded(px(1.))
-                            .bg(line),
-                    )
-                })
-                .into_any_element()
-        },
+        space_list(theme, rows),
     ]
 }
 
@@ -638,53 +623,73 @@ fn space_stats(b: &bay_state::Browser, space: &str) -> String {
 const SPACE_ROW: f32 = 46.;
 
 /// The spaces' box (SpaceList): a group with a 10-point radius, a line between rows.
-fn space_list(theme: &Theme, rows: Vec<AnyElement>) -> AnyElement {
+fn space_list(theme: &Theme, rows: Vec<(bool, AnyElement)>) -> AnyElement {
     let form = form_colors(theme.dark);
     div()
         .rounded(px(10.))
         .bg(color(form.group))
         .border(px(1.))
         .border_color(color(form.group_border))
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().flat_map(move |(i, row)| {
-            let line = (i > 0).then(|| {
-                div()
-                    .h(px(1.))
-                    .mx(px(12.))
-                    .bg(color(form.separator))
-                    .into_any_element()
-            });
-            line.into_iter().chain([row])
-        }))
+        .children(
+            rows.into_iter()
+                .enumerate()
+                .flat_map(move |(i, (lifted, row))| {
+                    let line = (i > 0 && !lifted).then(|| {
+                        div()
+                            .h(px(1.))
+                            .mx(px(12.))
+                            .bg(color(form.separator))
+                            .into_any_element()
+                    });
+                    line.into_iter().chain([row])
+                }),
+        )
         .into_any_element()
 }
 
-/// A space being dragged in Settings › Spaces.
-#[derive(Clone)]
-pub struct SpaceDrag {
-    id: String,
-    name: SharedString,
-}
-
-struct SpaceGhost(SharedString);
-
-impl gpui::Render for SpaceGhost {
-    fn render(&mut self, window: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-        let dark = matches!(
-            window.appearance(),
-            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        );
-        div()
-            .h(px(40.))
-            .w(px(260.))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .rounded(px(8.))
-            .bg(color(if dark { "#3A3A3C" } else { "#FFFFFF" }))
-            .shadow_lg()
-            .text_size(px(13.))
-            .text_color(color(if dark { "#FFFFFF" } else { "#1D1D1F" }))
-            .child(self.0.clone())
+/// Tracks only events delivered to this Settings window, including a release outside the list.
+pub fn drag_events(
+    view: &mut SettingsWindow,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    if view.nav.pane != "spaces" || view.nav.space_id.is_some() {
+        return;
     }
+    if view.space_reorder.moving(crate::motion::now()) {
+        cx.on_next_frame(window, |_, _, cx| cx.notify());
+    }
+    let this = cx.entity().downgrade();
+    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+        if phase != gpui::DispatchPhase::Capture
+            || event.pressed_button != Some(gpui::MouseButton::Left)
+        {
+            return;
+        }
+        let reduced = cx.reduce_motion();
+        let _ = this.update(cx, |view, cx| {
+            let crossed = view.space_reorder.move_to(
+                f64::from(f32::from(event.position.y)),
+                crate::motion::now(),
+                reduced,
+            );
+            if crossed && std::env::var_os("BAY_BACKGROUND").is_none() {
+                crate::motion::haptic("alignment");
+            }
+            cx.notify();
+        });
+    });
+    let this = cx.entity().downgrade();
+    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+        if phase != gpui::DispatchPhase::Capture || event.button != gpui::MouseButton::Left {
+            return;
+        }
+        let reduced = cx.reduce_motion();
+        let _ = this.update(cx, |view, cx| {
+            if let Some(order) = view.space_reorder.end(true, crate::motion::now(), reduced) {
+                update_store(&view.shell, cx, |b| b.reorder_spaces(&order));
+            }
+            cx.notify();
+        });
+    });
 }

@@ -5,6 +5,7 @@ pub mod autofill;
 pub mod extensions;
 pub mod passwords;
 pub mod privacy;
+pub mod reorder;
 pub mod sync;
 pub mod toggle;
 

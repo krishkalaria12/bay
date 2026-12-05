@@ -56,8 +56,7 @@ pub struct SettingsWindow {
     marks: u64,
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
-    /// Where a space dragged in the Spaces pane would land.
-    pub space_drop: Option<usize>,
+    pub space_reorder: bay_runtime::settings_panes::reorder::Reorder,
     /// Advanced's web engine rows: Chromium's version, and Widevine's (None until asked; Some(None) when absent).
     pub chromium_version: Option<String>,
     pub widevine: Option<Option<String>>,
@@ -214,6 +213,7 @@ impl SettingsWindow {
         window.focus(&focus, cx);
         let search = cx.new(|cx| TextInput::new("Search", cx));
         let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
+        controls::remember_field(&awake_field);
         for field in [&search, &awake_field] {
             cx.subscribe_in(
                 field,
@@ -251,7 +251,7 @@ impl SettingsWindow {
             scroll_to_mark: false,
             marks: 0,
             icon_grid: None,
-            space_drop: None,
+            space_reorder: Default::default(),
             chromium_version: None,
             widevine: None,
             asked_engine: false,
@@ -271,13 +271,15 @@ impl SettingsWindow {
     ) {
         let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
             let value = value.to_owned();
-            cx.new(|cx| {
+            let field = cx.new(|cx| {
                 let mut f = TextInput::new(placeholder, cx);
                 f.set_text_size(13., cx);
                 f.set_text(value, cx);
                 f.move_to_end(cx);
                 f
-            })
+            });
+            controls::remember_field(&field);
+            field
         };
         let name = field("Wikipedia", values.0, cx);
         let keyword = field("w", values.1, cx);
@@ -384,6 +386,7 @@ impl SettingsWindow {
                 f.move_to_end(cx);
                 f
             });
+            controls::remember_field(&field);
             let space = id.clone();
             cx.subscribe_in(
                 &field,
@@ -1000,6 +1003,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
         if self.rendered_pane != pane_key {
+            self.space_reorder.cancel_on_exit(crate::motion::now());
             self.rendered_pane = pane_key;
             self.scroll.set_offset(point(px(0.), px(0.)));
             self.pane_state.recording = None;
@@ -1045,8 +1049,11 @@ impl Render for SettingsWindow {
             gpui::Hsla::from(color(&theme.placeholder)),
             gpui::Hsla::from(color(&theme.text_tertiary)),
         );
-        self.search
-            .update(cx, |f, cx| f.style(placeholder, 13., cx));
+        self.search.update(cx, |f, cx| {
+            f.style(placeholder, 13., cx);
+            f.set_selection_color(color(&theme.selection).into(), cx);
+            f.set_tab_navigation(true, cx);
+        });
         self.awake_field
             .update(cx, |f, cx| f.style(tertiary, 13., cx));
         let title = {
@@ -1064,6 +1071,8 @@ impl Render for SettingsWindow {
         self.ask_engine(cx);
         let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
+        controls::style_fields(&theme, cx);
+        panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
@@ -1076,6 +1085,21 @@ impl Render for SettingsWindow {
             // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
             .line_height(gpui::relative(1.23))
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = e.keystroke.modifiers;
+                if e.keystroke.key == "tab"
+                    && !modifiers.platform
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.function
+                {
+                    if modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 panes::sheet_key(this, e, window, cx)
             }))
             .child(self.sidebar(&theme, cx))
