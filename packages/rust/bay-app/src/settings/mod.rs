@@ -1079,7 +1079,7 @@ impl Render for SettingsWindow {
         let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
         controls::style_fields(&theme, cx);
-        panes::space_drag_events(self, window, cx);
+        let drag_listeners = panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
         div()
@@ -1109,6 +1109,7 @@ impl Render for SettingsWindow {
                 }
                 panes::sheet_key(this, e, window, cx)
             }))
+            .children(drag_listeners)
             .child(self.sidebar(&theme, cx))
             .child(
                 div()

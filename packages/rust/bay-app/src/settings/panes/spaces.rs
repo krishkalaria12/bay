@@ -647,49 +647,61 @@ fn space_list(theme: &Theme, rows: Vec<(bool, AnyElement)>) -> AnyElement {
         .into_any_element()
 }
 
-/// Tracks only events delivered to this Settings window, including a release outside the list.
+/// Tracks only events delivered to this Settings window, including a release outside the list. Window mouse
+/// listeners may only be added while painting, so a canvas registers them each frame the list is shown.
 pub fn drag_events(
     view: &mut SettingsWindow,
     window: &mut gpui::Window,
     cx: &mut Context<SettingsWindow>,
-) {
+) -> Option<AnyElement> {
     if view.nav.pane != "spaces" || view.nav.space_id.is_some() {
-        return;
+        return None;
     }
     if view.space_reorder.moving(crate::motion::now()) {
         cx.on_next_frame(window, |_, _, cx| cx.notify());
     }
     let this = cx.entity().downgrade();
-    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
-        if phase != gpui::DispatchPhase::Capture
-            || event.pressed_button != Some(gpui::MouseButton::Left)
-        {
-            return;
-        }
-        let reduced = cx.reduce_motion();
-        let _ = this.update(cx, |view, cx| {
-            let crossed = view.space_reorder.move_to(
-                f64::from(f32::from(event.position.y)),
-                crate::motion::now(),
-                reduced,
-            );
-            if crossed && std::env::var_os("BAY_BACKGROUND").is_none() {
-                crate::motion::haptic("alignment");
-            }
-            cx.notify();
-        });
-    });
-    let this = cx.entity().downgrade();
-    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-        if phase != gpui::DispatchPhase::Capture || event.button != gpui::MouseButton::Left {
-            return;
-        }
-        let reduced = cx.reduce_motion();
-        let _ = this.update(cx, |view, cx| {
-            if let Some(order) = view.space_reorder.end(true, crate::motion::now(), reduced) {
-                update_store(&view.shell, cx, |b| b.reorder_spaces(&order));
-            }
-            cx.notify();
-        });
-    });
+    let listeners = gpui::canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let moved = this.clone();
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture
+                    || event.pressed_button != Some(gpui::MouseButton::Left)
+                {
+                    return;
+                }
+                let reduced = cx.reduce_motion();
+                let _ = moved.update(cx, |view, cx| {
+                    let crossed = view.space_reorder.move_to(
+                        f64::from(f32::from(event.position.y)),
+                        crate::motion::now(),
+                        reduced,
+                    );
+                    if crossed && std::env::var_os("BAY_BACKGROUND").is_none() {
+                        crate::motion::haptic("alignment");
+                    }
+                    cx.notify();
+                });
+            });
+            let released = this.clone();
+            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || event.button != gpui::MouseButton::Left
+                {
+                    return;
+                }
+                let reduced = cx.reduce_motion();
+                let _ = released.update(cx, |view, cx| {
+                    if let Some(order) = view.space_reorder.end(true, crate::motion::now(), reduced)
+                    {
+                        update_store(&view.shell, cx, |b| b.reorder_spaces(&order));
+                    }
+                    cx.notify();
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0();
+    Some(listeners.into_any_element())
 }
