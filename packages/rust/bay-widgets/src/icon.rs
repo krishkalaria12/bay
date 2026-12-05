@@ -191,7 +191,8 @@ impl RenderOnce for Icon {
             .justify_center();
         match image(&self.name, self.size, self.weight, self.color) {
             Some(symbol) => {
-                // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point.
+                // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point. A symbol's image is
+                // usually larger than its point size; it stays whole, centred on the frame (SymbolView's scaleNone).
                 let pixels = symbol.size(0);
                 let width = px(pixels.width.0 as f32 / PIXEL_SCALE);
                 let height = px(pixels.height.0 as f32 / PIXEL_SCALE);
@@ -215,11 +216,12 @@ impl RenderOnce for Icon {
                                 );
                             },
                         )
+                        .flex_none()
                         .w(width)
                         .h(height),
                     )
                 } else {
-                    frame.child(img(symbol).w(width).h(height))
+                    frame.child(img(symbol).flex_none().w(width).h(height))
                 }
             }
             None => frame,
