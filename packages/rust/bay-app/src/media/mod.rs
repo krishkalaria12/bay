@@ -99,6 +99,7 @@ impl Media {
         state["sent"] = json!(self.sent);
         state["player"] = json!(self.player);
         state["testMode"] = json!(test_mode());
+        state["sessionAnchor"] = json!(self.state.session_list.as_ref().map(|l| l.anchor));
         state
     }
 
@@ -844,6 +845,11 @@ pub fn dev(shell: &mut Shell, command: &Value, cx: &mut Context<Shell>) {
     }
     let number = |k: &str| command.get(k).and_then(Value::as_f64).unwrap_or(0.);
     match text("do").as_deref() {
+        Some("fixtureCast") if test_mode() => {
+            if let Ok(dialog) = serde_json::from_value(command["payload"].clone()) {
+                shell.media.state.casts.dialog(dialog, Some(&tab));
+            }
+        }
         Some("toggle") => send(shell, &tab, MediaCommand::Toggle),
         Some("next") => send(shell, &tab, MediaCommand::Next),
         Some("previous") => send(shell, &tab, MediaCommand::Previous),

@@ -44,17 +44,22 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
                 cx.default_global::<Evidence>().snapshot = value;
             });
         }
-        Some("trace") => {
+        Some("trace") | Some("newMenuTrace") => {
+            let menu_trace = command["do"] == "newMenuTrace";
+            let close_at = command["closeAt"].as_u64();
             let shell = shell.clone();
             let state = cx.default_global::<Evidence>();
             state.generation += 1;
             state.trace.clear();
             let generation = state.generation;
             cx.spawn(async move |cx| {
-                for _ in 0..=25 {
+                for frame in 0..=25 {
                     let keep = cx.update(|cx| {
                         if cx.default_global::<Evidence>().generation != generation {
                             return false;
+                        }
+                        if menu_trace && (frame == 0 || close_at == Some(frame)) {
+                            crate::sidebar::new_menu::toggle(&shell, &id, cx);
                         }
                         let value = snapshot(&shell, &id, cx);
                         cx.default_global::<Evidence>().trace.push(value);
