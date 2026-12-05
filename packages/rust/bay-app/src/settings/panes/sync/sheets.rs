@@ -75,6 +75,8 @@ fn sheet_frame(
             .flex_col()
             .rounded(px(14.))
             .bg(color(&theme.panel))
+            .border(px(0.5))
+            .border_color(color(&theme.panel_border))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
                 offset: gpui::point(px(0.), px(12.)),
@@ -86,16 +88,7 @@ fn sheet_frame(
             .text_color(color(&theme.text_primary))
             .whitespace_normal()
             .on_click(|_, _, cx| cx.stop_propagation())
-            .children(body)
-            // Surface's border is painted over its content box, outside Yoga's padding calculation.
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(14.))
-                    .border(px(0.5))
-                    .border_color(color(&theme.panel_border)),
-            ),
+            .children(body),
     );
     div()
         .absolute()

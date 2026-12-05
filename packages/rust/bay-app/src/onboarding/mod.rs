@@ -454,7 +454,13 @@ impl Render for OnboardingView {
         let height = card_h.min((f32::from(viewport.height) - margin * 2.).max(0.));
         let leaving = self.state.leaving;
         let body = match self.state.step {
-            Step::Import => handoff::render(self, width, height, window, cx),
+            Step::Import => handoff::render(
+                self,
+                (width - 1.).max(0.),
+                (height - 1.).max(0.),
+                window,
+                cx,
+            ),
             _ => steps::render(self, &colors, window, cx),
         };
         let status = (self.state.step != Step::Import)
@@ -509,6 +515,8 @@ impl Render for OnboardingView {
                     .rounded(px(20.))
                     .overflow_hidden()
                     .bg(colors.card)
+                    .border(px(0.5))
+                    .border_color(colors.card_border)
                     .shadow(vec![gpui::BoxShadow {
                         color: gpui::hsla(0., 0., 0., 0.28),
                         offset: gpui::point(px(0.), px(18.)),
@@ -518,14 +526,6 @@ impl Render for OnboardingView {
                     }])
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(body)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(20.))
-                            .border(px(0.5))
-                            .border_color(colors.card_border),
-                    )
                     .with_animation(
                         gpui::ElementId::Name(key.into()),
                         // In on Animated's spring (tension 60, friction 9); out over 420 ms, easing in (cubic).

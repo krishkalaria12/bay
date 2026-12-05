@@ -347,6 +347,8 @@ impl CaptureLayer {
             .gap(px(2.))
             .rounded(px(12.))
             .bg(color(fill))
+            .border(px(0.5))
+            .border_color(color(edge))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
                 offset: gpui::point(px(0.), px(6.)),
@@ -399,14 +401,6 @@ impl CaptureLayer {
                         let (shell, tab) = close.clone();
                         shell.update(cx, |s, cx| super::close(s, &tab, cx));
                     }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(12.))
-                    .border(px(0.5))
-                    .border_color(color(edge)),
             );
         let above = placed.bar_above;
         let bar = div()
