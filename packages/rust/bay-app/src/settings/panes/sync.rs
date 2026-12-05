@@ -217,6 +217,7 @@ pub(super) fn pane(
     }
     let mut out = vec![
         kit::note(model::INTRO, 12.5, &theme.text_secondary)
+            .line_height(px(17.))
             .mt(px(20.))
             .into_any_element(),
     ];
@@ -259,19 +260,32 @@ fn choose_folder(cx: &mut Context<SettingsWindow>) {
     .detach();
 }
 
-fn turn_on(cx: &mut Context<SettingsWindow>) {
+fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    if view.pane_state.sync_busy {
+        return;
+    }
     let Some(handle) = crate::sync::handle() else {
         return;
     };
+    view.pane_state.sync_busy = true;
+    view.pane_state.sync_failure = None;
+    cx.notify();
     let folder = crate::sync::folder_info().path;
-    answered(
-        handle.turn_on(&folder),
-        cx,
-        |view, result, cx| match result {
-            Ok(()) => show(view, "kit", cx),
-            Err(error) => view.pane_state.sync_failure = Some(error),
-        },
-    );
+    let answer = handle.turn_on(&folder);
+    cx.spawn(async move |this, cx| {
+        let result = answer
+            .await
+            .unwrap_or_else(|_| Err("Sync stopped.".to_owned()));
+        let _ = this.update(cx, |view, cx| {
+            view.pane_state.sync_busy = false;
+            match result {
+                Ok(()) => show(view, "kit", cx),
+                Err(error) => view.pane_state.sync_failure = Some(error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 // MARK: Off
@@ -316,7 +330,7 @@ fn off(
                             MenuItem::action("phrase", "Enter Recovery Phrase"),
                         ];
                         match show_menu(&items).as_deref() {
-                            Some("new") => turn_on(cx),
+                            Some("new") => turn_on(view, cx),
                             Some("phrase") => show(view, "phrase", cx),
                             _ => {}
                         }
@@ -332,16 +346,17 @@ fn off(
             .child(
                 kit::button(
                     "sync-turn-on",
-                    "Turn On Sync",
+                    if view.pane_state.sync_busy {
+                        "Turning On…"
+                    } else {
+                        "Turn On Sync"
+                    },
                     Kind::Primary,
-                    !no_icloud,
+                    !no_icloud && !view.pane_state.sync_busy,
                     theme,
                 )
-                .when(!no_icloud, |b| {
-                    b.on_click(cx.listener(|view, _, _, cx| {
-                        view.pane_state.sync_failure = None;
-                        turn_on(cx);
-                    }))
+                .when(!no_icloud && !view.pane_state.sync_busy, |b| {
+                    b.on_click(cx.listener(|view, _, _, cx| turn_on(view, cx)))
                 }),
             )
     };
@@ -492,9 +507,18 @@ fn on(
                 .flex()
                 .gap(px(6.))
                 .child(
-                    Icon::new("exclamationmark.circle.fill")
-                        .size(11.)
-                        .color(color(form.destructive)),
+                    div()
+                        .w(px(14.))
+                        .h(px(15.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("exclamationmark.circle.fill")
+                                .size(11.)
+                                .color(color(form.destructive)),
+                        ),
                 )
                 .child(kit::note(error, 11.5, &theme.text_secondary).flex_1())
                 .into_any_element(),

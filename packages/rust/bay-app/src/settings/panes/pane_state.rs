@@ -59,6 +59,7 @@ pub struct PaneState {
     pub asking_passkeys: bool,
     pub sync_sheet: Option<super::sync::SyncSheet>,
     pub sync_failure: Option<String>,
+    pub sync_busy: bool,
 }
 
 impl PaneState {
