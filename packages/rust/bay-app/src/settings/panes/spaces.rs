@@ -469,7 +469,7 @@ pub(super) fn space_details(
                     Some(
                         div()
                             .flex()
-                            .gap(px(4.))
+                            .gap(px(7.))
                             .children(swatches)
                             .into_any_element(),
                     ),
