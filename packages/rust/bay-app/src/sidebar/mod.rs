@@ -399,6 +399,9 @@ fn header_tools(
         let shell = view.shell.clone();
         let tab = tab_id.clone();
         let menu = (view.shell.clone(), tab_id.clone());
+        let middle = (view.shell.clone(), tab_id.clone());
+        let click_window = view.id.clone();
+        let middle_window = view.id.clone();
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
             .tooltip(bay_widgets::tooltip(match run {
@@ -410,9 +413,24 @@ fn header_tools(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 // Back's and Forward's lists.
-                if let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
+                if enabled && let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
                     cx.stop_propagation();
                     menu.0.read(cx).history_menu(tab, run == "back");
+                }
+            })
+            .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
+                if enabled && let ("back" | "forward", Some(tab)) = (run, middle.1.as_ref()) {
+                    cx.stop_propagation();
+                    middle.0.update(cx, |shell, cx| {
+                        shell.toolbar_history(
+                            tab,
+                            run == "back",
+                            &middle_window,
+                            event.modifiers,
+                            true,
+                            cx,
+                        )
+                    });
                 }
             })
             .on_click(move |event, _, cx| {
@@ -422,16 +440,17 @@ fn header_tools(
                 let Some(tab) = tab.clone() else {
                     return;
                 };
-                let run = if run == "reload" && event.modifiers().shift {
-                    "reloadIgnoringCache"
-                } else {
-                    run
-                };
                 shell.update(cx, |shell, cx| match run {
-                    "back" | "forward" => {
-                        if shell.go(&tab, run == "back") {
-                            shell.changed(cx);
-                        }
+                    "back" | "forward" => shell.toolbar_history(
+                        &tab,
+                        run == "back",
+                        &click_window,
+                        event.modifiers(),
+                        false,
+                        cx,
+                    ),
+                    "reload" | "stop" => {
+                        shell.toolbar_reload(&tab, &click_window, event.modifiers(), cx)
                     }
                     _ => shell.tab_command(&tab, run),
                 });

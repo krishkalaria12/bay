@@ -95,6 +95,7 @@ pub enum Inbound {
         back: bool,
         json: Option<String>,
     },
+    ToolbarHistory(crate::toolbar_actions::HistoryReply),
     /// The page's history for a held swipe's list.
     SwipeList {
         tab_id: String,
@@ -1418,6 +1419,7 @@ impl Shell {
                 crate::commands::run(self, &id, cx)
             }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::ToolbarHistory(reply) => self.toolbar_history_read(reply),
             Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
             Inbound::Media(reply) => crate::media::reply(self, reply, cx),
             Inbound::HistoryMenu { tab_id, back, json } => {

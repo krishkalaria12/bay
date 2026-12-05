@@ -92,6 +92,8 @@ mod toast;
 #[cfg(target_os = "macos")]
 mod tokens;
 #[cfg(target_os = "macos")]
+mod toolbar_actions;
+#[cfg(target_os = "macos")]
 mod translate;
 #[cfg(target_os = "macos")]
 mod window;
