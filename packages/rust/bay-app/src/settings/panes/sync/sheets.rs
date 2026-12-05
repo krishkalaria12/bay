@@ -838,7 +838,7 @@ fn delete_sheet(
         .mt(px(12.))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(7.))
         .role(gpui::Role::CheckBox)
         .aria_toggled(if understood {
             gpui::Toggled::True
@@ -859,8 +859,11 @@ fn delete_sheet(
                 .flex()
                 .items_center()
                 .justify_center()
-                .border(px(1.))
-                .border_color(color(form.control_border))
+                .when(!understood, |d| {
+                    d.bg(color(form.control))
+                        .border(px(1.))
+                        .border_color(color(form.control_border))
+                })
                 .when(understood, |d| {
                     d.bg(color(form.accent)).child(
                         Icon::new("checkmark")
@@ -872,7 +875,7 @@ fn delete_sheet(
         )
         .child(kit::note(
             "I understand this cannot be undone",
-            12.5,
+            13.,
             &theme.text_primary,
         ));
     vec![
