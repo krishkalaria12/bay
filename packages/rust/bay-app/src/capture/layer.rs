@@ -298,8 +298,6 @@ impl CaptureLayer {
             .id("capture-picture")
             .absolute()
             .rounded(px(6.))
-            .border(px(1.))
-            .border_color(gpui::hsla(0., 0., 1., 0.7))
             .bg(gpui::white())
             .overflow_hidden()
             .shadow(vec![gpui::BoxShadow {
@@ -312,6 +310,14 @@ impl CaptureLayer {
             .occlude()
             .role(Role::Image)
             .aria_label(SharedString::from(session.name.clone()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(6.))
+                    .border(px(1.))
+                    .border_color(gpui::hsla(0., 0., 1., 0.7)),
+            )
             .child(img(PathBuf::from(&image.path)).size_full())
             .with_animation(key.clone(), lift.clone(), move |p, t| {
                 let at = |a: f64, b: f64| px((a + (b - a) * f64::from(t)) as f32);
@@ -341,8 +347,6 @@ impl CaptureLayer {
             .gap(px(2.))
             .rounded(px(12.))
             .bg(color(fill))
-            .border(px(0.5))
-            .border_color(color(edge))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
                 offset: gpui::point(px(0.), px(6.)),
@@ -395,6 +399,14 @@ impl CaptureLayer {
                         let (shell, tab) = close.clone();
                         shell.update(cx, |s, cx| super::close(s, &tab, cx));
                     }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(12.))
+                    .border(px(0.5))
+                    .border_color(color(edge)),
             );
         let above = placed.bar_above;
         let bar = div()

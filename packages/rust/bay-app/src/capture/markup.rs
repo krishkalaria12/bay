@@ -882,8 +882,6 @@ impl Render for Editor {
             .rounded(px(14.))
             .overflow_hidden()
             .bg(color(fill))
-            .border(px(0.5))
-            .border_color(color(edge))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.5 } else { 0.22 }),
                 offset: gpui::point(px(0.), px(10.)),
@@ -897,6 +895,14 @@ impl Render for Editor {
             .child(self.header(&theme, cx))
             .child(div().h(px(0.5)).bg(hairline))
             .child(canvas_area)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(14.))
+                    .border(px(0.5))
+                    .border_color(color(edge)),
+            )
             .with_animation(
                 "markup-appear",
                 Animation::new(Duration::from_millis(180)).with_easing(|t| 1. - (1. - t).powi(3)),

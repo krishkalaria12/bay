@@ -1371,8 +1371,6 @@ impl Render for SpacePanel {
                 div()
                     .rounded(px(if self.look_only { 16. } else { 22. }))
                     .bg(color(&theme.panel))
-                    .border(px(0.5))
-                    .border_color(color(&theme.panel_border))
                     .shadow(vec![gpui::BoxShadow {
                         color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
                         offset: gpui::point(px(0.), px(if self.look_only { 8. } else { 10. })),
@@ -1387,6 +1385,14 @@ impl Render for SpacePanel {
                             .text_color(color(&theme.text_primary))
                             .when(!self.look_only, |d| d.child(header))
                             .child(body),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(if self.look_only { 16. } else { 22. }))
+                            .border(px(0.5))
+                            .border_color(color(&theme.panel_border)),
                     ),
             )
             .with_animation(
