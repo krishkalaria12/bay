@@ -134,6 +134,10 @@ impl TextInput {
         self.masked
     }
 
+    pub fn is_multiline(&self) -> bool {
+        self.rows > 1
+    }
+
     /// Makes the field `rows` rows tall (at least 2), its text wrapped: ↩ adds a line and ⌘↩ emits TextSubmitted.
     pub fn set_multiline(&mut self, rows: usize, cx: &mut Context<Self>) {
         let rows = rows.max(2);

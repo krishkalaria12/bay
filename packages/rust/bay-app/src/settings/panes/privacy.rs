@@ -1136,6 +1136,7 @@ fn filter_lists_sheet(
                         .child(check)
                         .child(
                             kit::note(&model::list_description(l), 11.5, &theme.text_secondary)
+                                .line_height(px(15.))
                                 .mt(px(2.)),
                         )
                         .into_any_element()
@@ -1152,6 +1153,7 @@ fn filter_lists_sheet(
             &theme.text_secondary,
         )
         .mt(px(4.))
+        .line_height(gpui::relative(1.23))
         .into_any_element(),
         div()
             .id("filter-lists-scroll")
@@ -1165,7 +1167,12 @@ fn filter_lists_sheet(
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(kit::note(&state.footnote(), 11.5, &theme.text_tertiary).flex_1())
+            .child(
+                kit::note(&state.footnote(), 11.5, &theme.text_tertiary)
+                    .line_height(gpui::relative(1.23))
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(kit::close_button("filter-lists-done", "Done", Kind::Primary, theme, cx))
             .into_any_element(),
     ];
@@ -1277,7 +1284,11 @@ fn site_sheet(
             .gap(px(8.))
             .child(reset)
             .child(clear)
-            .child(kit::note(&status, 12., &theme.text_secondary).flex_1())
+            .child(
+                kit::note(&status, 12., &theme.text_secondary)
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(kit::close_button(
                 "site-done",
                 "Done",
@@ -1476,7 +1487,9 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
                     11.5,
                     &theme.text_tertiary,
                 )
-                .flex_1(),
+                .line_height(px(15.))
+                .flex_1()
+                .min_w_0(),
             )
             .child(kit::close_button("whats-sent-done", "Done", Kind::Primary, theme, cx))
             .into_any_element(),
