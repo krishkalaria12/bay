@@ -163,6 +163,19 @@ pub fn pop_up(
     theme: &Theme,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> AnyElement {
+    pop_up_control(id, options, current, min_width, disabled, theme, chosen).into_any_element()
+}
+
+/// A pop-up kept as a styled element for a sheet's stretch constraint.
+pub fn pop_up_control(
+    id: impl Into<SharedString>,
+    options: Vec<Choice>,
+    current: &str,
+    min_width: f32,
+    disabled: bool,
+    theme: &Theme,
+    chosen: impl Fn(&str, &mut App) + 'static,
+) -> Stateful<Div> {
     let shown = options
         .iter()
         .find_map(|c| match c {
@@ -189,7 +202,6 @@ pub fn pop_up(
                 }
             })
         })
-        .into_any_element()
 }
 
 /// A text field the settings window redraws on as it's typed in, holding `value`.
@@ -255,6 +267,8 @@ pub fn sheet(
 ) -> AnyElement {
     let panel = div()
         .id(id)
+        .relative()
+        .child(crate::settings::controls::probe(format!("sheet-{id}")))
         .w(px(width))
         .max_h(gpui::relative(0.9))
         .p(px(20.))

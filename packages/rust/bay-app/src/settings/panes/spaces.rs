@@ -240,15 +240,15 @@ pub(super) fn spaces(
             .into_any_element(),
         section_header(theme, "New windows open with", None),
         group(theme, vec![row(theme, "Default space", Some("Used for new windows."), Some(picker))]),
-        div()
-            .flex()
-            .items_end()
-            .child(div().flex_1().child(section_header(theme, "Spaces", Some("Drag to reorder. ⌃1–⌃9 switch to the first nine."))))
-            .child(div().mb(px(8.)).child(crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
+        super::parts::header_with_action(
+            theme,
+            "Spaces",
+            Some("Drag to reorder. ⌃1–⌃9 switch to the first nine."),
+            vec![crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
                 let shell = shell.clone();
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
-            })))
-            .into_any_element(),
+            }).into_any_element()],
+        ),
         space_list(theme, rows),
     ]
 }

@@ -235,6 +235,8 @@ pub fn sheet_frame(
 ) -> AnyElement {
     let panel = div()
         .id(SharedString::from(format!("{id}-panel")))
+        .relative()
+        .child(crate::settings::controls::probe(format!("sheet-{id}")))
         .w(px(width))
         .max_h(gpui::relative(0.9))
         .p(px(20.))
@@ -307,7 +309,11 @@ pub fn labelled(label: &str, input: &Entity<TextInput>, theme: &Theme) -> AnyEle
         .mt(px(12.))
         .flex()
         .flex_col()
-        .child(note(label, 11.5, &theme.text_secondary).mb(px(5.)))
+        .child(
+            note(label, 11.5, &theme.text_secondary)
+                .line_height(gpui::relative(1.2))
+                .mb(px(5.)),
+        )
         .child(field(input, None, theme))
         .into_any_element()
 }

@@ -1348,7 +1348,10 @@ fn add_list_sheet(
         kit::sheet_title("Add Filter List"),
         kit::labelled("Address", &sheet.url, theme),
         kit::labelled("Name (optional)", &sheet.title, theme),
-        kit::note(&line, 11.5, &ink).mt(px(10.)).into_any_element(),
+        kit::note(&line, 11.5, &ink)
+            .mt(px(10.))
+            .line_height(px(15.))
+            .into_any_element(),
         kit::buttons(
             Vec::new(),
             vec![

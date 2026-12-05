@@ -611,7 +611,10 @@ impl SettingsWindow {
         let editing = sheet.editing.is_some();
         let panel = div()
             .id("engine-sheet")
+            .relative()
+            .child(controls::probe("sheet-search-engine"))
             .w(px(440.))
+            .max_h(gpui::relative(0.9))
             .p(px(20.))
             .flex()
             .flex_col()

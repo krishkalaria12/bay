@@ -192,7 +192,7 @@ pub(super) fn rule_sheet(
     }
     let kind_pop_up = {
         let set = set.clone();
-        parts::pop_up(
+        parts::pop_up_control(
             "rule-match",
             kinds,
             &sheet.match_type,
@@ -204,6 +204,8 @@ pub(super) fn rule_sheet(
                 set(Box::new(move |s| s.match_type = v.clone()))(cx)
             },
         )
+        .w_full()
+        .into_any_element()
     };
     let missing = sheet
         .destination
@@ -225,7 +227,7 @@ pub(super) fn rule_sheet(
         Choice::Option("littleBay".into(), "Little Bay".into()),
         Choice::Option("newWindow".into(), "New window".into()),
     ]);
-    let target_pop_up = parts::pop_up(
+    let target_pop_up = parts::pop_up_control(
         "rule-destination",
         targets,
         &sheet.destination,
@@ -236,7 +238,9 @@ pub(super) fn rule_sheet(
             let v = v.to_owned();
             set(Box::new(move |s| s.destination = v.clone()))(cx)
         },
-    );
+    )
+    .w_full()
+    .into_any_element();
     let (label, placeholder, help) = match sheet.match_type.as_str() {
         "contains" => (
             "URL or text",

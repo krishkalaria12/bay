@@ -41,13 +41,14 @@ pub(super) fn appearance(
     };
     let modes =
         [("auto", "Automatic"), ("light", "Light"), ("dark", "Dark")].map(|(value, title)| {
+            let radius = px(if mode == value { 6.5 } else { 8. });
             let picture = match value {
                 "auto" => div()
                     .flex()
-                    .child(mode_window(false))
-                    .child(mode_window(true)),
-                "light" => div().flex().child(mode_window(false)),
-                _ => div().flex().child(mode_window(true)),
+                    .child(mode_window(false).rounded_l(radius))
+                    .child(mode_window(true).rounded_r(radius)),
+                "light" => div().flex().child(mode_window(false).rounded(radius)),
+                _ => div().flex().child(mode_window(true).rounded(radius)),
             };
             choice_card(
                 format!("mode-{value}"),

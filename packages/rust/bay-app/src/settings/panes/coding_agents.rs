@@ -90,12 +90,7 @@ pub(super) fn coding_agents(
             ])),
         ));
     }
-    Some(
-        div()
-            .mt(px(12.))
-            .child(group(theme, rows))
-            .into_any_element(),
-    )
+    Some(group(theme, rows))
 }
 
 /// A checkbox with its label; a turned-off one doesn't change.
