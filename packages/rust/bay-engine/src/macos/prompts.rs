@@ -3,7 +3,9 @@
 //! them. Main thread only.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_void};
+#[cfg(not(bay_engine_stub))]
+use std::ffi::c_void;
+use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;

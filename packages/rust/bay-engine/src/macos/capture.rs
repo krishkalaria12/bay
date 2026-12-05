@@ -84,6 +84,7 @@ mod stub {
     ) -> *mut c_void {
         ptr::null_mut()
     }
+    #[expect(clippy::too_many_arguments, reason = "matches the native capture FFI")]
     pub(super) unsafe fn bay_capture_preview_prepare(
         _: *const u8,
         _: usize,
