@@ -3,6 +3,8 @@
 //! splits, a New Tab button, and the Library button at the end. Tabs share the width, as Chrome's, from 173 pt down to
 //! a favicon's room. The traffic lights centre on the strip's middle.
 
+pub(crate) mod drag;
+
 use bay_state::store::StripEntry;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
@@ -66,6 +68,7 @@ fn render_in(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    drag::tick(view, window, cx);
     let previous = FLOATING.replace(floating);
     let left = if floating { 8. } else { LIGHTS_ROOM + 8. };
     let flare = if floating { 0. } else { 15. };
@@ -573,9 +576,10 @@ fn tab_chip(
                 .child(close_button(format!("strip-close:{tab_id}"))),
         )
     })
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_click(move |event, _, cx| {
-        crate::sidebar::rows::click_tab(&activate, &w, &t1, event.modifiers(), cx);
+        if !drag::suppress_click(&w) {
+            crate::sidebar::rows::click_tab(&activate, &w, &t1, event.modifiers(), cx);
+        }
     })
     .on_mouse_down(MouseButton::Right, {
         let (shell, w, tab) = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
@@ -592,7 +596,7 @@ fn tab_chip(
             update_store(&shell, cx, |b| b.close_tab(&t));
         }
     })
-    .into_any_element()
+    .map(|d| drag::tab(view, &[tab_id.to_owned()], false, d.into_any_element(), cx))
 }
 
 fn pinned_cell(
@@ -649,16 +653,17 @@ fn pinned_cell(
                 .group_active("strip-pinned", |d| d.bg(color(&theme.tab_pressed))),
         )
         .child(icon)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(bay_widgets::tooltip(tooltip))
         .on_click(move |event, _, cx| {
-            crate::sidebar::rows::click_tab(&shell, &w, &t, event.modifiers(), cx);
+            if !drag::suppress_click(&w) {
+                crate::sidebar::rows::click_tab(&shell, &w, &t, event.modifiers(), cx);
+            }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             cx.stop_propagation();
             crate::sidebar::menus::tab_menu(&menu.0, &menu.1, &menu.2, cx);
         })
-        .into_any_element()
+        .map(|d| drag::tab(view, &[tab_id.to_owned()], true, d.into_any_element(), cx))
 }
 
 /// TabStrip.tsx SplitChip: the split glyph, then each pane's icon and title, a hairline between them; a pane's click
@@ -748,7 +753,6 @@ fn split_chip(
                                 }))
                                 .child(crate::site::fade_text_over(title, 24.)),
                         )
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, {
                             let (shell, w, t) = (shell.clone(), w.clone(), t.clone());
                             move |_, _, cx| {
@@ -758,12 +762,14 @@ fn split_chip(
                         })
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+                            if !drag::suppress_click(&w) {
+                                update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+                            }
                         }),
                 ),
         );
     }
-    chip.into_any_element()
+    drag::tab(view, tab_ids, false, chip.into_any_element(), cx)
 }
 
 /// The selected tab rises from the card, with its 15 pt concave foot and fading rim.
@@ -1302,6 +1308,7 @@ fn group_container(
             .into_any_element()
     };
     let (shell, group) = (view.shell.clone(), id.to_owned());
+    let group_window = view.id.clone();
     let (menu_shell, menu_window, menu_group) =
         (view.shell.clone(), view.id.clone(), id.to_owned());
     container
@@ -1351,11 +1358,13 @@ fn group_container(
                         .text_color(title_color)
                         .child(SharedString::from(name)),
                 )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                     crate::sidebar::menus::group_menu(&menu_shell, &menu_window, &menu_group, cx)
                 })
                 .on_click(move |_, _, cx| {
+                    if drag::suppress_click(&group_window) {
+                        return;
+                    }
                     update_store(&shell, cx, |b| {
                         b.update_group(
                             &group,
@@ -1367,5 +1376,5 @@ fn group_container(
                     })
                 }),
         )
-        .into_any_element()
+        .map(|d| drag::group(view, id, d.into_any_element(), cx))
 }

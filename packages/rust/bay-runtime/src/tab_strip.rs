@@ -1,5 +1,7 @@
 //! Top-tab geometry (tabStrip/tabStripGroups.ts and window/constants.ts).
 
+pub mod drag;
+
 /// GroupMember's shown-tab fade is exactly Easing.out(Easing.quad).
 pub const TUCK_CURVE: [f64; 4] = [1. / 3., 2. / 3., 2. / 3., 1.];
 

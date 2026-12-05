@@ -513,6 +513,7 @@ impl BrowserWindow {
                 cx.set_reduce_motion(command["enabled"].as_bool().unwrap_or(false));
                 cx.notify();
             }
+            Some("cancelStripDrag") => crate::tab_strip::drag::cancel(self, cx),
             Some("cancelSpaceDrag") => sidebar::space_switcher::release(self, false, cx),
             Some("resize") => {
                 if let (Some(width), Some(height)) =
@@ -1151,8 +1152,10 @@ impl Render for BrowserWindow {
             ))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 sidebar::space_switcher::pointer_move(this, event, cx);
+                crate::tab_strip::drag::pointer_move(this, event, cx);
             }))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_up(cx.listener(|this, event, _, cx| {
+                crate::tab_strip::drag::release(this, event, cx);
                 sidebar::space_switcher::release(this, true, cx);
                 this.sidebar.pressed_tile = None;
                 this.drag_out = None;
