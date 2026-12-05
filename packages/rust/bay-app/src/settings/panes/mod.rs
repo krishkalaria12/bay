@@ -100,6 +100,7 @@ pub(super) fn choice_card(
         .role(gpui::Role::RadioButton)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
         .aria_toggled(if selected {
             gpui::Toggled::True
         } else {

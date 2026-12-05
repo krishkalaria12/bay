@@ -74,6 +74,7 @@ pub fn pressable_row(
         .role(gpui::Role::Button)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
         .child(div().flex_1().min_w_0().child(row))
         .child(
             div()
@@ -114,6 +115,7 @@ pub fn icon_button(
         .role(gpui::Role::Button)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
         .aria_label(tip)
         .tooltip(bay_widgets::tooltip(tip))
         .child(Icon::new(icon).size(11.).color(color(&theme.icon)))

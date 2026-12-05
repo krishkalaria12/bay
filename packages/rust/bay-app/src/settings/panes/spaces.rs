@@ -108,6 +108,7 @@ pub(super) fn spaces(
                 .id(SharedString::from(format!("space-row-{id}")))
                 .focusable()
                 .tab_stop(true)
+                .keyboard_click_on_key_down()
                 .relative()
                 .top(px(offset))
                 .child(crate::settings::controls::probe(format!("space-row-{id}")))
@@ -294,6 +295,7 @@ pub(super) fn space_details(
                 .id(SharedString::from(format!("swatch-{id}")))
                 .focusable()
                 .tab_stop(true)
+                .keyboard_click_on_key_down()
                 .size(px(20.))
                 .rounded(px(10.))
                 .p(px(2.))
@@ -370,6 +372,7 @@ pub(super) fn space_details(
                     .id("space-detail-icon")
                     .focusable()
                     .tab_stop(true)
+                    .keyboard_click_on_key_down()
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();

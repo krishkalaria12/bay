@@ -113,6 +113,7 @@ fn check(
         .when(!disabled, |d| {
             d.focusable()
                 .tab_stop(true)
+                .keyboard_click_on_key_down()
                 .on_click(move |_, _, cx| pressed(cx))
         })
         .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))

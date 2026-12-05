@@ -864,6 +864,7 @@ impl SettingsWindow {
                                     .role(gpui::Role::Button)
                                     .focusable()
                                     .tab_stop(true)
+                                    .keyboard_click_on_key_down()
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
@@ -928,6 +929,7 @@ impl SettingsWindow {
                                         .role(gpui::Role::Button)
                                         .focusable()
                                         .tab_stop(true)
+                                        .keyboard_click_on_key_down()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
@@ -998,7 +1000,10 @@ impl SettingsWindow {
                 .justify_center()
                 .role(gpui::Role::Button)
                 .when(enabled, |d| {
-                    d.focusable().tab_stop(true).active(|d| d.opacity(0.6))
+                    d.focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .active(|d| d.opacity(0.6))
                 })
                 .child(
                     Icon::new(icon)

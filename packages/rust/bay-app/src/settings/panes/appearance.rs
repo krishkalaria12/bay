@@ -84,6 +84,7 @@ pub(super) fn appearance(
             .role(gpui::Role::RadioButton)
             .focusable()
             .tab_stop(true)
+            .keyboard_click_on_key_down()
             .on_click(move |_, _, cx| chosen(cx))
             .child(
                 div()

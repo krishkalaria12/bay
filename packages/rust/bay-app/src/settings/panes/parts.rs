@@ -138,6 +138,7 @@ pub fn icon_button(
         .when(!disabled, |d| {
             d.focusable()
                 .tab_stop(true)
+                .keyboard_click_on_key_down()
                 .hover(move |d| d.bg(hover))
                 .active(move |d| d.bg(pressed))
         })

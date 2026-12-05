@@ -354,7 +354,9 @@ pub fn toggle(
         .w(px(32.))
         .h(px(18.))
         .when(disabled, |d| d.opacity(0.45))
-        .when(!disabled, |d| d.focusable().tab_stop(true))
+        .when(!disabled, |d| {
+            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+        })
         .role(gpui::Role::Switch)
         .aria_toggled(if on {
             gpui::Toggled::True
@@ -483,7 +485,9 @@ pub fn pop_up_enabled(
         .child(probe)
         .flex_none()
         .w(px(width))
-        .when(enabled, |d| d.focusable().tab_stop(true))
+        .when(enabled, |d| {
+            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+        })
 }
 
 /// The earlier panes' push button, with the same keyboard access as Button.
@@ -500,12 +504,14 @@ pub fn push_button(
         .child(bounds)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
 }
 
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
     crate::pages::checkbox(id, on, theme)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
 }
 
 /// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
@@ -549,7 +555,9 @@ pub fn button(
         .text_color(ink)
         .role(gpui::Role::Button)
         .when(!enabled, |d| d.opacity(0.45))
-        .when(enabled, |d| d.focusable().tab_stop(true))
+        .when(enabled, |d| {
+            d.focusable().tab_stop(true).keyboard_click_on_key_down()
+        })
         .when_some(icon, |d, icon| {
             d.child(
                 div()

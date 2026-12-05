@@ -133,6 +133,7 @@ pub(super) fn shortcut_field(
         .role(gpui::Role::Button)
         .focusable()
         .tab_stop(true)
+        .keyboard_click_on_key_down()
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -174,6 +175,7 @@ pub(super) fn shortcut_field(
                     .id(SharedString::from(format!("clear-{field_id}")))
                     .focusable()
                     .tab_stop(true)
+                    .keyboard_click_on_key_down()
                     .size(px(14.))
                     .flex()
                     .items_center()

@@ -1114,6 +1114,7 @@ fn filter_lists_sheet(
                         .id(SharedString::from(format!("list-{id}")))
                         .focusable()
                         .tab_stop(true)
+                        .keyboard_click_on_key_down()
                         .flex()
                         .items_center()
                         .gap(px(7.))

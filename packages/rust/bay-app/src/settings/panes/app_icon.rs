@@ -113,6 +113,7 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .role(gpui::Role::RadioButton)
             .focusable()
             .tab_stop(true)
+            .keyboard_click_on_key_down()
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
                 system::set_default_string(DEFAULTS_KEY, &id);
