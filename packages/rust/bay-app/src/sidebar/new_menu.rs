@@ -78,11 +78,10 @@ fn frame_probe(key: String) -> impl IntoElement {
     .inset_0()
 }
 
-/// Whether the + is opening or showing its menu; false as soon as its close begins.
+/// Whether the + owns a menu, including its retained close before the footer rotates back.
 pub fn is_open(window_id: &str, cx: &App) -> bool {
     cx.try_global::<State>()
-        .and_then(|s| s.menus.get(window_id))
-        .is_some_and(|m| m.read(cx).presence.target())
+        .is_some_and(|s| s.menus.contains_key(window_id))
 }
 
 /// Opens the menu or starts its retained close when the same + is pressed again.
