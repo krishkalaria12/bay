@@ -5,9 +5,11 @@
 
 pub(crate) mod hover;
 pub(crate) mod menus;
+mod overflow;
 mod pager;
 mod rows;
 pub mod site_preview;
+pub mod tab_icon;
 pub mod tab_pictures;
 
 use std::time::{Duration, Instant};
@@ -355,6 +357,7 @@ fn header_tools(
             .top(px(top))
             .left(px(toggle_x - BUTTON / 2.))
             .aria_label("Auto-Hide Tabs")
+            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
             .child(crate::onboarding::tour::anchor(&view.id, "sidebarButton"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
@@ -374,6 +377,12 @@ fn header_tools(
         let menu = (view.shell.clone(), tab_id.clone());
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
+            .tooltip(bay_widgets::tooltip(match run {
+                "back" => "Go Back (⌘[)",
+                "forward" => "Go Forward (⌘])",
+                "stop" => "Stop Loading This Page",
+                _ => "Refresh (⌘R)",
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 // Back's and Forward's lists.
@@ -438,25 +447,28 @@ fn header_tools(
     out
 }
 
+/// toolbar/buttons.tsx ToolbarButton: a 30 pt button, radius 7; the toggle's glyph is 15 pt, Back's, Forward's and
+/// Reload's 14.
 fn tool_button(
     id: &'static str,
     symbol: &'static str,
     enabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    let size = if id == "sidebar-toggle" { 15. } else { 14. };
     div()
         .id(id)
         .size(px(BUTTON))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(7.))
         .role(Role::Button)
         .when(enabled, |b| {
             b.hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
-        .child(Icon::new(symbol).size(15.).color(color(if enabled {
+        .child(Icon::new(symbol).size(size).color(color(if enabled {
             &theme.icon
         } else {
             &theme.icon_disabled
@@ -522,16 +534,22 @@ fn list(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let rows = layout_rows.rows.clone();
-    let items: Vec<ListItem> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
+    // The room over the first row (window/layout.ts listTopGap) scrolls with the rows: an item of its own.
+    let top_gap = rows.first().map_or(0., |r| r.y as f32);
+    let items: Vec<ListItem> = (top_gap > 0.)
+        .then(|| ListItem::new("top-gap".to_owned(), top_gap))
+        .into_iter()
+        .chain(rows.iter().enumerate().map(|(i, r)| {
             let next = rows.get(i + 1).map_or(r.y + r.height + 24., |n| n.y);
             ListItem::new(r.key.clone(), (next - r.y) as f32)
-        })
+        }))
         .collect();
     let ctx = rows::RowContext::new(view, theme, width, cx);
-    let elements: Vec<AnyElement> = rows.iter().map(|r| ctx.row(r, window, cx)).collect();
+    let elements: Vec<AnyElement> = (top_gap > 0.)
+        .then(|| div().h(px(top_gap)).into_any_element())
+        .into_iter()
+        .chain(rows.iter().map(|r| ctx.row(r, window, cx)))
+        .collect();
     let mut elements = elements.into_iter().map(Some).collect::<Vec<_>>();
     let shell = view.shell.clone();
     let window_id = view.id.clone();
@@ -689,6 +707,7 @@ fn footer(
                 .group("space-cell")
                 .role(Role::Button)
                 .aria_label(SharedString::from(name.clone()))
+                .tooltip(bay_widgets::tooltip(name.clone()))
                 .on_click(move |_, _, cx| {
                     let (w, s) = (w.clone(), space.clone());
                     update_store(&shell, cx, |b| b.switch_space(&w, &s));
@@ -734,10 +753,11 @@ fn footer(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.))
             .role(Role::Button)
             .aria_label("New")
-            .hover(|b| b.bg(color(&theme.toolbar_hover)))
+            .tooltip(bay_widgets::tooltip("New"))
+            // Just the +: no hover or press fill behind it (SpaceSwitcher.tsx NewButton).
+            .active(|b| b.opacity(0.6))
             .child(Icon::new("plus").size(14.).color(color(&theme.icon)))
             .on_click(move |_, _, cx| menus::new_menu(&shell, &w, cx))
     };
@@ -1083,7 +1103,9 @@ impl BrowserWindow {
             return;
         }
         if let Some(i) = layout.rows.iter().position(|r| r.key == key || matches!(&r.kind, RowKind::Tiles { ids, .. } if ids.iter().any(|id| format!("t:{id}") == key))) {
-            self.sidebar.scroll.scroll_to_item(i);
+            // The list's first item is the room over the rows, when there is some.
+            let gap = usize::from(layout.rows.first().is_some_and(|r| r.y > 0.));
+            self.sidebar.scroll.scroll_to_item(i + gap);
         }
     }
 
