@@ -80,7 +80,7 @@ impl crate::window::BrowserWindow {
         self.motion.pager.moving()
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
-            || crate::tidy::divider::waving(&shell.store, &self.id)
+            || crate::tidy::divider::waving(&shell.store, &self.id, cx)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
                     .nav_swipes

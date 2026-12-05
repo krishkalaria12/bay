@@ -23,6 +23,7 @@ const ICON: &str = "rectangle.stack";
 struct State {
     shell: Option<Entity<Shell>>,
     tabs: TidyTabs,
+    fixture: Option<tidy_tabs::Run>,
 }
 
 thread_local! {
@@ -127,6 +128,29 @@ pub fn dev(command: &Value, cx: &mut App) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let window = text("window");
     match text("do") {
+        "fixtureStart" if std::env::var_os("BAY_BACKGROUND").is_some() => {
+            if let Some(shell) = shell() {
+                STATE.with_borrow_mut(|s| {
+                    s.fixture = s.tabs.begin(
+                        &shell.read(cx).store,
+                        window,
+                        crate::calendar::is_meeting_group,
+                    );
+                });
+                cx.refresh_windows();
+            }
+        }
+        "fixtureFinish" if std::env::var_os("BAY_BACKGROUND").is_some() => {
+            let run = STATE.with_borrow_mut(|s| s.fixture.take());
+            if let (Some(shell), Some(run)) = (shell(), run) {
+                let mut outcome = Outcome::Gone;
+                update_store(&shell, cx, |b| {
+                    outcome =
+                        STATE.with_borrow_mut(|s| s.tabs.finish(b, &run, command.get("answer")));
+                });
+                report(shell, &run.window_id, &run.space_id, &outcome, cx);
+            }
+        }
         "tabs" => tidy_tabs(window, cx),
         "toast" => {
             crate::capture::toast::press_action(cx, window);
