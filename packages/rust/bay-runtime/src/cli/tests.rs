@@ -78,8 +78,11 @@ fn the_active_target_is_chromes_tab_id_once_its_chromium_page_exists() {
     assert_eq!(shown(&b, &pages), None, "asleep");
     ready(&mut pages, &mut b, &tab, 81);
 
+    b.set_webkit_on(true);
     b.tabs.get_mut(&tab).unwrap().engine = Some("webkit".to_owned());
     assert_eq!(shown(&b, &pages), None, "a WebKit page");
+    b.set_webkit_on(false);
+    assert_eq!(shown(&b, &pages), Some(81), "WebKit is unavailable");
     b.tabs.get_mut(&tab).unwrap().engine = None;
 
     b.update_tab(

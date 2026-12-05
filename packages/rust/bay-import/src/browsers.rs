@@ -407,17 +407,20 @@ impl Places {
         let Some(root) = self.data_directory(browser) else {
             return Vec::new();
         };
-        let base = format!(
-            "{}/",
-            root.canonicalize()
-                .unwrap_or_else(|_| root.clone())
-                .display()
-        );
+        let base = root.canonicalize().unwrap_or_else(|_| root.clone());
         self.shared_profiles(browser, &root)
             .into_iter()
             .filter_map(|mut profile| {
-                let path = profile["path"].as_str()?.to_owned();
-                let id = path.strip_prefix(&base)?.to_owned();
+                let path = Path::new(profile["path"].as_str()?);
+                let relative = path.strip_prefix(&base).ok()?;
+                if relative.as_os_str().is_empty() {
+                    return None;
+                }
+                let id = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 profile["id"] = json!(id);
                 Some(profile)
             })
@@ -716,6 +719,22 @@ mod tests {
                 .iter()
                 .all(|p| p["id"].as_str().unwrap().starts_with("Profiles/"))
         );
+    }
+
+    #[test]
+    fn firefox_profile_ids_resolve_to_the_discovered_directories() {
+        let (_dir, places) = places(&[]);
+        let browser = find("firefox").unwrap();
+        let profiles = places.firefox_profiles(browser);
+        assert!(!profiles.is_empty());
+        for profile in profiles {
+            let id = profile["id"].as_str().unwrap();
+            assert!(id.starts_with("Profiles/"));
+            assert_eq!(
+                places.profile_directory(browser, id).unwrap(),
+                Path::new(profile["path"].as_str().unwrap())
+            );
+        }
     }
 
     #[test]
