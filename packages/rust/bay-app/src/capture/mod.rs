@@ -746,7 +746,7 @@ pub fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut A
 /// What the dev harness reads: each tab's capture and each window's toast.
 pub fn describe(cx: &App) -> Value {
     let Some(s) = cx.try_global::<CaptureState>() else {
-        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx) });
+        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx), "motionTrace":crate::motion::probe::describe() });
     };
     let sessions: serde_json::Map<String, Value> = s
         .captures
@@ -772,7 +772,7 @@ pub fn describe(cx: &App) -> Value {
             ))
         })
         .collect();
-    serde_json::json!({ "sessions": sessions, "toasts": toast::describe(cx) })
+    serde_json::json!({ "sessions": sessions, "toasts": toast::describe(cx), "motionTrace":crate::motion::probe::describe() })
 }
 
 /// A check's step (`{"app": "capture", "dev": {…}}`): `{"begin": tab}`, `{"message": tab, "data": {…}}` as the page's
@@ -781,6 +781,9 @@ pub fn describe(cx: &App) -> Value {
 /// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
 /// notes what it would share.
 pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
+    if let Some(on) = dev["motionTrace"].as_bool() {
+        crate::motion::probe::enable(on);
+    }
     if let Some(fixture) = dev
         .get("fixture")
         .filter(|_| std::env::var_os("BAY_BACKGROUND").is_some())

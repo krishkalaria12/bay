@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+pub(crate) mod probe;
 mod tear_off;
 pub use tear_off::{describe, dev};
 pub use tear_off::{end_drag, grow_window, prepare_drag};

@@ -405,6 +405,7 @@ impl SpacePanel {
         let button = |id: &'static str, symbol: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .map(|d| crate::motion::probe::track(id.to_string(), d))
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -472,6 +473,7 @@ impl SpacePanel {
     fn primary(id: &'static str, title: &str, theme: &Theme) -> Stateful<Div> {
         div()
             .id(id)
+            .map(|d| crate::motion::probe::track(id.to_string(), d))
             .h(px(44.))
             .flex()
             .items_center()
@@ -508,6 +510,7 @@ impl SpacePanel {
                             .child(
                                 div()
                                     .id("space-icon")
+                                    .map(|d| crate::motion::probe::track("space-icon", d))
                                     .size(px(if big { 48. } else { 26. }))
                                     .flex()
                                     .items_center()
@@ -595,6 +598,7 @@ impl SpacePanel {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .map(|d| crate::motion::probe::track(id.to_string(), d))
             .p(px(12.))
             .flex()
             .items_center()
@@ -665,6 +669,7 @@ impl SpacePanel {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .map(|d| crate::motion::probe::track(id.to_string(), d))
             .p(px(12.))
             .flex()
             .items_center()
@@ -859,7 +864,8 @@ impl SpacePanel {
     ) -> Stateful<Div> {
         let hover = color(&theme.row_hover);
         div()
-            .id(id)
+            .id(id.clone())
+            .map(|d| crate::motion::probe::track(id.to_string(), d))
             .w(px(if narrow { 16. } else { 26. }))
             .h(px(26.))
             .rounded(px(7.))
@@ -968,6 +974,7 @@ impl SpacePanel {
                 let dot = field::swatch(&colors.iter().map(String::as_str).collect::<Vec<_>>());
                 div()
                     .id(SharedString::from(format!("swatch:{name}")))
+                    .map(|d| crate::motion::probe::track(format!("swatch:{name}"), d))
                     .size(px(SWATCH + 4.))
                     .rounded_full()
                     .p(px(2.))
@@ -1327,6 +1334,7 @@ impl Render for SpacePanel {
                     gpui::Animation::new(std::time::Duration::from_millis(220))
                         .with_easing(|t| 1. - (1. - t).powi(3)),
                     move |d, t| {
+                        crate::motion::probe::sample("space-step", t);
                         d.opacity(t)
                             .relative()
                             .left(px((1. - t) * if back { -18. } else { 18. }))
@@ -1423,6 +1431,7 @@ impl Render for SpacePanel {
                     } else {
                         t
                     };
+                    crate::motion::probe::sample("space-panel", shown);
                     d.opacity(shown).mb(px((1. - shown) * -10.))
                 },
             )

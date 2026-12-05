@@ -24,6 +24,7 @@ pub fn describe(shell: &Shell, cx: &App) -> Value {
     json!({"step":format!("{:?}",panel.step),"name":panel.name.read(cx).text(),"icon":panel.icon,"lookOnly":panel.look_only,
         "back":panel.back,"closing":panel.closing,"stepVersion":panel.step_version,"shared":panel.shared,"take":panel.take,
         "look":{"color":panel.look.color,"theme":panel.look.theme,"followSite":panel.look.follow_site},
+        "controls":crate::motion::probe::frames(),
         "bounds":[f32::from(bounds.origin.x),f32::from(bounds.origin.y),f32::from(bounds.size.width),f32::from(bounds.size.height)]})
 }
 

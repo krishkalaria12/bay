@@ -320,6 +320,7 @@ impl CaptureLayer {
             )
             .child(img(PathBuf::from(&image.path)).size_full())
             .with_animation(key.clone(), lift.clone(), move |p, t| {
+                crate::motion::probe::sample("capture-picture", t);
                 let at = |a: f64, b: f64| px((a + (b - a) * f64::from(t)) as f32);
                 p.left(at(from.x, to.x))
                     .top(at(from.y, to.y))
@@ -412,6 +413,7 @@ impl CaptureLayer {
                 SharedString::from(format!("capture-bar:{}", image.path)),
                 lift.clone(),
                 move |bar, t| {
+                    crate::motion::probe::sample("capture-bar", t);
                     bar.opacity((t * 1.4).clamp(0., 1.))
                         .mt(px(if above { 6. } else { -6. } * (1. - t)))
                 },
@@ -438,7 +440,10 @@ impl CaptureLayer {
                     .with_animation(
                         SharedString::from(format!("capture-shade:{}", image.path)),
                         lift,
-                        |shade, t| shade.opacity(t.clamp(0., 1.)),
+                        |shade, t| {
+                            crate::motion::probe::sample("capture-shade", t);
+                            shade.opacity(t.clamp(0., 1.))
+                        },
                     ),
             )
             .child(picture)

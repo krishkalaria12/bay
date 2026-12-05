@@ -158,6 +158,7 @@ impl SpacePanel {
         let (thumb_w, thumb_h) = (8. + 8. * value as f32, 28. + 10. * value as f32);
         div()
             .id("theme-intensity")
+            .map(|d| crate::motion::probe::track("theme-intensity", d))
             .relative()
             .flex_none()
             .w(px(width))
@@ -298,6 +299,7 @@ impl SpacePanel {
         .inset_0();
         div()
             .id("theme-grain")
+            .map(|d| crate::motion::probe::track("theme-grain", d))
             .relative()
             .flex_none()
             .size(px(size))

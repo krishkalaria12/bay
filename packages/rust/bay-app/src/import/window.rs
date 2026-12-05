@@ -1307,6 +1307,7 @@ fn category_row(
     let form = form_colors(theme.dark);
     let active = status == Status::Active;
     let pending = status == Status::Pending;
+    let trace = format!("import-category-{kind}");
     div()
         .h(px(44.))
         .rounded(px(10.))
@@ -1380,7 +1381,10 @@ fn category_row(
                             bay_runtime::motion::Spring::tension(160., 5.)
                                 .progress(f64::from(t) * 0.9) as f32
                         }),
-                        |d, t| d.scale(t),
+                        |d, t| {
+                            crate::motion::probe::sample("import-status", t);
+                            d.scale(t)
+                        },
                     ),
             ),
         })
@@ -1391,6 +1395,7 @@ fn category_row(
                 let delay = index as f32 * 70.;
                 let progress = ((t * (delay + 260.) - delay) / 260.).clamp(0., 1.);
                 let shown = 1. - (1. - progress).powi(3);
+                crate::motion::probe::sample(&trace, shown);
                 d.opacity(shown).relative().top(px((1. - shown) * 8.))
             },
         )

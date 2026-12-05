@@ -544,6 +544,7 @@ impl Render for OnboardingView {
                             }
                         }),
                         move |d, t| {
+                            crate::motion::probe::sample("onboarding-card", t);
                             if leaving {
                                 d.opacity(1. - t).scale(1. + 0.03 * t)
                             } else {
@@ -583,7 +584,11 @@ impl Render for OnboardingView {
                         1. - (1. - t).powi(2)
                     }
                 }),
-                move |d, t| d.opacity(if leaving { 1. - t } else { t }),
+                move |d, t| {
+                    let opacity = if leaving { 1. - t } else { t };
+                    crate::motion::probe::sample("onboarding-presence", opacity);
+                    d.opacity(opacity)
+                },
             )
             .into_any_element()
     }

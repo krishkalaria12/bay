@@ -41,6 +41,7 @@ impl SpacePanel {
         let at = placed.clone();
         div()
             .id("theme-field")
+            .map(|d| crate::motion::probe::track("theme-field", d))
             .relative()
             .w(px(width))
             .h(px(height))
