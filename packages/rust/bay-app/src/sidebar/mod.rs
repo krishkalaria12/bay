@@ -16,6 +16,7 @@ pub mod site_preview;
 pub(crate) mod space_switcher;
 pub mod tab_icon;
 pub mod tab_pictures;
+mod tiles;
 
 use std::time::{Duration, Instant};
 
@@ -122,6 +123,9 @@ impl Render for DragGhost {
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
     pub spaces: bay_runtime::space_switcher::Switcher,
+    pub badges: bay_runtime::sidebar_tiles::Badges,
+    pub hovered_tile: Option<String>,
+    pub pressed_tile: Option<String>,
     new_menu_turn: Option<bay_runtime::sidebar_motion::Slide>,
     pub scroll: gpui::ScrollHandle,
     /// Where a drag over the rows lands now.
@@ -223,6 +227,7 @@ pub fn render(
     }
     view.motion.page_width = width;
     view.sync_pager(cx);
+    tiles::follow(view, cx);
     let list = list(view, theme, width, &layout_rows, window, cx);
     let list = pager::paged(view, theme, width, list, window, cx);
     let header_el = header_tools(view, theme, width, right, cx);

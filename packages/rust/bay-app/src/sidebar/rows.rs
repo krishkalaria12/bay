@@ -39,6 +39,9 @@ pub struct RowContext {
     asleep: Vec<String>,
     folds: std::collections::HashMap<String, f64>,
     highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,
+    hovered_tile: Option<String>,
+    pressed_tile: Option<String>,
+    badges: std::collections::HashMap<String, f64>,
 }
 
 impl RowContext {
@@ -65,7 +68,7 @@ impl RowContext {
         let asleep = b
             .tabs
             .values()
-            .filter(|t| !t.url.is_empty() && shell.is_asleep(&t.id))
+            .filter(|t| shell.lifecycle.discarded.contains(&t.id))
             .map(|t| t.id.clone())
             .collect();
         let folds = b
@@ -119,6 +122,18 @@ impl RowContext {
             asleep,
             folds,
             highlights,
+            hovered_tile: view.sidebar.hovered_tile.clone(),
+            pressed_tile: view.sidebar.pressed_tile.clone(),
+            badges: b
+                .tabs
+                .keys()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        view.sidebar.badges.value(id, crate::motion::now()),
+                    )
+                })
+                .collect(),
         }
     }
 
@@ -139,7 +154,7 @@ impl RowContext {
                 ids,
                 columns,
                 tile_width,
-            } => self.tiles(ids, *columns, *tile_width, cx),
+            } => self.tiles(ids, *columns, *tile_width, r.y as f32, window, cx),
             RowKind::SpaceTitle => self.space_title(cx),
             RowKind::Tab(id) => self.tab(r, id, cx),
             RowKind::Split { id, tabs } => self.split(r, id, tabs, cx),
@@ -374,6 +389,7 @@ impl RowContext {
         let selection = self.selection.clone();
         let picture_shell = self.shell.clone();
         let picture_window = self.window_id.clone();
+        let drag_view = self.view.clone();
         let ghost = (
             SharedString::from(title.to_owned()),
             color(&self.theme.panel),
@@ -408,6 +424,12 @@ impl RowContext {
             menus::tab_menu(&s3, &w2, &t3, cx);
         })
         .on_drag(drag, move |_, _, window, cx| {
+            if tile {
+                let _ = drag_view.update(cx, |view, cx| {
+                    view.sidebar.pressed_tile = None;
+                    cx.notify();
+                });
+            }
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
             cx.new(|_| DragGhost {
                 title: ghost.0.clone(),
@@ -422,6 +444,8 @@ impl RowContext {
         ids: &[String],
         columns: usize,
         tile_width: f64,
+        row_y: f32,
+        window: &mut Window,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -456,6 +480,20 @@ impl RowContext {
                         }),
                     )
                 };
+                let glass = theme.glass && window.liquid_glass_available();
+                let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
+                let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
+                let badge = self.badges.get(id).copied().unwrap_or(if away { 1. } else { 0. }) as f32;
+                let selected_tile = selected.then(|| {
+                    let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
+                    let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
+                    let image = if tab.custom_icon.is_none() {
+                        let profile = self.shell.read(cx).store.engine_profile(&tab.space_id);
+                        self.shell.update(cx, |shell, _| shell.engine.favicon(&profile, &tab.url, tab.favicon.as_deref()))
+                            .or_else(|| crate::engine::bundled::site_icon(&tab.url, theme.dark))
+                    } else { None };
+                    super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme, glass)
+                }).flatten();
                 let icon = self.favicon(id, self.metrics.icon as f32, cx);
                 let icon =
                     crate::media::badged(icon, self.shell.read(cx), id, 16., true, theme.dark);
@@ -474,6 +512,19 @@ impl RowContext {
                     .role(Role::Tab)
                     .aria_label(SharedString::from(title.clone()))
                     .map(|t| {
+                        if glass {
+                            let fill = if selected { &theme.pinned_selected_fill } else if pressed { &theme.tab_pressed } else if hovered || multi { &theme.tab_hover } else { &theme.pinned_resting };
+                            return t.flex().items_center().justify_center()
+                                .child(gpui::liquid_glass().absolute().inset_0().corner_radius(px(10.)).tint(color(&bay_widgets::glass_tint(theme, fill, selected && !pressed, theme.dark))).pointer_events_none())
+                                .when_some(selected_tile, |t, (image, _)| t.child(div().absolute().inset_0().child(img(image).size_full()).pointer_events_none()))
+                                .when(multi && !selected, |t| t.child(div().absolute().inset_0().rounded(px(10.)).border(px(1.)).border_color(tokens.drag_border).pointer_events_none()))
+                                .child(icon);
+                        }
+                        if let Some((image, template)) = selected_tile {
+                            return t.flex().items_center().justify_center()
+                                .child(div().absolute().inset_0().rounded(px(10.)).overflow_hidden().child(img(image).size_full()).pointer_events_none())
+                                .when(!template, |t| t.child(icon));
+                        }
                         if !selected {
                             return t
                                 .flex()
@@ -530,7 +581,7 @@ impl RowContext {
                                 .border_color(accent),
                         )
                     })
-                    .when(away, |t| {
+                    .when(away || badge.abs() > 0.001, |t| {
                         // Away from its pinned page: the way back, in the top right (PinnedGrid's back-to-pin badge).
                         t.child(
                             div()
@@ -539,6 +590,9 @@ impl RowContext {
                                 .top(px(3.))
                                 .right(px(3.))
                                 .size(px(14.))
+                                .opacity(badge.clamp(0., 1.))
+                                .scale((0.4 + 0.6 * badge).max(0.01))
+                                .when(!away, |d| d.pointer_events_none())
                                 .rounded_full()
                                 .bg(tokens.badge)
                                 .flex()
@@ -569,9 +623,9 @@ impl RowContext {
                     .when_some(sound, |t, symbol| {
                         t.child(
                             div().absolute().bottom(px(3.)).right(px(4.)).child(
-                                Icon::new(symbol)
-                                    .size(8.)
-                                    .color(color(&theme.text_secondary)),
+                                div().w(px(12.)).h(px(10.)).flex().items_center().justify_center().child(
+                                    Icon::new(symbol).size(8.).color(color(&theme.text_secondary)),
+                                ),
                             ),
                         )
                     })
@@ -586,6 +640,21 @@ impl RowContext {
                                 .bg(accent),
                         )
                     });
+                let tile_view = self.view.clone();
+                let hover_id = id.clone();
+                let press_view = self.view.clone();
+                let press_id = id.clone();
+                let tile = tile.on_hover(move |hovered, _, cx| {
+                    let _ = tile_view.update(cx, |view, cx| {
+                        if *hovered { view.sidebar.hovered_tile = Some(hover_id.clone()); }
+                        else if view.sidebar.hovered_tile.as_ref() == Some(&hover_id) { view.sidebar.hovered_tile = None; }
+                        view.row_hover(super::hover::HoverTarget::Tab(hover_id.clone()), row_y, *hovered, cx);
+                        cx.notify();
+                    });
+                }).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let _ = press_view.update(cx, |view, cx| { view.sidebar.pressed_tile = Some(press_id.clone()); cx.notify(); });
+                });
+                super::dev::record(serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
                 self.tab_handlers(tile, id, &title, true).into_any_element()
             })
             .collect();

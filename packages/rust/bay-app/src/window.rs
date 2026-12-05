@@ -1154,6 +1154,7 @@ impl Render for BrowserWindow {
             }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 sidebar::space_switcher::release(this, true, cx);
+                this.sidebar.pressed_tile = None;
                 this.drag_out = None;
                 sidebar::finish_resize(this, cx);
                 crate::motion::end_drag(cx);

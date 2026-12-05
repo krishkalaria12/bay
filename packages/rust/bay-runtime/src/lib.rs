@@ -61,6 +61,7 @@ pub mod sidebar_export;
 pub mod sidebar_motion;
 pub mod sidebar_overflow;
 pub mod sidebar_rows;
+pub mod sidebar_tiles;
 pub mod site;
 pub mod site_icons;
 pub mod site_previews;
