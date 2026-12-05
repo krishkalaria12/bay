@@ -13,7 +13,8 @@ use crate::sidebar::SidebarLayout;
 
 /// The rows' heights: a file or folder, and the line under one that can't be read.
 pub const FILE_HEIGHT: f64 = crate::sidebar::ROW_HEIGHT;
-pub const NOTE_HEIGHT: f64 = 22.;
+/// LocalFiles.tsx FileNote: 4 pt above and below an 11 pt line, which lays out 13 pt tall.
+pub const NOTE_HEIGHT: f64 = 21.;
 /// The room an empty Pinned section keeps for files dropped on it.
 const DROP_ROOM: f64 = 18.;
 /// Subfolders stop setting in here.

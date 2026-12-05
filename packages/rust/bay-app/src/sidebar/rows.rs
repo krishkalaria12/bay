@@ -984,7 +984,7 @@ impl RowContext {
                         .flex_1()
                         .min_w_0()
                         .h(px(16.))
-                        .ml(px(5.))
+                        .ml(px(7.))
                         .child(crate::site::fade_text_over(name, 24.)),
                 )
                 .on_click(move |event, _, cx| {
@@ -1094,9 +1094,12 @@ impl RowContext {
                     .into_any_element()
             } else {
                 // Dia: the name, then a chevron right after it (∨ open, › closed), no count.
+                // GroupBlock.tsx tints the chevron withAlpha(name colour, 0.5), an rgba() string the native Symbol
+                // can't parse (NSColor(hex:)), so the reference draws it in the template's own ink, as a folder's.
                 named_chevron(
                     &name,
                     name_color,
+                    tokens_title,
                     self.folds
                         .get(&r.key)
                         .copied()
@@ -1231,9 +1234,11 @@ impl RowContext {
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
+                // FolderBlock.tsx: the name in the rows' ink, the chevron in the group title's.
                 named_chevron(
                     &name,
                     color(&theme.text_tab),
+                    sidebar_tokens(theme.dark).group_title,
                     self.folds
                         .get(&r.key)
                         .copied()
@@ -1414,7 +1419,8 @@ fn label(text: &str) -> Div {
         .flex_1()
         .min_w_0()
         .h(px(18.))
-        .ml(px(5.))
+        // FadeLabel's text field draws its text 2 pt in: 5 pt of margin puts it 7 after the icon.
+        .ml(px(7.))
         .child(crate::site::fade_text_over(text.to_owned(), 24.))
 }
 
@@ -1524,9 +1530,16 @@ pub(crate) fn custom_icon(
 
 /// A group's or folder's name (GroupBlock.tsx, FolderBlock.tsx): medium, as wide as its text with 8 more for its fade,
 /// then a 9 pt chevron at half its colour that turns with the fold (∨ open, › closed). An empty folder has none.
-fn named_chevron(name: &str, ink: gpui::Rgba, open: f64, chevron: bool) -> Div {
-    let mut faded = ink;
-    faded.a *= 0.5;
+fn named_chevron(
+    name: &str,
+    ink: gpui::Rgba,
+    chevron_ink: gpui::Rgba,
+    open: f64,
+    chevron: bool,
+) -> Div {
+    let mut faded = chevron_ink;
+    // withAlpha (sidebar/tokens.ts) replaces the ink's alpha.
+    faded.a = 0.5;
     div()
         .flex_1()
         .min_w_0()
@@ -1549,7 +1562,10 @@ fn named_chevron(name: &str, ink: gpui::Rgba, open: f64, chevron: bool) -> Div {
                 .child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(2.))
+                        .right_0()
                         .child(crate::site::fade_text_over(name.to_owned(), 24.)),
                 ),
         )
