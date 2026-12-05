@@ -111,6 +111,16 @@ impl Reorder {
         }
     }
     pub fn travel(&mut self, dx: f64, lifted: bool, now: f64, reduced: bool) {
+        self.travel_bounded(dx, lifted, None, now, reduced);
+    }
+    pub fn travel_bounded(
+        &mut self,
+        dx: f64,
+        lifted: bool,
+        range: Option<(f64, f64)>,
+        now: f64,
+        reduced: bool,
+    ) {
         if self.settling || self.from >= self.slots.len() {
             return;
         }
@@ -127,10 +137,11 @@ impl Reorder {
         let last = &self.slots[self.slots.len() - 1];
         let dragged = &self.slots[self.from];
         if !lifted {
-            self.dx = Slide::still(dx.clamp(
+            let (min, max) = range.unwrap_or((
                 first.left - dragged.left,
                 last.left + last.width - dragged.left - dragged.width,
             ));
+            self.dx = Slide::still(dx.clamp(min, max));
         }
         let lefts: Vec<f64> = self.slots.iter().map(|s| s.left).collect();
         let widths: Vec<f64> = self.slots.iter().map(|s| s.width).collect();
@@ -216,6 +227,18 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn a_tab_can_cross_the_dock_boundary_without_losing_its_row_geometry() {
+        let mut drag = Reorder::new(slots(), 0);
+        drag.travel_bounded(-36., false, Some((-50., 300.)), 1., false);
+        assert_eq!(drag.frame("a", 1.).offset, -36.);
+        assert_eq!(drag.to, 0);
+        drag.travel_bounded(40., true, Some((-50., 300.)), 1.02, false);
+        assert_eq!(drag.frame("a", 1.02).offset, -36.);
+        drag.travel_bounded(20., false, Some((-50., 300.)), 1.04, false);
+        assert_eq!(drag.frame("a", 1.04).offset, 20.);
+    }
+
     #[test]
     fn a_group_keeps_its_own_outer_margins_when_it_trades_places() {
         let mut geometry = slots();

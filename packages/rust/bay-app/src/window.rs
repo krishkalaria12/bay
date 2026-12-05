@@ -513,7 +513,9 @@ impl BrowserWindow {
                 cx.set_reduce_motion(command["enabled"].as_bool().unwrap_or(false));
                 cx.notify();
             }
-            Some("cancelStripDrag") => crate::tab_strip::drag::cancel(self, cx),
+            Some("cancelStripDrag") => {
+                crate::tab_strip::drag::cancel(self, window, cx);
+            }
             Some("cancelSpaceDrag") => sidebar::space_switcher::release(self, false, cx),
             Some("resize") => {
                 if let (Some(width), Some(height)) =
@@ -1136,10 +1138,18 @@ impl Render for BrowserWindow {
             .when(!right, |root| root.flex_row())
             .text_color(color(&theme.text_primary))
             .key_context("BrowserWindow")
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && crate::tab_strip::drag::cancel(this, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             // Tabs dragged out of the window and let go there: another window takes them, or a new one opens.
             .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
-                |this, event: &gpui::DragMoveEvent<sidebar::SidebarDrag>, _, cx| {
-                    let drag = event.drag(cx);
+                |this, event: &gpui::DragMoveEvent<sidebar::SidebarDrag>, window, cx| {
+                    let drag = event.drag(cx).clone();
+                    crate::tab_strip::drag::pointer_move(this, &event.event, window, cx);
                     this.drag_out = match &drag.source {
                         bay_runtime::sidebar::DragSource::Tabs { ids, .. }
                             if drag.window_id == this.id =>
@@ -1150,15 +1160,24 @@ impl Render for BrowserWindow {
                     };
                 },
             ))
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                sidebar::space_switcher::pointer_move(this, event, cx);
-                crate::tab_strip::drag::pointer_move(this, event, cx);
-            }))
-            .capture_any_mouse_up(cx.listener(|this, event, _, cx| {
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    sidebar::space_switcher::pointer_move(this, event, cx);
+                    crate::tab_strip::drag::pointer_move(this, event, window, cx);
+                }),
+            )
+            .capture_any_mouse_up(cx.listener(|this, event, window, cx| {
                 crate::tab_strip::drag::release(this, event, cx);
                 sidebar::space_switcher::release(this, true, cx);
                 this.sidebar.pressed_tile = None;
-                this.drag_out = None;
+                let size = window.viewport_size();
+                if event.position.x >= px(0.)
+                    && event.position.y >= px(0.)
+                    && event.position.x <= size.width
+                    && event.position.y <= size.height
+                {
+                    this.drag_out = None;
+                }
                 sidebar::finish_resize(this, cx);
                 crate::motion::end_drag(cx);
             }))

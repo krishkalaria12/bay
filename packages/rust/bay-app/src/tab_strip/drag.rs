@@ -1,6 +1,10 @@
 //! The strip's pointer ownership and retained reorder landing.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::Arc,
+};
 
 use bay_runtime::tab_strip::drag::{Frame, Reorder, Slot};
 use bay_state::{
@@ -39,6 +43,7 @@ struct Press {
 struct Run {
     item: Item,
     motion: Reorder,
+    native: bool,
 }
 #[derive(Default)]
 struct State {
@@ -47,6 +52,7 @@ struct State {
     run: Option<Run>,
     suppress: bool,
 }
+thread_local! { static PREVIEW: Cell<bool> = const {Cell::new(false)}; }
 thread_local! { static WINDOWS: RefCell<HashMap<String,State>> = RefCell::default(); }
 
 fn row(view: &BrowserWindow, pinned: bool, group: Option<&str>, cx: &App) -> String {
@@ -75,6 +81,9 @@ pub fn tab(
     body: AnyElement,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    if PREVIEW.get() {
+        return body;
+    }
     let group = ids
         .first()
         .and_then(|id| view.shell.read(cx).store.group_of(id))
@@ -153,7 +162,9 @@ fn wrap(
         .flex_none()
         .left(gpui::px(frame.offset as f32))
         .opacity((1. - frame.lift) as f32)
-        .mr(gpui::px(-(width + 4.) as f32 * frame.lift as f32))
+        .mr(gpui::px(
+            -(width + if item.pinned { 2. } else { 4. }) as f32 * frame.lift as f32,
+        ))
         .child(body)
         .child(
             gpui::canvas(
@@ -209,6 +220,7 @@ pub fn suppress_click(window: &str) -> bool {
 pub fn pointer_move(
     view: &mut BrowserWindow,
     event: &MouseMoveEvent,
+    window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) {
     let x = f64::from(f32::from(event.position.x));
@@ -275,6 +287,7 @@ pub fn pointer_move(
             state.run = Some(Run {
                 item,
                 motion: Reorder::new(slots, from),
+                native: false,
             });
             state.suppress = true;
         }
@@ -284,21 +297,108 @@ pub fn pointer_move(
         if run.motion.settling {
             return false;
         }
-        run.motion.travel(dx, false, now, reduced);
+        let source = state.entries.get(&press.item.key);
+        let lifted = !run.item.local
+            && run.item.ids.len() == 1
+            && source.is_some_and(|s| y > s.top + 42. + 12.);
+        let range = (!run.item.local && run.item.group.is_none()).then(|| {
+            let left = state
+                .entries
+                .values()
+                .filter(|e| e.item.row.ends_with(":dock") || e.item.row.ends_with(":main"))
+                .map(|e| e.left)
+                .min_by(f64::total_cmp)
+                .unwrap_or(0.);
+            let right = state
+                .entries
+                .values()
+                .filter(|e| e.item.row.ends_with(":dock") || e.item.row.ends_with(":main"))
+                .map(|e| e.left + e.width)
+                .max_by(f64::total_cmp)
+                .unwrap_or(left + 173.);
+            let source = &run.motion.slots[run.motion.from];
+            (left - source.left, right - source.left - source.width)
+        });
+        run.motion.travel_bounded(dx, lifted, range, now, reduced);
         true
     });
     if changed {
+        let size = window.viewport_size();
+        let outside = x < 0.
+            || y < 0.
+            || x > f64::from(f32::from(size.width))
+            || y > f64::from(f32::from(size.height));
+        let transfer = WINDOWS.with_borrow_mut(|windows| {
+            let state = windows.get_mut(&view.id)?;
+            let run = state.run.as_mut()?;
+            let press = state.press.as_ref()?;
+            let source = state.entries.get(&press.item.key)?;
+            let native =
+                !run.item.local && (outside || run.item.ids.len() == 1 && y > source.top + 54.);
+            if native == run.native {
+                return None;
+            }
+            run.native = native;
+            Some((
+                native,
+                run.item.ids.clone(),
+                source.clone(),
+                press.x - source.left,
+                press.y - source.top,
+            ))
+        });
+        if let Some((native, ids, source, grab_x, grab_y)) = transfer {
+            if native {
+                crate::motion::prepare_drag(view.shell.read(cx), &view.id, window);
+                let preview = Lifted {
+                    view: cx.entity().downgrade(),
+                    ids: source.item.ids,
+                    width: source.width as f32,
+                    height: source.height as f32,
+                    pinned: source.item.pinned,
+                };
+                let ghost = cx.new(|_| preview);
+                let payload = crate::sidebar::SidebarDrag {
+                    window_id: view.id.clone(),
+                    source: bay_runtime::sidebar::DragSource::Tabs {
+                        split: ids.len() > 1,
+                        ids,
+                        tile: false,
+                    },
+                };
+                cx.start_drag(
+                    gpui::AnyDrag {
+                        view: ghost.into(),
+                        value: Arc::new(payload),
+                        cursor_offset: gpui::point(
+                            gpui::px(grab_x as f32),
+                            gpui::px(grab_y as f32),
+                        ),
+                        cursor_style: None,
+                        external_payload_source: None,
+                    },
+                    window,
+                );
+            } else {
+                cx.stop_active_drag(window);
+            }
+        }
         cx.notify();
     }
 }
 
-pub fn release(view: &mut BrowserWindow, _event: &MouseUpEvent, cx: &mut Context<BrowserWindow>) {
+pub fn release(view: &mut BrowserWindow, event: &MouseUpEvent, cx: &mut Context<BrowserWindow>) {
+    if transfer_dock(view, cx) {
+        return;
+    }
+
+    let _ = event;
     WINDOWS.with_borrow_mut(|windows| {
         if let Some(state) = windows.get_mut(&view.id) {
             state.press = None;
             if let Some(run) = state.run.as_mut() {
                 run.motion
-                    .release(false, crate::motion::now(), cx.reduce_motion());
+                    .release(run.native, crate::motion::now(), cx.reduce_motion());
             }
         }
     });
@@ -312,17 +412,34 @@ pub fn release(view: &mut BrowserWindow, _event: &MouseUpEvent, cx: &mut Context
     cx.notify();
 }
 
-pub fn cancel(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
-    WINDOWS.with_borrow_mut(|windows| {
-        if let Some(state) = windows.get_mut(&view.id) {
-            state.press = None;
-            if let Some(run) = state.run.as_mut() {
-                run.motion
-                    .release(true, crate::motion::now(), cx.reduce_motion());
-            }
+pub fn cancel(
+    view: &mut BrowserWindow,
+    window: &mut Window,
+    cx: &mut Context<BrowserWindow>,
+) -> bool {
+    let (cancelled, native) = WINDOWS.with_borrow_mut(|windows| {
+        let Some(state) = windows.get_mut(&view.id) else {
+            return (false, false);
+        };
+        let native = state.run.as_ref().is_some_and(|run| run.native);
+        if state.press.is_none() && !native {
+            return (false, false);
         }
+        state.press = None;
+        if let Some(run) = state.run.as_mut() {
+            run.native = false;
+            run.motion
+                .release(true, crate::motion::now(), cx.reduce_motion());
+        }
+        (true, native)
     });
-    cx.notify();
+    if native {
+        cx.stop_active_drag(window);
+    }
+    if cancelled {
+        cx.notify();
+    }
+    cancelled
 }
 
 pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<BrowserWindow>) {
@@ -441,5 +558,102 @@ fn commit(b: &mut Browser, item: &Item, others: &[&Entry], to: usize, before: Op
                 ..Default::default()
             },
         );
+    }
+}
+
+struct Lifted {
+    view: gpui::WeakEntity<BrowserWindow>,
+    ids: Vec<String>,
+    width: f32,
+    height: f32,
+    pinned: bool,
+}
+impl gpui::Render for Lifted {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let previous = PREVIEW.replace(true);
+        let body = self
+            .view
+            .update(cx, |view, cx| {
+                let theme = view.theme(window, cx);
+                if self.pinned {
+                    super::pinned_cell(view, &theme, &self.ids[0], true, cx)
+                } else if self.ids.len() == 1 {
+                    super::tab_chip(view, &theme, &self.ids[0], self.width, true, None, cx)
+                } else {
+                    super::split_chip(view, &theme, &self.ids, self.width, &self.ids[0], cx)
+                }
+            })
+            .ok();
+        PREVIEW.set(previous);
+        div()
+            .w(gpui::px(self.width))
+            .h(gpui::px(self.height))
+            .overflow_hidden()
+            .pointer_events_none()
+            .children(body)
+    }
+}
+
+fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> bool {
+    let placement = WINDOWS.with_borrow_mut(|windows| {
+        let state = windows.get_mut(&view.id)?;
+        let run = state.run.as_ref()?;
+        if run.motion.settling || run.native || run.item.local || run.item.group.is_some() {
+            return None;
+        }
+        let source = &run.motion.slots[run.motion.from];
+        let left = source.left + run.motion.frame(&source.key, crate::motion::now()).offset;
+        let mut dock: Vec<_> = state
+            .entries
+            .values()
+            .filter(|e| e.item.row.ends_with(":dock"))
+            .collect();
+        let mut main: Vec<_> = state
+            .entries
+            .values()
+            .filter(|e| e.item.row.ends_with(":main"))
+            .collect();
+        dock.sort_by(|a, b| a.left.total_cmp(&b.left));
+        main.sort_by(|a, b| a.left.total_cmp(&b.left));
+        let (pinned, before) = if run.item.pinned {
+            if left + 17. < main.first().map_or(f64::INFINITY, |e| e.left - 2.25) {
+                return None;
+            }
+            (
+                false,
+                main.iter()
+                    .find(|e| e.left + e.width / 2. >= left + 34.)
+                    .and_then(|e| e.item.ids.first())
+                    .cloned(),
+            )
+        } else {
+            if left > dock.last().map_or(f64::NEG_INFINITY, |e| e.left + 17.) {
+                return None;
+            }
+            (
+                true,
+                dock.iter()
+                    .find(|e| e.left + 17. >= left + 17.)
+                    .and_then(|e| e.item.ids.first())
+                    .cloned(),
+            )
+        };
+        let ids = run.item.ids.clone();
+        state.run = None;
+        state.press = None;
+        Some((
+            ids,
+            TabPlacement {
+                pinned,
+                before_id: before,
+                ..Default::default()
+            },
+        ))
+    });
+    if let Some((ids, placement)) = placement {
+        update_store(&view.shell, cx, |b| b.place_tabs(&ids, placement));
+        true
+    } else {
+        false
     }
 }
