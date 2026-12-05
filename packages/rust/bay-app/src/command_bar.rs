@@ -1631,8 +1631,13 @@ impl Render for CommandBar {
         self.theme_placeholder.clone_from(&theme.placeholder);
         let placeholder = color(&theme.placeholder);
         let scope_name = self.scope.as_ref().map(|s| s.name.clone());
+        let ink = (
+            color(&theme.text_primary).into(),
+            color(&theme.selection).into(),
+        );
         self.field.update(cx, |field, cx| {
             field.style(placeholder.into(), 20., cx);
+            field.set_ink(ink.0, ink.1, cx);
             field.set_placeholder(
                 match &scope_name {
                     Some(name) => format!("Search {name}"),

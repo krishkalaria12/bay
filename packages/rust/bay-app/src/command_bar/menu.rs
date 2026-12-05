@@ -205,6 +205,10 @@ impl CommandBar {
             self.menu = None;
             return None;
         }
+        if let Some(field) = self.menu.as_ref().map(|m| m.field.clone()) {
+            let ink = (color(&theme.text_primary), color(&theme.selection));
+            field.update(cx, |f, cx| f.set_ink(ink.0.into(), ink.1.into(), cx));
+        }
         let progress = self.menu_presence.value(now, cx.reduce_motion());
         if self.menu_presence.moving(now, cx.reduce_motion()) {
             window.request_animation_frame();

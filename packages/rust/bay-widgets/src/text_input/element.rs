@@ -224,7 +224,7 @@ impl Element for TextElement {
                         point(origin.x + left, top),
                         point(origin.x + right, top + line_height),
                     ),
-                    rgba(0x3311ff30),
+                    input.ink.map_or(rgba(0x3311ff30).into(), |ink| ink.1),
                 ));
             }
         }
@@ -237,7 +237,7 @@ impl Element for TextElement {
                     ),
                     size(px(2.), line_height),
                 ),
-                gpui::blue(),
+                input.ink.map_or(gpui::blue(), |ink| ink.0),
             )
         });
         PrepaintState {

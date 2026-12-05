@@ -85,6 +85,8 @@ pub struct TextInput {
     reveal_cursor: bool,
     /// The column ↑ and ↓ keep while they repeat.
     goal_x: Option<Pixels>,
+    /// The caret's and the selection's colours, when the field takes the theme's (`set_ink`).
+    ink: Option<(gpui::Hsla, gpui::Hsla)>,
 }
 
 impl TextInput {
@@ -108,6 +110,15 @@ impl TextInput {
             scroll_y: px(0.),
             reveal_cursor: true,
             goal_x: None,
+            ink: None,
+        }
+    }
+
+    /// The caret's and the selection's colours (a TextInput's caretColor and selectionColor).
+    pub fn set_ink(&mut self, caret: gpui::Hsla, selection: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.ink != Some((caret, selection)) {
+            self.ink = Some((caret, selection));
+            cx.notify();
         }
     }
 
