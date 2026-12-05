@@ -18,6 +18,8 @@ pub const FOLDER_INDENT: f64 = 14.;
 pub const NEW_TAB_GAP: f64 = 6.;
 pub const SPACE_TITLE_GAP: f64 = 6.;
 pub const DIVIDER_HEIGHT: f64 = 13.;
+/// The room under the pinned groups, before the live folders or the list.
+pub const PINNED_GROUPS_GAP: f64 = 7.;
 /// The gap above the first row: under the address field, or the header's band without it.
 pub const TOP_GAP_FIELD: f64 = 6.;
 pub const TOP_GAP_NO_FIELD: f64 = 54. - 46.;
@@ -368,7 +370,8 @@ pub fn sidebar_layout_files(
             ROW_HEIGHT,
             Vec::new(),
         );
-        s.y += SPACE_TITLE_GAP - ROW_GAP;
+        // The pinned section's room under the title folds away with it (Sidebar.tsx FoldAway).
+        s.y += if folded { 0. } else { SPACE_TITLE_GAP } - ROW_GAP;
     }
     if !folded {
         for entry in &entries.pinned {
@@ -396,6 +399,11 @@ pub fn sidebar_layout_files(
     let pinned_shown = !folded && !(entries.pinned.is_empty() && files.is_empty());
     let listed = !entries.list.is_empty() || (!folded && !entries.pinned_groups.is_empty());
     if pinned_shown || listed {
+        // A section's drop tail (dnd.tsx, a −2 margin) takes back the gap after its last row: the line's own padding
+        // is all there is between them, above and below it.
+        if pinned_shown {
+            s.y -= ROW_GAP;
+        }
         s.push(
             "divider".into(),
             RowKind::Divider,
@@ -405,11 +413,14 @@ pub fn sidebar_layout_files(
             DIVIDER_HEIGHT,
             Vec::new(),
         );
+        s.y -= ROW_GAP;
     }
-    if !folded {
+    if !folded && !entries.pinned_groups.is_empty() {
         for group in &entries.pinned_groups {
             s.entry(&format!("g:{group}"), Section::PinnedGroups, None, 0.);
         }
+        // Sidebar.tsx: 7 under the pinned groups.
+        s.y += PINNED_GROUPS_GAP - ROW_GAP;
     }
     if !live.is_empty() {
         for (id, height) in live {

@@ -107,6 +107,16 @@ fn rows_run_tiles_title_pinned_line_then_the_list_and_new_tab() {
 }
 
 #[test]
+fn the_line_sits_in_its_own_padding_with_no_row_gaps_beside_it() {
+    let (s, f) = fixture();
+    let layout = sidebar_layout(&s, &f.w, None, INNER, true);
+    let at = layout.rows.iter().position(|r| r.key == "divider").unwrap();
+    let (before, line, after) = (&layout.rows[at - 1], &layout.rows[at], &layout.rows[at + 1]);
+    assert_eq!(line.y, before.y + before.height);
+    assert_eq!(after.y, line.y + line.height);
+}
+
+#[test]
 fn rows_never_overlap() {
     let (s, f) = fixture();
     let layout = sidebar_layout(&s, &f.w, None, INNER, true);
