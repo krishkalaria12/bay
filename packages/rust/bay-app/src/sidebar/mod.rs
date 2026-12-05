@@ -5,6 +5,7 @@
 
 pub(crate) mod hover;
 pub(crate) mod menus;
+pub(crate) mod new_menu;
 mod pager;
 mod rows;
 pub mod site_preview;
@@ -727,6 +728,8 @@ fn footer(
         let (shell, w) = (view.shell.clone(), view.id.clone());
         div()
             .id("sidebar-new")
+            .relative()
+            .child(new_menu::anchor(&view.id))
             .absolute()
             .right(px(layout::SIDEBAR_INSET))
             .top(px((FOOTER - 3. - SPACE_PLUS) / 2.))

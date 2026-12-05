@@ -5,6 +5,7 @@ pub enum Curve {
     OutCubic,
     OutQuad,
     InQuad,
+    InCubic,
     PageSwitch,
 }
 
@@ -66,6 +67,7 @@ impl Presence {
             Curve::OutCubic => 1. - (1. - t).powi(3),
             Curve::OutQuad => 1. - (1. - t).powi(2),
             Curve::InQuad => t * t,
+            Curve::InCubic => t * t * t,
             Curve::PageSwitch => {
                 crate::motion::cubic_bezier(0.2, 0.8, 0.2, 1., f64::from(t)) as f32
             }
@@ -138,6 +140,16 @@ impl ToastMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_menu_closes_with_cubic_easing_after_119_milliseconds() {
+        let mut motion = Presence::at_rest(true);
+        motion.set(false, 0.170 * 0.7, Curve::InCubic, 1.);
+        assert!((motion.value(1.0595, false) - 0.875).abs() < 1e-5);
+        assert!(motion.visible(1.118, false));
+        assert!(!motion.visible(1.120, false));
+        assert!(!motion.visible(1., true));
+    }
 
     #[test]
     fn toolbar_toggle_starts_at_rest_and_reverses_from_its_displayed_position() {

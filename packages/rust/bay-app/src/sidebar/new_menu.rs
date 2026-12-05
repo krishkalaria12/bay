@@ -1,0 +1,358 @@
+//! The footer's in-window NewMenu, rising from its + and retaining the close before its action runs.
+
+use std::collections::HashMap;
+
+use bay_runtime::overlay_motion::{Curve, Presence};
+use bay_state::store::OpenPane;
+use bay_theme::Theme;
+use bay_widgets::{Icon, color};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Global, Render, Role, SharedString, Window, div,
+    prelude::*, px,
+};
+use serde_json::{Value, json};
+
+use crate::app::{Shell, update_store};
+use crate::window::BrowserWindow;
+
+const WIDTH: f32 = 230.;
+const ENTER: f64 = 0.170;
+const EXIT: f64 = ENTER * 0.7;
+type Frame = (f32, f32, f32, f32);
+
+#[derive(Default)]
+struct State {
+    menus: HashMap<String, Entity<Panel>>,
+    anchors: HashMap<String, Frame>,
+    frames: HashMap<String, Frame>,
+}
+impl Global for State {}
+
+struct Panel {
+    shell: Entity<Shell>,
+    window_id: String,
+    theme: Theme,
+    anchor: Option<Frame>,
+    right: bool,
+    focus: FocusHandle,
+    focused: bool,
+    presence: Presence,
+    choice: Option<&'static str>,
+}
+
+/// Records the footer button's actual window frame, including a peeking or right sidebar.
+pub fn anchor(window_id: &str) -> impl IntoElement {
+    let id = window_id.to_owned();
+    gpui::canvas(
+        move |bounds, _, cx| {
+            let frame = (
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            );
+            cx.default_global::<State>().anchors.insert(id, frame);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn frame_probe(key: String) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, _, cx| {
+            cx.default_global::<State>().frames.insert(
+                key,
+                (
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ),
+            );
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Whether the + is opening or showing its menu; false as soon as its close begins.
+pub fn is_open(window_id: &str, cx: &App) -> bool {
+    cx.try_global::<State>()
+        .and_then(|s| s.menus.get(window_id))
+        .is_some_and(|m| m.read(cx).presence.target())
+}
+
+/// Opens the menu or starts its retained close when the same + is pressed again.
+pub fn toggle(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+    let known = cx.default_global::<State>().menus.get(window_id).cloned();
+    if let Some(menu) = known {
+        menu.update(cx, |menu, cx| menu.close(None, cx));
+    } else {
+        let window_id = window_id.to_owned();
+        let anchor = cx
+            .default_global::<State>()
+            .anchors
+            .get(&window_id)
+            .copied();
+        let panel = cx.new(|cx| {
+            let mut presence = Presence::default();
+            presence.set(true, ENTER, Curve::OutCubic, crate::motion::now());
+            Panel {
+                shell: shell.clone(),
+                window_id: window_id.clone(),
+                theme: bay_theme::theme_for("plum:light"),
+                anchor,
+                right: false,
+                focus: cx.focus_handle(),
+                focused: false,
+                presence,
+                choice: None,
+            }
+        });
+        cx.default_global::<State>().menus.insert(window_id, panel);
+    }
+    cx.refresh_windows();
+}
+
+/// The panel above the window's chrome. The footer separately owns the + button's rotation.
+pub fn render(
+    view: &BrowserWindow,
+    theme: &Theme,
+    cx: &mut Context<BrowserWindow>,
+) -> Option<AnyElement> {
+    let panel = cx.try_global::<State>()?.menus.get(&view.id)?.clone();
+    let right = view.shell.read(cx).store.settings.str("sidebarPosition") == Some("right");
+    panel.update(cx, |panel, _| {
+        panel.theme = theme.clone();
+        panel.right = right;
+    });
+    Some(div().absolute().inset_0().child(panel).into_any_element())
+}
+
+/// A test's state and semantic actions, with no system menu or input.
+pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
+    let id = command["window"].as_str().unwrap_or("w1");
+    match command["do"].as_str() {
+        Some("toggle") => toggle(shell, id, cx),
+        Some("close") | Some("choose") => {
+            let choice = match command["choice"].as_str() {
+                Some("space") => Some("space"),
+                Some("easel") => Some("easel"),
+                Some("library") => Some("library"),
+                Some("folder") => Some("folder"),
+                Some("split") => Some("split"),
+                Some("tab") => Some("tab"),
+                _ => None,
+            };
+            if let Some(panel) = cx.default_global::<State>().menus.get(id).cloned() {
+                panel.update(cx, |panel, cx| panel.close(choice, cx));
+            }
+        }
+        _ => {}
+    }
+    let open = is_open(id, cx);
+    let menu = cx.default_global::<State>().menus.get(id).cloned();
+    let frames = cx.default_global::<State>().frames.clone();
+    menu.map_or(Value::Null, |menu| {
+        let p = menu.read(cx);
+        json!({"open": open, "progress": p.presence.value(crate::motion::now(), cx.reduce_motion()),
+            "anchor": p.anchor, "choice": p.choice, "frames": frames})
+    })
+}
+
+impl Panel {
+    fn close(&mut self, choice: Option<&'static str>, cx: &mut Context<Self>) {
+        if !self.presence.target() {
+            return;
+        }
+        self.choice = choice;
+        self.presence
+            .set(false, EXIT, Curve::InCubic, crate::motion::now());
+        cx.notify();
+        cx.refresh_windows();
+    }
+
+    fn finish(&self, cx: &mut Context<Self>) {
+        let (shell, id, choice) = (self.shell.clone(), self.window_id.clone(), self.choice);
+        cx.defer(move |cx| {
+            cx.default_global::<State>().menus.remove(&id);
+            match choice {
+                Some("space") => shell.update(cx, |shell, cx| {
+                    shell.edit_space = Some((id, String::new(), false));
+                    shell.changed(cx);
+                }),
+                Some("easel") => {
+                    crate::library::new_easel(&shell, &id, "", cx);
+                }
+                Some("library") => crate::library::open_library(&shell, Some(&id), None, cx),
+                Some("folder") => update_store(&shell, cx, |b| {
+                    b.record_sidebar_edit(Some(&id), |b| {
+                        b.new_pinned_folder(&id, &[], "New Folder", None, None, None);
+                    });
+                }),
+                Some("split") => update_store(&shell, cx, |b| {
+                    let _ = b.open_split_pane(&id, OpenPane::default());
+                }),
+                Some("tab") => update_store(&shell, cx, |b| b.open_new_tab_panel(&id, None)),
+                _ => {}
+            }
+            cx.refresh_windows();
+        });
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = crate::motion::now();
+        let reduced = cx.reduce_motion();
+        if !self.presence.visible(now, reduced) {
+            self.finish(cx);
+            return div();
+        }
+        if self.presence.moving(now, reduced) {
+            window.request_animation_frame();
+        }
+        if !self.focused {
+            self.focused = true;
+            window.focus(&self.focus, cx);
+        }
+        let p = self.presence.value(now, reduced);
+        let viewport = window.viewport_size();
+        let width = f32::from(viewport.width);
+        let height = f32::from(viewport.height);
+        let x = self.anchor.map_or(8., |(x, _, w, _)| {
+            if self.right {
+                x + w - WIDTH + 6.
+            } else {
+                x - 6.
+            }
+        });
+        let left = x.min(width - WIDTH - 8.).max(8.);
+        let bottom = self
+            .anchor
+            .map_or(52., |(_, y, _, _)| (height - y + 6.).max(8.));
+        let rows = [
+            ("space", "New Space", "plus.square.on.square", ""),
+            ("easel", "New Easel", "scribble.variable", "⌃⇧E"),
+            ("library", "Library", "books.vertical", ""),
+            ("folder", "New Folder", "folder.badge.plus", ""),
+            ("split", "Split View", "rectangle.split.2x1", "⌃⇧="),
+            ("tab", "New Tab", "plus", "⌘T"),
+        ];
+        let theme = &self.theme;
+        let body = div()
+            .relative()
+            .w(px(WIDTH))
+            .p(px(5.))
+            .rounded(px(14.))
+            .bg(color(&theme.panel))
+            .border(px(0.5))
+            .border_color(color(&theme.panel_border))
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                offset: gpui::point(px(0.), px(10.)),
+                blur_radius: px(24.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .children(rows.into_iter().flat_map(|(id, title, icon, shortcut)| {
+                let separator = (id == "split").then(|| {
+                    div()
+                        .h(px(1.))
+                        .my(px(4.))
+                        .mx(px(10.))
+                        .bg(gpui::hsla(
+                            0.,
+                            0.,
+                            if theme.dark { 1. } else { 0. },
+                            if theme.dark { 0.1 } else { 0.08 },
+                        ))
+                        .into_any_element()
+                });
+                let row = div()
+                    .id(SharedString::from(format!("new-menu-{id}")))
+                    .relative()
+                    .child(frame_probe(format!("{}:{id}", self.window_id)))
+                    .h(px(30.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .role(Role::MenuItem)
+                    .aria_label(title)
+                    .hover(|d| d.bg(color(&theme.tab_hover)))
+                    .active(|d| d.bg(color(&theme.tab_pressed)))
+                    .child(
+                        div()
+                            .size(px(18.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(icon).size(14.).color(color(&theme.text_primary))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(13.))
+                            .line_height(gpui::relative(1.2))
+                            .text_color(color(&theme.text_primary))
+                            .child(title),
+                    )
+                    .when(!shortcut.is_empty(), |d| {
+                        d.child(
+                            // letterSpacing 1: GPUI text has no tracking, so each key is spaced.
+                            div()
+                                .flex()
+                                .gap(px(1.))
+                                .text_size(px(12.))
+                                .text_color(color(&theme.text_tertiary))
+                                .children(
+                                    shortcut.chars().map(|c| SharedString::from(c.to_string())),
+                                ),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.close(Some(id), cx)))
+                    .into_any_element();
+                separator.into_iter().chain(Some(row))
+            }));
+        div()
+            .absolute()
+            .inset_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close(None, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .id("new-menu-away")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close(None, cx);
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("new-menu")
+                    .absolute()
+                    .left(px(left + (1. - p) * if self.right { 8. } else { -8. }))
+                    .bottom(px(bottom - (1. - p) * 10.))
+                    .opacity(p)
+                    .scale(0.94 + 0.06 * p)
+                    .child(body),
+            )
+    }
+}
