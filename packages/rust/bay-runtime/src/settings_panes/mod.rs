@@ -39,8 +39,23 @@ pub fn host_initial(url: &str) -> Option<String> {
     shown.chars().next().map(|c| c.to_uppercase().collect())
 }
 
-/// A number with thousands separators, as `toLocaleString` writes it in English.
+static LOCAL_GROUPING: std::sync::OnceLock<fn(u64) -> Option<String>> = std::sync::OnceLock::new();
+
+/// Lets the host write numbers as the Mac's region does (`toLocaleString`, e.g. 2,47,445 in India); the first call wins.
+pub fn set_local_grouping(format: fn(u64) -> Option<String>) {
+    let _ = LOCAL_GROUPING.set(format);
+}
+
+/// A number as `toLocaleString` writes it: the host's region when it has said how, else English thousands.
 pub fn grouped(n: u64) -> String {
+    if let Some(text) = LOCAL_GROUPING.get().and_then(|format| format(n)) {
+        return text;
+    }
+    english_grouped(n)
+}
+
+/// A number with English thousands separators.
+pub fn english_grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -100,10 +115,10 @@ mod tests {
 
     #[test]
     fn groups_thousands() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1000), "1,000");
-        assert_eq!(grouped(1234567), "1,234,567");
+        assert_eq!(english_grouped(0), "0");
+        assert_eq!(english_grouped(999), "999");
+        assert_eq!(english_grouped(1000), "1,000");
+        assert_eq!(english_grouped(1234567), "1,234,567");
     }
 
     #[test]

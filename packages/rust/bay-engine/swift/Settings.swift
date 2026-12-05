@@ -34,6 +34,10 @@ func registerSettingsServices() {
           let png = NSBitmapImageRep(cgImage: thumbnail).representation(using: .png, properties: [:]) else { return reply(nil) }
     reply(png.base64EncodedString())
   }
+  MacServices.on("settings.grouped") { args, reply in
+    guard let number = args["n"] as? Double, number.isFinite else { return reply(nil) }
+    reply(SettingsNumbers.formatter.string(from: NSNumber(value: number)))
+  }
   MacServices.on("settings.watch") { _, reply in
     SettingsChanges.watch()
     reply(true)
@@ -55,4 +59,15 @@ private enum SettingsChanges {
       MacServices.emit("settings.colorsChanged")
     })
   }
+}
+
+/// Hermes's `toLocaleString()`: the Mac's region, decimal style, at most three fraction digits.
+private enum SettingsNumbers {
+  static let formatter: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.locale = .autoupdatingCurrent
+    formatter.numberStyle = .decimal
+    formatter.maximumFractionDigits = 3
+    return formatter
+  }()
 }

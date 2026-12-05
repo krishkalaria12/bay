@@ -295,6 +295,12 @@ pub(super) fn space_details(
     let custom_theme = profile.theme.clone().flatten();
     let swatches = bay_theme::look::SPACE_COLORS
         .iter()
+        .filter(|(id, _, _)| *id == "plum")
+        .chain(
+            bay_theme::look::SPACE_COLORS
+                .iter()
+                .filter(|(id, _, _)| *id != "plum"),
+        )
         .map(|(id, name, swatch)| {
             let chosen = custom_theme.is_none() && profile.color == *id;
             let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());

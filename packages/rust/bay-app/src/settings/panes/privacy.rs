@@ -54,8 +54,8 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-const SHARING_TOGGLE: &str = crate::telemetry::SHARING_TITLE;
-const SHARING_SUMMARY: &str = crate::telemetry::SHARING_SUMMARY;
+const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
+const SHARING_SUMMARY: &str = "Crashes, errors, rough feature counts and speed. Never the sites you visit, anything you type or search, or what's in your tabs.";
 const WHATS_SENT: &str = "What's Sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
@@ -69,22 +69,39 @@ pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &
     }
 }
 
-const SENT: [(&str, &[&str]); 3] = [
+const SENT: [(&str, &[&str]); 5] = [
     (
-        "With every event",
+        "With everything",
         &[
-            "A random install ID, made on this computer, replaced each time sharing is turned back on",
-            "App version and build, macOS version, processor architecture, and whether it's a test build",
-            "An event ID and timestamp",
+            "A random install ID, made on this computer (a new one each time sharing is turned back on)",
+            "App version and build, operating system version, processor architecture, engine version",
+            "Whether it's a test build",
+        ],
+    ),
+    (
+        "Crashes and errors",
+        &[
+            "The error's type and message, with web addresses, paths, file names, quoted text and long numbers taken out",
+            "Function names, script file names and line numbers from the stack trace",
+            "After a crash: the exception type and name (never its message), and the function names where it was thrown and on the crashing thread, from this app's crash report",
+            "Warning and error log lines, cleaned the same way",
         ],
     ),
     (
         "Usage",
         &[
-            "Launches and whether the previous session ended cleanly",
-            "Session length in minutes",
-            "Counts of tabs, windows and spaces, once an hour",
-            "Which Settings sections you open",
+            "Launches, updates, and whether the last session ended cleanly",
+            "How many tabs and windows you open (a count, not which)",
+            "Opening split view, switching spaces and opening the command bar",
+            "The kind of command bar row you pick: history, bookmark, tab, address, search, calculator, emoji or action",
+            "Installing an extension, turning sync on or off, translating a page, and which Settings sections you open",
+        ],
+    ),
+    (
+        "Speed",
+        &[
+            "Time to the first window, space switch time, and command bar speed (a sample of keystrokes)",
+            "Memory use and the number of tabs, once an hour",
         ],
     ),
     (
@@ -549,30 +566,7 @@ fn secure_dns(
             let _ = this.update(cx, |this, cx| match next.as_str() {
                 "off" | "automatic" => apply_dns(this, &next, "", cx),
                 "nextdns" | "custom" => {
-                    let nextdns = next == "nextdns";
-                    let text = if nextdns {
-                        model::nextdns_id(current.trim())
-                            .unwrap_or_default()
-                            .to_owned()
-                    } else {
-                        current
-                    };
-                    let entry = kit::new_field(
-                        if nextdns {
-                            "abc123"
-                        } else {
-                            "https://dns.example.com/dns-query{?dns}"
-                        },
-                        &text,
-                        cx,
-                    );
-                    gpui::Focusable::focus_handle(entry.read(cx), cx).focus(window, cx);
-                    this.data.sheet = Some(Sheet::DnsTemplate(DnsSheet {
-                        nextdns,
-                        entry,
-                        error: None,
-                    }));
-                    cx.notify();
+                    open_dns_sheet(this, next == "nextdns", current, window, cx)
                 }
                 provider => {
                     if let Some(t) = model::provider_template(provider) {
@@ -794,7 +788,7 @@ fn zoom_levels(
 /// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
 fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     let mut sections = vec![
-        section_header(theme, "Usage reports", None),
+        section_header(theme, "Crash reports and usage", None),
         group(
             theme,
             vec![
@@ -859,6 +853,39 @@ pub(super) fn sheet(
         Sheet::WhatsSent => whats_sent_sheet(theme, cx),
         _ => return None,
     })
+}
+
+/// The NextDNS or Custom DNS Provider sheet (SecureDns TemplateSheet), its field focused and filled from `current`.
+pub fn open_dns_sheet(
+    view: &mut SettingsWindow,
+    nextdns: bool,
+    current: String,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let text = if nextdns {
+        model::nextdns_id(current.trim())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        current
+    };
+    let entry = kit::new_field(
+        if nextdns {
+            "abc123"
+        } else {
+            "https://dns.example.com/dns-query{?dns}"
+        },
+        &text,
+        cx,
+    );
+    gpui::Focusable::focus_handle(entry.read(cx), cx).focus(window, cx);
+    view.data.sheet = Some(Sheet::DnsTemplate(DnsSheet {
+        nextdns,
+        entry,
+        error: None,
+    }));
+    cx.notify();
 }
 
 /// Opens My Filters, its field focused and filled once the rules are read.
@@ -1452,6 +1479,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
                         .iter()
                         .map(|item| {
                             div()
+                                .min_h(px(40.))
                                 .px(px(12.))
                                 .py(px(9.))
                                 .child(kit::note(item, 12.5, &theme.text_primary))
@@ -1471,6 +1499,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
             12.,
             &theme.text_secondary,
         )
+        .line_height(px(16.))
         .mt(px(4.))
         .into_any_element(),
         div()

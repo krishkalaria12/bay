@@ -178,6 +178,18 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
             return;
         }
     }
+    // The DNS template sheets the Secure DNS pop-up opens, which the harness can't choose from its menu.
+    if let Some(kind @ ("dnsCustom" | "dnsNextdns")) =
+        request.get("sheet").and_then(serde_json::Value::as_str)
+    {
+        open(shell, Some("privacy"), None, cx);
+        if let Some(handle) = shell.read(cx).settings_window {
+            let _ = handle.update(cx, |view, window, cx| {
+                panes::open_dns_sheet(view, kind == "dnsNextdns", String::new(), window, cx);
+            });
+        }
+        return;
+    }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
         open(shell, Some("privacy"), None, cx);
         if let Some(handle) = shell.read(cx).settings_window {
@@ -236,7 +248,16 @@ impl SettingsWindow {
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         window.set_hover_suppression_on_keyboard(false);
+        // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
+        window
+            .observe_window_appearance(|window, _| window.refresh())
+            .detach();
         Self::follow_blocker(cx);
+        bay_runtime::settings_panes::set_local_grouping(|n| {
+            bay_engine::macos::swift::ask("settings.grouped", &serde_json::json!({ "n": n }))
+                .as_str()
+                .map(str::to_owned)
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search = cx.new(|cx| TextInput::new("Search", cx));

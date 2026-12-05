@@ -42,6 +42,7 @@ use super::controls::not_yet;
 pub use app_icon::restore as restore_app_icon;
 pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
+pub use privacy::open_dns_sheet;
 pub use sheet_keys::on_key as sheet_key;
 pub use spaces::drag_events as space_drag_events;
 pub use sync::open_sheet as open_sync_sheet;
