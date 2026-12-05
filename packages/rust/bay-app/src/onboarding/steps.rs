@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::OnboardingView;
 use super::ui::{
     Colors, back_button, check_mark, check_row, primary_button, secondary_button, section_label,
-    select_tile, step_layout, step_title, traffic_lights,
+    select_tile, step_layout, step_title, swatch_dot, traffic_lights,
 };
 use crate::app::update_store;
 
@@ -376,36 +376,39 @@ fn color_button(
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let size = 32.;
-    let dot = if selected { size - 12. } else { size - 8. };
+    let group = SharedString::from(format!("color-button-{name}"));
     let ring = color(swatch[0]);
     let _ = colors;
     div()
         .id(id)
+        .group(group.clone())
+        .relative()
         .size(px(size))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(size / 2.))
-        .when(selected, |d| d.border(px(2.)).border_color(ring))
         .tooltip(bay_widgets::tooltip(name.to_owned()))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(name.to_owned()))
+        .when(selected, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded_full()
+                    .border(px(2.))
+                    .border_color(ring),
+            )
+        })
         .child(
-            div()
-                .size(px(dot))
-                .rounded(px(dot / 2.))
-                .overflow_hidden()
-                .flex()
-                .when(!selected, |d| d.opacity(0.85))
-                .children(swatch.iter().enumerate().map(|(i, c)| {
-                    let last = swatch.len() - 1;
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(color(c))
-                        .when(i == 0, |d| d.rounded_l(px(dot / 2.)))
-                        .when(i == last, |d| d.rounded_r(px(dot / 2.)))
-                })),
+            swatch_dot(swatch)
+                .size(px(if selected { size - 12. } else { size - 8. }))
+                .when(!selected, |d| {
+                    d.opacity(0.85)
+                        .group_hover(group, |d| d.size(px(size - 6.)).opacity(1.))
+                }),
         )
 }
 
@@ -941,11 +944,7 @@ fn pinned(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
 fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
     let on = view.steps.share;
     let content = vec![
-        step_title(
-            colors,
-            logic::SHARING_TITLE,
-            Some("Choose whether to share anonymous usage counts."),
-        ),
+        step_title(colors, logic::SHARING_TITLE, Some(logic::SHARING_SUBTITLE)),
         div()
             .flex()
             .flex_col()
@@ -955,8 +954,8 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
                     colors,
                     "share",
                     Some("stethoscope"),
-                    crate::telemetry::SHARING_TITLE,
-                    crate::telemetry::SHARING_SUMMARY,
+                    logic::SHARING_TOGGLE,
+                    logic::SHARING_ROW,
                     on,
                     false,
                 )
@@ -985,10 +984,10 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
 }
 
 const SENT: [&str; 4] = [
-    "App launches",
-    "Session length",
-    "Tab, window, space counts",
-    "Settings sections",
+    "Crash reports",
+    "Error types",
+    "Feature counts",
+    "Speed and memory",
 ];
 const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your name"];
 
@@ -1022,7 +1021,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
     };
     let stamp = if on { color("#2F9E5B") } else { colors.steps };
     div()
-        .rotate(gpui::radians(-0.035))
+        .rotate(gpui::radians(2_f32.to_radians()))
         .w(px(250.))
         .px(px(18.))
         .py(px(16.))
@@ -1083,6 +1082,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
         .child(
             div().mt(px(14.)).flex().justify_center().child(
                 mono(10.)
+                    .rotate(gpui::radians(-6_f32.to_radians()))
                     .px(px(8.))
                     .py(px(3.))
                     .border(px(1.5))
@@ -1343,7 +1343,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
             }))
     };
     div()
-        .rotate(gpui::radians(0.035))
+        .rotate(gpui::radians(-3_f32.to_radians()))
         .relative()
         .w(px(320.))
         .min_h(px(200.))
@@ -1356,6 +1356,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -1370,10 +1371,11 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 )
                 .child(message),
         )
-        .child(div().w(px(1.)).bg(colors.separator))
+        .child(div().w(px(1.)).flex_none().bg(colors.separator))
         .child(
             div()
                 .w(px(96.))
+                .flex_none()
                 .pl(px(14.))
                 .flex()
                 .flex_col()
@@ -1403,6 +1405,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .right(px(50.))
                 .top(px(52.))
                 .size(px(44.))
+                .rotate(gpui::radians(-12_f32.to_radians()))
                 .rounded(px(22.))
                 .border(px(1.))
                 .border_color(colors.steps)

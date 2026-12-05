@@ -4,17 +4,16 @@
 use bay_runtime::onboarding::{STEPS, Step};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnimationExt, AnyElement, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
 /// onboardingColors, in dark and light.
 #[derive(Clone, Copy)]
 pub struct Colors {
     pub dark: bool,
-    /// The window behind the card. The React Native app blurs it (fullScreenUI) under `overlay`; this build can't
-    /// blur the window's own views, so it's dimmed more.
-    pub backdrop: Rgba,
+    /// Over the blurred window behind the card (BackgroundOverlay).
+    pub overlay: Rgba,
     pub card: Rgba,
     pub card_border: Rgba,
     pub title: Rgba,
@@ -51,7 +50,7 @@ impl Colors {
         if dark {
             Self {
                 dark,
-                backdrop: c("rgba(0,0,0,0.82)"),
+                overlay: c("rgba(0,0,0,0.6)"),
                 card: c("#161616"),
                 card_border: c("rgba(254,255,255,0.3)"),
                 title: c("#FEFFFF"),
@@ -84,7 +83,7 @@ impl Colors {
         } else {
             Self {
                 dark,
-                backdrop: c("rgba(254,255,255,0.82)"),
+                overlay: c("rgba(254,255,255,0.6)"),
                 card: c("#FFFFFF"),
                 card_border: c("rgba(0,0,0,0.08)"),
                 title: c("#000000"),
@@ -374,6 +373,7 @@ pub fn check_row(
                     div()
                         .text_size(px(12.))
                         .text_color(colors.row_subtitle)
+                        .line_clamp(2)
                         .child(text(subtitle)),
                 ),
         )
@@ -391,8 +391,10 @@ pub fn select_tile(
     picture: AnyElement,
 ) -> Stateful<Div> {
     let hover = colors.button;
+    let group = SharedString::from(format!("select-tile-{title}"));
     div()
         .id(id)
+        .group(group.clone())
         .relative()
         .w(px(width))
         .h(px(height))
@@ -413,7 +415,9 @@ pub fn select_tile(
         })
         .child(
             div()
-                .when(!selected && !full_color, |d| d.opacity(0.7))
+                .when(!selected && !full_color, |d| {
+                    d.opacity(0.7).group_hover(group, |d| d.opacity(1.))
+                })
                 .child(picture),
         )
         .child(
@@ -439,12 +443,55 @@ pub fn select_tile(
         })
 }
 
+/// A round swatch of a look's colours side by side, left to right (ColorButton's dot): each colour after the first
+/// is a circle that's clear up to its stripe, so the stripes keep the circle's edge.
+pub fn swatch_dot(swatches: &[&str]) -> Div {
+    let count = swatches.len().max(1) as f32;
+    div()
+        .relative()
+        .flex_none()
+        .rounded_full()
+        .bg(color(swatches.first().copied().unwrap_or("#808080")))
+        .children(swatches.iter().enumerate().skip(1).map(|(i, c)| {
+            let stripe = color(c);
+            let at = i as f32 / count;
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded_full()
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(Rgba { a: 0., ..stripe }, at),
+                    gpui::linear_color_stop(stripe, at + 0.001),
+                ))
+        }))
+}
+
 /// The window buttons in a miniature window (PreviewTrafficLights).
 pub fn traffic_lights(size: f32, gap: f32) -> Div {
     div().flex().gap(px(gap)).children(
         ["#FF5F57", "#FEBC2E", "#28C840"]
             .map(|c| div().size(px(size)).rounded(px(size / 2.)).bg(color(c))),
     )
+}
+
+/// Fades in and rises 8 pt over 420 ms (easing out, cubic) after `delay` ms (Reveal).
+pub fn reveal(step: Step, part: &str, delay: u64, child: impl IntoElement) -> AnyElement {
+    let lead = delay as f32 / (delay + 420) as f32;
+    div()
+        .child(child)
+        .with_animation(
+            ElementId::Name(format!("onboarding-reveal-{}-{part}", step.name()).into()),
+            gpui::Animation::new(std::time::Duration::from_millis(delay + 420)),
+            move |d, t| {
+                let t = ((t - lead) / (1. - lead)).clamp(0., 1.);
+                let t = 1. - (1. - t).powi(3);
+                d.opacity(t).relative().top(px((1. - t) * 8.))
+            },
+        )
+        .into_any_element()
 }
 
 /// A step: its column (progress, content, buttons) beside its preview (StepLayout).
@@ -473,10 +520,17 @@ pub fn step_layout(
                         .flex()
                         .flex_col()
                         .gap(px(20.))
-                        .child(progress(colors, step, false))
-                        .children(content),
+                        .child(reveal(step, "progress", 0, progress(colors, step, false)))
+                        .children(content.into_iter().enumerate().map(|(i, part)| {
+                            reveal(step, &format!("content-{i}"), [60, 140][i.min(1)], part)
+                        })),
                 )
-                .child(div().flex().items_center().gap(px(10.)).children(actions)),
+                .child(reveal(
+                    step,
+                    "actions",
+                    240,
+                    div().flex().items_center().gap(px(10.)).children(actions),
+                )),
         )
         .child(
             div()
@@ -491,7 +545,7 @@ pub fn step_layout(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(preview),
+                .child(reveal(step, "preview", 120, preview)),
         )
         .into_any_element()
 }

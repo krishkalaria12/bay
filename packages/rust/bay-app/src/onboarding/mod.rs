@@ -410,17 +410,23 @@ impl OnboardingView {
         self.advance(None, cx);
     }
 
-    fn dark(window: &Window) -> bool {
-        matches!(
-            window.appearance(),
-            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        )
+    /// The appearance setting, or the window's own for "auto" (useTheme().dark): the store changes before AppKit
+    /// tells the window, and this view re-renders on the store.
+    fn dark(&self, window: &Window, cx: &App) -> bool {
+        match self.shell.read(cx).store.settings.str("appearance") {
+            Some("light") => false,
+            Some("dark") => true,
+            _ => matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            ),
+        }
     }
 }
 
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::of(Self::dark(window));
+        let colors = Colors::of(self.dark(window, cx));
         if self.intro.is_some() {
             return intro::render(self, &colors, window, cx);
         }
@@ -440,11 +446,8 @@ impl Render for OnboardingView {
             .then(|| handoff::background_status(self, cx))
             .flatten();
         let bottom = ((f32::from(viewport.height) - height) / 2. - 40.).max(6.);
-        let key = format!(
-            "onboarding-card-{}-{}-{leaving}",
-            self.state.session,
-            self.state.step.name()
-        );
+        // The card comes in once, as the intro ends (the steps reveal their own parts).
+        let key = format!("onboarding-card-{}-{leaving}", self.state.session);
         div()
             .id("onboarding")
             .track_focus(&self.focus)
@@ -457,8 +460,9 @@ impl Render for OnboardingView {
             .top_0()
             .left_0()
             .size_full()
+            // React Native's Text takes the font's own line height where a style gives none.
+            .line_height(gpui::relative(1.2))
             .occlude()
-            .bg(colors.backdrop)
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.start_window_move()
             })
@@ -466,13 +470,21 @@ impl Render for OnboardingView {
             .items_center()
             .justify_center()
             .child(
-                gpui::visual_effect(gpui::VisualEffectMaterial::HudWindow)
+                gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
                     .blending(gpui::VisualEffectBlending::WithinWindow)
                     .state(gpui::VisualEffectState::Active)
                     .absolute()
                     .top_0()
                     .left_0()
                     .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(colors.overlay),
             )
             .child(
                 div()
@@ -495,17 +507,29 @@ impl Render for OnboardingView {
                     .child(body)
                     .with_animation(
                         gpui::ElementId::Name(key.into()),
+                        // In on Animated's spring (tension 60, friction 9); out over 420 ms, easing in (cubic).
                         gpui::Animation::new(std::time::Duration::from_millis(if leaving {
                             420
                         } else {
-                            360
+                            700
                         }))
-                        .with_easing(gpui::ease_out_quint()),
+                        .with_easing(move |t| {
+                            if leaving {
+                                t.powi(3)
+                            } else {
+                                bay_runtime::motion::Spring::tension(60., 9.)
+                                    .progress(f64::from(t) * 0.7)
+                                    as f32
+                            }
+                        }),
                         move |d, t| {
                             if leaving {
-                                d.opacity(1. - t)
+                                d.opacity(1. - t).scale(1. + 0.03 * t)
                             } else {
-                                d.opacity(t).mt(px((1. - t) * 24.))
+                                d.opacity(t.clamp(0., 1.))
+                                    .relative()
+                                    .top(px((1. - t) * 24.))
+                                    .scale(0.97 + 0.03 * t)
                             }
                         },
                     ),

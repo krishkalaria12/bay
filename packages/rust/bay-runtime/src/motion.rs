@@ -42,6 +42,21 @@ impl Spring {
         }
     }
 
+    /// Animated's tension and friction (lib/springPresets.ts tensionSpring).
+    pub fn tension(tension: f64, friction: f64) -> Self {
+        Self {
+            stiffness: (tension - 30.) * 3.62 + 194.,
+            damping: (friction - 8.) * 3. + 25.,
+            mass: 1.,
+        }
+    }
+
+    /// How far from 0 toward 1 the spring has come `t` seconds after it's let go at rest: an easing curve that may
+    /// overshoot 1.
+    pub fn progress(self, t: f64) -> f64 {
+        SpringRun::new(self, 0., 1., 0.).value(t)
+    }
+
     fn omega(&self) -> f64 {
         (self.stiffness / self.mass).sqrt()
     }
@@ -777,6 +792,19 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn tension_springs_match_animateds_conversion() {
+        let s = Spring::tension(120., 5.);
+        assert!(close(s.stiffness, 519.8));
+        assert!(close(s.damping, 16.));
+        assert_eq!(s.progress(0.), 0.);
+        assert!(
+            (0..60).any(|i| s.progress(f64::from(i) / 60.) > 1.),
+            "it overshoots"
+        );
+        assert_eq!(s.progress(2.), 1.);
     }
 
     #[test]
