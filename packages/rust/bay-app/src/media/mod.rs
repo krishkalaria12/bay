@@ -9,6 +9,7 @@
 mod badges;
 mod cast;
 mod kit;
+pub(crate) use kit::prompt_button;
 mod marquee;
 mod players;
 mod popover;

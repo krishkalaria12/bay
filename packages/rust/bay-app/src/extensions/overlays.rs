@@ -131,31 +131,7 @@ fn action_popup(
 // MARK: Dialogs
 
 fn dialog_button(id: &'static str, title: &str, primary: bool, theme: &Theme) -> Stateful<Div> {
-    let fill = match (primary, theme.dark) {
-        (true, _) => color(&theme.go_button),
-        (false, true) => rgba(0xffffff1a),
-        (false, false) => rgba(0x0000000f),
-    };
-    div()
-        .id(id)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .bg(fill)
-        .text_size(px(13.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if primary {
-            color(&theme.go_button_text)
-        } else {
-            color(&theme.text_primary)
-        })
-        .role(Role::Button)
-        .hover(|b| b.opacity(0.9))
-        .active(|b| b.opacity(0.8))
-        .child(SharedString::from(title.to_owned()))
+    crate::media::prompt_button(id, title, primary, theme)
 }
 
 /// A centred card over a dimmed window; a click on the dim dismisses it (when it may).

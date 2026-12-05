@@ -87,21 +87,31 @@ fn art(
         .overflow_hidden()
         .bg(color(media_tokens(theme.dark).art_placeholder));
     match &s.artwork {
-        Some(image) => frame.child(
-            img(image.clone())
+        Some(image) => {
+            let image = img(image.clone())
                 .size(px(side))
                 .rounded(px(6.))
-                .object_fit(gpui::ObjectFit::Cover)
-                .with_animation(
+                .object_fit(gpui::ObjectFit::Cover);
+            if side == MINI_PLAYER_ART as f32 {
+                frame.child(image.with_animation(
                     SharedString::from(format!(
                         "artwork:{}:{}",
                         s.tab.id,
                         s.session.now.artwork.as_deref().unwrap_or_default()
                     )),
-                    Animation::new(std::time::Duration::from_millis(180)),
+                    Animation::new(std::time::Duration::from_millis(200)).with_easing(|t| {
+                        if t < 0.5 {
+                            2. * t * t
+                        } else {
+                            1. - (-2. * t + 2.).powi(2) / 2.
+                        }
+                    }),
                     |image, t| image.opacity(t),
-                ),
-        ),
+                ))
+            } else {
+                frame.child(image)
+            }
+        }
         None => frame.child(
             div()
                 .opacity(faint)
@@ -348,6 +358,8 @@ fn corner_button(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .group("player-corner")
+        .relative()
         .size(px(24.))
         .flex()
         .items_center()
@@ -356,15 +368,39 @@ fn corner_button(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_sm()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.5),
+            offset: gpui::point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .role(gpui::Role::Button)
         .aria_label(name)
         .tooltip(bay_widgets::tooltip(name))
         .child(
-            Icon::new(symbol)
-                .size(13.)
-                .weight(700)
-                .color(color(&theme.text_secondary)),
+            div().group_hover("player-corner", |d| d.invisible()).child(
+                Icon::new(symbol)
+                    .size(13.)
+                    .weight(700)
+                    .color(color(&theme.text_secondary)),
+            ),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .invisible()
+                .group_hover("player-corner", |d| d.visible())
+                .child(
+                    Icon::new(symbol)
+                        .size(13.)
+                        .weight(700)
+                        .color(color(&theme.text_primary)),
+                ),
         )
 }
 
