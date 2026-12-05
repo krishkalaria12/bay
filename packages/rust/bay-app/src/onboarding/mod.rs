@@ -327,6 +327,9 @@ impl OnboardingView {
 
     /// Get Started: done for good, and the card leaves.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
+        if self.state.leaving {
+            return;
+        }
         save(serde_json::json!({"completedAt": now()}));
         self.intro = None;
         if self.handoff.background {
@@ -342,9 +345,10 @@ impl OnboardingView {
         let tour_after = self.state.tour_after;
         let window = self.state.window_id.clone();
         cx.notify();
+        let duration = if cx.reduce_motion() { 0 } else { 420 };
         cx.spawn(async move |_, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(420))
+                .timer(std::time::Duration::from_millis(duration))
                 .await;
             cx.update(|cx| {
                 let current = cx
@@ -554,7 +558,14 @@ impl Render for OnboardingView {
                     420
                 } else {
                     260
-                })),
+                }))
+                .with_easing(move |t| {
+                    if leaving {
+                        t.powi(3)
+                    } else {
+                        1. - (1. - t).powi(2)
+                    }
+                }),
                 move |d, t| d.opacity(if leaving { 1. - t } else { t }),
             )
             .into_any_element()
