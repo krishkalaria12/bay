@@ -301,6 +301,7 @@ impl CommandBar {
         });
         let surface = PaletteSurface::new(theme, 18., true).child(
             div()
+                .line_height(gpui::relative(1.2))
                 .flex()
                 .flex_col()
                 .child(
