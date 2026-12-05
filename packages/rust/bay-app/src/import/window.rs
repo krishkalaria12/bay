@@ -138,6 +138,13 @@ impl Render for ImportWindow {
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
             .text_color(color(&theme.text_primary))
             .child(
+                gpui::visual_effect(gpui::VisualEffectMaterial::WindowBackground)
+                    .blending(gpui::VisualEffectBlending::BehindWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
                 div()
                     .id("import-step")
                     .flex_1()
@@ -423,7 +430,7 @@ impl ImportWindow {
                 .flex_col()
                 .items_center()
                 .gap(px(14.))
-                .child(handoff(theme, &source.id, "lock.fill"))
+                .child(handoff(theme, Some(&source), "lock.fill"))
                 .child(centered(theme, &if many {
                     "Some data is encrypted, so macOS will ask for your computer password once for each selected profile.".to_owned()
                 } else {
@@ -516,7 +523,7 @@ impl ImportWindow {
         vec![
             title(theme, "Import from Safari", Some("Bay can read Safari directly. Bring your bookmarks, history, Reading List, open tabs and sign-ins into Bay."), false),
             div().flex().items_center().gap(px(12.)).mb(px(18.))
-                .child(icon_or_globe(theme, "safari", 40.))
+                .when_some(self.flow.read(cx).source.as_ref().filter(|s| s.icon_path.is_some()), |d, source| d.child(source_picture(theme, Some(source), 40.)))
                 .child(div().flex_1().flex().flex_col()
                     .child(div().text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).child("Bookmarks, history, Reading List and tabs"))
                     .child(secondary(theme, "Full Disk Access is granted.").mt(px(1.)))
@@ -590,7 +597,7 @@ impl ImportWindow {
             DiaStatus::NotDetermined => vec![
                 title(theme, "Allow Bay to read Dia's tabs", Some("Dia shares its tabs through AppleScript, and macOS asks you before an app can use it."), false),
                 div().mt(px(10.)).flex().flex_col().items_center().gap(px(14.))
-                    .child(handoff(theme, "dia", "square.on.square"))
+                    .child(handoff(theme, flow.source.as_ref(), "square.on.square"))
                     .child(centered(theme, "When you continue, macOS asks whether “Bay” may control “Dia”. Click Allow, and Bay asks Dia for its profiles, open tabs and pinned tabs. It only reads them: nothing in Dia changes.", 13., true).max_w(px(440.)))
                     .child(centered(theme, DIA_NOT_SHARED, 12., false).max_w(px(440.)))
                     .into_any_element(),
@@ -708,7 +715,7 @@ impl ImportWindow {
                 .flex_col()
                 .items_center()
                 .gap(px(14.))
-                .child(handoff(theme, &source.id, "lock.fill"))
+                .child(handoff(theme, Some(&source), "lock.fill"))
                 .child(
                     div()
                         .w(px(280.))
@@ -1033,27 +1040,47 @@ pub fn spinner(theme: &Theme, size: f32) -> gpui::Div {
         }))
 }
 
-fn icon_or_globe(theme: &Theme, id: &str, size: f32) -> AnyElement {
-    match super::browser_icon(id) {
-        Some(image) => img(image).size(px(size)).into_any_element(),
-        None => Icon::new("globe")
-            .size(size * 0.7)
-            .color(color(&theme.icon))
-            .into_any_element(),
+fn source_picture(theme: &Theme, source: Option<&BrowserSource>, size: f32) -> AnyElement {
+    if let Some(path) = source
+        .and_then(|s| s.icon_path.as_deref())
+        .filter(|p| std::path::Path::new(p).is_file())
+    {
+        return img(std::path::PathBuf::from(path))
+            .size(px(size))
+            .into_any_element();
     }
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new("globe")
+                .size((size * 0.7).round())
+                .color(color(&theme.icon)),
+        )
+        .into_any_element()
 }
 
-/// The source browser's icon handing over to what it's asked for (a keychain item, AppleScript).
-fn handoff(theme: &Theme, id: &str, symbol: &str) -> AnyElement {
+/// The browser hands data to the keychain or to AppleScript.
+fn handoff(theme: &Theme, source: Option<&BrowserSource>, symbol: &str) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap(px(16.))
-        .child(icon_or_globe(theme, id, 56.))
+        .child(source_picture(theme, source, 56.))
         .child(
-            Icon::new("arrow.right")
-                .size(16.)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("arrow.right")
+                        .size(16.)
+                        .color(color(&theme.text_tertiary)),
+                ),
         )
         .child(
             div()
@@ -1108,7 +1135,7 @@ fn browser_row(theme: &Theme, b: &BrowserSource, selected: bool) -> gpui::Statef
         }))
         .role(gpui::Role::RadioButton)
         .child(radio(theme, selected))
-        .child(icon_or_globe(theme, &b.id, 32.))
+        .child(source_picture(theme, Some(b), 32.))
         .child(
             div()
                 .flex_1()
@@ -1419,7 +1446,21 @@ fn settings_steps(
 
 /// Where Safari's export goes (FileDrop).
 fn file_drop(theme: &Theme, flow: Entity<ImportFlow>) -> AnyElement {
+    let form = form_colors(theme.dark);
+    let drop_flow = flow.clone();
     div()
+        .id("safari-file-drop")
+        .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| {
+            s.border_color(color(form.accent))
+                .bg(color(&format!("{}1A", form.accent)))
+        })
+        .on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
+            if let Some(path) = paths.paths().first() {
+                drop_flow.update(cx, |f, cx| {
+                    f.safari(Some(path.to_string_lossy().into_owned()), cx)
+                });
+            }
+        })
         .h(px(130.))
         .rounded(px(12.))
         .border(px(1.5))
@@ -1435,9 +1476,16 @@ fn file_drop(theme: &Theme, flow: Entity<ImportFlow>) -> AnyElement {
         .justify_center()
         .gap(px(10.))
         .child(
-            Icon::new("doc.zipper")
-                .size(24.)
-                .color(color(&theme.text_secondary)),
+            div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("doc.zipper")
+                        .size(24.)
+                        .color(color(&theme.text_secondary)),
+                ),
         )
         .child(secondary(theme, "Choose .zip file or drag it here").text_size(px(13.)))
         .child(
