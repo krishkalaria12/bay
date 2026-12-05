@@ -1612,6 +1612,7 @@ impl Shell {
         let media_state = &self.media;
         let page_facts = &self.pages;
         let settings_window = self.settings_window;
+        let space_panel = crate::space_panel::describe(self, cx);
         let live_windows = &self.open;
         if let Some(harness) = &mut self.harness {
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -1807,6 +1808,16 @@ impl Shell {
                             eprintln!("bay-dev swift {name}: {answer}")
                         });
                         Some(Ok(serde_json::Value::Null))
+                    }
+                    "reduceMotion" => {
+                        if let Some(reduce) = command["on"].as_bool() {cx.set_reduce_motion(reduce);}
+                        Some(Ok(serde_json::json!({"reduceMotion":cx.reduce_motion()})))
+                    }
+                    "spacePanel" => {
+                        let request = command.clone();
+                        let shell = cx.entity();
+                        cx.defer(move |cx| crate::space_panel::dev(&request, &shell, cx));
+                        Some(Ok(space_panel.clone()))
                     }
                     // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
                     // import::dev), answering where they are.

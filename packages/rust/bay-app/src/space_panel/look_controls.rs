@@ -169,7 +169,7 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(Some((value + 0.05).min(1.)), None, cx)
+                        this.set_dial(Some(((value + 0.1) * 10.).round().min(10.) / 10.), None, cx)
                     })
                 }
             })
@@ -177,7 +177,7 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(Some((value - 0.05).max(0.)), None, cx)
+                        this.set_dial(Some(((value - 0.1) * 10.).round().max(0.) / 10.), None, cx)
                     })
                 }
             })
@@ -308,7 +308,11 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(None, Some((value + 1. / DIAL_STEPS as f64).min(1.)), cx)
+                        this.set_dial(
+                            None,
+                            Some(((steps + 1) % DIAL_STEPS) as f64 / DIAL_STEPS as f64),
+                            cx,
+                        )
                     })
                 }
             })
@@ -316,7 +320,13 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(None, Some((value - 1. / DIAL_STEPS as f64).max(0.)), cx)
+                        this.set_dial(
+                            None,
+                            Some(
+                                ((steps + DIAL_STEPS - 1) % DIAL_STEPS) as f64 / DIAL_STEPS as f64,
+                            ),
+                            cx,
+                        )
                     })
                 }
             })
