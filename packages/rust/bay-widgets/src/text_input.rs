@@ -67,6 +67,8 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     placeholder_color: Option<gpui::Hsla>,
+    selection_color: Option<gpui::Hsla>,
+    tab_navigation: bool,
     text_size: f32,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -94,6 +96,8 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             placeholder_color: None,
+            selection_color: None,
+            tab_navigation: false,
             text_size: 15.,
             selected_range: 0..0,
             selection_reversed: false,
@@ -155,6 +159,28 @@ impl TextInput {
     pub fn set_text_size(&mut self, text_size: f32, cx: &mut Context<Self>) {
         if self.text_size != text_size {
             self.text_size = text_size;
+            cx.notify();
+        }
+    }
+
+    /// The selected text's fill (TextInput selectionColor), leaving the caret's color unchanged.
+    pub fn set_selection_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.selection_color != Some(color) {
+            self.selection_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    pub fn set_placeholder_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
+        if self.placeholder_color != Some(color) {
+            self.placeholder_color = Some(color);
+            cx.notify();
+        }
+    }
+
+    pub fn set_tab_navigation(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.tab_navigation != enabled {
+            self.tab_navigation = enabled;
             cx.notify();
         }
     }
@@ -852,8 +878,17 @@ impl Render for TextInput {
                 "TextInput"
             })
             .track_focus(&self.focus_handle(cx))
+            .when(self.tab_navigation, |d| d.tab_index(0))
             .cursor(CursorStyle::IBeam)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.tab_navigation
+                    && this.rows > 1
+                    && event.keystroke.key == "tab"
+                    && !event.keystroke.modifiers.modified()
+                {
+                    this.replace_text_in_range(None, "\t", window, cx);
+                    cx.stop_propagation();
+                }
                 if this.is_composing() && matches!(event.keystroke.key.as_str(), "enter" | "escape")
                 {
                     cx.stop_propagation();
