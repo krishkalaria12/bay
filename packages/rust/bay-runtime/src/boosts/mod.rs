@@ -2,6 +2,7 @@
 
 mod css;
 pub mod editor;
+mod import;
 pub mod picker;
 
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 pub use crate::library::boosts::boost_host;
 pub use css::{Palette, color_css, tab_style, tint_ends, user_css};
+pub use import::import_boost;
 
 pub const MAX_CODE: usize = 200_000;
 pub const FONTS: &[&str] = &[

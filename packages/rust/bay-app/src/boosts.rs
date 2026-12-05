@@ -277,24 +277,136 @@ pub fn page_message(shell: &Shell, tab: &str, payload: &Value, cx: &mut App) {
 }
 
 pub fn export(id: &str, window: &str, cx: &mut App) {
-    let result = (|| {
-        let b = boost(id, cx).ok_or("Couldn't read this Boost.")?;
-        let dir = crate::library::downloads_dir().ok_or("Couldn't write to Downloads.")?;
-        std::fs::create_dir_all(&dir).map_err(|_| "Couldn't write to Downloads.")?;
-        let path = crate::library::free_path(&dir, &b.name, "bay-boost");
-        std::fs::write(&path, model::export_boost(&b, None))
-            .map_err(|_| "Couldn't write the Boost.")?;
-        Ok::<_, &str>(())
-    })();
-    crate::toast::show(
-        cx,
-        window,
-        match result {
-            Ok(()) => crate::toast::Toast::plain("Boost Exported")
-                .message("Saved to Downloads. JavaScript stays on this Mac."),
-            Err(e) => crate::toast::Toast::plain("Couldn't Export Boost").message(e),
+    let Some(boost) = boost(id, cx) else { return };
+    let script = crate::library::state(cx)
+        .map(|s| model::script(&s.boosts.0, id))
+        .unwrap_or_default();
+    if script.code.trim().is_empty() {
+        save_export(boost, None, window, cx);
+        return;
+    }
+    let mut options = crate::prompts::ConfirmOptions::new(
+        "Include its JavaScript?",
+        "Anyone who imports the file can choose to run it on the site. Share scripts only with people you trust.",
+        "Include",
+    ).within(window);
+    options.cancel_title = Some("Leave Out".to_owned());
+    let window = window.to_owned();
+    crate::prompts::confirm(options, cx, move |confirmed, _, cx| {
+        save_export(boost, confirmed.then_some(script), &window, cx);
+    });
+}
+
+fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &mut App) {
+    let name: String = boost
+        .name
+        .chars()
+        .filter(|c| *c >= ' ' && !"/\\?<>:*|\"".contains(*c))
+        .collect();
+    let name = name.trim();
+    let name = format!("{}.json", if name.is_empty() { "Boost" } else { name });
+    let text = model::export_boost(&boost, script.as_ref());
+    let (tx, rx) = futures::channel::oneshot::channel();
+    bay_engine::macos::swift::call(
+        "sharing.saveText",
+        &json!({"name":name,"text":text}),
+        move |value| {
+            let _ = tx.send(value);
         },
     );
+    let window = window.to_owned();
+    cx.spawn(async move |cx| {
+        if rx.await == Ok(Value::Bool(false)) {
+            cx.update(|cx| {
+                crate::toast::show(
+                    cx,
+                    &window,
+                    crate::toast::Toast::plain("Couldn't Export the Boost")
+                        .message("The file couldn't be saved. Try another folder."),
+                )
+            });
+        }
+    })
+    .detach();
+}
+
+/// Imports one Bay or Zen file. The page can navigate while its file panel is open.
+fn import_file(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) {
+    let Some(host) = model::for_url(shell.read(cx).store.shown_address(tab)) else {
+        return;
+    };
+    let (shell, window, tab) = (shell.clone(), window.to_owned(), tab.to_owned());
+    let (tx, rx) = futures::channel::oneshot::channel();
+    bay_engine::macos::swift::call(
+        "sharing.openText",
+        &json!({"extensions":["json"]}),
+        move |value| {
+            let _ = tx.send(value);
+        },
+    );
+    cx.spawn(async move |cx| {
+        if let Ok(Value::String(contents)) = rx.await {
+            cx.update(|cx| finish_import(&shell, &window, &tab, &host, &contents, cx));
+        }
+    })
+    .detach();
+}
+
+fn finish_import(
+    shell: &Entity<Shell>,
+    window: &str,
+    tab: &str,
+    host: &str,
+    contents: &str,
+    cx: &mut App,
+) {
+    let id = format!("boost-{}", crate::easel::fresh_id());
+    let Some((imported, script)) =
+        model::import_boost(contents, &id, host, now_ms(), bay_theme::look::hex_from_hsl)
+    else {
+        crate::toast::show(
+            cx,
+            window,
+            crate::toast::Toast::plain("Couldn't Import the Boost")
+                .message("The file isn't a Boost from Bay or Zen."),
+        );
+        return;
+    };
+    crate::library::change_boosts(cx, |d| {
+        model::put(&mut d.0, &imported);
+        model::set_script(
+            &mut d.0,
+            &id,
+            &json!({"code":script,"enabled":false,"privateWindows":false}),
+        );
+        true
+    });
+    let current_host = model::for_url(shell.read(cx).store.shown_address(tab));
+    if current_host.as_deref() != Some(imported.host.as_str()) {
+        crate::toast::show(
+            cx,
+            window,
+            crate::toast::Toast::plain("Boost Imported").message(format!(
+                "It's for {}. Find it in Library › Boosts.",
+                imported.host
+            )),
+        );
+        return;
+    }
+    crate::site::close(tab, cx);
+    let editor = cx.new(|cx| Editor::new(shell.clone(), window, tab, &imported, cx));
+    cx.default_global::<Editors>()
+        .0
+        .insert(window.to_owned(), editor);
+    if !script.is_empty() {
+        crate::toast::show(
+            cx,
+            window,
+            crate::toast::Toast::plain("Boost Imported")
+                .message("Its JavaScript is off until you turn it on in Code."),
+        );
+    }
+    cx.refresh_windows();
 }
 
 impl Editor {
@@ -493,6 +605,20 @@ pub fn dev(shell: &Entity<Shell>, args: &Value, cx: &mut App) -> Value {
         Some("export") => {
             if let Some(id) = args["id"].as_str() {
                 export(id, &window, cx);
+            }
+        }
+        Some("import") => {
+            if let Some(tab) = shell.read(cx).store.active_tab_id(&window, None)
+                && let Some(host) = model::for_url(shell.read(cx).store.shown_address(&tab))
+            {
+                finish_import(
+                    shell,
+                    &window,
+                    &tab,
+                    &host,
+                    args["contents"].as_str().unwrap_or_default(),
+                    cx,
+                );
             }
         }
         _ => {}

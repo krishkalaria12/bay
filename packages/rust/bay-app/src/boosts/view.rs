@@ -170,6 +170,7 @@ impl Editor {
             MenuItem::action("reset", "Reset All Edits…").symbol("arrow.counterclockwise"),
             MenuItem::separator(),
             MenuItem::action("export", "Export Boost…").symbol("square.and.arrow.up"),
+            MenuItem::action("import", "Import Boost…").symbol("square.and.arrow.down"),
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Boost…").symbol("trash"),
         ]);
@@ -213,6 +214,7 @@ impl Editor {
                 });
             }
             "export" => export(&b.id, &window, cx),
+            "import" => super::import_file(&shell, &window, &self.tab, cx),
             "delete" => {
                 let options = crate::prompts::ConfirmOptions::new(
                     &format!("Delete “{}”?", b.name),
