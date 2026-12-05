@@ -73,6 +73,7 @@ impl RowContext {
             .keys()
             .map(|id| format!("g:{id}"))
             .chain(b.pinned_folders.keys().map(|id| format!("f:{id}")))
+            .chain(std::iter::once("fold:pinned".to_owned()))
             .filter_map(|key| {
                 view.sidebar
                     .rows
@@ -668,13 +669,18 @@ impl RowContext {
                     .items_center()
                     .justify_center()
                     .child(
-                        Icon::new(if folded {
-                            "chevron.right"
-                        } else {
-                            "chevron.down"
-                        })
-                        .size(9.)
-                        .color(color(&theme.text_secondary)),
+                        Icon::new("chevron.down")
+                            .rotated(
+                                ((self.folds.get("fold:pinned").copied().unwrap_or(if folded {
+                                    0.
+                                } else {
+                                    1.
+                                }) - 1.)
+                                    * std::f64::consts::FRAC_PI_2)
+                                    as f32,
+                            )
+                            .size(9.)
+                            .color(color(&theme.text_secondary)),
                     ),
             )
             .child(
@@ -1408,7 +1414,7 @@ fn label(text: &str) -> Div {
         .flex_1()
         .min_w_0()
         .h(px(18.))
-        .ml(px(7.))
+        .ml(px(5.))
         .child(crate::site::fade_text_over(text.to_owned(), 24.))
 }
 
@@ -1551,14 +1557,17 @@ fn named_chevron(name: &str, ink: gpui::Rgba, open: f64, chevron: bool) -> Div {
             d.child(
                 div()
                     .size(px(10.))
-                    .rotate(gpui::radians(
-                        ((open - 1.) * std::f64::consts::FRAC_PI_2) as f32,
-                    ))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Icon::new("chevron.down").size(9.).weight(600).color(faded)),
+                    .child(
+                        Icon::new("chevron.down")
+                            .rotated(((open - 1.) * std::f64::consts::FRAC_PI_2) as f32)
+                            .size(9.)
+                            .weight(600)
+                            .color(faded),
+                    ),
             )
         })
 }

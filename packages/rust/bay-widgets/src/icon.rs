@@ -145,6 +145,7 @@ pub struct Icon {
     weight: u16,
     color: Rgba,
     spinning: bool,
+    rotation: f32,
 }
 
 impl Icon {
@@ -155,12 +156,19 @@ impl Icon {
             weight: 400,
             color: gpui::rgba(0xffffffc7),
             spinning: false,
+            rotation: 0.,
         }
     }
 
     /// Turns once a second, without making the view redraw; reduced motion keeps it still.
     pub fn spinning(mut self) -> Self {
         self.spinning = true;
+        self
+    }
+
+    /// Rotates the symbol bitmap clockwise, in radians.
+    pub fn rotated(mut self, radians: f32) -> Self {
+        self.rotation = radians;
         self
     }
 
@@ -189,17 +197,26 @@ impl RenderOnce for Icon {
             .flex()
             .items_center()
             .justify_center();
-        match image(&self.name, self.size, self.weight, self.color) {
+        let raster_color = if self.spinning || self.rotation != 0. {
+            gpui::white().into()
+        } else {
+            self.color
+        };
+        match image(&self.name, self.size, self.weight, raster_color) {
             Some(symbol) => {
                 // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point.
                 let pixels = symbol.size(0);
                 let width = px(pixels.width.0 as f32 / PIXEL_SCALE);
                 let height = px(pixels.height.0 as f32 / PIXEL_SCALE);
-                if self.spinning {
-                    let animation = gpui::TimedTransformation::rotation(
-                        std::time::Duration::from_secs(1),
-                        gpui::Transformation::default(),
-                    );
+                if self.spinning || self.rotation != 0. {
+                    let pose = gpui::Transformation::rotate(gpui::radians(self.rotation));
+                    let animation = if self.spinning {
+                        gpui::TimedTransformation::rotation(std::time::Duration::from_secs(1), pose)
+                    } else {
+                        gpui::TimedTransformation::new(std::time::Duration::ZERO)
+                            .from(pose)
+                            .to(pose)
+                    };
                     let tint = self.color.into();
                     frame.child(
                         gpui::canvas(
