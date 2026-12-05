@@ -1179,13 +1179,14 @@ fn group_container(
                 if reduce {
                     *fade = bay_runtime::motion::Tween::still(to);
                 } else if fade.to != to {
-                    fade.to(to, TUCK_FADE, bay_runtime::motion::SWIPE_EASE, now, 0.);
+                    fade.to(to, TUCK_FADE, bay_runtime::tab_strip::TUCK_CURVE, now, 0.);
                 }
                 fade.value(now) as f32
             })
             .collect()
     });
     let mut offset = 0.;
+    let mut member_elements = Vec::new();
     for (index, entry) in members.iter().enumerate() {
         let is_shown = shown == Some(index);
         let member_width = widths[index] as f32;
@@ -1204,7 +1205,8 @@ fn group_container(
             }
             _ => div().into_any_element(),
         };
-        container = container.child(
+        member_elements.push((
+            is_shown,
             div()
                 .absolute()
                 .left(px(chip_size + 6.5 + offset * open))
@@ -1215,10 +1217,13 @@ fn group_container(
                 .when(!(is_shown || !collapsed && !moving), |d| {
                     d.pointer_events_none()
                 })
-                .child(body),
-        );
+                .child(body)
+                .into_any_element(),
+        ));
         offset += member_width + GAP;
     }
+    member_elements.sort_by_key(|(shown, _)| *shown);
+    container = container.children(member_elements.into_iter().map(|(_, element)| element));
     let (shell_close, group_close) = (view.shell.clone(), id.to_owned());
     container = container.child(
         div()

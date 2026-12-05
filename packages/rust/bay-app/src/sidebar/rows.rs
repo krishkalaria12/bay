@@ -423,6 +423,7 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&s3, &w2, &t3, cx);
         })
+        .drag_threshold(4.)
         .on_drag(drag, move |_, _, window, cx| {
             if tile {
                 let _ = drag_view.update(cx, |view, cx| {
@@ -1088,6 +1089,7 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&menu_shell, &menu_w, &menu_tab, cx);
         })
+        .drag_threshold(4.)
         .on_drag(drag, move |_, _, window, cx| {
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
             cx.new(|_| DragGhost {
@@ -1220,6 +1222,7 @@ impl RowContext {
                     menus::group_menu(&menu, &w, &g3, cx);
                 }
             })
+            .drag_threshold(4.)
             .on_drag(drag, move |_, _, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
                 cx.new(|_| DragGhost {
@@ -1335,6 +1338,7 @@ impl RowContext {
                     menus::folder_menu(&menu, &w, &f2, cx);
                 }
             })
+            .drag_threshold(4.)
             .on_drag(drag, move |_, _, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
                 cx.new(|_| DragGhost {
