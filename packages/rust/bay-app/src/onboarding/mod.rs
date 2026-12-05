@@ -432,6 +432,38 @@ impl OnboardingView {
     }
 }
 
+impl OnboardingView {
+    /// What React's fullScreenUI material shows of the window under the overlay: the window, blurred. A within-window
+    /// material can't sample GPUI's own drawing (it shows the empty material instead), so this paints the blurred
+    /// window's colours: the space's window tint, top to bottom, mostly under its page card.
+    fn blurred_window(&self, dark: bool, cx: &App) -> gpui::Div {
+        let b = &self.shell.read(cx).store;
+        let space = b
+            .windows
+            .get(&self.state.window_id)
+            .and_then(|w| b.spaces.get(&w.space_id));
+        let theme = bay_theme::theme_for(&bay_theme::space_theme_key(space, dark, false));
+        let [top, bottom] = &theme.window_tint;
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(bay_widgets::color(top), 0.),
+                gpui::linear_color_stop(bay_widgets::color(bottom), 1.),
+            ))
+            .child(
+                div()
+                    .size_full()
+                    .bg(bay_widgets::color(&theme.card))
+                    // Measured against the reference's light and dark backdrops.
+                    .opacity(if dark { 0.5 } else { 0.8 }),
+            )
+    }
+}
+
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(self.dark(window, cx));
@@ -500,15 +532,7 @@ impl Render for OnboardingView {
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
-                    .blending(gpui::VisualEffectBlending::WithinWindow)
-                    .state(gpui::VisualEffectState::Active)
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            )
+            .child(self.blurred_window(colors.dark, cx))
             .child(
                 div()
                     .absolute()

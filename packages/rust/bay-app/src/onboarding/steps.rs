@@ -643,13 +643,27 @@ fn window_preview(
         .border(px(1.))
         .border_color(colors.row_border)
         .overflow_hidden()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(color(&theme.window_tint[0]), 0.),
-            linear_color_stop(color(&theme.window_tint[1]), 1.),
-        ))
+        .relative()
+        .bg(color(&theme.window_tint[0]))
         .flex()
         .when(!sidebar, |d| d.flex_col())
+        // React's bands take their percentages of the content box (184 less padding and border, plus each band's 1%
+        // overlap), so the gradient ends 12pt above the bottom and the top colour shows below it.
+        .when(theme.window_tint[0] != theme.window_tint[1], |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(170.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(color(&theme.window_tint[0]), 0.),
+                        linear_color_stop(color(&theme.window_tint[1]), 1.),
+                    )),
+            )
+        })
         .child(chrome)
         .child(
             div()
@@ -670,6 +684,40 @@ fn window_preview(
                 ),
         )
         .into_any_element()
+}
+
+/// A dashed line (borderStyle "dashed"), dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated
+/// quad's border as a solid path, so the postcard's and receipt's dashes are separate fills.
+fn dashes(vertical: bool, width: f32, ink: gpui::Rgba) -> gpui::Div {
+    let dash = width * 3.;
+    div()
+        .flex()
+        .when(vertical, |d| d.flex_col().w(px(width)).h_full())
+        .when(!vertical, |d| d.h(px(width)).w_full())
+        .gap(px(dash))
+        .overflow_hidden()
+        .children((0..60).map(move |_| {
+            let d = div().flex_none().bg(ink);
+            if vertical {
+                d.w_full().h(px(dash))
+            } else {
+                d.h_full().w(px(dash))
+            }
+        }))
+}
+
+/// A square's dashed border, laid over it.
+fn dashed_frame(size: f32, width: f32, ink: gpui::Rgba) -> gpui::Div {
+    let side = |d: gpui::Div| d.absolute();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(size))
+        .child(side(dashes(false, width, ink)).top_0().left_0())
+        .child(side(dashes(false, width, ink)).bottom_0().left_0())
+        .child(side(dashes(true, width, ink)).top_0().left_0())
+        .child(side(dashes(true, width, ink)).top_0().right_0())
 }
 
 // MARK: Search
@@ -1030,10 +1078,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
     let rule = || {
         div()
             .my(px(10.))
-            .h(px(1.))
-            .border_b(px(1.))
-            .border_dashed()
-            .border_color(colors.row_border)
+            .child(dashes(false, 1., colors.row_border))
     };
     let stamp = if on { color("#2F9E5B") } else { colors.steps };
     div()
@@ -1408,12 +1453,10 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .items_end()
                 .child(
                     div()
-                        .p(px(4.))
-                        .border(px(1.5))
-                        .border_dashed()
-                        .border_color(colors.row_border)
-                        .rounded(px(3.))
-                        .child(img(crate::import::app_icon()).size(px(46.))),
+                        .relative()
+                        .p(px(5.5))
+                        .child(img(crate::import::app_icon()).size(px(46.)))
+                        .child(dashed_frame(57., 1.5, colors.row_border)),
                 )
                 .child(
                     div()
