@@ -880,6 +880,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-desktop-app"
+version = "0.1.0"
+dependencies = [
+ "bay-app",
+ "bay-desktop",
+]
+
+[[package]]
 name = "bay-dev"
 version = "0.1.0"
 dependencies = [

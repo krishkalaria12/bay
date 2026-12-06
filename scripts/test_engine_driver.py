@@ -354,6 +354,68 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual((src / "out/Release/bay_desktop" / library).read_text(), "library")
                 rename.assert_called_once_with(src, src / "out/Release/bay_desktop", library, env)
 
+    def test_a_gpui_build_links_one_rust_archive_built_with_the_app_profile(self):
+        for platform, target, library in (("win", "x86_64-pc-windows-msvc", "bay_desktop_app.lib"),
+                                          ("linux", "x86_64-unknown-linux-gnu", "libbay_desktop_app.a")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(engine, "REPO", Path(directory) / "repo"), \
+                 mock.patch.object(engine, "rename_personality") as rename, \
+                 mock.patch.object(engine, "run") as run:
+                built = Path(directory) / "cargo-cache" / target / "app" / library
+                built.parent.mkdir(parents=True)
+                built.write_text("library")
+                src = Path(directory) / "src"
+                env = {"PATH": "x", "CARGO_TARGET_DIR": str(Path(directory) / "cargo-cache")}
+                engine.build_rust(src, "out/Release", env, platform, "gpui")
+                command = run.call_args.args[0]
+                self.assertEqual(command[command.index("--package") + 1], "bay-desktop-app")
+                self.assertEqual(command[command.index("--profile") + 1], "app")
+                self.assertNotIn("--release", command)
+                self.assertIn("--locked", command)
+                self.assertEqual(command[-3:], ["--", "--print", "native-static-libs"])
+                cargo_env = run.call_args.kwargs["env"]
+                # The same C runtime and SQLite renames as bay-desktop, which this archive carries.
+                self.assertEqual("RUSTFLAGS" in cargo_env, platform == "win")
+                if platform == "linux":
+                    sysroot = src / "build/linux" / engine.platform_lock("linux")["sysroot"]["directory"]
+                    self.assertEqual(cargo_env["PKG_CONFIG_SYSROOT_DIR"], str(sysroot))
+                    self.assertTrue(cargo_env["PKG_CONFIG_LIBDIR"].startswith(str(sysroot)))
+                else:
+                    self.assertNotIn("PKG_CONFIG_SYSROOT_DIR", cargo_env)
+                self.assertEqual((src / "out/Release/bay_desktop_app" / library).read_text(), "library")
+                self.assertFalse((src / "out/Release/bay_desktop").exists())
+                rename.assert_called_once_with(src, src / "out/Release/bay_desktop_app", library, env)
+
+    def test_the_gpui_runtime_is_its_own_gn_argument_and_artifact(self):
+        for platform in ("win", "linux"):
+            with self.subTest(platform=platform):
+                self.assertNotIn("bay_gpui_runtime", engine.gn_args(platform))
+                self.assertIs(engine.gn_args(platform, "gpui")["bay_gpui_runtime"], True)
+                webui, gpui = engine.artifact_id(platform), engine.artifact_id(platform, "gpui")
+                self.assertNotEqual(webui, gpui)
+                self.assertIn("-x64-gpui-", gpui)
+                self.assertNotIn("gpui", webui)
+                self.assertEqual(engine.platform_lock(platform)["runtime"], "chrome-webui")
+                self.assertEqual(engine.platform_lock(platform, "gpui")["runtime"], "chrome-gpui")
+                self.assertNotEqual(engine.build_identity(platform), engine.build_identity(platform, "gpui"))
+        with self.assertRaisesRegex(ValueError, "unsupported desktop runtime"):
+            engine.gn_args("win", "react")
+
+    def test_cli_selects_the_runtime_from_its_option_or_the_environment(self):
+        for argv, environment, expected in (([], {}, "webui"), ([], {"BAY_DESKTOP_RUNTIME": "gpui"}, "gpui"),
+                                            (["--runtime", "gpui"], {}, "gpui")):
+            with self.subTest(argv=argv, environment=environment), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(sys, "platform", "win32"), \
+                 mock.patch.dict(os.environ, environment), \
+                 mock.patch.object(sys, "argv", ["engine.py", "build", "--root", directory, *argv]), \
+                 mock.patch.object(engine, "environment", return_value={}) as environment_call, \
+                 mock.patch.object(engine, "build", return_value=True) as build:
+                if not environment:
+                    os.environ.pop("BAY_DESKTOP_RUNTIME", None)
+                engine.main()
+                self.assertEqual(build.call_args.kwargs["runtime"], expected)
+                self.assertEqual(environment_call.call_args.args[2], expected)
+
     def test_the_personality_is_renamed_only_in_the_members_that_define_or_use_it(self):
         tools = {name: name for name in engine.LLVM_TOOLS}
         defines, uses = "bay_adblock-1.bay_adblock.2-cgu.0.rcgu.o", "compiler_builtins-3.compiler_builtins.4-cgu.034.rcgu.o"
@@ -477,7 +539,7 @@ class BuildTests(unittest.TestCase):
              self.assertRaises(SystemExit) as stopped:
             engine.main()
         self.assertEqual(stopped.exception.code, engine.STOPPED_EXIT_CODE)
-        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5})
+        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "webui"})
         self.assertEqual(engine.GN_ARGS["symbol_level"], 1)
 
     def test_cli_times_a_linux_ci_build_with_ci_arguments(self):
@@ -494,7 +556,7 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(engine.GN_ARGS["symbol_level"], 0)
         self.assertEqual(stopped.exception.code, engine.STOPPED_EXIT_CODE)
         self.assertEqual(build.call_args.args[4], "linux")
-        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5})
+        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "webui"})
 
     def posix_run_until(self, wait):
         process = mock.Mock(pid=4321)
@@ -638,7 +700,7 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(calls[3], mock.call.series(root, env, "capture-base", "--phase", "chromium"))
             self.assertEqual(calls[4], mock.call.series(root, env, "apply", "--phase", "chromium"))
             self.assertEqual(calls[5], mock.call.series(root, env, "check"))
-            self.assertEqual(calls[6], mock.call.gn(root, env, "linux"))
+            self.assertEqual(calls[6], mock.call.gn(root, env, "linux", "webui"))
             self.assertFalse((root / "bay-prepare-state.json").exists())
             self.assertEqual(json.loads((root / "bay-prepare-state-linux.json").read_text()),
                              ["chromium-compat", "ungoogled", "domains"])
@@ -769,6 +831,28 @@ class LinuxArchiveTests(unittest.TestCase):
         elif command[0] == "zstd":
             # Preserve the tar for inspection without requiring native Linux tools.
             shutil.copy2(command[3], command[5])
+
+    def test_gpui_archive_keeps_the_runtime_and_helpers_without_webui_bindings(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+             mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "source_digest", return_value="digest"), \
+             mock.patch.object(engine, "run", side_effect=self.fake_run), \
+             mock.patch.object(engine.subprocess, "check_output", return_value=".debug_info"):
+            root = Path(directory)
+            binaries = self.make_build(root)
+            shutil.rmtree(binaries / "gen")
+            (root / "bay-engine-build.json").write_text(json.dumps(engine.build_identity("linux", "gpui")))
+            output = root / "archive"
+            engine.archive(root, output, "linux", "gpui")
+            identifier = engine.artifact_id("linux", "gpui")
+            with tarfile.open(output / f"{identifier}.tar.zst") as archive:
+                manifest = json.load(archive.extractfile("manifest.json"))
+            self.assertEqual(manifest["id"], identifier)
+            self.assertEqual(manifest["lock"], engine.platform_lock("linux", "gpui"))
+            self.assertNotIn("mojo", manifest)
+            self.assertFalse(any(name.startswith("runtime/bay-ui/") for name in manifest["files"]))
+            for name in ("bay", "chrome_sandbox", "chrome_crashpad_handler", "locales/en-US.pak", "xdg-settings",
+                         "libvendor.so"):
+                self.assertIn(f"runtime/{name}", manifest["files"])
 
     def test_archive_separates_symbols_hashes_stripped_copies_and_preserves_modes(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \

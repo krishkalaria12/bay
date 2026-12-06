@@ -6,6 +6,10 @@ Run on Windows from a VS 2026 Developer PowerShell with C++/ATL/MFC and the
 Linux requires a native x64 Linux host, Chromium build dependencies, the selected
 Linux integration patches and the pinned sysroot. All
 subprocess failures stop the build. Existing checkouts are never reset.
+
+--runtime gpui (or BAY_DESKTOP_RUNTIME=gpui) builds the browser with the shared
+GPUI app linked in (bay_gpui_runtime=true): its own artifact, beside the
+default WebUI one.
 """
 from __future__ import annotations
 
@@ -35,11 +39,25 @@ LOCK_PATH = REPO / "engine/patches/build/engine-lock.json"
 LOCK_DATA = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
 
 
-def platform_lock(platform="win"):
+# The desktop UI the browser runs: the React WebUI shell (the default) or the shared GPUI app linked into the browser
+# process (docs/gpui-windows-linux-plan.html). Each is its own engine artifact.
+RUNTIMES = ("webui", "gpui")
+
+
+def check_runtime(runtime):
+    if runtime not in RUNTIMES:
+        raise ValueError(f"unsupported desktop runtime: {runtime}")
+    return runtime
+
+
+def platform_lock(platform="win", runtime="webui"):
     if platform not in LOCK_DATA["platforms"]:
         raise ValueError(f"unsupported engine platform: {platform}")
-    return {**{key: value for key, value in LOCK_DATA.items() if key != "platforms"},
-            **LOCK_DATA["platforms"][platform]}
+    lock = {**{key: value for key, value in LOCK_DATA.items() if key != "platforms"}, **LOCK_DATA["platforms"][platform]}
+    # The pin names the WebUI host; a GPUI build is the same pin with the GPUI app in the browser process.
+    if check_runtime(runtime) == "gpui":
+        lock["runtime"] = "chrome-gpui"
+    return lock
 
 
 # Retain the Windows import interface used by artifact consumers.
@@ -71,10 +89,11 @@ GN_ARGS = {
 # being stopped and restored from an archive, which is how CI resumes a build.
 CI_GN_ARGS = {"symbol_level": 0, "use_siso": False}
 STOPPED_EXIT_CODE = 124
-
-
-def gn_args(platform="win"):
+def gn_args(platform="win", runtime="webui"):
     args = dict(GN_ARGS)
+    if check_runtime(runtime) == "gpui":
+        # chrome/browser/bay/gpui/app/runtime.gni
+        args["bay_gpui_runtime"] = True
     if platform == "linux":
         args.pop("enable_iterator_debugging")
         args.update(use_sysroot=True, is_cfi=False, use_vaapi=True, rtc_use_pipewire=True)
@@ -91,8 +110,8 @@ def default_root(platform="win"):
                         ("C:/bay-engine" if platform == "win" else pathlib.Path.home() / "chromium-build"))
 
 
-def build_identity(platform="win"):
-    return {"lock": platform_lock(platform), "sourceDigest": source_digest(platform)}
+def build_identity(platform="win", runtime="webui"):
+    return {"lock": platform_lock(platform, runtime), "sourceDigest": source_digest(platform, runtime)}
 
 
 def require_linux_integration(env, platform):
@@ -194,12 +213,15 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def source_digest(platform="win"):
-    digest = hashlib.sha256(platform.encode() + b"\0")
+def source_digest(platform="win", runtime="webui"):
+    # The WebUI digest predates runtimes, so only GPUI adds its name.
+    digest = hashlib.sha256(platform.encode() + b"\0" + (b"" if check_runtime(runtime) == "webui" else b"gpui\0"))
+    gpui_inputs = ("apps/browser/assets", "apps/browser/macos/Bay-macOS/Assets.xcassets",
+                   "apps/browser/src/components/site", "apps/browser/src/components/developer") if runtime == "gpui" else ()
     for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                       "packages/adblock/include", "packages/adblock/src", "packages/rust",
                       "packages/import/portable", "packages/import/linux",
-                      "packages/sync/portable", "packages/sync/linux"):
+                      "packages/sync/portable", "packages/sync/linux", *gpui_inputs):
         for path in sorted((REPO / directory).rglob("*")):
             parts = path.relative_to(REPO / directory).parts
             package_test = directory.startswith("packages/") and "tests" in parts
@@ -222,9 +244,10 @@ def source_digest(platform="win"):
     return digest.hexdigest()
 
 
-def artifact_id(platform="win"):
+def artifact_id(platform="win", runtime="webui"):
     lock = platform_lock(platform)
-    return f"bay-engine-{lock['chromium']}-{lock['platform']}-x64-{source_digest(platform)[:16]}"
+    flavor = "" if check_runtime(runtime) == "webui" else f"{runtime}-"
+    return f"bay-engine-{lock['chromium']}-{lock['platform']}-x64-{flavor}{source_digest(platform, runtime)[:16]}"
 
 
 def resolve(command, env):
@@ -292,7 +315,7 @@ def clone_pin(url, destination, revision):
     run(["git", "checkout", "--detach", revision], cwd=destination)
 
 
-def environment(root, platform="win"):
+def environment(root, platform="win", runtime="webui"):
     env = dict(os.environ)
     paths = [str(root / "depot_tools")]
     git = shutil.which("git")
@@ -310,7 +333,7 @@ def environment(root, platform="win"):
         env["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
     else:
         env.pop("DEPOT_TOOLS_WIN_TOOLCHAIN", None)
-    env["GN_DEFINES"] = " ".join(f"{key}={json.dumps(value)}" for key, value in gn_args(platform).items())
+    env["GN_DEFINES"] = " ".join(f"{key}={json.dumps(value)}" for key, value in gn_args(platform, runtime).items())
     return env
 
 
@@ -393,7 +416,7 @@ def series(root, env, command, *options):
     run([sys.executable, REPO / "engine/patches/series.py", command, "--platform", env.get("BAY_ENGINE_PLATFORM", "win"), *options], env=env)
 
 
-def prepare(root, env, platform="win"):
+def prepare(root, env, platform="win", runtime="webui"):
     require_linux_integration(env, platform)
     if platform == "linux":
         require_tools(("git", "patch", "gn"), env)
@@ -432,11 +455,11 @@ def prepare(root, env, platform="win"):
     series(root, env, "capture-base", "--phase", "chromium")
     series(root, env, "apply", "--phase", "chromium")
     series(root, env, "check")
-    generate_gn(root, env, platform)
-    (root / "bay-engine-source.json").write_text(json.dumps(build_identity(platform), indent=2) + "\n")
+    generate_gn(root, env, platform, runtime)
+    (root / "bay-engine-source.json").write_text(json.dumps(build_identity(platform, runtime), indent=2) + "\n")
 
 
-def generate_gn(root, env, platform="win"):
+def generate_gn(root, env, platform="win", runtime="webui"):
     lock = platform_lock(platform)
     require_linux_sysroot(env, platform)
     src = pathlib.Path(env["CHROMIUM_SRC"])
@@ -452,7 +475,8 @@ def generate_gn(root, env, platform="win"):
     # and CDM requirements that this desktop Chrome target does not need.
     directory = src / lock["outputDirectory"]
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "args.gn").write_text("\n".join(f"{key} = {json.dumps(value)}" for key, value in gn_args(platform).items()) + "\n")
+    (directory / "args.gn").write_text("\n".join(f"{key} = {json.dumps(value)}"
+                                                for key, value in gn_args(platform, runtime).items()) + "\n")
     run(["gn", "gen", lock["outputDirectory"]], cwd=src, env=env)
 
 
@@ -461,10 +485,23 @@ SQLITE_WIN32_HELPERS = ("compact_heap", "mbcs_to_utf8", "mbcs_to_utf8_v2", "rese
                         "utf8_to_mbcs_v2", "utf8_to_unicode", "write_debug")
 
 
-def build_rust(src, output_directory, env, platform):
-    """Build Bay's desktop Rust library (packages/rust, bay-desktop) where webui/BUILD.gn links it."""
-    target, library = {"win": ("x86_64-pc-windows-msvc", "bay_desktop.lib"),
-                       "linux": ("x86_64-unknown-linux-gnu", "libbay_desktop.a")}[platform]
+# The one Rust library each runtime links, its cargo profile and where its BUILD.gn finds it.
+RUST_LIBRARIES = {"webui": ("bay-desktop", "release", "bay_desktop"),
+                  "gpui": ("bay-desktop-app", "app", "bay_desktop_app")}
+
+
+def rust_library(platform, runtime="webui"):
+    """(cargo package, profile, output directory, library file, Rust target) for a runtime's one Rust archive."""
+    package, profile, name = RUST_LIBRARIES[check_runtime(runtime)]
+    target, library = {"win": ("x86_64-pc-windows-msvc", f"{name}.lib"),
+                       "linux": ("x86_64-unknown-linux-gnu", f"lib{name}.a")}[platform]
+    return package, profile, name, library, target
+
+
+def build_rust(src, output_directory, env, platform, runtime="webui"):
+    """Build the runtime's Rust library where its BUILD.gn links it: bay-desktop (webui/BUILD.gn) for WebUI, or
+    bay-desktop-app, the GPUI app with bay-desktop's functions, for GPUI (gpui/app/BUILD.gn)."""
+    package, profile, name, library, target = rust_library(platform, runtime)
     cargo_env = dict(env)
     if platform == "win":
         # Chrome links the static C runtime, and one binary can't mix the two.
@@ -483,12 +520,24 @@ def build_rust(src, output_directory, env, platform):
         cargo_env[f"CC_{key}"] = str(clang / "clang")
         cargo_env[f"AR_{key}"] = str(clang / "llvm-ar")
         cargo_env[f"CFLAGS_{key}"] = f"--target={target} --sysroot={sysroot}"
+        if runtime == "gpui":
+            # GPUI's -sys crates (fontconfig, freetype) look their libraries up with pkg-config: find the sysroot's,
+            # which Chrome links against, never the build machine's. freetype-sys would otherwise compile a second
+            # FreeType beside Chromium's.
+            cargo_env["PKG_CONFIG_SYSROOT_DIR"] = str(sysroot)
+            cargo_env["PKG_CONFIG_LIBDIR"] = os.pathsep.join(
+                str(sysroot / directory) for directory in
+                ("usr/lib/x86_64-linux-gnu/pkgconfig", "usr/lib/pkgconfig", "usr/share/pkgconfig"))
     workspace = REPO / "packages/rust"
-    run(["cargo", "rustc", "--locked", "--release", "--package", "bay-desktop", "--lib", "--crate-type", "staticlib",
-         "--target", target], cwd=workspace, env=cargo_env)
-    destination = src / output_directory / "bay_desktop"
+    run(["cargo", "rustc", "--locked", "--profile", profile, "--package", package, "--lib",
+         "--crate-type", "staticlib", "--target", target, "--", "--print", "native-static-libs"],
+        cwd=workspace, env=cargo_env)
+    destination = src / output_directory / name
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(workspace / "target" / target / "release" / library, destination / library)
+    cargo_target = pathlib.Path(cargo_env.get("CARGO_TARGET_DIR", workspace / "target"))
+    if not cargo_target.is_absolute():
+        cargo_target = workspace / cargo_target
+    shutil.copy2(cargo_target / target / profile / library, destination / library)
     rename_personality(src, destination, library, env)
 
 
@@ -586,7 +635,7 @@ def check_web_features(src, env):
     run([sys.executable, str(REPO / "scripts/web-features.py"), "check", "--src", str(src)], env=env)
 
 
-def build(root, env, targets, jobs, platform="win", ci_minutes=None):
+def build(root, env, targets, jobs, platform="win", ci_minutes=None, runtime="webui"):
     lock = platform_lock(platform)
     require_linux_integration(env, platform)
     if platform == "linux":
@@ -597,11 +646,11 @@ def build(root, env, targets, jobs, platform="win", ci_minutes=None):
     series(root, env, "capture-base", "--phase", "chromium")
     series(root, env, "apply", "--phase", "chromium")
     series(root, env, "check")
-    generate_gn(root, env, platform)
+    generate_gn(root, env, platform, runtime)
     src = pathlib.Path(env["CHROMIUM_SRC"])
     check_web_features(src, env)
     require_tools(("cargo",), env)
-    build_rust(src, lock["outputDirectory"], env, platform)
+    build_rust(src, lock["outputDirectory"], env, platform, runtime)
     targets = targets or (["chrome", "chrome_sandbox"] if platform == "linux" else ["chrome"])
     args = ["autoninja", "-C", lock["outputDirectory"]]
     if jobs:
@@ -616,17 +665,18 @@ def build(root, env, targets, jobs, platform="win", ci_minutes=None):
         minutes = ci_minutes - (time.monotonic() - started) / 60
         if minutes <= 0 or not run_until(args, src, env, minutes):
             return False
-    (root / "bay-engine-build.json").write_text(json.dumps(build_identity(platform), indent=2) + "\n")
+    (root / "bay-engine-build.json").write_text(json.dumps(build_identity(platform, runtime), indent=2) + "\n")
     return True
 
 
-def archive(root, output, platform="win"):
+def archive(root, output, platform="win", runtime="webui"):
     verify_checkout(root, platform)
     stamp = root / "bay-engine-build.json"
-    if not stamp.exists() or json.loads(stamp.read_text()) != build_identity(platform):
-        raise RuntimeError("engine sources changed since the last successful build; run build before archiving")
+    if not stamp.exists() or json.loads(stamp.read_text()) != build_identity(platform, runtime):
+        raise RuntimeError("engine sources changed since the last successful build of this runtime; "
+                           "run build before archiving")
     if platform == "linux":
-        return archive_linux(root, output)
+        return archive_linux(root, output, runtime)
     src = root / "chromium_git/chromium/src"
     binaries = src / LOCK["outputDirectory"]
     for required in ("chrome.exe", VERSION_ASSEMBLY, "chrome.dll", "chrome_elf.dll", "notification_helper.exe", "icudtl.dat",
@@ -646,27 +696,30 @@ def archive(root, output, platform="win"):
             for path in (binaries / name).rglob("*"):
                 if path.is_file():
                     files[f"runtime/{path.relative_to(binaries).as_posix()}"] = path
-    generated_mojo = binaries / "gen/chrome/browser/bay/webui/resources/tsc"
-    modules, shared_imports = web_artifacts.mojo_files(generated_mojo)
-    for name, path in modules.items():
-        files[f"runtime/bay-ui/{name}"] = path
-    manifest = {"schemaVersion": 1, "id": artifact_id(), "lock": LOCK, "sourceDigest": source_digest(),
-                "files": {name: sha256(path) for name, path in sorted(files.items())},
-                "mojo": {"entrypoint": "runtime/bay-ui/" + web_artifacts.MOJO_ENTRY, "sharedImports": shared_imports}}
+    identifier = artifact_id("win", runtime)
+    manifest = {"schemaVersion": 1, "id": identifier, "lock": platform_lock("win", runtime),
+                "sourceDigest": source_digest("win", runtime)}
+    if runtime == "webui":
+        # The WebUI shell's generated Mojo bindings; the GPUI app reaches the browser in-process instead.
+        modules, shared_imports = web_artifacts.mojo_files(binaries / "gen/chrome/browser/bay/webui/resources/tsc")
+        for name, path in modules.items():
+            files[f"runtime/bay-ui/{name}"] = path
+        manifest["mojo"] = {"entrypoint": "runtime/bay-ui/" + web_artifacts.MOJO_ENTRY, "sharedImports": shared_imports}
+    manifest["files"] = {name: sha256(path) for name, path in sorted(files.items())}
     output.mkdir(parents=True, exist_ok=True)
-    artifact = output / f"{artifact_id()}.zip"
+    artifact = output / f"{identifier}.zip"
     with zipfile.ZipFile(artifact, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zip_file:
         for name, path in sorted(files.items()):
             zip_file.write(path, name)
         zip_file.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
-    with zipfile.ZipFile(output / f"{artifact_id()}-symbols.zip", "w", zipfile.ZIP_DEFLATED) as zip_file:
+    with zipfile.ZipFile(output / f"{identifier}-symbols.zip", "w", zipfile.ZIP_DEFLATED) as zip_file:
         for path in pdbs:
             zip_file.write(path, path.name)
     artifact.with_suffix(".zip.sha256").write_text(f"{sha256(artifact)}  {artifact.name}\n")
     print(artifact)
 
 
-def archive_linux(root, output):
+def archive_linux(root, output, runtime="webui"):
     """Package a completed Linux build, extracting symbols from copies of ELF files."""
     require_tools(("zstd", "objcopy", "strip", "readelf"), os.environ)
     binaries = root / "chromium_git/chromium/src" / platform_lock("linux")["outputDirectory"]
@@ -698,8 +751,10 @@ def archive_linux(root, output):
                     raise RuntimeError(f"Linux archive does not accept symlinks: {path}")
                 if path.is_file():
                     files[f"runtime/{path.relative_to(binaries).as_posix()}"] = path
-    modules, shared_imports = web_artifacts.mojo_files(binaries / "gen/chrome/browser/bay/webui/resources/tsc")
-    files.update({f"runtime/bay-ui/{name}": path for name, path in modules.items()})
+    if runtime == "webui":
+        # The WebUI shell's generated Mojo bindings; the GPUI app reaches the browser in-process instead.
+        modules, shared_imports = web_artifacts.mojo_files(binaries / "gen/chrome/browser/bay/webui/resources/tsc")
+        files.update({f"runtime/bay-ui/{name}": path for name, path in modules.items()})
     # Chromium's default-browser worker uses these sibling helpers. Keep the
     # pinned scripts and their attribution in every Linux runtime, as Helium
     # does, without depending on the build machine's xdg-utils installation.
@@ -710,17 +765,17 @@ def archive_linux(root, output):
             raise RuntimeError(f"missing or symlinked bundled XDG helper: {source}")
         destination = name if name.startswith("xdg-") else f"licenses/xdg-utils/{name}"
         files[f"runtime/{destination}"] = source
-    identity = build_identity("linux")
-    identifier = artifact_id("linux")
+    identity = build_identity("linux", runtime)
+    identifier = artifact_id("linux", runtime)
     with tempfile.TemporaryDirectory(prefix="bay-linux-archive-") as temporary:
         staging = pathlib.Path(temporary)
-        runtime = staging / "engine"
+        engine_tree = staging / "engine"
         symbols = staging / "symbols"
         symbols.mkdir()
         for name, source in sorted(files.items()):
             if source.is_symlink():
                 raise RuntimeError(f"Linux archive does not accept symlinks: {source}")
-            target = runtime / name
+            target = engine_tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             # Never distribute a setuid sandbox. Installation policy is separate.
@@ -744,13 +799,14 @@ def archive_linux(root, output):
                 run(["strip", "--strip-debug", target])
                 run(["objcopy", f"--add-gnu-debuglink={debug}", target])
         manifest = {"schemaVersion": 1, "id": identifier, **identity,
-                    "files": {name: sha256(runtime / name) for name in sorted(files)},
-                    "mojo": {"entrypoint": "runtime/bay-ui/" + web_artifacts.MOJO_ENTRY,
-                             "sharedImports": shared_imports}}
-        (runtime / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+                    "files": {name: sha256(engine_tree / name) for name in sorted(files)}}
+        if runtime == "webui":
+            manifest["mojo"] = {"entrypoint": "runtime/bay-ui/" + web_artifacts.MOJO_ENTRY,
+                                "sharedImports": shared_imports}
+        (engine_tree / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         # Finish validation and compression before publishing either archive.
         archives = []
-        for directory, suffix in ((runtime, ""), (symbols, "-symbols")):
+        for directory, suffix in ((engine_tree, ""), (symbols, "-symbols")):
             tar_path = staging / f"{identifier}{suffix}.tar"
             with tarfile.open(tar_path, "w") as archive_file:
                 for path in sorted(directory.rglob("*")):
@@ -778,10 +834,12 @@ def main():
     parser.add_argument("--target", action="append", default=[])
     parser.add_argument("--ci-minutes", type=int,
                         help=f"build for free CI runners, stopping after this long with exit code {STOPPED_EXIT_CODE}")
+    parser.add_argument("--runtime", choices=RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "webui",
+                        help="desktop UI the browser runs (default: $BAY_DESKTOP_RUNTIME, else webui)")
     args = parser.parse_args()
-    platform = args.platform
+    platform, runtime = args.platform, check_runtime(args.runtime)
     if args.command == "pin":
-        print(json.dumps({"id": artifact_id(platform), **platform_lock(platform)}, indent=2))
+        print(json.dumps({"id": artifact_id(platform, runtime), **platform_lock(platform, runtime)}, indent=2))
         return
     if sys.platform != {"win": "win32", "linux": "linux"}[platform]:
         parser.error(f"{platform} engine commands require a native {platform} host; pin works on any host")
@@ -796,23 +854,23 @@ def main():
             parser.error("--ci-minutes must be positive")
         GN_ARGS.update(CI_GN_ARGS)
     root = (args.root or default_root(platform)).resolve()
-    env = environment(root, platform)
+    env = environment(root, platform, runtime)
     with build_lock(root):
         check_root_platform(root, platform)
         (root / "logs").mkdir(parents=True, exist_ok=True)
         if args.command in ("download", "all"):
             download(root, env, platform)
         if args.command in ("prepare", "all"):
-            prepare(root, env, platform)
+            prepare(root, env, platform, runtime)
         if args.command in ("build", "all"):
-            if not build(root, env, args.target, args.jobs, platform, ci_minutes=args.ci_minutes):
+            if not build(root, env, args.target, args.jobs, platform, ci_minutes=args.ci_minutes, runtime=runtime):
                 sys.exit(STOPPED_EXIT_CODE)
         if args.command in ("archive", "all"):
-            archive(root, args.output, platform)
+            archive(root, args.output, platform, runtime)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+    except (RuntimeError, ValueError, subprocess.CalledProcessError, OSError) as error:
         sys.exit(str(error))

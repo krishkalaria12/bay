@@ -1,0 +1,79 @@
+# Copyright 2026 Bay. Apache-2.0.
+#
+# The desktop runtime choice for the Windows and Linux browser, and the Rust
+# library a GPUI build links (docs/gpui-windows-linux-plan.html, Phase 4).
+#
+#   :buildflags  chrome/browser/bay/gpui/app/buildflags.h with
+#                BUILDFLAG(BAY_GPUI_RUNTIME), in every build.
+#   :rust_app    the GPUI app with bay-desktop's C functions and the system
+#                libraries they need. It links nothing unless
+#                bay_gpui_runtime is set. Both labels exist in every configuration.
+import("//build/buildflag_header.gni")
+import("//chrome/browser/bay/gpui/app/runtime.gni")
+
+assert(!bay_gpui_runtime || is_win || is_linux,
+       "bay_gpui_runtime is for the Windows and Linux browser; macOS runs " +
+           "the GPUI app as its own executable")
+
+buildflag_header("buildflags") {
+  header = "buildflags.h"
+  flags = [ "BAY_GPUI_RUNTIME=$bay_gpui_runtime" ]
+}
+
+if (bay_gpui_runtime) {
+  # scripts/engine.py builds packages/rust's bay-desktop-app staticlib with
+  # cargo (`--profile app --locked`) before ninja runs, as it builds bay-desktop
+  # for the WebUI runtime, and copies it here. Its system libraries follow the
+  # pinned platform manifests; the engine build prints `native-static-libs` so
+  # native CI can check the final list. Libraries GPUI opens at run time
+  # (Vulkan, EGL, Wayland's client, cursor and EGL libraries) are package
+  # dependencies, not link inputs.
+  config("rust_app_libs") {
+    if (is_win) {
+      libs = [
+        "$root_out_dir/bay_desktop_app/bay_desktop_app.lib",
+        "advapi32.lib",
+        "bcrypt.lib",
+        "crypt32.lib",
+        "d3d11.lib",
+        "d3d12.lib",
+        "d3dcompiler.lib",
+        "dcomp.lib",
+        "dwmapi.lib",
+        "dwrite.lib",
+        "dxgi.lib",
+        "imm32.lib",
+        "kernel32.lib",
+        "ntdll.lib",
+        "ole32.lib",
+        "oleaut32.lib",
+        "propsys.lib",
+        "runtimeobject.lib",
+        "shell32.lib",
+        "user32.lib",
+        "userenv.lib",
+        "ws2_32.lib",
+      ]
+    } else {
+      libs = [
+        "$root_out_dir/bay_desktop_app/libbay_desktop_app.a",
+        "fontconfig",
+        "freetype",
+        "dl",
+        "m",
+        "pthread",
+        "xcb",
+        "xkbcommon",
+        "xkbcommon-x11",
+        "rt",
+        "util",
+      ]
+    }
+  }
+}
+
+group("rust_app") {
+  if (bay_gpui_runtime) {
+    public_configs = [ ":rust_app_libs" ]
+  }
+}

@@ -8,8 +8,9 @@ license.workspace = true
 
 [lib]
 name = "bay_desktop"
-# One archive per binary: two Rust static libraries would each carry Rust's std, and their symbols would clash.
-crate-type = ["staticlib"]
+# One archive per binary: two Rust static libraries would each carry Rust's std, and their symbols would clash. The rlib
+# lets bay-desktop-app carry these functions in a GPUI build's one archive.
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 bay-adblock.workspace = true

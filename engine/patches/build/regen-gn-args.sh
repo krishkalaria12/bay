@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rewrites out/Release_GN_arm64/args.gn from GN_DEFINES (CEF's gn_args.py, the
 # same merge gclient_hook.py does) and runs `gn gen`, without re-running CEF's
+# Set BAY_DESKTOP_RUNTIME=gpui to select the Windows/Linux GPUI runtime.
 # patcher, which can't recognize its own patches once ungoogled-chromium and
 # domain substitution changed their context. Use after step 2 has run once.
 set -euo pipefail

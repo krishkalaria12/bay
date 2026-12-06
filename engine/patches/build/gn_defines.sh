@@ -36,4 +36,10 @@ _gn_args=(
   # product names stay "Chromium" (patches/chromium-branding.patch).
   'branding_file_path="//chrome/app/theme/bay/BRANDING"'
 )
+# Windows/Linux's Chrome driver reads the same choice in scripts/engine.py.
+case "${BAY_DESKTOP_RUNTIME:-webui}" in
+  webui) ;;
+  gpui) _gn_args+=(bay_gpui_runtime=true) ;;
+  *) echo "unsupported BAY_DESKTOP_RUNTIME: $BAY_DESKTOP_RUNTIME" >&2; return 1 ;;
+esac
 export GN_DEFINES="${_gn_args[*]}"
