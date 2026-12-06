@@ -27,6 +27,7 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/aura/client/focus_client.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/ime/input_method.h"
@@ -381,6 +382,7 @@ bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   widget_ = shell->widget();
   widget_->AddObserver(this);
   widget_->GetNativeWindow()->AddPreTargetHandler(this);
+  ObserveKeyFocus();
   event_source_ = widget_->GetNativeWindow()->GetHost()->GetEventSource();
   event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
@@ -436,6 +438,7 @@ void HostWindow::Detach() {
   detached_ = true;
   weak_factory_.InvalidateWeakPtrs();
   StopFrameObservation();
+  focus_observation_.Reset();
   if (widget_) {
     widget_->GetNativeWindow()->RemovePreTargetHandler(this);
     widget_->RemoveObserver(this);
@@ -591,6 +594,10 @@ void HostWindow::SetOpacity(float opacity) {
     widget_->SetOpacity(std::clamp(opacity, 0.f, 1.f));
 }
 void HostWindow::SetTextInput(const nncore_gpui_text_input& input) {
+  if (text_focus_token_ != input.focus_token) {
+    text_focus_token_ = input.focus_token;
+    key_focus_.Invalidate();
+  }
   if (root_)
     root_->Configure(input);
 }
@@ -640,11 +647,27 @@ void HostWindow::OnWidgetDestroying(views::Widget*) {
   Detach();
 }
 void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
+  ObserveKeyFocus();
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | NNCORE_GPUI_WINDOW_EVENT_FRAME);
 }
 void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) {
+  key_focus_.Invalidate();
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE |
          (active ? NNCORE_GPUI_WINDOW_EVENT_FOCUS : 0));
+}
+void HostWindow::OnWindowFocused(aura::Window*, aura::Window*) {
+  key_focus_.Invalidate();
+}
+void HostWindow::ObserveKeyFocus() {
+  auto* focus = widget_
+                    ? aura::client::GetFocusClient(widget_->GetNativeWindow())
+                    : nullptr;
+  if (focus_observation_.GetSource() == focus)
+    return;
+  key_focus_.Invalidate();
+  focus_observation_.Reset();
+  if (focus)
+    focus_observation_.Observe(focus);
 }
 void HostWindow::OnWidgetVisibilityChanged(views::Widget*, bool) {
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
@@ -673,6 +696,7 @@ bool HostWindow::AttachPage(uint64_t view, uint64_t lease) {
   return true;
 }
 bool HostWindow::DetachPage(uint64_t view) {
+  key_focus_.Invalidate();
   if (composition_)
     composition_->DetachPage(view);
   return pages_.erase(view) != 0;
@@ -766,9 +790,11 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
     const Continuation continuation) {
   if (detached_ || !widget_ || !widget_->IsActive() || !event.IsKeyEvent())
     return SendEvent(continuation, &event);
+  ObserveKeyFocus();
   const auto& key = *event.AsKeyEvent();
   if (key.is_char()) {
-    if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation}))
+    if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation,
+                     key_focus_.epoch()}))
       return DiscardEvent(continuation);
     return SendEvent(continuation, &event);
   }
@@ -782,7 +808,8 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
     }
   }
   const auto token =
-      keys_.Offer({std::make_unique<ui::KeyEvent>(key), continuation});
+      keys_.Offer({std::make_unique<ui::KeyEvent>(key), continuation,
+                   key_focus_.epoch()});
   DispatchKey(key, page_focused, token);
   return DiscardEvent(continuation);
 }
@@ -797,12 +824,14 @@ void HostWindow::OnKeyEvent(ui::KeyEvent* event) {
   event->SetHandled();
 }
 bool HostWindow::ReplyKey(uint64_t token, bool handled) {
+  ObserveKeyFocus();
   if (!keys_.Answer(token, handled))
     return false;
   while (auto next = keys_.Pop([](const HeldKey& key) {
     return key.event->type() == ui::EventType::kKeyReleased;
   })) {
-    if (next->second) {
+    if (next->second && widget_ &&
+        key_focus_.CanResume(next->first.focus_epoch, widget_->IsActive())) {
       const auto details =
           SendEvent(next->first.continuation, next->first.event.get());
       if (details.dispatcher_destroyed || detached_)

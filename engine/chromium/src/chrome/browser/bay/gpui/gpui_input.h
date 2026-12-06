@@ -29,6 +29,20 @@ std::string KeyName(int keyboard_code);
 // Whether the code is only a modifier (shift, control, alt, meta, caps lock).
 bool IsModifierKey(int keyboard_code);
 
+// Retained keys belong to the focus that received them. An A -> B -> A
+// transition still invalidates A's old keys, as does deactivation/reactivation.
+class KeyFocus {
+ public:
+  uint64_t epoch() const { return epoch_; }
+  void Invalidate() { ++epoch_; }
+  bool CanResume(uint64_t epoch, bool active) const {
+    return active && epoch == epoch_;
+  }
+
+ private:
+  uint64_t epoch_ = 0;
+};
+
 // Keys held for GPUI's key_before_page answer, in arrival order per page.
 // Answers resolve the head of the queue only once it is first: a later key
 // waits for the one before it, so a page never sees keys out of order.

@@ -10,8 +10,11 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
 #include "bay/core/public/nncore_gpui_host.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
+#include "ui/aura/client/focus_change_observer.h"
+#include "ui/aura/client/focus_client.h"
 #include "ui/compositor/compositor_animation_observer.h"
 #include "ui/events/event_handler.h"
 #include "ui/events/event_rewriter.h"
@@ -41,6 +44,7 @@ class InputView;
 // All methods, references and delegate callbacks are confined to the UI thread.
 class HostWindow final : public base::RefCounted<HostWindow>,
                          public views::WidgetObserver,
+                         public aura::client::FocusChangeObserver,
                          public ui::EventHandler,
                          public ui::EventRewriter,
                          public ui::CompositorAnimationObserver {
@@ -93,12 +97,15 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
   void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override;
   void OnWidgetThemeChanged(views::Widget* widget) override;
+  void OnWindowFocused(aura::Window* gained, aura::Window* lost) override;
+  void ObserveKeyFocus();
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
   struct HeldKey {
     std::unique_ptr<ui::KeyEvent> event;
     Continuation continuation;
+    uint64_t focus_epoch;
   };
 
   raw_ptr<Host> host_;
@@ -113,6 +120,11 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   std::unique_ptr<CompositionHost> composition_;
   std::map<uint64_t, uint64_t> pages_;
   HeldKeys<HeldKey> keys_;
+  KeyFocus key_focus_;
+  base::ScopedObservation<aura::client::FocusClient,
+                          aura::client::FocusChangeObserver>
+      focus_observation_{this};
+  uint64_t text_focus_token_ = 0;
   FramePacer pacer_;
   uint32_t modifiers_ = 0;
   bool closing_ = false;

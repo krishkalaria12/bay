@@ -91,6 +91,31 @@ TEST(GpuiInputTest, HeldKeysWaitForTheirOwnAnswerInOrder) {
   EXPECT_TRUE(keys.empty());
 }
 
+TEST(GpuiInputTest, DeferredKeysCannotResumeAfterFocusChangesOrReactivation) {
+  KeyFocus focus;
+  struct PendingKey {
+    uint64_t epoch;
+    bool up;
+  };
+  HeldKeys<PendingKey> keys;
+  const auto token = keys.Offer({focus.epoch(), false});
+  keys.Follow({focus.epoch(), true});
+  focus.Invalidate();  // A -> B.
+  focus.Invalidate();  // B -> A still cannot receive the original A key.
+  ASSERT_TRUE(keys.Answer(token, false));
+  size_t delivered = 0;
+  while (auto next = keys.Pop([](const auto& key) { return key.up; })) {
+    if (next->second && focus.CanResume(next->first.epoch, true))
+      ++delivered;
+  }
+  EXPECT_EQ(delivered, 0u);
+  const auto current = focus.epoch();
+  EXPECT_TRUE(focus.CanResume(current, true));
+  EXPECT_FALSE(focus.CanResume(current, false));
+  focus.Invalidate();  // Deactivation invalidates even after reactivation.
+  EXPECT_FALSE(focus.CanResume(current, true));
+}
+
 TEST(GpuiInputTest, HandledKeysDropTheirCharsButNotKeyUps) {
   HeldKeys<Key> keys;
   const auto token = keys.Offer({"k"});
