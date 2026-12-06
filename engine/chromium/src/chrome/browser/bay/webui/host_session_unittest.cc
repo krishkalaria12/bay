@@ -137,7 +137,23 @@ TEST_F(HostSessionTest, ValidatesContractsAndLogicalProfilesBeforeDispatch) {
   ExpectError(
       Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "[]"])"),
       "invalid_args");
+  ExpectError(Invoke("BayCEF", "engineCall",
+                     R"(["nn_history_query", "", {"query":"keep me"}])"),
+              "invalid_args");
   EXPECT_TRUE(calls_.empty());
+}
+
+TEST_F(HostSessionTest, SerializedEngineArgumentsReachTheDispatcherUnchanged) {
+  synchronous_reply_ = "{}";
+  Invoke("BayCEF", "engineCall",
+         R"(["nn_history_query", "", "{\"query\":\"keep me\",\"limit\":3,\"options\":{\"exact\":true}}"])");
+  ASSERT_EQ(calls_.size(), 1u);
+  const auto arguments =
+      base::JSONReader::ReadDict(calls_[0].args, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(arguments);
+  EXPECT_EQ(*arguments->FindString("query"), "keep me");
+  EXPECT_EQ(arguments->FindInt("limit"), 3);
+  EXPECT_EQ(arguments->FindBoolByDottedPath("options.exact"), true);
 }
 
 TEST_F(HostSessionTest, EngineRepliesStayWithTheirSessionAndCompleteOnce) {

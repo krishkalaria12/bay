@@ -343,8 +343,14 @@ void HostSession::InvokeWebEngine(const base::ListValue& args,
                 "This engine operation is not exposed to JavaScript"));
     return;
   }
+  const auto* json = args.size() > 2 ? args[2].GetIfString() : nullptr;
+  if (!json) {
+    std::move(callback).Run(
+        Failure("invalid_args", "engine arguments must be a JSON string"));
+    return;
+  }
   auto arguments = base::JSONReader::ReadDict(
-      Text(args, 2).empty() ? "{}" : Text(args, 2), base::JSON_PARSE_RFC);
+      json->empty() ? "{}" : *json, base::JSON_PARSE_RFC);
   if (!arguments) {
     std::move(callback).Run(
         Failure("invalid_args", "engine arguments must be an object"));

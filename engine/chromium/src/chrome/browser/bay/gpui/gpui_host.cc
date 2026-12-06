@@ -102,7 +102,7 @@ void Engine(void* host,
   const auto arguments = base::WriteJson(base::ListValue()
                                              .Append(Text(name))
                                              .Append(Text(profile))
-                                             .Append(values->Clone()))
+                                             .Append(base::WriteJson(*values).value()))
                              .value();
   // HostSession checks ABI-1's allowlist and resolves profile ids to
   // directories.
