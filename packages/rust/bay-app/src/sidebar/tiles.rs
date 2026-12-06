@@ -11,8 +11,33 @@ use crate::window::BrowserWindow;
 
 type Key = (String, u64, bool, bool, u32, u32);
 type Tile = (Arc<Image>, bool);
+/// How many sizes of one tile are kept: a resized sidebar doesn't keep a tile for every width it went through.
+const SIZES_KEPT: usize = 4;
 thread_local! {
-    static IMAGES: RefCell<HashMap<Key, Option<Tile>>> = RefCell::default();
+    /// The tiles rendered, and when each was last asked for.
+    static IMAGES: RefCell<HashMap<Key, (Option<Tile>, u64)>> = RefCell::default();
+    static ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tiles let go, for GPUI to forget their decoded images.
+    static RELEASED: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps the most recent sizes of the tile `key` names, letting the older ones go.
+fn keep_recent(images: &mut HashMap<Key, (Option<Tile>, u64)>, key: &Key) {
+    let same = |k: &Key| k.0 == key.0 && k.1 == key.1 && k.2 == key.2 && k.3 == key.3;
+    let mut sizes: Vec<(u64, Key)> = images
+        .iter()
+        .filter(|(k, _)| same(k))
+        .map(|(k, (_, at))| (*at, k.clone()))
+        .collect();
+    if sizes.len() <= SIZES_KEPT {
+        return;
+    }
+    sizes.sort_unstable_by_key(|(at, _)| *at);
+    for (_, old) in sizes.drain(..sizes.len() - SIZES_KEPT) {
+        if let Some((Some((image, _)), _)) = images.remove(&old) {
+            RELEASED.with_borrow_mut(|r| r.push(image));
+        }
+    }
 }
 
 pub fn selected(
@@ -34,17 +59,29 @@ pub fn selected(
         (width * 2.).round() as u32,
         (height * 2.).round() as u32,
     );
+    let asked = ASKED.get() + 1;
+    ASKED.set(asked);
     IMAGES.with_borrow_mut(|images| {
-        images.entry(key).or_insert_with(|| {
+        if let Some((tile, at)) = images.get_mut(&key) {
+            *at = asked;
+            return tile.clone();
+        }
+        let tile = (|| {
             let uri = image.map(|image| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(image.bytes())));
             let result = bay_engine::macos::swift::ask("pinnedTile.render", &json!({"emoji":emoji,"image":uri,"width":width,"height":height,"dark":theme.dark,"glass":glass}));
             let bytes = base64::engine::general_purpose::STANDARD.decode(result["png"].as_str()?).ok()?;
             Some((Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), result["template"].as_bool().unwrap_or(false)))
-        }).clone()
+        })();
+        images.insert(key.clone(), (tile.clone(), asked));
+        keep_recent(images, &key);
+        tile
     })
 }
 
 pub fn follow(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
+    for image in RELEASED.with_borrow_mut(std::mem::take) {
+        image.remove_asset(cx);
+    }
     let shell = view.shell.clone();
     let b = &shell.read(cx).store;
     let now = crate::motion::now();

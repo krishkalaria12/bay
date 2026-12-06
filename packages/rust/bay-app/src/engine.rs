@@ -506,9 +506,17 @@ impl EngineLink {
             return image;
         }
         if self.asking.insert(key) {
+            if self.wanted.is_empty() {
+                crate::app::kick_tick();
+            }
             self.wanted.push((profile.to_owned(), url.to_owned(), page));
         }
         None
+    }
+
+    /// Icons wait for the next batch.
+    pub fn wants_icons(&self) -> bool {
+        !self.wanted.is_empty()
     }
 
     /// Asks Chrome for the icons asked for since the last batch, one call per profile.

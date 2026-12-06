@@ -1,7 +1,7 @@
 //! Ported from extensions.test.mjs, geometry.test.mjs, privateWindows.test.mjs and service.test.mjs.
 
 use super::search_engines::{apply, extension_engines_from_chrome};
-use super::service::{FIRST_RECONCILE_MS, RECONCILE_MS, Service};
+use super::service::{self, FIRST_RECONCILE_MS, RECONCILE_MS, Service};
 use super::side_panels::{PanelContext, SidePanels};
 use super::tabs::{TabRoute, TabsRequest, route};
 use super::*;
@@ -523,6 +523,22 @@ fn an_accepted_install_is_read_after_a_moment_and_once_more_later() {
     assert_eq!(s.due(1500.).refresh, [""]);
     assert!(s.due(4999.).refresh.is_empty());
     assert_eq!(s.due(5000.).refresh, [""]);
+}
+
+#[test]
+fn the_clock_sleeps_until_the_next_read_or_poll() {
+    let mut s = Service::default();
+    assert_eq!(s.next_due(), None);
+    assert_eq!(service::next_wake(s.next_due(), false, 0.), None);
+    s.after_install("", 100.);
+    s.listed("", None, &listed(&[("a", true)]), false, 0.);
+    assert_eq!(s.next_due(), Some(1600.));
+    assert_eq!(service::next_wake(None, true, 1000.), Some(2500.));
+    assert_eq!(service::next_wake(Some(1600.), true, 1000.), Some(1600.));
+    let _ = s.due(1600.);
+    assert_eq!(s.next_due(), Some(FIRST_RECONCILE_MS));
+    let _ = s.due(10_000.);
+    assert_eq!(s.next_due(), None);
 }
 
 #[test]

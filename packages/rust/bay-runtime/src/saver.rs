@@ -36,6 +36,11 @@ impl Saver {
         self.changed_at.is_some()
     }
 
+    /// When the waiting save is due (the store's clock), if one waits.
+    pub fn due_at(&self) -> Option<f64> {
+        self.changed_at.map(|at| at + SAVE_DELAY_MS)
+    }
+
     /// Saves if the store has been quiet long enough. Returns whether it wrote.
     pub fn tick(&mut self, b: &Browser) -> Result<bool, bay_state::DocumentError> {
         match self.changed_at {

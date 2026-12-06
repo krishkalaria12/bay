@@ -116,6 +116,21 @@ pub enum Inbound {
 thread_local! {
     /// GPUI lives inside Chromium's loop: its handle stays for the app's life.
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
+    /// Wakes the shell's tick before its sleep is over, once per sleep.
+    static KICK: RefCell<Option<UnboundedSender<()>>> = const { RefCell::new(None) };
+    static KICKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The shell's tick runs at once: work it does (icons to ask for, a save to time) was just queued.
+pub fn kick_tick() {
+    if KICKED.replace(true) {
+        return;
+    }
+    KICK.with_borrow(|kick| {
+        if let Some(kick) = kick {
+            let _ = kick.unbounded_send(());
+        }
+    });
 }
 
 pub fn run() -> i32 {
@@ -201,12 +216,17 @@ fn launch() {
             }
         })
         .detach();
-        // The dev harness and the session's save, every 50 ms.
+        // The dev harness, the session's save and the timed chores: as each falls due, or when kicked, else once a
+        // second, so an idle app stays asleep.
+        let (kick, mut kicked) = unbounded::<()>();
+        KICK.with_borrow_mut(|slot| *slot = Some(kick));
         cx.spawn(async move |cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
+                let wait = shell.read_with(cx, |shell, cx| shell.tick_wait(cx));
+                let timer = cx.background_executor().timer(wait);
+                futures::future::select(timer, kicked.next()).await;
+                while kicked.try_recv().is_ok() {}
+                KICKED.set(false);
                 shell.update(cx, |shell, cx| shell.tick(cx));
             }
         })
@@ -281,6 +301,8 @@ pub struct Shell {
     pages: Pages,
     saver: Option<Saver>,
     harness: Option<bay_dev::Harness>,
+    /// When the harness last answered: it's polled quickly for a while after.
+    harness_at: Option<std::time::Instant>,
     open: HashMap<String, Open>,
     live: HashMap<String, Live>,
     tokens: HashMap<u64, String>,
@@ -326,6 +348,8 @@ pub struct Shell {
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
+    /// Counts the store's changes: caches of what's drawn from the store are kept while it stays the same.
+    revision: u64,
 }
 
 impl Shell {
@@ -346,6 +370,7 @@ impl Shell {
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),
+            harness_at: None,
             open: HashMap::new(),
             live: HashMap::new(),
             tokens: HashMap::new(),
@@ -373,6 +398,7 @@ impl Shell {
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
+            revision: 0,
         }
     }
 
@@ -457,12 +483,19 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.revision += 1;
         if self.sync_due {
             return;
         }
         self.sync_due = true;
         let shell = cx.entity();
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.sync(cx)));
+    }
+
+    /// The store's revision: it moves on every change of the store.
+    #[allow(dead_code, reason = "the render caches key on it")]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The window's warm pages (its neighbouring spaces' shown tabs), to draw out of sight.
@@ -1014,7 +1047,11 @@ impl Shell {
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
+            let waiting = saver.pending();
             saver.changed(&self.store);
+            if !waiting {
+                kick_tick();
+            }
         }
         cx.notify();
     }
@@ -1592,6 +1629,34 @@ impl Shell {
         engine::reply_terminate(true);
     }
 
+    /// How long the tick sleeps: until the next save, reopening or visit falls due, 50 ms while the harness is in use
+    /// (250 ms while it's quiet), and a second at most.
+    fn tick_wait(&self, cx: &App) -> Duration {
+        const SLOW_MS: f64 = 1000.;
+        let mut wait = match (&self.harness, self.harness_at) {
+            (None, _) => SLOW_MS,
+            (Some(_), Some(at)) if at.elapsed() < Duration::from_secs(5) => 50.,
+            (Some(_), _) => 250.,
+        };
+        if self.engine.wants_icons() {
+            wait = 0.;
+        }
+        let now = self.store.now();
+        let saving = self
+            .saver
+            .as_ref()
+            .filter(|_| !self.quitting)
+            .and_then(Saver::due_at);
+        let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
+        for due in [saving, reopening, crate::page_engines::next_due(cx)]
+            .into_iter()
+            .flatten()
+        {
+            wait = wait.min(due - now);
+        }
+        Duration::from_secs_f64(wait.clamp(2., SLOW_MS) / 1000.)
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
         crate::telemetry::tick(&self.store);
@@ -1645,12 +1710,18 @@ impl Shell {
         let media_state = &self.media;
         let page_facts = &self.pages;
         let settings_window = self.settings_window;
-        let space_panel = crate::space_panel::describe(self, cx);
+        let waiting = self.harness.as_mut().is_some_and(bay_dev::Harness::waiting);
+        let space_panel = if waiting {
+            crate::space_panel::describe(self, cx)
+        } else {
+            serde_json::Value::Null
+        };
         let live_windows = &self.open;
-        if let Some(harness) = &mut self.harness {
+        if waiting && let Some(harness) = &mut self.harness {
+            self.harness_at = Some(std::time::Instant::now());
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
-            changed = harness.poll_with(&mut self.store, |command| {
+            changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "bench" => {
                         let shell = cx.entity();

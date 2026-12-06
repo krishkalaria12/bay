@@ -2,10 +2,10 @@
 //! the edges it runs past. Both slide together, the longer one setting the pace.
 
 use std::cell::RefCell;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bay_runtime::media::MARQUEE_FADE;
-use bay_runtime::media::player::{marquee_fades, marquee_progress};
+use bay_runtime::media::player::{marquee_fades, marquee_next_frame, marquee_progress};
 use gpui::{
     App, Background, Bounds, ContentMask, FontWeight, IntoElement, Pixels, Rgba, ShapedLine,
     SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, linear_color_stop,
@@ -93,8 +93,11 @@ pub fn marquee(lines: Vec<Line>, background: Rgba) -> impl IntoElement {
             let longest = lines.iter().map(|(l, _)| over(l)).fold(0., f64::max);
             let key: String = lines.iter().map(|(_, l)| format!("{}|", l.text)).collect();
             let progress = if longest >= 1. && !cx.reduce_motion() {
-                window.request_animation_frame();
-                marquee_progress(longest, elapsed_ms(&key))
+                // Drawn again when its rest is over, and at 30 frames a second while it slides.
+                let elapsed = elapsed_ms(&key);
+                let next = marquee_next_frame(longest, elapsed);
+                crate::frames::redraw_after(Duration::from_secs_f64(next / 1000.), window, cx);
+                marquee_progress(longest, elapsed)
             } else {
                 0.
             };

@@ -26,6 +26,7 @@ use bay_live::{FolderKind, LiveError, LiveErrorKind, LiveItem, LiveState};
 use bay_secrets::Secrets;
 use bay_state::Browser;
 use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::future::{AbortHandle, Abortable};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
@@ -36,8 +37,9 @@ use crate::app::{Shell, update_store};
 const SOURCE_CONCURRENCY: usize = 4;
 /// How soon a change is written (the store's debounce).
 const SAVE_AFTER: Duration = Duration::from_millis(800);
-/// How often the app looks at the store for what changes the folders: tabs left, spaces gone.
-const WATCH_EVERY: Duration = Duration::from_millis(1000);
+/// How soon after the store moves the app looks at it for what changes the folders (tabs left, spaces gone): changes
+/// closer together are looked at once.
+const WATCH_AFTER: Duration = Duration::from_millis(250);
 
 /// The live folders' state and what their refresh and connections keep.
 pub struct Model {
@@ -61,6 +63,8 @@ pub struct Model {
     /// The sign-in an account is having (GitHub's device flow, Google's tab).
     pub flow: Option<accounts::Flow>,
     next_id: u64,
+    /// Wakes the watch: the store or the folders moved.
+    wake: Option<UnboundedSender<()>>,
 }
 
 thread_local! {
@@ -91,7 +95,7 @@ pub fn read<R>(f: impl FnOnce(&LiveState) -> R) -> R {
 pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R> {
     let out = with(|m| {
         let out = f(&mut m.state);
-        m.dirty_since.get_or_insert_with(Instant::now);
+        m.dirtied();
         out
     });
     cx.refresh_windows();
@@ -122,6 +126,24 @@ pub fn flush() {
 }
 
 impl Model {
+    /// The state changed: it's saved once it has been still for a moment.
+    fn dirtied(&mut self) {
+        if self.dirty_since.is_none() {
+            self.dirty_since = Some(Instant::now());
+            if let Some(wake) = &self.wake {
+                let _ = wake.unbounded_send(());
+            }
+        }
+    }
+
+    /// When the watch next has work: the save, or the sweep while there are folders.
+    fn next_wake(&self, last_sweep: Instant) -> Option<Instant> {
+        let save = self.dirty_since.map(|at| at + SAVE_AFTER);
+        let sweep = (!self.state.folder_order.is_empty())
+            .then(|| last_sweep + Duration::from_millis(refresh::SWEEP_MS));
+        save.into_iter().chain(sweep).min()
+    }
+
     fn new_id(&mut self, prefix: &str) -> String {
         self.next_id += 1;
         format!("{prefix}-{:x}-{:x}", now(), self.next_id)
@@ -150,6 +172,7 @@ impl Model {
 /// and the watch on the store.
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mock = std::env::var("BAY_LIVE_MOCK").ok();
+    let (wake, mut woken) = unbounded::<()>();
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
             state: LiveState::load(read_doc().as_deref()),
@@ -166,8 +189,18 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             last_focused: None,
             flow: None,
             next_id: 0,
+            wake: Some(wake.clone()),
         })
     });
+    let mut seen = shell.read(cx).revision();
+    cx.observe(shell, move |shell, cx| {
+        let revision = shell.read(cx).revision();
+        if revision != seen {
+            seen = revision;
+            let _ = wake.unbounded_send(());
+        }
+    })
+    .detach();
     let shell = shell.clone();
     cx.spawn(async move |cx| {
         cx.background_executor()
@@ -178,9 +211,9 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
                 refresh_folder(&id, cx);
             }
         });
+        // Asleep until the store or the folders move, a save waits or the sweep is due (only with folders).
         let mut last_sweep = Instant::now();
         loop {
-            cx.background_executor().timer(WATCH_EVERY).await;
             cx.update(|cx| {
                 if with(|m| m.dirty_since.is_some_and(|at| at.elapsed() >= SAVE_AFTER))
                     == Some(true)
@@ -196,6 +229,25 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
                     }
                 }
             });
+            let woke = match with(|m| m.next_wake(last_sweep)).flatten() {
+                Some(at) => {
+                    let timer = cx
+                        .background_executor()
+                        .timer(at.saturating_duration_since(Instant::now()));
+                    matches!(
+                        futures::future::select(timer, woken.next()).await,
+                        futures::future::Either::Right(_)
+                    )
+                }
+                None => match woken.next().await {
+                    Some(()) => true,
+                    None => return,
+                },
+            };
+            if woke {
+                cx.background_executor().timer(WATCH_AFTER).await;
+                while woken.try_recv().is_ok() {}
+            }
         }
     })
     .detach();
@@ -526,7 +578,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                             if let Some(answered) = settled.answered.clone() {
                                 m.fetched_sources.insert(id.clone(), answered);
                             }
-                            m.dirty_since.get_or_insert_with(Instant::now);
+                            m.dirtied();
                             Some(settled.leaving)
                         })
                         .flatten();

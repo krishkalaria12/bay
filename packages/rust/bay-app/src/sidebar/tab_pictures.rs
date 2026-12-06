@@ -43,13 +43,22 @@ pub fn last_picture(tab_id: &str) -> Option<Picture> {
     })
 }
 
-fn remember(tab_id: &str, picture: Picture) {
-    PICTURES.with_borrow_mut(|p| {
-        p.retain(|(id, _)| id != tab_id);
+fn remember(tab_id: &str, picture: Picture, cx: &mut gpui::App) {
+    let dropped: Vec<(String, Picture)> = PICTURES.with_borrow_mut(|p| {
+        let mut dropped: Vec<_> = p.extract_if(.., |(id, _)| id == tab_id).collect();
         p.push((tab_id.to_owned(), picture));
         let over = p.len().saturating_sub(KEEP);
-        p.drain(..over);
+        dropped.extend(p.drain(..over));
+        dropped
     });
+    release(dropped, cx);
+}
+
+/// Pictures let go: GPUI forgets their decoded images too.
+fn release(dropped: Vec<(String, Picture)>, cx: &mut gpui::App) {
+    for (_, picture) in dropped {
+        picture.image.remove_asset(cx);
+    }
 }
 
 /// A capture's answer (`{data, frame}`) as a picture.
@@ -96,7 +105,12 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
             asks.push((window_id.clone(), tab));
         }
     });
-    PICTURES.with_borrow_mut(|p| p.retain(|(id, _)| b.tabs.contains_key(id)));
+    let closed: Vec<(String, Picture)> = PICTURES.with_borrow_mut(|p| {
+        p.extract_if(.., |(id, _)| !b.tabs.contains_key(id))
+            .collect()
+    });
+    release(closed, cx);
+    super::site_preview::forget_closed(b);
     for (window_id, tab_id) in asks {
         cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(SETTLE).await;
@@ -117,9 +131,9 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
                 return;
             };
             // The window shows another tab now: the picture would be of a tab that isn't there.
-            let _ = shell.update(cx, |shell, _| {
+            let _ = shell.update(cx, |shell, cx| {
                 if shown(shell, &window_id, &tab_id) {
-                    remember(&tab_id, picture);
+                    remember(&tab_id, picture, cx);
                 }
             });
         })

@@ -5,6 +5,9 @@ use bay_runtime::new_tab_cards as model;
 use bay_state::DataDir;
 use bay_theme::Theme;
 
+use std::cell::RefCell;
+use std::time::SystemTime;
+
 use gpui::{AnyElement, App, Global};
 use serde_json::{Value, json};
 
@@ -31,6 +34,31 @@ fn write(name: &str, value: &Value) {
         eprintln!("bay: {name} couldn't be saved: {e}");
     }
 }
+thread_local! {
+    /// onboarding.json as last read, by its modification time and length.
+    static ONBOARDING: RefCell<Option<((SystemTime, u64), Value)>> = const { RefCell::new(None) };
+}
+
+/// onboarding.json, read again only when the file changed (New Tab draws from it every frame).
+fn onboarding() -> Value {
+    let key = data()
+        .and_then(|d| d.path("onboarding.json").ok())
+        .and_then(|path| std::fs::metadata(path).ok())
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    let Some(key) = key else {
+        return read("onboarding.json").unwrap_or_default();
+    };
+    ONBOARDING.with_borrow_mut(|cached| {
+        if cached.as_ref().is_none_or(|(at, _)| *at != key) {
+            *cached = Some((key, read("onboarding.json").unwrap_or_default()));
+        }
+        cached
+            .as_ref()
+            .map(|(_, doc)| doc.clone())
+            .unwrap_or_default()
+    })
+}
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -42,14 +70,19 @@ pub fn start(cx: &mut App) {
         return;
     }
     let version = shell::info_string("CFBundleShortVersionString").unwrap_or_default();
+    let saved = read(model::RELEASE_NOTES);
+    // Whether a session was saved before only matters without a record of the last version.
+    let existing = saved.is_none() && read("session.json").is_some();
     let release = model::track_version(
-        read(model::RELEASE_NOTES).as_ref(),
+        saved.as_ref(),
         &version,
-        read("session.json").is_some(),
+        existing,
         now(),
         std::env::var("BAY_WHATS_NEW").as_deref() == Ok("1"),
     );
-    write(model::RELEASE_NOTES, &release);
+    if saved.as_ref() != Some(&release) {
+        write(model::RELEASE_NOTES, &release);
+    }
     let state = cx.default_global::<Cards>();
     state.loaded = true;
     state.release = release;
@@ -88,7 +121,7 @@ pub fn render(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     start(cx);
-    let onboarding = read("onboarding.json").unwrap_or_default();
+    let onboarding = onboarding();
     if onboarding["completedAt"].is_null() {
         return Vec::new();
     }

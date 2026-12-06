@@ -30,6 +30,15 @@ thread_local! {
     static ASKING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
+/// Closed tabs' answers go.
+pub fn forget_closed(b: &bay_state::Browser) {
+    ANSWERS.with_borrow_mut(|a| {
+        if a.keys().any(|id| !b.tabs.contains_key(id)) {
+            a.retain(|id, _| b.tabs.contains_key(id));
+        }
+    });
+}
+
 /// A test's answer for a tab, as if its site had answered with the fetch script's JSON list (primePreview).
 pub fn prime(tab_id: &str, site: PreviewSite, answer: &str) {
     let preview = sites::interpret(site, Some(answer));

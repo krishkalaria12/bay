@@ -34,7 +34,7 @@ type MainWork = Box<dyn FnOnce(&Entity<Shell>, &mut App) + Send>;
 
 /// How long quitting waits for sync to save (QUIT_DEADLINE_MS).
 const QUIT_DEADLINE: Duration = Duration::from_secs(15);
-/// How often the store is looked at for edits sync carries.
+/// How often, at most, the store is looked at for edits sync carries.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 thread_local! {
@@ -292,16 +292,37 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
+    watch(shell, handle, cx);
+}
+
+/// The watch on the store: after its revision moves, at most once a second, what sync carries is compared with the
+/// last look, and a difference schedules a cycle. With sync off nothing is looked at (a cycle carries everything once
+/// it's on), and an idle store wakes nothing.
+fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
+    let (kick, mut kicked) = unbounded::<()>();
+    let mut seen = shell.read(cx).revision();
+    cx.observe(shell, move |shell, cx| {
+        let revision = shell.read(cx).revision();
+        if revision != seen {
+            seen = revision;
+            let _ = kick.unbounded_send(());
+        }
+    })
+    .detach();
     let shell = shell.clone();
     cx.spawn(async move |cx| {
         let mut last: Option<Watched> = None;
-        loop {
+        while kicked.next().await.is_some() {
             cx.background_executor().timer(WATCH_EVERY).await;
-            let now = cx.update(|cx| watched(&shell.read(cx).store));
-            if last.as_ref().is_some_and(|last| *last != now) {
+            while kicked.try_recv().is_ok() {}
+            let now = cx.update(|cx| handle.ui().enabled.then(|| watched(&shell.read(cx).store)));
+            // The first look once sync is on can't tell what changed: a cycle soon is the safe answer.
+            if let Some(now) = &now
+                && last.as_ref() != Some(now)
+            {
                 handle.edited();
             }
-            last = Some(now);
+            last = now;
         }
     })
     .detach();

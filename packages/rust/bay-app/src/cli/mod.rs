@@ -26,8 +26,10 @@ use crate::settings::controls::{set_setting, setting_on};
 
 pub use dev::{describe, dev};
 
-/// How often the setting, the tab in use and the spaces are looked at.
-const TICK: Duration = Duration::from_millis(250);
+/// The setting, the tab in use and the spaces are looked at as the shell changes, a burst at a time, and this often
+/// besides (a push that failed goes again).
+const TICK: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_millis(100);
 const SETTING: &str = "cliControl";
 
 /// What comes back to the app's queue: the engine's reports and answers, the installer's lines.
@@ -130,9 +132,17 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
+    let (kick, mut kicked) = unbounded::<()>();
+    cx.observe(shell, move |_, _| {
+        let _ = kick.unbounded_send(());
+    })
+    .detach();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(TICK).await;
+            let timer = cx.background_executor().timer(TICK);
+            futures::future::select(timer, kicked.next()).await;
+            cx.background_executor().timer(SETTLE).await;
+            while kicked.try_recv().is_ok() {}
             cx.update(tick);
         }
     })

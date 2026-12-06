@@ -34,6 +34,8 @@ mod extensions;
 #[cfg(target_os = "macos")]
 mod feedback;
 #[cfg(target_os = "macos")]
+mod frames;
+#[cfg(target_os = "macos")]
 mod icon_grid;
 #[cfg(target_os = "macos")]
 mod import;

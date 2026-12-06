@@ -13,9 +13,11 @@ use crate::{
 pub const HEIGHT: f32 = 40.;
 
 /// ActivityIndicator size="small" at scale 0.6: AppKit's eight-spoke spinner, 16 pt across, shown 9.6 pt, a step every
-/// eighth of a second with the spokes behind the lead fading.
-fn spinner(dark: bool, window: &mut Window) -> AnyElement {
-    window.request_animation_frame();
+/// eighth of a second with the spokes behind the lead fading. It's drawn again at its next step, not every frame.
+fn spinner(dark: bool, window: &mut Window, cx: &mut gpui::App) -> AnyElement {
+    let now = crate::motion::now();
+    let next_step = ((now * 8.).floor() + 1.) / 8. - now;
+    crate::frames::redraw_after(std::time::Duration::from_secs_f64(next_step), window, cx);
     let ink = if dark { gpui::white() } else { gpui::black() };
     canvas(
         |_, _, _| (),
@@ -60,7 +62,7 @@ pub fn render(
         "Update Bay"
     };
     let glyph = if downloading {
-        spinner(theme.dark, window)
+        spinner(theme.dark, window, cx)
     } else {
         div()
             .size(px(18.))

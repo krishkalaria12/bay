@@ -275,6 +275,12 @@ pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
     .detach();
 }
 
+/// When the next settled visit falls due (the store's clock).
+pub fn next_due(cx: &App) -> Option<f64> {
+    cx.try_global::<EngineState>()
+        .and_then(|s| s.engines.visits.next_due())
+}
+
 /// Every tick: WebKit's settled visits go into the profile's history.
 pub fn tick(shell: &mut Shell, cx: &mut Context<Shell>) {
     if !cx.has_global::<EngineState>() {
