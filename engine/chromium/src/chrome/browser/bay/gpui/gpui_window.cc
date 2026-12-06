@@ -813,6 +813,68 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
   DispatchKey(key, page_focused, token);
   return DiscardEvent(continuation);
 }
+void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
+  if (detached_ || !widget_ || !root_ || !session_ || !event->target())
+    return;
+  uint32_t kind;
+  switch (event->type()) {
+    case ui::EventType::kMousePressed:
+      kind = NNCORE_GPUI_POINTER_DOWN;
+      break;
+    case ui::EventType::kMouseReleased:
+      kind = NNCORE_GPUI_POINTER_UP;
+      break;
+    case ui::EventType::kMouseMoved:
+    case ui::EventType::kMouseDragged:
+      kind = NNCORE_GPUI_POINTER_MOVE;
+      break;
+    case ui::EventType::kMouseExited:
+      kind = NNCORE_GPUI_POINTER_EXIT;
+      break;
+    default:
+      return;
+  }
+  auto* target = static_cast<aura::Window*>(event->target());
+  for (const auto& [view, lease] : pages_) {
+    auto* page = session_->PageForLease(lease);
+    auto* native = page ? page->GetNativeView() : nullptr;
+    if (!native || !native->Contains(target))
+      continue;
+    gfx::Point point = event->location();
+    aura::Window::ConvertPointToTarget(target, widget_->GetNativeWindow(),
+                                       &point);
+    views::View::ConvertPointFromWidget(root_, &point);
+    nncore_gpui_pointer_event value{};
+    value.struct_size = sizeof(value);
+    value.kind = kind;
+    value.button = ButtonFromEventFlags(kind == NNCORE_GPUI_POINTER_MOVE
+                                            ? event->flags()
+                                            : event->changed_button_flags());
+    value.click_count = event->GetClickCount();
+    value.modifiers = ModifiersFromEventFlags(event->flags());
+    value.x = point.x();
+    value.y = point.y();
+    // Observation only. Chrome receives this event unchanged. Defer app work
+    // until native dispatch unwinds and discard observations of moved pages.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<HostWindow> self, uint64_t view, uint64_t lease,
+               base::WeakPtr<content::WebContents> page,
+               nncore_gpui_pointer_event value) {
+              if (!self || self->detached_ || !self->session_ || !page)
+                return;
+              const auto current = self->pages_.find(view);
+              if (current == self->pages_.end() || current->second != lease ||
+                  self->session_->PageForLease(lease) != page.get())
+                return;
+              self->delegate_.pointer(self->delegate_.context, &value);
+            },
+            weak_factory_.GetWeakPtr(), view, lease, page->GetWeakPtr(),
+            value));
+    return;
+  }
+}
 void HostWindow::OnKeyEvent(ui::KeyEvent* event) {
   if (detached_ || !session_)
     return;

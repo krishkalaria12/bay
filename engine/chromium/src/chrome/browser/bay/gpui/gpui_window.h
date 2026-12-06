@@ -88,6 +88,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   content::WebContents* Page(uint64_t view) const;
   std::optional<uint64_t> HitTest(float x, float y) const;
   void OnKeyEvent(ui::KeyEvent* event) override;
+  void OnMouseEvent(ui::MouseEvent* event) override;
   ui::EventDispatchDetails RewriteEvent(
       const ui::Event& event,
       const Continuation continuation) override;
