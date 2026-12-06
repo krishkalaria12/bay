@@ -6,6 +6,16 @@ import { join } from "node:path";
 import { devtools, session, sleep } from "../lib/instance.mjs";
 import { checkedBuild, cpuSample, foregroundEvidence, launchDesktop, memorySample, processSampler, readJsonLines } from "./desktop-platform.mjs";
 
+export function webuiBenchDriver(app, source, window = "w1") {
+  const evaluate = (body) => app.eval(body, { window });
+
+  return {
+    install: () => evaluate(source),
+    call: (method, argument) => evaluate(`return globalThis.bayGpuiBench.${method}(${JSON.stringify(argument) ?? ""});`),
+    close: () => evaluate(`nn.store.getState().closePanel(${JSON.stringify(window)}); return true;`),
+  };
+}
+
 export async function desktopBench({ root, target, out, opt, config }) {
   if (opt["rn-debug"]) throw new Error("Windows/Linux comparisons require staged WebUI builds; --rn-debug is macOS-only");
   const builds = { webui: checkedBuild(opt.rn, root, "webui"), gpui: checkedBuild(opt.gpui, root, "gpui") };
@@ -126,6 +136,8 @@ export async function desktopBench({ root, target, out, opt, config }) {
             typing: [],
           };
 
+          const webui = side === "webui" ? webuiBenchDriver(app, readFileSync(join(root, "scripts/gpui/bench-rn.js"), "utf8")) : null;
+
           const checkpoint = (phase) => {
             const evidence = opt.background ? { active: null, method: "background diagnostic" } : foregroundEvidence(app.pid);
             result.foreground.push({ phase, ...evidence });
@@ -141,7 +153,7 @@ export async function desktopBench({ root, target, out, opt, config }) {
 
             if (side === "webui")
               return {
-                ...(await app.eval(`return globalThis.bayGpuiBench.${action}(${JSON.stringify(extra)});`)),
+                ...(await webui.call(action, extra)),
                 responseLatencyMs: performance.now() - start,
               };
             const token = `desktop-${Date.now()}-${Math.random()}`;
@@ -159,7 +171,7 @@ export async function desktopBench({ root, target, out, opt, config }) {
           };
 
           try {
-            if (side === "webui") await app.eval(readFileSync(join(root, "scripts/gpui/bench-rn.js"), "utf8"));
+            if (webui) await webui.install();
             checkpoint("ready");
             result.engine = await (await fetch(`http://127.0.0.1:${app.port}/json/version`)).json();
             const browser = await devtools(result.engine, { name: "benchmark browser" });
@@ -202,7 +214,7 @@ export async function desktopBench({ root, target, out, opt, config }) {
             checkpoint("switch-complete");
 
             if (count > 1) {
-              if (side === "webui") await app.eval("return globalThis.bayGpuiBench.open();");
+              if (webui) await webui.call("open");
               else {
                 await app.ask({ run: "openPanel", args: { windowId: "w1", text: "" } });
                 await sleep(300);
@@ -215,7 +227,7 @@ export async function desktopBench({ root, target, out, opt, config }) {
 
               if (result.typing.at(-1)?.typed !== query) throw new Error("address bar did not retain benchmark text");
 
-              if (side === "webui") await app.eval("nn.store.getState().closePanel('w1'); return true;");
+              if (webui) await webui.close();
               else await app.ask({ run: "closePanel", args: { windowId: "w1" } });
             }
 
@@ -245,7 +257,10 @@ export async function desktopBench({ root, target, out, opt, config }) {
               }
             }
 
-            result.status = side === "gpui" ? await app.ask({ get: "windows" }) : await app.eval("return globalThis.bayGpuiBench.status();");
+            result.status = side === "gpui" ? await app.ask({ get: "windows" }) : await webui.call("status");
+
+            if (webui) result.status.tabs = await app.eval("return Object.keys(nn.store.getState().tabs).length;");
+
             const observed = side === "gpui" ? result.status.reduce((sum, window) => sum + window.tabs.length, 0) : result.status.tabs;
 
             if (observed !== count) throw new Error(`expected ${count} saved tabs, observed ${observed}`);
