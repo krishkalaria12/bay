@@ -57,6 +57,7 @@ gpui_linux = { path = "third_party/gpui/gpui_linux" }
 gpui_macos = { path = "third_party/gpui/gpui_macos" }
 gpui_platform = { path = "third_party/gpui/gpui_platform" }
 gpui_windows = { path = "third_party/gpui/gpui_windows" }
+gpui_wgpu = { path = "third_party/gpui/gpui_wgpu" }
 
 # GPUI is unusably slow unoptimized: debug builds optimize the dependencies and lightly optimize Bay's own crates.
 [profile.dev]
