@@ -32,6 +32,8 @@ use crate::direct_manipulation::DirectManipulationHandler;
 use crate::*;
 use gpui::*;
 
+/// An HWND created and owned by GPUI. Borrowed host windows need a separate
+/// compositor-backed implementation and must never enter this destruction path.
 pub(crate) struct WindowsWindow(pub Rc<WindowsWindowInner>);
 
 impl std::ops::Deref for WindowsWindow {
@@ -95,6 +97,7 @@ pub struct WindowsWindowState {
 
 pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
+    hwnd_alive: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
     drop_target_helper: IDropTargetHelper,
     pub(crate) state: WindowsWindowState,
@@ -284,6 +287,7 @@ impl WindowsWindowInner {
 
         Ok(Rc::new(Self {
             hwnd,
+            hwnd_alive: Cell::new(true),
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
@@ -440,6 +444,10 @@ impl WindowsWindow {
         params: WindowParams,
         creation_info: WindowCreationInfo,
     ) -> Result<Self> {
+        anyhow::ensure!(
+            params.host_window.is_none(),
+            "borrowed Windows host windows require a compositor bridge"
+        );
         // Native popups are not implemented on Windows yet. Rejecting lets callers fall back to
         // gpui's in-window popovers.
         if let WindowKind::AnchoredPopup(_) = params.kind {
@@ -611,6 +619,9 @@ impl rwh::HasDisplayHandle for WindowsWindow {
 impl Drop for WindowsWindow {
     fn drop(&mut self) {
         self.0.dialog_owner.close();
+        if !self.0.hwnd_alive.get() {
+            return;
+        }
         unsafe { ShowWindowAsync(self.0.hwnd, SW_HIDE).ok().log_err() };
         // `DestroyWindow` below sends `WM_SHOWWINDOW`; without a callback the
         // resulting visibility report has nothing to notify.
@@ -621,6 +632,12 @@ impl Drop for WindowsWindow {
             .executor
             .spawn(async move {
                 this.dialog_owner.when_idle().await;
+                // Native close may already have destroyed the window while the
+                // GPUI handle or its dialogs were still alive. Never destroy a
+                // recycled HWND, which could now belong to the host.
+                if !this.hwnd_alive.get() {
+                    return;
+                }
                 let handle = this.hwnd;
                 unsafe {
                     RevokeDragDrop(handle).log_err();
@@ -1486,6 +1503,7 @@ unsafe extern "system" fn window_procedure(
     let inner = unsafe { &*ptr };
     let result = if let Some(inner) = inner.upgrade() {
         if msg == WM_NCDESTROY {
+            inner.hwnd_alive.set(false);
             inner.dialog_owner.close();
         }
         inner.handle_msg(hwnd, msg, wparam, lparam)

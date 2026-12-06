@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::Context;
 use gpui_util::ResultExt;
+use parking_lot::Mutex;
 use windows::Win32::{
     Foundation::{FILETIME, LPARAM, WPARAM},
     Media::{timeBeginPeriod, timeEndPeriod},
@@ -29,7 +30,10 @@ pub(crate) struct WindowsDispatcher {
     pub(crate) wake_posted: AtomicBool,
     main_sender: PriorityQueueSender<RunnableVariant>,
     main_thread_id: ThreadId,
-    pub(crate) platform_window_handle: SafeHwnd,
+    platform_window_handle: SafeHwnd,
+    // Serialize enqueue/post with shutdown so a retained executor cannot post to
+    // an HWND that Windows has already recycled for the host.
+    main_thread_open: Mutex<bool>,
     validation_number: usize,
 }
 
@@ -48,6 +52,48 @@ impl WindowsDispatcher {
             platform_window_handle,
             validation_number,
             wake_posted: AtomicBool::new(false),
+            main_thread_open: Mutex::new(true),
+        }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        *self.main_thread_open.lock() = false;
+        self.wake_posted.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn is_shutdown(&self) -> bool {
+        !*self.main_thread_open.lock()
+    }
+
+    // Caller holds main_thread_open and has checked that the HWND is live.
+    fn post_main_thread_wake(&self) {
+        if let Err(error) = unsafe {
+            PostMessageW(
+                Some(self.platform_window_handle.as_raw()),
+                WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                WPARAM(self.validation_number),
+                LPARAM(0),
+            )
+        } {
+            self.wake_posted.store(false, Ordering::Release);
+            log::error!("Failed to wake GPUI's UI thread: {error}");
+        }
+    }
+
+    pub(crate) fn repost_main_thread_wake(&self) {
+        let open = self.main_thread_open.lock();
+        if *open {
+            self.post_main_thread_wake();
+        }
+    }
+
+    fn discard_main_thread_runnable(&self, runnable: RunnableVariant) {
+        if self.is_main_thread() {
+            drop(runnable);
+        } else {
+            // A foreground future may be !Send. After detach the host stays
+            // alive, but there is no UI receiver on which to destroy it safely.
+            std::mem::forget(runnable);
         }
     }
 
@@ -116,30 +162,21 @@ impl PlatformDispatcher for WindowsDispatcher {
     }
 
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
+        let open = self.main_thread_open.lock();
+        if !*open {
+            drop(open);
+            self.discard_main_thread_runnable(runnable);
+            return;
+        }
         match self.main_sender.send(priority, runnable) {
             Ok(_) => {
                 if !self.wake_posted.swap(true, Ordering::AcqRel) {
-                    unsafe {
-                        PostMessageW(
-                            Some(self.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        )
-                        .log_err();
-                    }
+                    self.post_main_thread_wake();
                 }
             }
             Err(runnable) => {
-                // NOTE: Runnable may wrap a Future that is !Send.
-                //
-                // This is usually safe because we only poll it on the main thread.
-                // However if the send fails, we know that:
-                // 1. main_receiver has been dropped (which implies the app is shutting down)
-                // 2. we are on a background thread.
-                // It is not safe to drop something !Send on the wrong thread, and
-                // the app will exit soon anyway, so we must forget the runnable.
-                std::mem::forget(runnable);
+                drop(open);
+                self.discard_main_thread_runnable(runnable.0);
             }
         }
     }

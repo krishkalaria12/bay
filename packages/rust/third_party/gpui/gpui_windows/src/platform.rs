@@ -53,6 +53,60 @@ impl TrackedWindow {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopOwner {
+    Gpui,
+    Host,
+}
+
+/// Balances only this platform's OLE initialization, including constructor errors.
+struct OleApartment;
+
+impl OleApartment {
+    fn new() -> Result<Self> {
+        unsafe { OleInitialize(None) }.context("unable to initialize Windows OLE")?;
+        Ok(Self)
+    }
+}
+
+impl Drop for OleApartment {
+    fn drop(&mut self) {
+        unsafe { OleUninitialize() };
+    }
+}
+
+/// Always GPUI-owned. A host HWND must never be stored here.
+struct PlatformMessageWindow {
+    handle: Rc<Cell<Option<HWND>>>,
+    dispatcher: Arc<WindowsDispatcher>,
+    receiver: PriorityQueueReceiver<RunnableVariant>,
+}
+
+impl PlatformMessageWindow {
+    fn close(&self) {
+        self.dispatcher.shutdown();
+        // Discard queued foreground futures on their UI thread while OLE and the
+        // platform state are still alive. Producers are now barred from enqueueing.
+        let mut receiver = self.receiver.clone();
+        while let Ok(Some(runnable)) = receiver.try_pop() {
+            drop(runnable);
+        }
+        // Dropping a future can re-enter the host and destroy this HWND. Read
+        // ownership after draining so WM_NCDESTROY can invalidate it first.
+        if let Some(handle) = self.handle.take() {
+            unsafe { DestroyWindow(handle) }
+                .context("Destroying platform window")
+                .log_err();
+        }
+    }
+}
+
+impl Drop for PlatformMessageWindow {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 pub struct WindowsPlatform {
     inner: Rc<WindowsPlatformInner>,
     raw_window_handles: Arc<RwLock<SmallVec<[TrackedWindow; 4]>>>,
@@ -78,9 +132,15 @@ pub struct WindowsPlatform {
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
     system_notifications: RefCell<SystemNotificationState>,
+    message_window: PlatformMessageWindow,
+    launched: Cell<bool>,
+    // Last so COM resources above are released before our OLE reference.
+    _ole: OleApartment,
 }
 
 struct WindowsPlatformInner {
+    loop_owner: LoopOwner,
+    message_window_handle: Rc<Cell<Option<HWND>>>,
     state: WindowsPlatformState,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     // The below members will never change throughout the entire lifecycle of the app.
@@ -185,9 +245,25 @@ impl Drop for PowerRequest {
 
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
-        unsafe {
-            OleInitialize(None).context("unable to initialize Windows OLE")?;
-        }
+        Self::new_with_loop_owner(headless, LoopOwner::Gpui)
+    }
+
+    /// Creates GPUI on the host's STA UI thread, which must dispatch Win32 messages
+    /// for the lifetime of the application. `run` invokes startup once and returns;
+    /// use `Application::run_embedded` and retain its handle until host shutdown.
+    ///
+    /// GPUI owns only its private message HWND and its OLE initialization reference.
+    /// The host owns its pump, windows, process quit and restart. Quit requests notify
+    /// GPUI's shutdown callback without ending the host loop. Rendering and borrowed
+    /// host windows require a compositor bridge and remain unsupported.
+    /// Construct, launch and drop the application on this same UI thread, before
+    /// the host tears down its message pump or OLE apartment.
+    pub fn new_attached() -> Result<Self> {
+        Self::new_with_loop_owner(false, LoopOwner::Host)
+    }
+
+    fn new_with_loop_owner(headless: bool, loop_owner: LoopOwner) -> Result<Self> {
+        let ole = OleApartment::new()?;
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -206,6 +282,8 @@ impl WindowsPlatform {
 
         register_platform_window_class();
         let mut context = PlatformWindowCreateContext {
+            loop_owner,
+            message_window_handle: Rc::new(Cell::new(None)),
             inner: None,
             raw_window_handles: Arc::downgrade(&raw_window_handles),
             validation_number,
@@ -250,6 +328,11 @@ impl WindowsPlatform {
             .take()
             .context("CreateWindowExW did not run correctly")?;
         let handle = result?;
+        let message_window = PlatformMessageWindow {
+            handle: context.message_window_handle.clone(),
+            dispatcher: dispatcher.clone(),
+            receiver: inner.main_receiver.clone(),
+        };
 
         let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
             .is_ok_and(|value| value == "true" || value == "1");
@@ -289,6 +372,9 @@ impl WindowsPlatform {
             invalidate_devices: Arc::new(AtomicBool::new(false)),
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(SystemNotificationState::new()),
+            message_window,
+            launched: Cell::new(false),
+            _ole: ole,
         })
     }
 
@@ -413,6 +499,11 @@ impl WindowsPlatform {
 
     /// Creates the DirectX devices that windows draw with, and starts vsync.
     fn attach_gpu(&self) -> Result<()> {
+        if self.inner.loop_owner == LoopOwner::Host {
+            return Err(anyhow!(
+                "attached Windows rendering requires a compositor bridge"
+            ));
+        }
         let devices = DirectXDevices::new().context("Creating DirectX devices")?;
         *self.inner.state.directx_devices.borrow_mut() = Some(devices);
         self.begin_vsync_thread();
@@ -587,6 +678,14 @@ impl Platform for WindowsPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
+        if self.inner.loop_owner == LoopOwner::Host {
+            if self.launched.replace(true) {
+                log::error!("an attached GPUI platform can only be launched once");
+                return;
+            }
+            on_finish_launching();
+            return;
+        }
         if !self.headless {
             self.connect_initially();
         }
@@ -611,6 +710,22 @@ impl Platform for WindowsPlatform {
     }
 
     fn quit(&self) {
+        if self.inner.loop_owner == LoopOwner::Host {
+            let inner = Rc::downgrade(&self.inner);
+            self.foreground_executor
+                .spawn(async move {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.with_callback(
+                            |callbacks| &callbacks.quit,
+                            |callback| {
+                                callback();
+                            },
+                        );
+                    }
+                })
+                .detach();
+            return;
+        }
         self.foreground_executor()
             .spawn(async { unsafe { PostQuitMessage(0) } })
             .detach();
@@ -645,6 +760,10 @@ impl Platform for WindowsPlatform {
     }
 
     fn restart(&self, binary_path: Option<PathBuf>, arguments: Vec<OsString>) {
+        if self.inner.loop_owner == LoopOwner::Host {
+            log::error!("the host must restart an attached Windows application");
+            return;
+        }
         let pid = std::process::id();
         let Some(app_path) = binary_path.or(self.app_path().log_err()) else {
             return;
@@ -758,13 +877,13 @@ impl Platform for WindowsPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
+        if self.inner.loop_owner == LoopOwner::Host || options.host_window.is_some() {
+            return Err(anyhow!(
+                "Windows host-window attachment requires a compositor bridge; Aura page views are not HWNDs"
+            ));
+        }
         if !self.is_windowed() {
             return Err(anyhow!("cannot open windows while headless"));
-        }
-        if options.host_window.is_some() {
-            return Err(anyhow!(
-                "only macOS can host a GPUI window in an existing window"
-            ));
         }
         let window = WindowsWindow::new(handle, options, self.generate_creation_info())?;
         let handle = window.get_raw_handle();
@@ -1177,6 +1296,8 @@ impl WindowsPlatformInner {
     fn new(context: &mut PlatformWindowCreateContext) -> Result<Rc<Self>> {
         let state = WindowsPlatformState::new(context.directx_devices.take());
         Ok(Rc::new(Self {
+            loop_owner: context.loop_owner,
+            message_window_handle: context.message_window_handle.clone(),
             state,
             raw_window_handles: context.raw_window_handles.clone(),
             dispatcher: context
@@ -1299,6 +1420,11 @@ impl WindowsPlatformInner {
             |callback| shutdown_completed = callback(),
         );
         log::logger().flush();
+        if self.loop_owner == LoopOwner::Host {
+            // Windows broadcasts this to our private HWND too. The host decides
+            // whether and when to terminate the process.
+            return Some(0);
+        }
         if shutdown_completed {
             std::process::exit(0);
         }
@@ -1332,6 +1458,9 @@ impl WindowsPlatformInner {
         let start = std::time::Instant::now();
         'tasks: loop {
             'timeout_loop: loop {
+                if self.dispatcher.is_shutdown() {
+                    break 'tasks;
+                }
                 if start.elapsed().as_millis() >= MAIN_TASK_TIMEOUT {
                     log::debug!("foreground task timeout reached");
                     // we spent our budget on gpui tasks, we likely have a lot of work queued so drain system events first to stay responsive
@@ -1349,23 +1478,16 @@ impl WindowsPlatformInner {
                     };
                     // We need to process a paint message here as otherwise we will re-enter `run_foreground_task` before painting if we have work remaining.
                     // The reason for this is that windows prefers custom application message processing over system messages.
-                    if peek_msg(&mut msg, PM_QS_PAINT) {
-                        process_message(&msg);
-                    }
-                    while peek_msg(&mut msg, PM_QS_INPUT) {
-                        process_message(&msg);
+                    if self.loop_owner == LoopOwner::Gpui {
+                        if peek_msg(&mut msg, PM_QS_PAINT) {
+                            process_message(&msg);
+                        }
+                        while peek_msg(&mut msg, PM_QS_INPUT) {
+                            process_message(&msg);
+                        }
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
-                    unsafe {
-                        if let Err(_) = PostMessageW(
-                            Some(self.dispatcher.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        ) {
-                            self.dispatcher.wake_posted.store(false, Ordering::Release);
-                        };
-                    }
+                    self.dispatcher.repost_main_thread_wake();
                     break 'tasks;
                 }
                 let mut main_receiver = self.main_receiver.clone();
@@ -1485,11 +1607,8 @@ impl Drop for WindowsPlatform {
             if let Some(notification) = self.power_saving_notification.borrow_mut().take() {
                 UnregisterPowerSettingNotification(notification).log_err();
             }
-            DestroyWindow(self.handle)
-                .context("Destroying platform window")
-                .log_err();
-            OleUninitialize();
         }
+        self.message_window.close();
     }
 }
 
@@ -1512,6 +1631,8 @@ pub(crate) struct WindowCreationInfo {
 }
 
 struct PlatformWindowCreateContext {
+    loop_owner: LoopOwner,
+    message_window_handle: Rc<Cell<Option<HWND>>>,
     inner: Option<Result<Rc<WindowsPlatformInner>>>,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     validation_number: usize,
@@ -1865,6 +1986,7 @@ unsafe extern "system" fn window_procedure(
 
         return match WindowsPlatformInner::new(creation_context) {
             Ok(inner) => {
+                creation_context.message_window_handle.set(Some(hwnd));
                 let weak = Box::new(Rc::downgrade(&inner));
                 unsafe { set_window_long(hwnd, GWLP_USERDATA, Box::into_raw(weak) as isize) };
                 creation_context.inner = Some(Ok(inner));
@@ -1883,6 +2005,10 @@ unsafe extern "system" fn window_procedure(
     }
     let inner = unsafe { &*ptr };
     let result = if let Some(inner) = inner.upgrade() {
+        if msg == WM_NCDESTROY {
+            inner.message_window_handle.set(None);
+            inner.dispatcher.shutdown();
+        }
         if cfg!(debug_assertions) {
             let inner = std::panic::AssertUnwindSafe(inner);
             match std::panic::catch_unwind(|| { inner }.handle_msg(hwnd, msg, wparam, lparam)) {
@@ -1938,18 +2064,195 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::{OsStr, OsString};
+    use std::{
+        cell::Cell,
+        ffi::{OsStr, OsString},
+        rc::Rc,
+    };
 
     use crate::clipboard::read_raw_clipboard_text;
     use crate::{read_from_clipboard, write_to_clipboard};
-    use gpui::ClipboardItem;
+    use gpui::{ClipboardItem, Platform, PlatformDispatcher};
     use windows::Win32::Security::Credentials::{
         CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
         CredWriteW,
     };
+    use windows::Win32::UI::WindowsAndMessaging::*;
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_restart_arguments, username_and_password};
+    use super::{WindowsPlatform, encode_restart_arguments, username_and_password};
+
+    fn assert_no_quit_message() {
+        let mut msg = MSG::default();
+        assert!(!unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_NOREMOVE).as_bool() });
+    }
+
+    fn dispatch_private_messages(platform: &WindowsPlatform) {
+        let mut msg = MSG::default();
+        // No GetMessage loop: simulate the host dispatching messages for GPUI's
+        // private HWND. The tests enqueue all work before calling this helper.
+        for _ in 0..32 {
+            if !unsafe { PeekMessageW(&mut msg, Some(platform.handle), 0, 0, PM_REMOVE).as_bool() }
+            {
+                return;
+            }
+            assert_ne!(msg.message, WM_QUIT);
+            unsafe { DispatchMessageW(&msg) };
+        }
+        panic!("GPUI did not finish dispatching its queued work");
+    }
+
+    #[test]
+    fn attached_startup_returns_once_without_starting_directx() {
+        let platform = WindowsPlatform::new_attached().unwrap();
+        let launched = Rc::new(Cell::new(false));
+        platform.run(Box::new({
+            let launched = launched.clone();
+            move || launched.set(true)
+        }));
+        assert!(launched.get());
+        platform.run(Box::new(|| panic!("launched twice")));
+        assert!(!platform.is_windowed());
+        assert!(platform.vsync_stop.borrow().is_none());
+        assert!(platform.attach_gpu().is_err());
+        drop(platform);
+        assert_no_quit_message();
+    }
+
+    #[test]
+    fn attached_dispatch_and_quit_use_the_hosts_message_pump() {
+        let platform = WindowsPlatform::new_attached().unwrap();
+        platform.run(Box::new(|| {}));
+        let ran = Rc::new(Cell::new(false));
+        platform
+            .foreground_executor
+            .spawn({
+                let ran = ran.clone();
+                async move { ran.set(true) }
+            })
+            .detach();
+        let quit = Rc::new(Cell::new(false));
+        platform.on_quit(Box::new({
+            let quit = quit.clone();
+            move || {
+                quit.set(true);
+                true
+            }
+        }));
+        platform.quit();
+        assert!(!ran.get());
+        assert!(!quit.get());
+        dispatch_private_messages(&platform);
+        assert!(ran.get());
+        assert!(quit.get());
+        assert_no_quit_message();
+        assert_eq!(platform.inner.handle_end_session(), Some(0));
+        assert_no_quit_message();
+    }
+
+    #[test]
+    fn attached_drop_closes_dispatch_before_destroying_the_private_hwnd() {
+        struct DropFlag(Rc<Cell<bool>>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        let platform = WindowsPlatform::new_attached().unwrap();
+        let dispatcher = platform.inner.dispatcher.clone();
+        let executor = platform.foreground_executor.clone();
+        let dropped = Rc::new(Cell::new(false));
+        let flag = DropFlag(dropped.clone());
+        executor
+            .spawn(async move {
+                let _flag = flag;
+                panic!("queued work must be discarded during detach");
+            })
+            .detach();
+        drop(platform);
+        assert!(dispatcher.is_shutdown());
+        assert!(
+            !dispatcher
+                .wake_posted
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(dropped.get());
+        // A retained executor must discard UI work locally without targeting a
+        // stale HWND or running the future.
+        let dropped = Rc::new(Cell::new(false));
+        let flag = DropFlag(dropped.clone());
+        executor
+            .spawn(async move {
+                let _flag = flag;
+                panic!("detached executor ran a future");
+            })
+            .detach();
+        assert!(dropped.get());
+        assert!(dispatcher.is_main_thread());
+        assert_no_quit_message();
+    }
+
+    #[test]
+    fn attached_dispatch_budget_leaves_host_quit_in_the_queue() {
+        let platform = WindowsPlatform::new_attached().unwrap();
+        platform
+            .foreground_executor
+            .spawn(async { std::thread::sleep(std::time::Duration::from_millis(12)) })
+            .detach();
+        let resumed = Rc::new(Cell::new(false));
+        platform
+            .foreground_executor
+            .spawn({
+                let resumed = resumed.clone();
+                async move { resumed.set(true) }
+            })
+            .detach();
+
+        // This WM_QUIT belongs to the host. Force a GPUI dispatch without first
+        // removing it through the simulated host pump.
+        unsafe {
+            PostQuitMessage(123);
+            SendMessageW(
+                platform.handle,
+                crate::WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                Some(windows::Win32::Foundation::WPARAM(
+                    platform.inner.validation_number,
+                )),
+                Some(windows::Win32::Foundation::LPARAM(0)),
+            );
+        }
+        let mut msg = MSG::default();
+        let quit_preserved =
+            unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() };
+        assert!(quit_preserved);
+        assert_eq!(msg.wParam.0, 123);
+        assert!(!resumed.get());
+        dispatch_private_messages(&platform);
+        assert!(resumed.get());
+    }
+
+    #[test]
+    fn attached_native_message_window_destruction_shuts_down_retained_dispatchers() {
+        let platform = WindowsPlatform::new_attached().unwrap();
+        unsafe { DestroyWindow(platform.handle) }.unwrap();
+        assert!(platform.message_window.handle.get().is_none());
+        assert!(platform.inner.dispatcher.is_shutdown());
+        drop(platform);
+        assert_no_quit_message();
+    }
+
+    #[test]
+    fn standalone_quit_still_posts_thread_quit() {
+        let platform = WindowsPlatform::new(true).unwrap();
+        platform.quit();
+        platform.inner.run_foreground_task();
+        let mut msg = MSG::default();
+        assert!(unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() });
+        assert_eq!(msg.wParam.0, 0);
+        drop(platform);
+        assert_no_quit_message();
+    }
 
     #[test]
     fn test_read_credential_with_username() {
