@@ -194,6 +194,7 @@ source_set("bay") {
   if (is_win || is_linux) {
     sources += [ "pip/nn_pip_aura.cc" ]
     deps += [
+      "//chrome/browser/bay/gpui:composition",
       "//ui/aura",
       "//ui/compositor",
     ]

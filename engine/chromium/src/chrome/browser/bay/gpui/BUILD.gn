@@ -9,6 +9,37 @@ source_set("composition_frame") {
   ]
 }
 
+if (is_win || is_linux) {
+  source_set("composition") {
+    sources = [
+      "composition_host.cc",
+      "composition_host.h",
+      "composition_mask.cc",
+      "composition_mask.h",
+      "composition_resource.cc",
+      "composition_resource.h",
+    ]
+    public_deps = [
+      ":composition_frame",
+      "//base",
+      "//components/viz/common",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+    deps = [
+      "//cc/paint",
+      "//content/public/browser",
+      "//gpu/command_buffer/client",
+      "//gpu/command_buffer/common",
+      "//skia",
+      "//ui/aura",
+      "//ui/compositor",
+      "//ui/events",
+      "//ui/views/controls/webview",
+    ]
+  }
+}
+
 test("composition_frame_unittests") {
   sources = [
     "composition_abi_compile_test.c",
