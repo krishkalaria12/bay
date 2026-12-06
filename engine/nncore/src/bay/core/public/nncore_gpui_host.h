@@ -441,6 +441,8 @@ typedef struct nncore_gpui_host_api {
                        const nncore_gpui_window_frame* frame,
                        double small_width,
                        double small_height);
+  // Caller sets out_state->struct_size to its capacity. Returns 0 when the
+  // current state does not fit; never writes past that capacity.
   int32_t (*window_get_state)(void* host,
                               nncore_gpui_window* window,
                               nncore_gpui_window_state* out_state);

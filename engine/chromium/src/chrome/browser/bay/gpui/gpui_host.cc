@@ -291,7 +291,7 @@ Host::Host() {
   };
   api_.window_get_state = [](void*, nncore_gpui_window* w,
                              nncore_gpui_window_state* state) -> int32_t {
-    if (!w || !state || !W(w)->live())
+    if (!w || !state || state->struct_size < sizeof(*state) || !W(w)->live())
       return 0;
     *state = W(w)->State();
     return 1;

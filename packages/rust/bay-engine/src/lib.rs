@@ -11,3 +11,10 @@ pub mod host;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+pub mod chromium;

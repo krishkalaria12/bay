@@ -30,3 +30,11 @@ bay-switches.workspace = true
 
 [build-dependencies]
 cc = "1"
+
+[features]
+# Compile portable host bindings and mock transport tests on the macOS build machine.
+chromium-host-tests = []
+
+[[test]]
+name = "chromium_host"
+path = "tests/chromium_host.rs"
