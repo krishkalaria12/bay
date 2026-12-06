@@ -850,6 +850,19 @@
               keys and Chromium Safe Storage distinct.
             </p>
             <p>
+              Implemented the Windows Credential Manager and Linux Secret Service adapters in
+              <a href="https://github.com/krishkalaria12/bay/commit/13945b4066e6f57e6565a5731e579e5fda545da4"><code>13945b406</code></a
+              >. Item names and encodings match the engine's existing items, and the macOS ones match the Mac app's. A shared fixture records each platform's
+              names; its Windows sync-key targets come from the engine's own C++ hashing code. Linux loads libsecret at run time. <code>try_account</code> and
+              <code>try_sync_key</code> distinguish locked or unavailable storage from a missing item; the existing methods are unchanged. Windows and Linux
+              Clippy pass for the crate; neither store has run natively.
+            </p>
+            <p>
+              Remaining secrets work: the host must call <code>set_sync_key_namespace</code> with Chromium's user-data directory before Linux sync keys resolve.
+              Keep Linux unlock prompts off the UI thread. Move the sync engine's unlock to <code>try_sync_key</code> so a locked keyring is not reported as a
+              missing key. Decide whether Linux without a Secret Service keeps the sync key in memory for the session, as the engine does.
+            </p>
+            <p>
               Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and
               cancellation into the existing shared UI states.
             </p>
