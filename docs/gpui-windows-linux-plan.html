@@ -675,6 +675,30 @@
               <code>gpui_platform</code>, whose Linux dependency currently disables defaults. Keep OS-specific imports and linker settings under the correct
               target configuration.
             </p>
+            <h4>Initial implementation chunks</h4>
+            <ul>
+              <li>
+                Shared engine event, geometry and system-state contracts, with compatible macOS re-exports and six host-protocol tests.
+                <a href="https://github.com/krishkalaria12/bay/commit/2d9d8b4d6949525bd1c0266839981962eddc8ea7"><code>2d9d8b4d6</code></a>
+              </li>
+              <li>
+                Portable widget exports, bundled Lucide vectors, platform editing shortcuts, opaque material fallback and a native-menu backend contract.
+                <a href="https://github.com/krishkalaria12/bay/commit/939b52cc2ac4f37cf872171f02f0ac33532257cf"><code>939b52cc2</code></a>
+              </li>
+              <li>
+                A shared app library and thin binary, with macOS attachment/routing behind the platform adapter and target-specific desktop backend
+                dependencies. <a href="https://github.com/krishkalaria12/bay/commit/f16599b31ba7e70e3365ba21994d5994a37912ae"><code>f16599b31</code></a>
+              </li>
+            </ul>
+            <p>
+              Mac-side validation for these chunks passed with the pinned Rust toolchain: workspace formatting, Clippy with warnings denied, and 1,191 passing
+              Rust tests with one ignored. The five bundle/build-script checks also passed. These checks use the existing missing-NNCore configuration in this
+              checkout; native Windows/Linux execution remains scheduled for Phase 5.
+            </p>
+            <p>
+              Phase 0 remains in progress. The remaining Swift-dependent UI modules are still macOS-gated. Windows/Linux native hosting, service/menu backends
+              and the full UI enablement follow in later chunks; this foundation does not yet run the app on those platforms.
+            </p>
             <p class="deliverable">
               <strong>Deliverable:</strong> one shared app and widget implementation, with explicit macOS, Windows and Linux host modules and Cargo
               configuration.
@@ -1243,10 +1267,13 @@
 pnpm typecheck
 pnpm slop
 
-cargo fmt --check --all --manifest-path packages/rust/Cargo.toml
-cargo clippy --locked --workspace --all-targets --manifest-path packages/rust/Cargo.toml -- -D warnings
-cargo test --locked --workspace --manifest-path packages/rust/Cargo.toml
-cargo build --locked -p bay-app --profile app --manifest-path packages/rust/Cargo.toml</code></pre>
+# Run inside the workspace so rustup selects its pinned toolchain.
+export PATH="$HOME/.cargo/bin:$PATH"
+cd packages/rust
+cargo fmt --check --all
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked -p bay-app --bin bay --profile app</code></pre>
         <p class="note">
           Prepare Windows/Linux native-service, engine-tooling, app-library integration and packaged smoke checks during implementation. Execute them with the
           native builds and full app test matrix in Phase 5. Preserve the pinned Rust/GPUI revisions and use the existing build system.
