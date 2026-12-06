@@ -311,6 +311,8 @@ SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
   texture_->SetBounds(gfx::Rect(origin, dip_size));
   texture_->SetTransferableResource(uploaded->resource,
                                     std::move(uploaded->release), dip_size);
+  // Replacing a texture at the same size does not invalidate Chromium's layer.
+  texture_->SchedulePaint(gfx::Rect(dip_size));
   parent_->GetWidget()->GetNativeView()->layer()->StackAtTop(texture_.get());
   generation_ = owned.generation;
   SyncTextureVisibility();
