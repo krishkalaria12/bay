@@ -28,7 +28,7 @@ struct Host {
 }
 
 fn data() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 
 /// Background tests require a loopback server, even when web sharing is explicitly enabled.

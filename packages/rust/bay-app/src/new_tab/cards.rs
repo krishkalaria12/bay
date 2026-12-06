@@ -19,7 +19,7 @@ struct Cards {
 impl Global for Cards {}
 
 fn data() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 fn read(name: &str) -> Option<Value> {
     serde_json::from_str(&data()?.read(name).ok()??).ok()

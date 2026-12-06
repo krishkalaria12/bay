@@ -99,7 +99,7 @@ pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R>
 }
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 fn read_doc() -> Option<String> {

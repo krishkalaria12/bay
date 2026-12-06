@@ -37,15 +37,21 @@
 # APPCAST_BASE          the published feed this one builds on (URL, file, or none for the very first)
 set -euo pipefail
 
-usage="usage: scripts/release.sh <version> [--channel stable|nightly] [--rc] [--phase build|sign|check]"
+usage="usage: scripts/release.sh <version> [--channel stable|nightly] [--rc] [--phase build|sign|check] [--runtime react-native|gpui]"
 version="${1:?$usage}"
 shift
 rc=0
 channel=stable
 phase=all
+runtime=react-native
 while [ $# -gt 0 ]; do
   case "$1" in
     --rc) rc=1 ;;
+    --runtime)
+      runtime="${2:-}"
+      shift
+      case "$runtime" in react-native | gpui) ;; *) echo "error: --runtime is react-native or gpui" >&2; exit 1 ;; esac
+      ;;
     --channel)
       channel="${2:-}"
       shift
@@ -61,6 +67,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 die() { echo "error: $*" >&2; exit 1; }
+[ "$runtime" != gpui ] || [ "$channel" = nightly ] || die "GPUI releases are nightly-only until the rollout gates pass"
 if [ "$channel" = nightly ]; then
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.([0-9]+)$ ]] \
     || die "a nightly's version is <next stable>-nightly.<n>, like 1.5.4-nightly.1 (got $version; scripts/release/next-nightly.sh)"
@@ -229,9 +236,9 @@ fi
 
 # A release ships a commit: anything uncommitted in the app's sources would ship with it (another agent's work in
 # progress, say). A candidate builds the working tree and records what it included.
-dirty="$(git -C "$root" status --porcelain -- apps/browser apps/cli packages engine | grep -v ' apps/browser/build' || true)"
+dirty="$(git -C "$root" status --porcelain -- apps/browser apps/cli packages engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml | grep -v ' apps/browser/build' || true)"
 if [ -n "$dirty" ]; then
-  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes under apps/browser, apps/cli, packages or engine (above)"; }
+  [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in release sources (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
   echo "$dirty" >&2
 fi
@@ -288,6 +295,7 @@ if [ "$phase" != sign ]; then
   {
     echo "version $version, build $release_build, $channel${version_settings:+ (${version_settings[*]})}"
     echo "commit $(git -C "$root" rev-parse HEAD)${dirty:+ + uncommitted changes}"
+    echo "runtime $runtime"
     echo "framework $(plutil -extract SCMRevision raw "$framework_src/Versions/Current/Resources/Info.plist" 2>/dev/null)"
     echo "framework built $(stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")${framework_engine:+ (prebuilt, engine tree $framework_engine)}"
   } >"$dist/provenance.txt"
@@ -306,20 +314,26 @@ if [ "$phase" != sign ]; then
   else
     archive_signing=(-allowProvisioningUpdates)
   fi
-  echo "==> Archive"
-  # The engine is staged into this build's own folder, so a development build restaging its copy can't change a
-  # release mid-build. The pod lock too: a pod install rewriting Pods.xcodeproj under the archive breaks it.
-  (cd "$app_dir" && NNCORE_FRAMEWORK="$framework_src" "$root/scripts/agent/locked" pod --wait 1800 -- \
-    "$root/scripts/agent/locked" xcodebuild --wait 1800 -- xcodebuild -workspace macos/Bay.xcworkspace -scheme Bay-macOS \
-    -configuration Release -destination 'generic/platform=macOS' ARCHS=arm64 NNCORE_STAGE_DIR="$build/NNCoreFramework" \
-    ${version_settings[@]+"${version_settings[@]}"} BAY_UPDATE_CHANNEL="$channel" BAY_CLI_SHA256_FILE="$cli_tarball.sha256" \
-    ${extra_build_settings[@]+"${extra_build_settings[@]}"} \
-    -derivedDataPath "$build" -archivePath "$archive" "${archive_signing[@]}" archive) \
-    >"$dist/archive.log" 2>&1 || {
-    # (Pods' old deployment targets print as errors too, but don't fail the build.)
-    grep -E "error:|build commands failed" -A2 "$dist/archive.log" | grep -v MACOSX_DEPLOYMENT_TARGET | tail -20 >&2
-    die "archive failed ($dist/archive.log)"
-  }
+  echo "==> Archive ($runtime)"
+  if [ "$runtime" = gpui ]; then
+    NNCORE_FRAMEWORK="$framework_src" "$root/scripts/release/gpui-archive.sh" \
+      "$archive" "$version" "$release_build" "$channel" "$cli_tarball.sha256" \
+      >"$dist/archive.log" 2>&1 || { tail -40 "$dist/archive.log" >&2; die "GPUI archive failed"; }
+  else
+    # The engine is staged into this build's own folder, so a development build restaging its copy can't change a
+    # release mid-build. The pod lock too: a pod install rewriting Pods.xcodeproj under the archive breaks it.
+    (cd "$app_dir" && NNCORE_FRAMEWORK="$framework_src" "$root/scripts/agent/locked" pod --wait 1800 -- \
+      "$root/scripts/agent/locked" xcodebuild --wait 1800 -- xcodebuild -workspace macos/Bay.xcworkspace -scheme Bay-macOS \
+      -configuration Release -destination 'generic/platform=macOS' ARCHS=arm64 NNCORE_STAGE_DIR="$build/NNCoreFramework" \
+      ${version_settings[@]+"${version_settings[@]}"} BAY_UPDATE_CHANNEL="$channel" BAY_CLI_SHA256_FILE="$cli_tarball.sha256" \
+      ${extra_build_settings[@]+"${extra_build_settings[@]}"} \
+      -derivedDataPath "$build" -archivePath "$archive" "${archive_signing[@]}" archive) \
+      >"$dist/archive.log" 2>&1 || {
+      # (Pods' old deployment targets print as errors too, but don't fail the build.)
+      grep -E "error:|build commands failed" -A2 "$dist/archive.log" | grep -v MACOSX_DEPLOYMENT_TARGET | tail -20 >&2
+      die "archive failed ($dist/archive.log)"
+    }
+  fi
 fi
 if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   rm -rf "$dist"
@@ -341,6 +355,12 @@ cli_actual="$(shasum -a 256 "$cli_tarball" | awk '{ print $1 }')"
 cmp "$cli_tarball.sha256" "$archive/Products/Applications/Bay.app/Contents/Resources/bay-cli.sha256" \
   || die "the archived app pins a different CLI checksum"
 
+archived_runtime="$(plutil -extract BayUIRuntime raw "$archive/Products/Applications/Bay.app/Contents/Info.plist" 2>/dev/null || true)"
+if [ "$runtime" = gpui ]; then
+  [ "$archived_runtime" = gpui ] || die "--runtime gpui requires a GPUI distribution archive"
+else
+  [ "$archived_runtime" != gpui ] || die "a GPUI archive requires explicit --runtime gpui"
+fi
 if [ "$phase" = build ]; then
   echo
   echo "Built $archive (signed ad hoc); sign it with --phase sign."
@@ -356,6 +376,9 @@ sign() {
   done
   die "couldn't sign ${*: -1}"
 }
+if [ "$runtime" = gpui ] && [ -z "$provisioning_profile" ]; then
+  die "GPUI export requires RELEASE_PROVISIONING_PROFILE (the existing manual Developer ID export)"
+fi
 if [ -n "$provisioning_profile" ]; then
   echo "==> Export (Developer ID, $(basename "$provisioning_profile"))"
   "$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Bay.app" "$app" "$provisioning_profile" \
@@ -433,6 +456,10 @@ info() { plutil -extract "$1" raw "$app/Contents/Info.plist" 2>/dev/null; }
 [ "$(info CFBundleExecutable)" = Bay ] || die "executable is $(info CFBundleExecutable)"
 [ "$(info CFBundleShortVersionString)" = "$version" ] || die "CFBundleShortVersionString is $(info CFBundleShortVersionString)"
 [ "$(info CFBundleVersion)" = "$release_build" ] || die "CFBundleVersion is $(info CFBundleVersion), not $release_build"
+if [ "$runtime" = gpui ]; then
+  [ "$(info BayUIRuntime)" = gpui ] || die "the archived app isn't a GPUI distribution"
+  [ "$(info LSMinimumSystemVersion)" = 14.0 ] || die "GPUI must retain macOS 14.0 support"
+fi
 [ "$(info BayUpdateChannel)" = "$channel" ] || die "BayUpdateChannel is '$(info BayUpdateChannel)', not $channel"
 [ "$(lipo -archs "$app/Contents/MacOS/Bay")" = arm64 ] || die "the app's executable is $(lipo -archs "$app/Contents/MacOS/Bay"), not arm64"
 for key in SUFeedURL SUPublicEDKey NSDockTilePlugIn NSCameraUsageDescription NSMicrophoneUsageDescription \

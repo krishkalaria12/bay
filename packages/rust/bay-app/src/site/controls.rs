@@ -609,7 +609,7 @@ fn boosts(
     let Some(host) = boost_site(url) else {
         return Vec::new();
     };
-    if std::env::var_os("BAY_DATA_DIR").is_none() {
+    if crate::app::data_dir().is_none() {
         return Vec::new();
     }
     let Some(library) = cx.try_global::<crate::library::LibraryState>() else {

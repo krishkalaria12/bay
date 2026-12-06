@@ -55,7 +55,7 @@ fn patch(id: &str, patch: Value, cx: &mut App) {
 }
 
 pub fn available(url: &str) -> bool {
-    model::for_url(url).is_some() && std::env::var_os("BAY_DATA_DIR").is_some()
+    model::for_url(url).is_some() && crate::app::data_dir().is_some()
 }
 
 /// Opens the selected Boost, or creates the site's first one. A fresh request always creates one.

@@ -85,7 +85,7 @@ fn fixture_mode() -> bool {
 }
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 /// live.json's text, read again only when the file changed.

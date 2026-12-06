@@ -31,7 +31,7 @@ fn now() -> f64 {
 }
 
 fn dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 fn identity() -> String {

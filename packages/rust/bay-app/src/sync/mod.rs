@@ -56,14 +56,12 @@ pub fn ui() -> SyncUi {
 }
 
 fn data_dir() -> Option<PathBuf> {
-    std::env::var_os("BAY_DATA_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
+    crate::app::data_dir().map(|dir| dir.root().to_path_buf())
 }
 
 /// A test instance: its own data folder, or one kept in the background.
 fn test_instance() -> bool {
-    data_dir().is_some() || std::env::var_os("BAY_BACKGROUND").is_some()
+    std::env::var_os("BAY_DATA_DIR").is_some() || std::env::var_os("BAY_BACKGROUND").is_some()
 }
 
 /// The relay sync may reach: Bay's, or in a test instance only one on this Mac (BAY_SYNC_RELAY), never Bay's.

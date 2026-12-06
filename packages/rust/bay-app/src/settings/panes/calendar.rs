@@ -18,17 +18,14 @@ use crate::settings::controls::{group, row, section_header, setting_toggle, togg
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
-    let dir = std::env::var_os("BAY_DATA_DIR")?;
-    bay_state::DataDir::new(dir)
-        .read(live_doc::LIVE_DOC)
-        .ok()
-        .flatten()
+    let dir = crate::app::data_dir()?;
+    dir.read(live_doc::LIVE_DOC).ok().flatten()
 }
 
 /// Writes live.json whole (nothing without a data folder).
 pub(super) fn write_live(text: &str) {
-    if let Some(dir) = std::env::var_os("BAY_DATA_DIR")
-        && let Err(error) = bay_state::DataDir::new(dir).write(live_doc::LIVE_DOC, text)
+    if let Some(dir) = crate::app::data_dir()
+        && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
     {
         eprintln!("bay: live.json couldn't be saved: {error}");
     }

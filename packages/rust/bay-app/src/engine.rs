@@ -111,7 +111,7 @@ impl EngineLink {
             legacy_bookmarks: None,
             cache_scheduled: false,
             open_when_done: HashSet::new(),
-            data: std::env::var_os("BAY_DATA_DIR").map(DataDir::new),
+            data: crate::app::data_dir(),
         }
     }
 

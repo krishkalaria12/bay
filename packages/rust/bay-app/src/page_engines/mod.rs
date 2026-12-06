@@ -68,7 +68,7 @@ fn state(cx: &mut App) -> &mut EngineState {
 }
 
 fn data_dir() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 
 fn read_doc(name: &str) -> Option<String> {

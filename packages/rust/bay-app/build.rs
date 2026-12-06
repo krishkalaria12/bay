@@ -26,6 +26,7 @@ fn script(source: &str, name: &str) -> String {
 fn main() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     println!("cargo:rerun-if-env-changed=SPARKLE_FRAMEWORK");
+    println!("cargo:rerun-if-env-changed=BAY_DISTRIBUTION");
     let sparkle = std::env::var_os("SPARKLE_FRAMEWORK")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {

@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use bay_engine::macos::shell::{self, ChromeWindow, PageView, WindowEvent, WindowEventKind};
@@ -131,8 +130,23 @@ pub fn run() -> i32 {
 pub static DATA_DIR_CHOSEN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Documents use the installed identity only in an explicitly built distribution binary.
+pub fn data_dir() -> Option<DataDir> {
+    let bundle_id = if option_env!("BAY_DISTRIBUTION") == Some("1") {
+        "in.krishkalaria.bay"
+    } else {
+        "in.krishkalaria.bay.gpui"
+    };
+    DataDir::for_app(bundle_id)
+}
+
 fn use_dev_data_dir() {
     if std::env::var_os("BAY_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
+        return;
+    }
+    if option_env!("BAY_DISTRIBUTION") == Some("1") {
+        // NNCore still requires a team signature before opening the installed profile.
+        DATA_DIR_CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let Some(home) = std::env::var_os("HOME") else {
@@ -315,7 +329,7 @@ pub struct Shell {
 
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
-        let data = std::env::var_os("BAY_DATA_DIR").map(PathBuf::from);
+        let data = data_dir().map(|dir| dir.root().to_path_buf());
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
         if let Some(dir) = &data
@@ -328,7 +342,9 @@ impl Shell {
             windows: Windows::default(),
             pages: Pages::default(),
             saver: data.as_ref().map(|dir| Saver::new(DataDir::new(dir))),
-            harness: data.map(bay_dev::Harness::new),
+            harness: std::env::var_os("BAY_DATA_DIR")
+                .filter(|dir| !dir.is_empty())
+                .map(bay_dev::Harness::new),
             open: HashMap::new(),
             live: HashMap::new(),
             tokens: HashMap::new(),
