@@ -220,6 +220,7 @@ def source_digest(platform="win", runtime="webui"):
                    "apps/browser/src/components/site", "apps/browser/src/components/developer") if runtime == "gpui" else ()
     for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                       "packages/adblock/include", "packages/adblock/src", "packages/rust",
+                      "packages/mobile-core/crates/bay-core",
                       "packages/import/portable", "packages/import/linux",
                       "packages/sync/portable", "packages/sync/linux", *gpui_inputs):
         for path in sorted((REPO / directory).rglob("*")):
@@ -230,7 +231,7 @@ def source_digest(platform="win", runtime="webui"):
             if path.is_file() and not package_test and not built and "__pycache__" not in path.parts and path.suffix != ".pyc":
                 digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
                 digest.update(bytes.fromhex(sha256(path)))
-    for manifest in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock"):
+    for manifest in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock", "packages/mobile-core/Cargo.toml"):
         if (REPO / manifest).is_file():
             digest.update(manifest.encode() + b"\0")
             digest.update(bytes.fromhex(sha256(REPO / manifest)))

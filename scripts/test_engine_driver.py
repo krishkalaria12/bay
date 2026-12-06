@@ -47,6 +47,23 @@ def make_linux_sysroot(src, install="installer"):
 POSIX_SIGKILL = getattr(engine.signal, "SIGKILL", 9)
 
 class PlatformTests(unittest.TestCase):
+    def test_engine_identity_tracks_shared_core_source_and_workspace_configuration(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            workspace = Path(directory) / "packages/mobile-core/Cargo.toml"
+            source = workspace.parent / "crates/bay-core/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            workspace.write_text('[workspace]\nresolver = "3"\n')
+            source.write_text("pub fn value() -> u8 { 1 }\n")
+            identities = {(platform, runtime): engine.artifact_id(platform, runtime)
+                          for platform in ("win", "linux") for runtime in engine.RUNTIMES}
+            for changed in (source, workspace):
+                with self.subTest(changed=changed):
+                    changed.write_text(changed.read_text() + "\n// changed\n")
+                    next_ids = {key: engine.artifact_id(*key) for key in identities}
+                    for key, identifier in identities.items():
+                        self.assertNotEqual(identifier, next_ids[key], key)
+                    identities = next_ids
+
     def test_windows_lock_remains_flat_and_linux_compatibility_is_unmeasured(self):
         self.assertEqual(engine.LOCK, engine.platform_lock("win"))
         self.assertEqual(engine.LOCK["platform"], "windows")
