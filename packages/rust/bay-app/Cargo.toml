@@ -14,7 +14,7 @@ test = false
 doctest = false
 
 [[bin]]
-name = "bay"
+name = "bay-gpui"
 path = "src/main.rs"
 test = false
 

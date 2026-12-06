@@ -49,7 +49,7 @@ if [ "$distribution" = 1 ]; then
 else
   unset BAY_DISTRIBUTION
 fi
-cargo_args=(build -p bay-app --bin bay --profile "$profile" --locked)
+cargo_args=(build -p bay-app --bin bay-gpui --profile "$profile" --locked)
 if [ "$distribution" = 1 ]; then
   # Rust runs dsymutil before its temporary native archive paths disappear.
   cargo_args[0]=rustc
@@ -57,7 +57,7 @@ if [ "$distribution" = 1 ]; then
 fi
 (cd "$workspace" && cargo "${cargo_args[@]}")
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
-binary="$workspace/target/$target_dir/bay"
+binary="$workspace/target/$target_dir/bay-gpui"
 
 app_name="Bay GPUI"
 executable=bay
@@ -83,13 +83,13 @@ if [ "$distribution" = 1 ]; then
   cp -cR "$sparkle" "$contents/Frameworks/" 2>/dev/null || cp -R "$sparkle" "$contents/Frameworks/"
   # The installed app loads its own Sparkle, never the build checkout's copy.
   install_name_tool -delete_rpath "$(dirname "$sparkle")" "$contents/MacOS/$executable"
-  symbols="$workspace/target/$target_dir/bay.dSYM"
+  symbols="$workspace/target/$target_dir/bay-gpui.dSYM"
   [[ -d "$symbols" ]] || { echo "build-app: distribution has no packed dSYM" >&2; exit 1; }
   mkdir -p "$out/dSYMs"
   rm -rf "$out/dSYMs/Bay.app.dSYM"
   cp -RL "$symbols" "$out/dSYMs/Bay.app.dSYM"
-  if [ -f "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/bay" ]; then
-    mv "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/bay" "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/Bay"
+  if [ -f "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/bay-gpui" ]; then
+    mv "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/bay-gpui" "$out/dSYMs/Bay.app.dSYM/Contents/Resources/DWARF/Bay"
   fi
   binary_uuid=$(dwarfdump --uuid "$contents/MacOS/$executable" | awk '{print $2, $3}')
   symbols_uuid=$(dwarfdump --uuid "$out/dSYMs/Bay.app.dSYM" | awk '{print $2, $3}')

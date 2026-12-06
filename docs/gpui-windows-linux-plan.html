@@ -1308,7 +1308,7 @@ cd packages/rust
 cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo build --locked -p bay-app --bin bay --profile app</code></pre>
+cargo build --locked -p bay-app --bin bay-gpui --profile app</code></pre>
         <p class="note">
           Prepare Windows/Linux native-service, engine-tooling, app-library integration and packaged smoke checks during implementation. Execute them with the
           native builds and full app test matrix in Phase 5. Preserve the pinned Rust/GPUI revisions and use the existing build system.

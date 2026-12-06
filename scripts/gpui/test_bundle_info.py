@@ -39,7 +39,7 @@ class BundleIdentityTests(unittest.TestCase):
             args = capture.read_text().splitlines()
         compiler_flags = args.index("--")
         self.assertEqual(args[0], "rustc")
-        self.assertEqual(args[args.index("--bin") + 1], "bay")
+        self.assertEqual(args[args.index("--bin") + 1], "bay-gpui")
         self.assertLess(args.index("--bin"), compiler_flags)
         self.assertIn("split-debuginfo=packed", args[compiler_flags + 1:])
 
