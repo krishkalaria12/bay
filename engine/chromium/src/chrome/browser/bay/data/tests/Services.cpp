@@ -1,5 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "data_services.h"
+#include "packages/import/portable/ImportCore.h"
 #include "packages/sync/portable/SyncCrypto.h"
 #include "packages/sync/portable/SyncService.h"
 
@@ -153,6 +154,164 @@ void ReplacePasswordCiphertext(const std::filesystem::path &profile,
   Require(sqlite3_step(statement) == SQLITE_DONE,
           "Could not update password ciphertext");
 }
+void ImportProtocol(const std::filesystem::path &root) {
+  using namespace bay::importer;
+  const auto home = root / "import-home", config = home / "config";
+  const auto firefox = home / ".mozilla/firefox",
+             source = firefox / "Profiles/test";
+  const auto chrome = config / "google-chrome/Default";
+  std::filesystem::create_directories(source);
+  std::filesystem::create_directories(chrome);
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+  std::ofstream(firefox / "profiles.ini")
+      << "[Profile0]\nName=Fixture\nIsRelative=1\nPath=Profiles/"
+         "test\nDefault=1\n";
+  sqlite3 *cookies = nullptr;
+  Require(sqlite3_open((source / "cookies.sqlite").c_str(), &cookies) ==
+              SQLITE_OK,
+          "Cookie fixture open failed");
+  Require(
+      sqlite3_exec(cookies,
+                   "CREATE TABLE moz_cookies(host TEXT,name TEXT,value "
+                   "TEXT,path TEXT,expiry INTEGER,isSecure INTEGER,isHttpOnly "
+                   "INTEGER,sameSite INTEGER); INSERT INTO moz_cookies "
+                   "VALUES('.example.test','session','private-value','/"
+                   "',4000000000,1,1,0)",
+                   nullptr, nullptr, nullptr) == SQLITE_OK,
+      "Cookie fixture setup failed");
+  sqlite3_close(cookies);
+  const std::string id(32, 'a');
+  std::ofstream(chrome / "Preferences")
+      << Json{{"extensions",
+               {{"settings",
+                 {{id,
+                   {{"state", 1},
+                    {"from_webstore", true},
+                    {"manifest", {{"name", "Fixture"}}}}}}}}}};
+  auto call = [](const std::string &method, Json args = Json::array()) {
+    auto reply = Invoke("BayImport", method, args.dump());
+    Require(reply.contains("value"), reply.dump().c_str());
+    return reply["value"];
+  };
+  auto read = [&]() {
+    return Json::parse(call("importData", {"fixture-read",
+                                           "firefox",
+                                           "Profile0",
+                                           {"cookies"},
+                                           Json::object()})
+                           .get<std::string>());
+  };
+  int writes = 0;
+  bool refuse = false, endDuringWrite = false;
+  bay::data::SetEngineCall([&](const std::string &name,
+                               const std::string &profile,
+                               const std::string &encoded) {
+    auto args = Json::parse(encoded);
+    Require(profile == "loaded", "Destination profile identity changed");
+    if (name == "nn_extensions_import") {
+      Require(args["sourceProfilePath"] ==
+                      std::filesystem::canonical(chrome).string() &&
+                  args["id"] == id && args["sourceId"] == id &&
+                  args["store"] == true,
+              "Extension import lost its verified source identity");
+      return Json{{"id", id},
+                  {"installed", true},
+                  {"storageImported", 3},
+                  {"updateMode", "store"}}
+          .dump();
+    }
+    Require(name == "nn_cookies_import" && args["cookies"].size() == 1 &&
+                args["cookies"][0]["value"] == "private-value",
+            "Cookie staging did not reach the engine");
+    ++writes;
+    if (endDuringWrite)
+      call("forgetUnlockedKeys");
+    return refuse ? Json{{"error", "fixture refusal"}}.dump()
+                  : Json{{"imported", 1}}.dump();
+  });
+  auto first = read();
+  Require(first.contains("vaultToken") && !first.contains("cookies"),
+          "Secrets escaped native staging");
+  auto token = first["vaultToken"];
+  auto written = Json::parse(
+      call("writeImported", {token, "loaded", {"cookies"}}).get<std::string>());
+  Require(written["cookies"] == 1 && written["token"] != token,
+          "No successor for multi-space import");
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({token, "loaded", {"cookies"}})
+                     .dump())["error"]["code"] == "notFound",
+          "Old token was reusable");
+  refuse = true;
+  auto failed = Json::parse(
+      call("writeImported", {written["token"], "loaded", {"cookies"}})
+          .get<std::string>());
+  Require(failed["cookiesFailed"] == 1 && failed.contains("token"),
+          "A refused write lost its staged successor");
+  call("discardImported", {failed["token"]});
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({failed["token"], "loaded", {"cookies"}}).dump())
+              .contains("error"),
+          "Discarded token survived");
+#if defined(BAY_IMPORT_LINUX_TEST)
+  refuse = false;
+  auto expiring = read();
+  AdvanceImportClockForTesting(590);
+  auto renewed = Json::parse(
+      call("writeImported", {expiring["vaultToken"], "loaded", {"cookies"}})
+          .get<std::string>());
+  AdvanceImportClockForTesting(11);
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({renewed["token"], "loaded", {"cookies"}})
+                     .dump())["error"]["code"] == "notFound",
+          "Successor extended the original vault expiry");
+  --writes;
+#endif
+  auto ending = read();
+  refuse = false;
+  endDuringWrite = true;
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({ending["vaultToken"], "loaded", {"cookies"}})
+                     .dump())["error"]["code"] == "cancelled",
+          "An ended write recreated staged secrets");
+  Require(writes == 3, "Staged writes were repeated or skipped");
+  call("cancelImport", {"cancelled-read"});
+  Require(Invoke("BayImport", "importData",
+                 Json::array({"cancelled-read",
+                              "firefox",
+                              "Profile0",
+                              {"cookies"},
+                              Json::object()})
+                     .dump())["error"]["code"] == "cancelled",
+          "Cancelled read succeeded");
+  auto sources = Json::parse(call("listBrowsers").get<std::string>());
+  bool offered = false;
+  for (const auto &browser : sources)
+    if (browser["id"] == "chrome")
+      for (const auto &kind : browser["profiles"][0]["available"])
+        offered |= kind == "extensions";
+  Require(offered, "Available store extensions were not offered");
+  auto extension =
+      Json::parse(call("writeExtension", {"chrome", "Default", id, "loaded"})
+                      .get<std::string>());
+  Require(extension["installed"] == true && extension["storageImported"] == 3,
+          "Extension import did not reach the engine writer");
+  Require(
+      Invoke("BayImport", "writeExtension",
+             Json::array({"chrome", "Default", std::string(32, 'b'), "loaded"})
+                 .dump())["error"]["code"] == "notFound",
+      "An unknown source extension was trusted");
+  Require(Invoke("BayImport", "writeExtension",
+                 Json::array({"chrome", "Default", id, "missing"}).dump())
+              .contains("error"),
+          "An unknown destination profile was accepted");
+  bay::data::SetEngineCall({});
+  Require(Invoke("BayImport", "writeExtension",
+                 Json::array({"chrome", "Default", id, "loaded"})
+                     .dump())["error"]["code"] == "unavailable",
+          "Missing extension writer reported success");
+}
+
 #endif
 } // namespace
 
@@ -301,6 +460,9 @@ int main(int argc, char **argv) {
                 Invoke("BaySync", "recoveryWords", "[]")["error"]["code"] ==
                     "locked",
             "Forgetting sync retained an unlocked recovery key");
+#endif
+#if defined(__linux__) || defined(BAY_IMPORT_LINUX_TEST)
+    ImportProtocol(root);
 #endif
     Require(Invoke("BayImport", "importData", "{}")["error"]["code"] ==
                 "invalid_arguments",

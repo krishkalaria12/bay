@@ -151,6 +151,11 @@ using ImportWriter =
     std::function<Json(const std::string &, const std::vector<std::string> &,
                        const SensitiveImport &)>;
 void SetImportWriter(ImportWriter writer);
+using ExtensionWriter = std::function<Json(const std::string &, const Json &)>;
+void SetExtensionWriter(ExtensionWriter writer);
+#if defined(BAY_IMPORT_LINUX_TEST)
+void AdvanceImportClockForTesting(int seconds);
+#endif
 Json readEnginePasswords(const Path &root, const Path &profile);
 // The owning browser supplies its current encryptor, including desktop/portal
 // providers. This never looks up another browser's Safe Storage item.

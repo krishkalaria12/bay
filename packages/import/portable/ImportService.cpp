@@ -18,6 +18,8 @@ namespace {
 std::mutex stateMutex;
 EventSink eventSink;
 ImportWriter importWriter;
+ExtensionWriter extensionWriter;
+std::uint64_t vaultGeneration = 0;
 std::map<std::string, Bytes> browserKeys;
 #if defined(__linux__) || defined(BAY_IMPORT_LINUX_TEST)
 struct UnlockedLinuxBrowser {
@@ -37,6 +39,16 @@ struct Entry {
   std::chrono::steady_clock::time_point time;
 };
 std::map<std::string, Entry> vault;
+#if defined(BAY_IMPORT_LINUX_TEST)
+std::atomic_int testClockOffset{0};
+#endif
+std::chrono::steady_clock::time_point now() {
+  auto time = std::chrono::steady_clock::now();
+#if defined(BAY_IMPORT_LINUX_TEST)
+  time += std::chrono::seconds(testClockOffset.load());
+#endif
+  return time;
+}
 #if !defined(__linux__) && !defined(BAY_IMPORT_LINUX_TEST)
 Path environment(const wchar_t *name) {
 #ifdef _WIN32
@@ -105,10 +117,10 @@ Json profiles(const Browser &browser) {
 #if defined(__linux__) || defined(BAY_IMPORT_LINUX_TEST)
   return discovery::linuxProfiles(browser);
 #else
-  return discovery::profiles(
-      browser, "Default",
-      browser.id == "arc" ? browser.root.parent_path() / "StorableSidebar.json"
-                          : Path{});
+  return discovery::profiles(browser, "Default",
+                             browser.id == "arc" ? browser.root.parent_path() /
+                                                       "StorableSidebar.json"
+                                                 : Path{});
 #endif
 }
 std::pair<Browser, Json> resolve(const std::string &id,
@@ -121,21 +133,26 @@ std::pair<Browser, Json> resolve(const std::string &id,
   throw Failure("notFound", "The browser profile is no longer available");
 }
 void purge() {
-  auto now = std::chrono::steady_clock::now();
+  auto current = now();
   for (auto it = vault.begin(); it != vault.end();)
-    if (now - it->second.time > std::chrono::minutes(10))
+    if (current - it->second.time > std::chrono::minutes(10))
       it = vault.erase(it);
     else
       ++it;
 }
-std::string keep(SensitiveImport data) {
+std::string keep(SensitiveImport data, std::uint64_t generation,
+                 std::chrono::steady_clock::time_point time = now()) {
   if (data.cookies.empty() && data.addresses.empty() && data.cards.empty())
     return "";
   std::lock_guard<std::mutex> lock(stateMutex);
   purge();
+  if (generation != vaultGeneration)
+    throw Failure("cancelled", "The import was cancelled");
+  if (now() - time > std::chrono::minutes(10))
+    throw Failure("notFound",
+                  "The imported secrets expired. Run the import again");
   auto token = bay::sync::base32(bay::sync::randomBytes(16));
-  vault.emplace(token,
-                Entry{std::move(data), std::chrono::steady_clock::now()});
+  vault.emplace(token, Entry{std::move(data), time});
   return token;
 }
 Json import(const Json &args) {
@@ -157,12 +174,14 @@ Json import(const Json &args) {
   options.streamHistory = settings.value("streamHistory", false);
   auto cancelled = std::make_shared<std::atomic_bool>(false);
   Bytes key;
+  std::uint64_t generation;
   std::string primary;
 #if defined(__linux__) || defined(BAY_IMPORT_LINUX_TEST)
   std::shared_ptr<ChromiumSecretContext> linuxSecrets;
 #endif
   {
     std::lock_guard<std::mutex> lock(stateMutex);
+    generation = vaultGeneration;
     jobs[job] = cancelled;
     if (cancelledJobs.erase(job))
       cancelled->store(true);
@@ -326,6 +345,8 @@ Json import(const Json &args) {
                       " passwords are protected by the source browser. Export "
                       "its password CSV and import that file"}});
         }
+      } else if (kind == "extensions" && !browser.firefox) {
+        result["extensions"] = extensions(path);
       } else if (kind == "autofill" && !browser.firefox) {
         int blocked = 0;
         auto loaded = chromiumAutofill(path,
@@ -376,7 +397,8 @@ Json import(const Json &args) {
   result["cookieCount"] = sensitive.cookies.size();
   result["addressCount"] = sensitive.addresses.size();
   result["cardCount"] = sensitive.cards.size();
-  auto token = keep(std::move(sensitive));
+  checkCancelled(*cancelled);
+  auto token = keep(std::move(sensitive), generation);
   if (!token.empty())
     result["vaultToken"] = token;
   return result;
@@ -420,6 +442,15 @@ void SetImportWriter(ImportWriter writer) {
   std::lock_guard<std::mutex> lock(stateMutex);
   importWriter = std::move(writer);
 }
+#if defined(BAY_IMPORT_LINUX_TEST)
+void AdvanceImportClockForTesting(int seconds) {
+  testClockOffset.fetch_add(seconds);
+}
+#endif
+void SetExtensionWriter(ExtensionWriter writer) {
+  std::lock_guard<std::mutex> lock(stateMutex);
+  extensionWriter = std::move(writer);
+}
 std::string Invoke(const std::string &, const std::string &method,
                    const std::string &argsJson) {
   auto args = Json::parse(argsJson);
@@ -436,6 +467,17 @@ std::string Invoke(const std::string &, const std::string &method,
       auto found = profiles(browser);
       if (found.empty())
         continue;
+      if (!browser.firefox) {
+        for (auto &profile : found) {
+          try {
+            if (!extensions(fs::u8path(profile.at("path").get<std::string>()))
+                     .empty())
+              profile["available"].push_back("extensions");
+          } catch (const std::exception &) {
+            // A bad preferences file must not hide the profile's other data.
+          }
+        }
+      }
       sources.push_back({{"id", browser.id},
                          {"name", browser.name},
                          {"family", browser.firefox       ? "firefox"
@@ -539,6 +581,7 @@ std::string Invoke(const std::string &, const std::string &method,
         p[i] = 0;
     }
     firefoxPasswords.clear();
+    ++vaultGeneration;
     vault.clear();
   } else if (method == "discardImported") {
     std::lock_guard<std::mutex> lock(stateMutex);
@@ -546,6 +589,8 @@ std::string Invoke(const std::string &, const std::string &method,
   } else if (method == "writeImported") {
     SensitiveImport data;
     ImportWriter writer;
+    std::uint64_t generation;
+    std::chrono::steady_clock::time_point time;
     {
       std::lock_guard<std::mutex> lock(stateMutex);
       purge();
@@ -553,6 +598,8 @@ std::string Invoke(const std::string &, const std::string &method,
       if (it == vault.end())
         throw Failure("notFound",
                       "The imported secrets expired. Run the import again");
+      generation = vaultGeneration;
+      time = it->second.time;
       data = std::move(it->second.data);
       vault.erase(it);
       writer = importWriter;
@@ -561,9 +608,56 @@ std::string Invoke(const std::string &, const std::string &method,
       throw Failure(
           "unavailable",
           "The browser engine is not ready to accept imported secrets");
-    result = writer(args.at(1).get<std::string>(),
-                    args.at(2).get<std::vector<std::string>>(), data)
-                 .dump();
+    auto written = writer(args.at(1).get<std::string>(),
+                          args.at(2).get<std::vector<std::string>>(), data);
+    if (!written.is_object())
+      throw Failure("invalid_result", "Invalid engine import reply");
+    // The old token remains single-use. A successor carries the same staged
+    // snapshot to another Space and retains the original expiry deadline.
+    auto successor = keep(std::move(data), generation, time);
+    if (!successor.empty())
+      written["token"] = successor;
+    result = written.dump();
+  } else if (method == "writeExtension") {
+    auto found = resolve(args.at(0), args.at(1));
+    if (found.first.firefox)
+      throw Failure("unsupported",
+                    "Firefox extension import is unavailable on this desktop");
+    const auto id = args.at(2).get<std::string>();
+    auto source = fs::u8path(found.second.at("path").get<std::string>());
+    auto selections = extensions(source);
+    auto selected = std::find_if(
+        selections.begin(), selections.end(),
+        [&](const Json &entry) { return entry.value("id", "") == id; });
+    if (selected == selections.end() ||
+        selected->value("webStoreUrl", "") !=
+            "https://chromewebstore.google.com/detail/" + id)
+      throw Failure("notFound", "The source extension is no longer installed");
+    ExtensionWriter writer;
+    {
+      std::lock_guard<std::mutex> lock(stateMutex);
+      writer = extensionWriter;
+    }
+    if (!writer)
+      throw Failure("unavailable",
+                    "The browser engine is not ready to import extensions");
+    auto reply = writer(args.at(3).get<std::string>(),
+                        {{"id", id},
+                         {"sourceId", id},
+                         {"sourceProfilePath", source.u8string()},
+                         {"source", "chromium"},
+                         {"store", true},
+                         {"enabled", true},
+                         {"pinned", false}});
+    if (!reply.is_object())
+      throw Failure("invalid_result", "Invalid engine extension import reply");
+    if (!reply.contains("error") &&
+        (reply.value("id", "") != id || !reply.contains("installed") ||
+         !reply["installed"].is_boolean() ||
+         (reply.value("updateMode", "") != "store" &&
+          reply.value("updateMode", "") != "local")))
+      throw Failure("invalid_result", "Invalid engine extension import reply");
+    result = reply.dump();
   } else if (method == "listExtensions") {
     auto found = resolve(args.at(0), args.at(1));
     result = (found.first.firefox
@@ -595,10 +689,11 @@ std::string Invoke(const std::string &, const std::string &method,
 }
 const std::vector<std::string> &MethodNames() {
   static const std::vector<std::string> methods = {
-      "listBrowsers",        "importData",         "cancelImport",
-      "unlockBrowser",       "isBrowserUnlocked",  "forgetUnlockedKeys",
-      "writeImported",       "discardImported",    "listExtensions",
-      "importBookmarksHTML", "importPasswordsCSV", "chooseImportFile"};
+      "listBrowsers",    "importData",          "cancelImport",
+      "unlockBrowser",   "isBrowserUnlocked",   "forgetUnlockedKeys",
+      "writeImported",   "discardImported",     "listExtensions",
+      "writeExtension",  "importBookmarksHTML", "importPasswordsCSV",
+      "chooseImportFile"};
   return methods;
 }
 bool RequiresUIThread(const std::string &method) {

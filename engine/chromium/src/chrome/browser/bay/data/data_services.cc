@@ -141,8 +141,14 @@ void SetPasswordDecryptor(PasswordDecryptor decryptor) {
 void SetEngineCall(EngineCall engine_call) {
   if (!engine_call) {
     importer::SetImportWriter({});
+    importer::SetExtensionWriter({});
     return;
   }
+  importer::SetExtensionWriter(
+      [call = engine_call](const std::string& profile, const Json& arguments) {
+        ResolveProfile(profile);
+        return Json::parse(call("nn_extensions_import", profile, arguments.dump()));
+      });
   importer::SetImportWriter(
       [call = std::move(engine_call)](const std::string& profile,
                                       const std::vector<std::string>& kinds,
