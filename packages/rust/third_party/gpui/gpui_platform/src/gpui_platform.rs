@@ -29,6 +29,32 @@ pub fn attached_macos_application() -> gpui::Application {
     gpui::Application::with_platform(gpui_macos::MacPlatform::new_attached())
 }
 
+/// Creates GPUI dispatch inside the host's existing Windows message pump.
+///
+/// Construct and launch with `run_embedded` on the host's STA UI thread. Retain the
+/// application handle until shutdown, and drop it before the host pump stops.
+/// Native window rendering must be supplied separately by the host.
+#[cfg(target_os = "windows")]
+pub fn attached_windows_application() -> anyhow::Result<gpui::Application> {
+    Ok(gpui::Application::with_platform(Rc::new(
+        gpui_windows::WindowsPlatform::new_attached()?,
+    )))
+}
+
+/// Creates a Linux GPUI driver for the host's UI scheduler without opening a display connection.
+///
+/// Retain the driver and the application created with its `platform()`. Watch the
+/// driver's readiness FD and deadline, dispatch on notification, then refresh both
+/// registrations. Remove the watches before dropping the driver on its creating
+/// UI thread. Native window rendering must be supplied separately by the host.
+#[cfg(all(
+    any(target_os = "linux", target_os = "freebsd"),
+    not(target_env = "ohos")
+))]
+pub fn attached_linux_driver() -> anyhow::Result<gpui_linux::LinuxHostDriver> {
+    gpui_linux::LinuxHostDriver::new()
+}
+
 /// Returns a Linux app that may switch among `allowed_modes`.
 ///
 /// It starts windowed in the process's own environment, or headless if that names no allowed
