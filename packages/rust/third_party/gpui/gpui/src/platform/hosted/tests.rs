@@ -1,0 +1,482 @@
+use super::*;
+use core::prelude::v1::test;
+use std::collections::VecDeque;
+
+#[derive(Default)]
+struct HostState {
+    queued: RefCell<VecDeque<Box<dyn FnOnce()>>>,
+    ready: Cell<bool>,
+    fail_submit: Cell<bool>,
+    requests: Cell<usize>,
+    commands: Cell<usize>,
+    reservations: Cell<usize>,
+    cancellations: Cell<usize>,
+    submissions: RefCell<Vec<HostedFrameParams>>,
+    detached: Cell<usize>,
+    errors: RefCell<Vec<String>>,
+}
+
+struct Host(Rc<HostState>);
+impl Host {
+    fn new() -> Rc<Self> {
+        let state = Rc::new(HostState::default());
+        state.ready.set(true);
+        Rc::new(Self(state))
+    }
+    fn drain(&self) {
+        loop {
+            let callback = self.0.queued.borrow_mut().pop_front();
+            let Some(callback) = callback else {
+                break;
+            };
+            callback();
+        }
+    }
+}
+
+struct Reservation {
+    host: Rc<HostState>,
+    params: HostedFrameParams,
+    submitted: bool,
+}
+impl HostedFrameReservation for Reservation {
+    fn submit(mut self: Box<Self>, _: &HostedFrame, _: &[PaintNativeView]) -> Result<()> {
+        self.submitted = true;
+        ensure!(
+            !self.host.fail_submit.get(),
+            "host context lost after reservation"
+        );
+        self.host.submissions.borrow_mut().push(self.params);
+        Ok(())
+    }
+}
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.submitted {
+            self.host
+                .cancellations
+                .set(self.host.cancellations.get() + 1);
+        }
+    }
+}
+impl HostedWindowHost for Host {
+    fn defer(&self, callback: Box<dyn FnOnce()>) {
+        self.0.queued.borrow_mut().push_back(callback);
+    }
+    fn request_frame(&self) {
+        self.0.requests.set(self.0.requests.get() + 1);
+    }
+    fn reserve_frame(
+        &self,
+        params: HostedFrameParams,
+    ) -> Result<Option<Box<dyn HostedFrameReservation>>> {
+        self.0.reservations.set(self.0.reservations.get() + 1);
+        Ok(self.0.ready.get().then(|| {
+            Box::new(Reservation {
+                host: self.0.clone(),
+                params,
+                submitted: false,
+            }) as Box<dyn HostedFrameReservation>
+        }))
+    }
+    fn command(&self, _: HostedWindowCommand) -> Result<()> {
+        self.0.commands.set(self.0.commands.get() + 1);
+        Ok(())
+    }
+    fn operation_failed(&self, error: anyhow::Error) {
+        self.0.errors.borrow_mut().push(error.to_string());
+    }
+    fn detach(&self) {
+        self.0.detached.set(self.0.detached.get() + 1);
+    }
+}
+struct Renderer {
+    atlas: Arc<HeadlessAtlas>,
+    draws: Rc<Cell<usize>>,
+}
+impl HostedRenderer for Renderer {
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        self.atlas.clone()
+    }
+    fn render(&mut self, _: &Scene, size: Size<DevicePixels>) -> Result<HostedFrame> {
+        self.draws.set(self.draws.get() + 1);
+        let pixel_width = size.width.0 as u32;
+        let pixel_height = size.height.0 as u32;
+        let stride_bytes = pixel_width as usize * 4;
+        Ok(HostedFrame {
+            pixel_width,
+            pixel_height,
+            stride_bytes,
+            rgba: vec![0; stride_bytes * pixel_height as usize],
+        })
+    }
+}
+fn state() -> HostedWindowState {
+    HostedWindowState {
+        bounds: WindowBounds::Windowed(Bounds::new(Point::default(), size(px(400.), px(300.)))),
+        content_size: size(px(400.), px(300.)),
+        scale_factor: 1.,
+        display: None,
+        appearance: WindowAppearance::Light,
+        active: true,
+        visibility: WindowVisibility::Visible,
+        hovered: true,
+        mouse_position: Point::default(),
+        modifiers: Modifiers::default(),
+        capslock: Capslock::default(),
+    }
+}
+fn backend(host: &Rc<Host>) -> (HostedWindow, HostedWindowHandle, Rc<Cell<usize>>) {
+    let draws = Rc::new(Cell::new(0));
+    let renderer = Box::new(Renderer {
+        atlas: Arc::default(),
+        draws: draws.clone(),
+    });
+    let (window, handle) = HostedWindow::new(host.clone(), renderer, state()).unwrap();
+    (window, handle, draws)
+}
+
+#[test]
+fn native_commands_wait_for_submission_and_expire_after_drop() {
+    let host = Host::new();
+    let (mut window, _, _) = backend(&host);
+    assert_eq!(window.reserve_frame(), Some(true));
+    window.resize(size(px(600.), px(400.)));
+    assert_eq!(host.0.commands.get(), 0);
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(true));
+    host.drain();
+    assert_eq!(host.0.commands.get(), 1);
+    assert_eq!(host.0.cancellations.get(), 0);
+    assert_eq!(window.reserve_frame(), Some(true));
+    window.resize(size(px(800.), px(500.)));
+    drop(window);
+    host.drain();
+    assert_eq!(host.0.commands.get(), 1);
+    assert_eq!(host.0.cancellations.get(), 1);
+}
+
+#[test]
+fn backpressure_waits_for_ready_without_polling() {
+    let host = Host::new();
+    let (window, handle, draws) = backend(&host);
+    host.0.ready.set(false);
+    assert_eq!(window.reserve_frame(), Some(false));
+    for _ in 0..5 {
+        window.schedule_frame();
+        window.frame_waker().unwrap()();
+        assert_eq!(window.reserve_frame(), Some(false));
+    }
+    assert_eq!(host.0.reservations.get(), 1);
+    assert_eq!(host.0.requests.get(), 0);
+    assert_eq!(draws.get(), 0);
+    host.0.ready.set(true);
+    handle.resource_ready();
+    handle.resource_ready();
+    assert_eq!(host.0.requests.get(), 0);
+    host.drain();
+    assert_eq!(host.0.requests.get(), 1);
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(true));
+    assert_eq!(host.0.submissions.borrow()[0].generation, 1);
+}
+
+#[test]
+fn resize_cancels_reservation_and_reserves_consistent_new_geometry() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+    assert_eq!(window.reserve_frame(), Some(true));
+    let mut next = state();
+    next.content_size = size(px(100.25), px(80.5));
+    next.scale_factor = 2.;
+    handle.update_state(next).unwrap();
+    assert_eq!(window.content_size(), state().content_size);
+    host.drain();
+    assert_eq!(host.0.cancellations.get(), 1);
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(true));
+    assert_eq!(
+        host.0.submissions.borrow()[0],
+        HostedFrameParams {
+            generation: 1,
+            pixel_width: 201,
+            pixel_height: 161,
+            scale_factor: 2.,
+        }
+    );
+}
+
+#[test]
+fn post_reservation_failure_detaches_and_closes_once() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+    let closes = Rc::new(Cell::new(0));
+    let count = closes.clone();
+    window.on_close(Box::new(move || count.set(count.get() + 1)));
+    host.0.fail_submit.set(true);
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(false));
+    assert_eq!(host.0.detached.get(), 1);
+    assert_eq!(closes.get(), 0);
+    handle.closed();
+    handle.resource_ready();
+    host.drain();
+    assert_eq!(closes.get(), 1);
+    drop(window);
+    host.drain();
+    assert_eq!(host.0.detached.get(), 1);
+    assert_eq!(closes.get(), 1);
+    assert!(host.0.submissions.borrow().is_empty());
+}
+
+#[test]
+fn queued_replies_complete_once_after_drop() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+    let replies = Rc::new(Cell::new(0));
+    let count = replies.clone();
+    handle.hit_test_native_view(1, Point::default(), move |result| {
+        assert!(result.is_err());
+        count.set(count.get() + 1);
+    });
+    assert_eq!(replies.get(), 0);
+    drop(window);
+    host.drain();
+    assert_eq!(replies.get(), 1);
+}
+
+#[test]
+fn stale_hit_query_never_calls_gpui_and_input_remains_available_during_backpressure() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(true));
+    window.on_hit_test_native_view(Box::new(|_| panic!("stale hit test reached GPUI")));
+    let replies = Rc::new(Cell::new(0));
+    let count = replies.clone();
+    handle.hit_test_native_view(0, Point::default(), move |result| {
+        assert!(result.is_err());
+        count.set(count.get() + 1);
+    });
+    host.0.ready.set(false);
+    assert_eq!(window.reserve_frame(), Some(false));
+    window.on_input(Box::new(|_| DispatchEventResult {
+        propagate: true,
+        default_prevented: false,
+    }));
+    let count = replies.clone();
+    handle.dispatch_input(key(), move |result| {
+        assert!(result.unwrap().propagate);
+        count.set(count.get() + 1);
+    });
+    host.drain();
+    assert_eq!(replies.get(), 2);
+}
+
+fn key() -> PlatformInput {
+    PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: Keystroke::parse("a").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    })
+}
+
+struct View {
+    focus: FocusHandle,
+    revision: usize,
+    rendered: Rc<Cell<usize>>,
+    presses: Rc<RefCell<Vec<usize>>>,
+    native_view: Option<NativeView>,
+}
+impl Render for View {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.rendered.set(self.rendered.get() + 1);
+        let revision = self.revision;
+        let presses = self.presses.clone();
+        let mouse_presses = self.presses.clone();
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(move |_, _, _| presses.borrow_mut().push(revision))
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                mouse_presses.borrow_mut().push(revision)
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(100.))
+                    .top(px(0.))
+                    .size(px(100.))
+                    .children(self.native_view.clone()),
+            )
+    }
+}
+struct Attachment(Rc<Cell<usize>>);
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[gpui::test]
+fn next_frame_callbacks_wait_for_capacity_and_cached_scenes_can_present(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (platform_window, handle, draws) = backend(&host);
+    let window = cx.update(|app| {
+        app.mode = crate::app::GpuiMode::Production;
+        app.open_platform_window(
+            WindowOptions::default(),
+            Box::new(platform_window),
+            |_, app| {
+                app.new(|cx| View {
+                    focus: cx.focus_handle(),
+                    revision: 1,
+                    rendered: Rc::default(),
+                    presses: Rc::default(),
+                    native_view: None,
+                })
+            },
+        )
+        .unwrap()
+    });
+    let callbacks = Rc::new(Cell::new(0));
+    let count = callbacks.clone();
+    window
+        .update(cx, |_, window, _| {
+            window.on_next_frame(move |_, _| count.set(count.get() + 1))
+        })
+        .unwrap();
+    host.0.ready.set(false);
+    handle.request_frame(RequestFrameOptions {
+        require_presentation: true,
+        ..Default::default()
+    });
+    host.drain();
+    assert_eq!(callbacks.get(), 0);
+    window
+        .update(cx, |_, window, _| {
+            assert_eq!(window.next_frame_callbacks.borrow().len(), 1)
+        })
+        .unwrap();
+    assert_eq!(draws.get(), 1);
+    host.0.ready.set(true);
+    handle.resource_ready();
+    host.drain();
+    handle.request_frame(RequestFrameOptions {
+        require_presentation: true,
+        ..Default::default()
+    });
+    host.drain();
+    assert_eq!(callbacks.get(), 1);
+    assert_eq!(
+        draws.get(),
+        2,
+        "an accepted cached scene still uploads a real overlay"
+    );
+}
+
+#[gpui::test]
+fn core_keeps_callbacks_hits_and_leases_until_an_accepted_successor(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (platform_window, handle, draws) = backend(&host);
+    let rendered = Rc::new(Cell::new(0));
+    let presses = Rc::new(RefCell::new(Vec::new()));
+    let dropped = Rc::new(Cell::new(0));
+    let window = cx.update(|app| {
+        app.mode = crate::app::GpuiMode::Production;
+        app.open_platform_window(
+            WindowOptions::default(),
+            Box::new(platform_window),
+            |window, app| {
+                let native = NativeView::with_attachment(window, app, |_| {
+                    Ok(Box::new(Attachment(dropped.clone())))
+                })
+                .unwrap();
+                let focus = app.focus_handle();
+                window.focus(&focus, app);
+                app.new(|_| View {
+                    focus,
+                    revision: 1,
+                    rendered: rendered.clone(),
+                    presses: presses.clone(),
+                    native_view: Some(native),
+                })
+            },
+        )
+        .unwrap()
+    });
+    assert_eq!(draws.get(), 1);
+    assert_eq!(rendered.get(), 1);
+    // Remove the native view from the model while capacity is unavailable.
+    host.0.ready.set(false);
+    window
+        .update(cx, |view, window, cx| {
+            view.revision = 2;
+            if let Some(native) = view.native_view.take() {
+                window.set_native_view_corner_radius(&native, px(50.));
+            }
+            window.refresh();
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(draws.get(), 1);
+    assert_eq!(rendered.get(), 1);
+    assert_eq!(
+        dropped.get(),
+        0,
+        "the accepted native placement retains its attachment"
+    );
+    let accepted = window
+        .update(cx, |_, window, _| {
+            window
+                .rendered_frame
+                .scene
+                .attached_native_views()
+                .next()
+                .unwrap()
+                .id
+        })
+        .unwrap();
+    let query = Rc::new(RefCell::new(None));
+    let reply = query.clone();
+    handle.hit_test_native_view(1, point(px(101.), px(1.)), move |result| {
+        *reply.borrow_mut() = Some(result.unwrap());
+    });
+    handle.dispatch_input(key(), |result| {
+        result.unwrap();
+    });
+    handle.dispatch_input(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(10.), px(10.)),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        |result| {
+            result.unwrap();
+        },
+    );
+    host.drain();
+    assert_eq!(*query.borrow(), Some(Some(accepted)));
+    assert_eq!(
+        *presses.borrow(),
+        vec![1, 1],
+        "backpressure must preserve accepted key and pointer callbacks"
+    );
+    assert_eq!(rendered.get(), 1);
+    host.0.ready.set(true);
+    handle.resource_ready();
+    host.drain();
+    handle.request_frame(RequestFrameOptions {
+        require_presentation: true,
+        ..Default::default()
+    });
+    host.drain();
+    assert_eq!(dropped.get(), 1);
+    assert_eq!(host.0.submissions.borrow().last().unwrap().generation, 2);
+    assert_eq!(
+        draws.get(),
+        2,
+        "precommit submission must not be presented twice"
+    );
+}

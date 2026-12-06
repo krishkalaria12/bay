@@ -79,8 +79,8 @@ mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use liquid_glass::PaintLiquidGlass;
-use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
+use native_view::{NativeViewHitSnapshot, NativeViewState};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -1417,6 +1417,11 @@ pub struct Window {
     /// hitbox it inserted, which holds the hitboxes inserted after it.
     pub(crate) hitbox_owners: HitboxOwners,
     native_views: Vec<std::rc::Weak<NativeViewState>>,
+    // Keep the host's last accepted placements alive until an accepted successor replaces them.
+    accepted_native_views: Vec<Rc<NativeViewState>>,
+    presented_in_draw: bool,
+    frame_submission_failed: bool,
+    accepted_native_hit_test: Option<NativeViewHitSnapshot>,
     next_native_view_id: u64,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -1815,6 +1820,7 @@ impl Window {
     pub(crate) fn new(
         handle: AnyWindowHandle,
         options: WindowOptions,
+        supplied_platform_window: Option<Box<dyn PlatformWindow>>,
         cx: &mut App,
     ) -> Result<Self> {
         let WindowOptions {
@@ -1869,31 +1875,37 @@ impl Window {
         let active_window_bounds = active_window_placement
             .filter(|(active_display_id, _)| *active_display_id == display_id)
             .map(|(_, bounds)| bounds);
-        let window_bounds = window_bounds
+        let mut window_bounds = window_bounds
             .unwrap_or_else(|| default_bounds(active_window_bounds, display.as_deref()));
-        let mut platform_window = cx.platform.open_window(
-            handle,
-            WindowParams {
-                bounds: window_bounds.get_bounds(),
-                titlebar,
-                kind,
-                is_movable,
-                app_owns_titlebar_drag,
-                is_resizable,
-                is_minimizable,
-                focus,
-                show,
-                display_id,
-                window_min_size,
-                app_id: app_id.clone(),
-                icon,
-                #[cfg(target_os = "macos")]
-                tabbing_identifier,
-                #[cfg(target_os = "macos")]
-                use_display_p3,
-                host_window,
-            },
-        )?;
+        let supplied = supplied_platform_window.is_some();
+        let mut platform_window = if let Some(window) = supplied_platform_window {
+            window_bounds = window.window_bounds();
+            window
+        } else {
+            cx.platform.open_window(
+                handle,
+                WindowParams {
+                    bounds: window_bounds.get_bounds(),
+                    titlebar,
+                    kind,
+                    is_movable,
+                    app_owns_titlebar_drag,
+                    is_resizable,
+                    is_minimizable,
+                    focus,
+                    show,
+                    display_id,
+                    window_min_size,
+                    app_id: app_id.clone(),
+                    icon,
+                    #[cfg(target_os = "macos")]
+                    tabbing_identifier,
+                    #[cfg(target_os = "macos")]
+                    use_display_p3,
+                    host_window,
+                },
+            )?
+        };
         if keeps_key_appearance {
             platform_window.set_keeps_key_appearance(true);
         }
@@ -1928,10 +1940,12 @@ impl Window {
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
         platform_window.set_background_appearance(window_background);
 
-        match window_bounds {
-            WindowBounds::Fullscreen(_) => platform_window.toggle_fullscreen(),
-            WindowBounds::Maximized(_) => platform_window.zoom(),
-            WindowBounds::Windowed(_) => {}
+        if !supplied {
+            match window_bounds {
+                WindowBounds::Fullscreen(_) => platform_window.toggle_fullscreen(),
+                WindowBounds::Maximized(_) => platform_window.zoom(),
+                WindowBounds::Windowed(_) => {}
+            }
         }
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
@@ -2226,6 +2240,18 @@ impl Window {
                     return;
                 }
 
+                // Reserve before next-frame callbacks can mutate state. Hosted backends
+                // coalesce repeated reservations until draw consumes the slot.
+                let capacity = !has_frame_demand
+                    || handle
+                        .update(&mut cx, |_, window, _| {
+                            window.platform_window.reserve_frame() != Some(false)
+                        })
+                        .unwrap_or(false);
+                if !capacity {
+                    deferred_force_render |= force_render;
+                    return;
+                }
                 let pending_next_frame_callbacks = next_frame_callbacks.take();
                 if !pending_next_frame_callbacks.is_empty() {
                     handle
@@ -2262,13 +2288,17 @@ impl Window {
                                     window.refresh();
                                 }
                                 let arena_clear_needed = window.draw(cx);
-                                window.advance_scene_animations(cx);
-                                window.present();
+                                if !window.presented_in_draw {
+                                    window.advance_scene_animations(cx);
+                                }
+                                let presented = window.present(window.presented_in_draw);
                                 arena_clear_needed.clear(cx);
-                                window.report_presented_frame(
-                                    request_frame_options.target_presented_at,
-                                    cx,
-                                );
+                                if presented {
+                                    window.report_presented_frame(
+                                        request_frame_options.target_presented_at,
+                                        cx,
+                                    );
+                                }
                             })
                             .with_context(|| {
                                 format!(
@@ -2282,11 +2312,12 @@ impl Window {
                     handle
                         .update(&mut cx, |_, window, cx| {
                             window.advance_scene_animations(cx);
-                            window.present();
-                            window.report_presented_frame(
-                                request_frame_options.target_presented_at,
-                                cx,
-                            );
+                            if window.present(false) {
+                                window.report_presented_frame(
+                                    request_frame_options.target_presented_at,
+                                    cx,
+                                );
+                            }
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -2618,7 +2649,9 @@ impl Window {
             platform_window.set_app_id(&app_id);
         }
 
-        platform_window.map_window().unwrap();
+        if !supplied {
+            platform_window.map_window()?;
+        }
 
         Ok(Window {
             handle,
@@ -2654,6 +2687,10 @@ impl Window {
             pointer_events_enabled: true,
             hitbox_owners: HitboxOwners::default(),
             native_views: Vec::new(),
+            accepted_native_views: Vec::new(),
+            presented_in_draw: false,
+            frame_submission_failed: false,
+            accepted_native_hit_test: None,
             next_native_view_id: 0,
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
@@ -4196,18 +4233,20 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        self.presented_in_draw = false;
+        // Cache replay transfers callbacks out of rendered_frame. All draw paths,
+        // including dirty-key dispatch and initial setup, must reserve first.
+        let reservation = self.platform_window.reserve_frame();
+        if reservation == Some(false) || self.frame_submission_failed {
+            return arena_scope.exit(&cx.element_arena);
+        }
         let draw_start = self.measures_frames().then(Instant::now);
         self.draw_phases = None;
-        // Drain every draw in profiler builds so a previous frame's
-        // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
         let frame_dirty = self.invalidator.take_frame_dirty();
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_draw();
-
-        // Set up the per-App arena for element allocation during this draw.
-        // This ensures that multiple test Apps have isolated arenas.
-        let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
         if self.platform_window.prepare_frame() {
             self.refresh();
@@ -4254,39 +4293,48 @@ impl Window {
         }
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();
-
-        // Register requested input handler with the platform window.
-        // Use .take() instead of .pop() to preserve Vec length, so that cached
-        // paint_range indices remain valid for reuse_paint on the next frame.
-        // Search backwards to find the last Some entry, since reuse_paint may
-        // have copied None slots from the previous frame. (Fixes #50456)
-        let focused_text_input = if let Some(mut input_handler) = self
-            .next_frame
-            .input_handlers
-            .iter_mut()
-            .rev()
-            .find_map(|h| h.take())
-        {
-            let accepts_text_input = input_handler.accepts_text_input(self, cx);
-            self.platform_window.set_input_handler(input_handler);
-            self.focus.filter(|_| accepts_text_input)
-        } else {
-            None
-        };
-        self.apply_text_input_configuration(cx);
-        let previous = mem::replace(&mut self.focused_text_input, focused_text_input);
-        if previous.is_some() != focused_text_input.is_some() {
-            self.platform_window
-                .text_input_state_changed(if focused_text_input.is_some() {
-                    TextInputStateChange::FocusGained
-                } else {
-                    TextInputStateChange::FocusLost
-                });
+        if reservation.is_none() {
+            self.update_platform_input_handler(cx);
         }
 
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        if reservation == Some(true) {
+            let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+            self.next_frame.scene.advance_animations(elapsed);
+        }
+        let presented = self
+            .platform_window
+            .draw_before_commit(&self.next_frame.scene);
+        if presented == Some(false) {
+            // The reservation was lost through a terminal host/render failure. The backend
+            // has disabled input and queued closure; do not publish rejected hit geometry.
+            self.frame_submission_failed = true;
+            self.presented_in_draw = false;
+            self.next_frame.clear();
+            self.invalidator.set_phase(DrawPhase::None);
+            return arena_scope.exit(&cx.element_arena);
+        }
+        if presented == Some(true) {
+            self.accepted_native_views = self
+                .native_views
+                .iter()
+                .filter_map(std::rc::Weak::upgrade)
+                .filter(|view| {
+                    self.next_frame
+                        .scene
+                        .attached_native_views()
+                        .any(|placement| placement.id == view.id())
+                })
+                .collect();
+            self.accepted_native_hit_test = Some(NativeViewHitSnapshot::capture(self));
+            self.presented_in_draw = true;
+        }
+
+        if reservation.is_some() {
+            self.update_platform_input_handler(cx);
+        }
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -4344,7 +4392,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
-        self.needs_present.set(true);
+        self.needs_present.set(presented.is_none());
 
         #[cfg(feature = "profiler")]
         {
@@ -4374,6 +4422,37 @@ impl Window {
         arena_scope.exit(&cx.element_arena)
     }
 
+    fn update_platform_input_handler(&mut self, cx: &mut App) {
+        // Register requested input handler with the platform window.
+        // Use .take() instead of .pop() to preserve Vec length, so that cached
+        // paint_range indices remain valid for reuse_paint on the next frame.
+        // Search backwards to find the last Some entry, since reuse_paint may
+        // have copied None slots from the previous frame. (Fixes #50456)
+        let focused_text_input = if let Some(mut input_handler) = self
+            .next_frame
+            .input_handlers
+            .iter_mut()
+            .rev()
+            .find_map(|h| h.take())
+        {
+            let accepts_text_input = input_handler.accepts_text_input(self, cx);
+            self.platform_window.set_input_handler(input_handler);
+            self.focus.filter(|_| accepts_text_input)
+        } else {
+            None
+        };
+        self.apply_text_input_configuration(cx);
+        let previous = mem::replace(&mut self.focused_text_input, focused_text_input);
+        if previous.is_some() != focused_text_input.is_some() {
+            self.platform_window
+                .text_input_state_changed(if focused_text_input.is_some() {
+                    TextInputStateChange::FocusGained
+                } else {
+                    TextInputStateChange::FocusLost
+                });
+        }
+    }
+
     fn record_entities_accessed(&mut self, cx: &mut App) {
         let entities = cx.entities.take_accessed();
         let handle = self.handle;
@@ -4395,12 +4474,18 @@ impl Window {
     }
 
     #[profiling::function]
-    fn present(&mut self) {
+    fn present(&mut self, already_presented: bool) -> bool {
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
+        if !already_presented
+            && !self
+                .platform_window
+                .present_scene(&self.rendered_frame.scene)
+        {
+            return false;
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -4412,13 +4497,14 @@ impl Window {
         );
         self.needs_present.set(false);
         profiling::finish_frame!();
+        true
     }
 
     /// Presents the most recently drawn frame if it hasn't been presented yet.
     #[cfg(all(test, feature = "profiler"))]
     pub fn present_if_needed(&mut self) {
         if self.needs_present.get() {
-            self.present();
+            self.present(false);
         }
     }
 
@@ -7007,6 +7093,9 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        if self.frame_submission_failed {
+            return DispatchEventResult::default();
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
@@ -7448,6 +7537,9 @@ impl Window {
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
+            if self.frame_submission_failed {
+                return;
+            }
         }
 
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);

@@ -1,6 +1,8 @@
 mod app_menu;
 mod backdrop;
+mod hosted;
 mod keyboard;
+pub use hosted::*;
 mod keystroke;
 mod platform_info;
 
@@ -1478,6 +1480,25 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_keeps_key_appearance(&self, _keeps: bool) {}
     fn set_traffic_light_origin(&self, _origin: Point<Pixels>) {}
     fn set_native_view_corner_radius(&self, _id: crate::NativeViewId, _radii: Corners<Pixels>) {}
+    /// Reserves presentation capacity before GPUI moves cached callbacks or input handlers.
+    /// `None` preserves ordinary draw/present behavior. `Some(false)` leaves the entire
+    /// rendered frame untouched. The platform must wake
+    /// the window when capacity returns, without repeatedly scheduling rejected draws.
+    fn reserve_frame(&self) -> Option<bool> {
+        None
+    }
+    /// Hosted backends may present synchronously before GPUI publishes the new frame.
+    /// `Some(true)` commits it and suppresses the later `draw`; `Some(false)` is a
+    /// terminal failure after reservation, and must disable host input and queue closure.
+    /// Ordinary backpressure must be reported by `reserve_frame`, never here.
+    fn draw_before_commit(&self, _scene: &Scene) -> Option<bool> {
+        None
+    }
+    /// Presents a cached scene. False leaves presentation demand pending.
+    fn present_scene(&self, scene: &Scene) -> bool {
+        self.draw(scene);
+        true
+    }
     fn draw(&self, scene: &Scene);
     fn schedule_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;

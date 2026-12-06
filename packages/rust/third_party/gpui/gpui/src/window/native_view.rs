@@ -33,8 +33,9 @@ impl NativeViewId {
 
 /// A view owned by the platform's UI toolkit, shown inside a GPUI window.
 ///
-/// Only macOS shows native views so far, where the view is an `NSView`.
-/// [`NativeView::new`] fails on every other platform.
+/// Toolkit views use [`NativeView::new`], which currently accepts an `NSView`
+/// on macOS. Compositor-owned pages use [`NativeView::with_attachment`] with
+/// a host registration lease instead of an OS view pointer.
 ///
 /// The view is composited beneath the window's GPUI content and shows through
 /// wherever this handle is used as an element, so elements painted after it
@@ -103,6 +104,72 @@ pub(crate) struct NativeViewState {
     _attachment: Box<dyn Any>,
 }
 
+/// Immutable hit geometry for the last compositor-accepted hosted generation.
+/// Live NativeViewState may already reflect app changes whose draw is backpressured.
+pub(super) struct NativeViewHitSnapshot {
+    hitboxes: Vec<Hitbox>,
+    views: Vec<(PaintNativeView, Option<HitboxId>)>,
+    scale_factor: f32,
+}
+
+impl NativeViewHitSnapshot {
+    pub(super) fn capture(window: &Window) -> Self {
+        Self {
+            hitboxes: window.next_frame.hitboxes.clone(),
+            views: window
+                .next_frame
+                .scene
+                .attached_native_views()
+                .map(|placement| {
+                    let holder = window
+                        .native_views
+                        .iter()
+                        .filter_map(Weak::upgrade)
+                        .find(|state| state.id == placement.id)
+                        .and_then(|state| state.holder_hitbox.get());
+                    (*placement, holder)
+                })
+                .collect(),
+            scale_factor: window.scale_factor(),
+        }
+    }
+
+    fn hit_test(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+        let mut see_through = None;
+        for hitbox in self.hitboxes.iter().rev() {
+            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            if !bounds.contains(&position) {
+                continue;
+            }
+            let Some((view, holder)) = self
+                .views
+                .iter()
+                .find(|(view, _)| view.hitbox_id == hitbox.id)
+            else {
+                if see_through == Some(hitbox.id) {
+                    continue;
+                }
+                return None;
+            };
+            let frame = to_logical(view.bounds, self.scale_factor);
+            let radii = view
+                .corner_radii
+                .map(|radius| px(radius.0 / self.scale_factor));
+            if rounded_bounds_contain(frame, radii, position) {
+                return Some(view.id);
+            }
+            see_through = *holder;
+        }
+        None
+    }
+}
+
+impl NativeViewState {
+    pub(super) fn id(&self) -> NativeViewId {
+        self.id
+    }
+}
+
 impl NativeView {
     /// Attaches a platform view to the window.
     ///
@@ -127,6 +194,19 @@ impl NativeView {
         // SAFETY: The caller upholds the platform's requirements for `view`.
         let attachment = unsafe { window.platform_window.attach_native_view(id, view) }
             .context("this platform cannot show native views")?;
+        Self::with_attachment(window, cx, |_| Ok(attachment))
+    }
+
+    /// Registers a host-owned page with a typed attachment lease, without a native pointer.
+    /// The factory associates the window-local ID with the host's page lease. The returned
+    /// attachment is retained while the handle or an accepted hosted frame still uses it.
+    pub fn with_attachment(
+        window: &mut Window,
+        cx: &mut App,
+        attach: impl FnOnce(NativeViewId) -> Result<Box<dyn Any>>,
+    ) -> Result<Self> {
+        let id = NativeViewId(window.next_native_view_id);
+        let attachment = attach(id)?;
         window.next_native_view_id += 1;
         let state = Rc::new(NativeViewState {
             id,
@@ -401,6 +481,9 @@ impl Window {
     /// see-through, so a position in one reaches whatever is beneath the view
     /// and the element that holds it.
     pub(super) fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+        if let Some(snapshot) = &self.accepted_native_hit_test {
+            return snapshot.hit_test(position);
+        }
         let mut see_through: Option<HitboxId> = None;
         for hitbox in self.rendered_frame.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);

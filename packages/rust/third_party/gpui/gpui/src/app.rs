@@ -1717,10 +1717,36 @@ impl App {
         options: crate::WindowOptions,
         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> anyhow::Result<WindowHandle<V>> {
+        self.open_window_with_backend(options, None, build_root_view)
+    }
+
+    /// Opens GPUI content in a window supplied by an external desktop host.
+    ///
+    /// The platform's `open_window` is bypassed. The supplied backend owns its renderer
+    /// and borrows the host's window; ordinary window setup and callbacks are shared.
+    pub fn open_platform_window<V: 'static + Render>(
+        &mut self,
+        options: crate::WindowOptions,
+        platform_window: Box<dyn crate::PlatformWindow>,
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> anyhow::Result<WindowHandle<V>> {
+        anyhow::ensure!(
+            options.host_window.is_none(),
+            "a supplied platform window cannot also specify host_window"
+        );
+        self.open_window_with_backend(options, Some(platform_window), build_root_view)
+    }
+
+    fn open_window_with_backend<V: 'static + Render>(
+        &mut self,
+        options: crate::WindowOptions,
+        platform_window: Option<Box<dyn crate::PlatformWindow>>,
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> anyhow::Result<WindowHandle<V>> {
         self.update(|cx| {
             let id = cx.windows.insert(None);
             let handle = WindowHandle::new(id);
-            match Window::new(handle.into(), options, cx) {
+            match Window::new(handle.into(), options, platform_window, cx) {
                 Ok(mut window) => {
                     cx.window_update_stack.push(WindowUpdateEntry {
                         window_id: id,
