@@ -97,6 +97,10 @@ typedef struct nncore_gpui_window_state {
   float mouse_x;  // DIP, content top-left
   float mouse_y;
   uint32_t modifiers;  // NNCORE_GPUI_MOD_*
+  // GPUI content screen origin uses top-left DIP, independently of the persisted
+  // bottom-left frame above. Zero when the platform has no global coordinates.
+  float content_origin_x;
+  float content_origin_y;
 } nncore_gpui_window_state;
 
 // Why a window reports its state. Several bits may be set at once.

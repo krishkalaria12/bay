@@ -467,8 +467,7 @@ bool CompositionHost::DetachPage(uint64_t id) {
   auto& page = it->second;
   page->focused = {};
   page->view->SetWebContents(nullptr);
-  if (parent_)
-    parent_->RemoveChildViewT(page->view.get());
+  auto removed = parent_ ? parent_->RemoveChildViewT(page->view.get()) : nullptr;
   page->view = nullptr;
   pages_.erase(it);
   return true;

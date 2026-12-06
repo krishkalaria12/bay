@@ -27,7 +27,7 @@ _Static_assert(sizeof(nncore_gpui_window_frame) == 40, "frame doubles");
 _Static_assert(offsetof(nncore_gpui_window_state, frame) == 8, "state frame");
 _Static_assert(offsetof(nncore_gpui_window_state, content_width) == 48,
                "state content");
-_Static_assert(sizeof(nncore_gpui_window_state) == 72, "state ABI");
+_Static_assert(sizeof(nncore_gpui_window_state) == 80, "state ABI");
 _Static_assert(sizeof(nncore_gpui_frame_params) == 24, "frame params ABI");
 _Static_assert(sizeof(nncore_gpui_str) == 16, "64-bit text");
 _Static_assert(sizeof(nncore_gpui_key_event) == 48, "64-bit key ABI");

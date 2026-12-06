@@ -447,9 +447,11 @@ void HostWindow::Detach() {
   keys_.Clear();
   pages_.clear();
   session_.reset();
-  if (root_ && root_->parent())
-    root_->parent()->RemoveChildViewT(root_.get());
+  auto removed = root_ && root_->parent()
+                     ? root_->parent()->RemoveChildViewT(root_.get())
+                     : nullptr;
   root_ = nullptr;
+  removed.reset();
   widget_ = nullptr;
   browser_ = {};
   host_->WindowDetached(this);
@@ -515,6 +517,9 @@ nncore_gpui_window_state HostWindow::State() const {
   const bool global = GlobalWindowCoordinates();
   state.frame = {global ? frame.x : 0, global ? frame.y : 0, frame.width,
                  frame.height, global};
+  const auto content_bounds = root_->GetBoundsInScreen();
+  state.content_origin_x = global ? content_bounds.x() : 0;
+  state.content_origin_y = global ? content_bounds.y() : 0;
   state.content_width = root_->width();
   state.content_height = root_->height();
   state.scale_factor = widget_->GetCompositor()->device_scale_factor();
