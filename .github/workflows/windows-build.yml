@@ -6,6 +6,7 @@ name: Windows build from source
 # it touches rather than a full build.
 #
 # Start a run: git tag windows-build-N && git push origin windows-build-N
+# GPUI uses windows-build-gpui-N tags or workflow_dispatch runtime=gpui; WebUI stays the default.
 #
 # A release is the same run with a version and publish: the installer's launch check must pass, then publish
 # (scripts/windows/publish.py) adds the installer to the release windows-v<version> and submits it to winget.
@@ -14,6 +15,11 @@ name: Windows build from source
 on:
   workflow_dispatch:
     inputs:
+      runtime:
+        description: "Desktop runtime to build"
+        type: choice
+        options: [webui, gpui]
+        default: webui
       version:
         description: "Version, X.Y.Z (default 0.1.<run number>)"
         required: false
@@ -29,12 +35,13 @@ permissions:
   actions: read
 concurrency:
   # A test build replaces the one before it, but never cancels a release.
-  group: windows-build${{ inputs.publish && '-release' || '' }}
+  group: windows-build${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}${{ inputs.publish && '-release' || '' }}
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: windows-engine-state-3
-  ENGINE_ARTIFACT: windows-engine
+  BAY_DESKTOP_RUNTIME: ${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && 'gpui' || 'webui' }}
+  STATE_ARTIFACT: windows-engine-state-3${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}
+  ENGINE_ARTIFACT: windows-engine${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}
 defaults:
   run:
     shell: pwsh
@@ -143,9 +150,9 @@ jobs:
           Remove-Item dist/engine -Recurse -Force -ErrorAction SilentlyContinue
           "No recent run built $id; compiling it"
           exit 0
-      - name: Install Rust for the native content blocker
+      - name: Install Rust for the desktop runtime
         if: env.DONE != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: x86_64-pc-windows-msvc
           # llvm-ar, llvm-nm and llvm-objcopy, which Chromium's Windows toolchain lacks (scripts/engine.py llvm_tools).
@@ -275,7 +282,7 @@ jobs:
         run: |
           $checksum = Get-Item dist/engine/*.zip.sha256
           $archive = $checksum.FullName -replace '\.sha256$', ''
-          python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine
+          python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine --runtime $env:BAY_DESKTOP_RUNTIME
       - name: Rust toolchain for bay-cli
         working-directory: packages/rust
         run: rustup toolchain install
