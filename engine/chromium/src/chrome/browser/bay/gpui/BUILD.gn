@@ -1,6 +1,12 @@
 # Copyright 2026 Bay. Apache-2.0.
 import("//testing/test.gni")
 
+# The C contract between this host and the Rust GPUI app library.
+source_set("host_abi") {
+  sources = [ "//bay/core/public/nncore_gpui_host.h" ]
+  public_deps = [ ":composition_frame" ]
+}
+
 source_set("composition_frame") {
   sources = [
     "//bay/core/public/nncore_gpui_composition.h",
@@ -44,9 +50,11 @@ test("composition_frame_unittests") {
   sources = [
     "composition_abi_compile_test.c",
     "composition_frame_unittest.cc",
+    "host_abi_compile_test.c",
   ]
   deps = [
     ":composition_frame",
+    ":host_abi",
     "//base/test:run_all_unittests",
     "//testing/gtest",
   ]
