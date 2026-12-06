@@ -65,6 +65,7 @@ mod peek;
 mod plugins;
 #[cfg(target_os = "macos")]
 mod profile_cleanup;
+#[cfg(target_os = "macos")]
 mod prompts;
 #[cfg(target_os = "macos")]
 mod routes;
