@@ -86,6 +86,7 @@ struct CompositionHost::Page {
   raw_ptr<PageTargeter, DisableDanglingPtrDetection> targeter = nullptr;
   base::CallbackListSubscription focused;
   CompositionMask mask;
+  base::WeakPtrFactory<Page> weak_factory{this};
 };
 
 CompositionHost::CompositionHost(views::View* parent,
@@ -362,19 +363,18 @@ SubmitResult CompositionHost::SubmitWithLease(
       page->view = parent_->AddChildView(std::move(view));
       page->focused =
           page->view->AddWebContentsFocusedCallback(base::BindRepeating(
-              [](base::WeakPtr<CompositionHost> host, uint64_t id,
-                 views::WebView* source) {
-                if (host && host->focused_ && source->web_contents()) {
+              [](base::WeakPtr<CompositionHost> host, base::WeakPtr<Page> mount,
+                 uint64_t id, views::WebView* source) {
+                if (host && mount && host->focused_ && source->web_contents()) {
                   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
                       FROM_HERE,
-                      base::BindOnce(&CompositionHost::OnPageFocused, host, id,
-                                     host->submitting_generation_
-                                         ? host->submitting_generation_
-                                         : host->generation_,
-                                     source->web_contents()->GetWeakPtr()));
+                      base::BindOnce(
+                          &CompositionHost::OnPageFocused, host, id, mount,
+                          source->web_contents()->GetWeakPtr()));
                 }
               },
-              weak_factory_.GetWeakPtr(), plan.id));
+              weak_factory_.GetWeakPtr(), page->weak_factory.GetWeakPtr(),
+              plan.id));
     }
     // SetWebContents observes destruction and never takes ownership.
     page->view->SetWebContents(plan.contents);
@@ -470,14 +470,15 @@ bool CompositionHost::FocusPage(uint64_t id) {
 
 void CompositionHost::OnPageFocused(
     uint64_t id,
-    uint64_t generation,
+    base::WeakPtr<Page> mount,
     base::WeakPtr<content::WebContents> contents) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto page = pages_.find(id);
   if (HostAvailable() && !submitting_generation_ &&
-      !reservations_.has_pending() && generation == generation_ && contents &&
+      !reservations_.has_pending() && mount && contents &&
       !contents->IsBeingDestroyed() &&
       page != pages_.end() &&
+      page->second.get() == mount.get() && page->second->view->HasFocus() &&
       page->second->view->web_contents() == contents.get() &&
       page_lookup_.Run(id) == contents.get() && focused_) {
     auto callback = focused_;

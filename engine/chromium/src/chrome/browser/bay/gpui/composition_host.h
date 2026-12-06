@@ -47,7 +47,7 @@ class CompositionHost final : public views::ViewObserver {
   // Must describe the last accepted generation. Rejected submissions must
   // not replace the consumer's logical hit-test scene.
   using HitTest = base::RepeatingCallback<std::optional<uint64_t>(gfx::PointF)>;
-  // Queued and revalidated against the accepted generation/page identity.
+  // Queued and revalidated against the current mount, contents and native focus.
   using Focused = base::RepeatingCallback<void(uint64_t)>;
 
   CompositionHost(views::View* parent,
@@ -93,7 +93,7 @@ class CompositionHost final : public views::ViewObserver {
   bool HostAvailable() const;
   void OnFrameReady();
   void OnPageFocused(uint64_t id,
-                     uint64_t generation,
+                     base::WeakPtr<Page> mount,
                      base::WeakPtr<content::WebContents> contents);
   SubmitResult SubmitWithLease(
       const nncore_gpui_frame& frame,

@@ -1070,7 +1070,8 @@
                 <td>Input and focus</td>
                 <td>
                   Japanese/Chinese composition in GPUI and pages; candidate windows positioned correctly; shortcuts consumed once; focus returns after overlays;
-                  clipboard, pointer capture, drag/drop and touchpad navigation pass.
+                  clipboard, pointer capture, drag/drop and touchpad navigation pass. Focus page B, submit another frame retaining B, then drain queued focus
+                  callbacks: GPUI must report B. Repeat after moving focus elsewhere, removing B or replacing its mount; stale notifications must not restore B.
                 </td>
                 <td>Every native host</td>
               </tr>
