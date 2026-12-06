@@ -20,6 +20,7 @@ test = false
 
 # Data and service dependencies are shared with future Chromium desktop hosts.
 [dependencies]
+anyhow = "1"
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-engine = { path = "../bay-engine" }
 bay-import.workspace = true
@@ -55,4 +56,8 @@ gpui_platform = { workspace = true, features = ["font-kit"] }
 gpui_platform.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_linux = { path = "../third_party/gpui/gpui_linux" }
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+
+[features]
+chromium-host-tests = ["bay-engine/chromium-host-tests"]

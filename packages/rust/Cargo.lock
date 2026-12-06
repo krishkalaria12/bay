@@ -776,6 +776,7 @@ dependencies = [
 name = "bay-app"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bay-core",
@@ -794,6 +795,7 @@ dependencies = [
  "chrono",
  "futures",
  "gpui",
+ "gpui_linux",
  "gpui_platform",
  "gpui_wgpu",
  "image",
