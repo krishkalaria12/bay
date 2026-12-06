@@ -7,7 +7,20 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $AppPath = (Resolve-Path $AppPath).Path
 $directory = Split-Path $AppPath -Parent
-foreach ($name in @('chrome.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak', 'bay-ui/index.html', 'bay-ui/native_host.mojom-webui.js')) {
+$required = @('chrome.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak')
+$runtime = 'webui'
+$appManifest = Join-Path $directory 'app-manifest.json'
+if (Test-Path $appManifest) {
+    $declared = (Get-Content $appManifest -Raw | ConvertFrom-Json).PSObject.Properties['runtime']
+    if ($declared) { $runtime = $declared.Value }
+}
+if ($runtime -eq 'gpui') {
+    & python (Join-Path $PSScriptRoot 'build-app.py') --verify $directory
+    if ($LASTEXITCODE -ne 0) { throw 'GPUI application manifest validation failed' }
+} else {
+    $required += @('bay-ui/index.html', 'bay-ui/native_host.mojom-webui.js')
+}
+foreach ($name in $required) {
     if (-not (Test-Path (Join-Path $directory $name))) { throw "Missing runtime file $name" }
 }
 $data = Join-Path ([IO.Path]::GetTempPath()) ('Bay-smoke-' + [guid]::NewGuid())

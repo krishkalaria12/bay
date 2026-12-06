@@ -15,7 +15,7 @@ log="$data/chrome_debug.log"
 [[ -n "${DISPLAY:-}" ]] || { echo "no X display; run under xvfb-run" >&2; exit 2; }
 
 failure=""
-"$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run about:blank &
+BAY_DATA_DIR="$data" "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run about:blank &
 pid=$!
 
 window=""

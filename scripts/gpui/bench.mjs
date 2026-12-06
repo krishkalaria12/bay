@@ -18,8 +18,25 @@ const fixtureTime = Date.now() - 60000;
 
 const { values: opt } = parseArgs({
   options: {
-    gpui: { type: "string", default: join(target, "gpui-release/Bay GPUI.app") },
-    rn: { type: "string", default: join(root, "apps/browser/build-ref/Build/Products/Release/Bay.app") },
+    gpui: {
+      type: "string",
+      default:
+        process.platform === "darwin"
+          ? join(target, "gpui-release/Bay GPUI.app")
+          : join(root, process.platform === "win32" ? "dist/windows-app" : "dist/linux-app"),
+    },
+    rn: {
+      type: "string",
+      default: join(
+        root,
+        process.platform === "darwin"
+          ? "apps/browser/build-ref/Build/Products/Release/Bay.app"
+          : process.platform === "win32"
+            ? "dist/windows-webui-app"
+            : "dist/linux-webui-app",
+      ),
+    },
+    webui: { type: "string" },
     runs: { type: "string", default: "3" },
     tabs: { type: "string", default: "500" },
     "live-tabs": { type: "string", default: "30" },
@@ -40,6 +57,7 @@ if (opt.help) {
   console.log(`node scripts/gpui/bench.mjs [--gpui <app>] [--rn <app>] [--runs 3] [--tabs 500] [--live-tabs 30]
   [--switches 12] [--idle 30] [--settle 15] [--paragraphs 300] [--max-swap-gb 10] [--out <new-directory>]
   [--rn-debug --metro-port 8091] [--background]
+Windows/Linux: --gpui <staged-gpui-dir> --webui <staged-webui-dir>. Uses native RSS/working sets and CPU; gates remain unverified.
 Build GPUI first: scripts/gpui/build-app.sh --release --out packages/rust/target/gpui-release
 Quick run: --runs 1 --tabs 40 --live-tabs 3 --switches 3 --idle 2 --settle 1 --paragraphs 10
 Runs activate each measured scratch app in turn and reject focus loss. --background keeps the old offscreen diagnostic.
@@ -59,7 +77,7 @@ function number(key, min, max) {
 
 opt.gpui = resolve(opt.gpui);
 
-opt.rn = resolve(opt.rn);
+opt.rn = resolve(opt.webui ?? opt.rn);
 
 const config = {
   mode: opt.background ? "background" : "foreground",
@@ -644,7 +662,11 @@ function report(results) {
   return { rows, caveats, markdown };
 }
 
-if (process.platform !== "darwin") throw new Error("the GPUI/RN comparison currently requires macOS");
+if (process.platform !== "darwin") {
+  const { desktopBench } = await import("./desktop-bench.mjs");
+  await desktopBench({ root, target, out, opt, config });
+  process.exit(0);
+}
 
 for (const app of [opt.gpui, opt.rn]) {
   const path = realpathSync(app);

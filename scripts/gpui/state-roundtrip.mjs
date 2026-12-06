@@ -8,6 +8,17 @@ import { fileURLToPath } from "node:url";
 import { launch, session, sleep } from "../lib/instance.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+if (process.platform !== "darwin") {
+  const { desktopRoundtrip } = await import("./desktop-roundtrip.mjs");
+  await desktopRoundtrip(
+    root,
+    process.argv[2] ?? join(root, process.platform === "win32" ? "dist/windows-webui-app" : "dist/linux-webui-app"),
+    process.argv[3] ?? join(root, process.platform === "win32" ? "dist/windows-app" : "dist/linux-app"),
+  );
+  process.exit(0);
+}
+
 const rn = resolve(process.argv[2] ?? join(root, "apps/browser/build-ref/Build/Products/Release/Bay.app"));
 const gpui = resolve(process.argv[3] ?? join(root, "packages/rust/target/p5-nightly-release/Bay.app"));
 
