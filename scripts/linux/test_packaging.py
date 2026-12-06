@@ -265,6 +265,40 @@ class ReleaseTests(unittest.TestCase):
             check=True, capture_output=True, text=True, env={**os.environ, **env},
         )
 
+    def test_gpui_packages_keep_the_runtime_and_declare_its_system_dependencies(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            root = pathlib.Path(temporary)
+            directory = root / "engine"
+            runtime = make_runtime(directory)
+            shutil.rmtree(runtime / "bay-ui")
+            for name in build_app.web_artifacts.GPUI_RUNTIME["linux"]:
+                (runtime / name).parent.mkdir(parents=True, exist_ok=True)
+                (runtime / name).write_text(name)
+            write_manifest(directory, id=engine.artifact_id("linux", "gpui"), lock=engine.platform_lock("linux", "gpui"))
+            cli = root / "cli"
+            cli.mkdir()
+            shutil.copy(ELF, cli / "bay")
+            (cli / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "linux-x64",
+                                                         "sha256": engine.sha256(cli / "bay")}))
+            app = root / "app"
+            build_app.stage(directory, None, app, cli, ui="gpui")
+            output = root / "packages"
+            formats = "tar,aur" + (",deb" if shutil.which("dpkg-deb") else "")
+            subprocess.run([RELEASE, "--app", app, "--version", "1.3.0", "--output", output, "--formats", formats],
+                           check=True, capture_output=True, text=True, env={**os.environ, "BAY_GPG_KEY": ""})
+            with tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz") as archive:
+                names = archive.getnames()
+                self.assertIn("bay-1.3.0/usr/share/doc/bay-browser/gpui-runtime.txt", names)
+                self.assertIn("bay-1.3.0/opt/bay/bay-cli/bay", names)
+                self.assertFalse(any("/bay-ui/" in name for name in names))
+            srcinfo = (output / "aur/.SRCINFO").read_text()
+            for name in ("fontconfig", "freetype2", "libglvnd", "libxkbcommon-x11", "wayland"):
+                self.assertIn(f"\tdepends = {name}\n", srcinfo)
+            if shutil.which("dpkg-deb"):
+                dependencies = subprocess.check_output(["dpkg-deb", "--field", output / "bay-browser_1.3.0_amd64.deb", "Depends"], text=True)
+                for name in ("libfontconfig1", "libfreetype6", "libwayland-client0", "libwayland-cursor0", "libwayland-egl1", "libxkbcommon-x11-0"):
+                    self.assertIn(name, dependencies)
+
     def listing(self, tarball):
         return {member.name: member for member in tarfile.open(tarball)}
 

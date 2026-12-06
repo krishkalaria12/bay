@@ -1,0 +1,22 @@
+Bay GPUI runtime dependencies
+
+The tarball and AppImage need the host's graphics drivers and system libraries.
+They keep Chromium's ANGLE, Vulkan loader and SwiftShader fallbacks beside Bay.
+Keep using bay-wrapper or AppRun so those bundled libraries stay on the loader path.
+
+In addition to Chromium's existing dependencies, GPUI uses Fontconfig, FreeType,
+libxkbcommon-x11, the Wayland client/cursor/EGL libraries and the system EGL loader.
+Install a Vulkan driver for the machine, such as Mesa's Vulkan drivers on supported
+Linux GPUs. A Vulkan loader alone does not provide a hardware driver.
+
+Debian/Ubuntu additions:
+  libegl1 libfontconfig1 libfreetype6 libwayland-client0 libwayland-cursor0
+  libwayland-egl1 libxkbcommon-x11-0
+
+Arch additions:
+  fontconfig freetype2 libglvnd libxkbcommon-x11 wayland
+
+The .deb and AUR package declare these dependencies. RPM also scans linked ELF
+libraries and declares the libraries opened at runtime. Nix includes its existing
+font, Wayland, XKB, EGL and Vulkan library set; Flatpak and Snap use their desktop
+runtimes. Verify the actual package on X11 and native Wayland in Phase 5.

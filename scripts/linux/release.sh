@@ -52,6 +52,17 @@ want nix && need nix-build nix && need nix-store nix && need zstd nix
 [[ -n "${BAY_GPG_KEY:-}" ]] && need gpg signing
 
 python3 "$repo/scripts/linux/build-app.py" --verify "$app" >/dev/null
+# A GPUI build (build-app.py --runtime gpui) keeps every package's identity, wrapper, sandbox and update policy, and adds
+# the libraries its renderer and windows need that Chrome's own list doesn't: xkbcommon-x11, fontconfig and FreeType,
+# which it links, and Wayland's client, cursor and EGL libraries and the system EGL, which it opens at run time, as it
+# does a Vulkan driver. The Vulkan loader ships beside the executable.
+runtime=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("runtime", "webui"))' "$app/app-manifest.json")
+deb_gpui="" rpm_gpui=() aur_gpui=""
+if [[ "$runtime" == gpui ]]; then
+  deb_gpui=", libegl1, libfontconfig1, libfreetype6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon-x11-0"
+  rpm_gpui=(--define "bay_gpui 1")
+  aur_gpui=" fontconfig freetype2 libglvnd libxkbcommon-x11 wayland"
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
@@ -63,6 +74,9 @@ root="$work/root"
 mkdir -p "$root/opt/bay" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/metainfo" \
   "$root/etc/apparmor.d" "$root/etc/bay/native-messaging-hosts" "$root/etc/bay/policies/managed" "$root/etc/bay/policies/recommended"
 cp -a "$app/." "$root/opt/bay/"
+if [[ "$runtime" == gpui ]]; then
+  install -Dm 0644 "$packaging/gpui-runtime.txt" "$root/usr/share/doc/bay-browser/gpui-runtime.txt"
+fi
 chmod 0755 "$root/opt/bay/bay-wrapper" "$root/opt/bay/chrome-sandbox"
 ln -s /opt/bay/bay-wrapper "$root/usr/bin/bay"
 install -m 0644 "$packaging/bay.desktop" "$root/usr/share/applications/bay.desktop"
@@ -104,8 +118,9 @@ Version: $version
 Architecture: amd64
 Maintainer: Krish Kalaria <https://github.com/krishkalaria12>
 Installed-Size: $(du -sk "$deb" | cut -f1)
-Depends: ca-certificates, fonts-liberation, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libc6, libcairo2, libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0 | libgtk-4-1, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0, libudev1, libvulkan1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils
-Provides: www-browser, gnome-www-browser
+Depends: ca-certificates, fonts-liberation, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libc6, libcairo2, libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0 | libgtk-4-1, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0, libudev1, libvulkan1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils$deb_gpui
+${deb_gpui:+Recommends: mesa-vulkan-drivers | vulkan-icd
+}Provides: www-browser, gnome-www-browser
 Section: web
 Priority: optional
 Homepage: https://baybrowser.in
@@ -119,7 +134,7 @@ fi
 
 if want rpm; then
   sed "s/@VERSION@/$version/" "$packaging/rpm/bay.spec.in" >"$work/bay.spec"
-  rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "_rpmdir $work/rpms" --define "bay_root $root" \
+  rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "_rpmdir $work/rpms" --define "bay_root $root" ${rpm_gpui[@]+"${rpm_gpui[@]}"} \
     --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" "$work/bay.spec"
   cp "$work/rpms/bay-browser-$version-1.x86_64.rpm" "$output/"
   artifacts+=("$output/bay-browser-$version-1.x86_64.rpm")
@@ -146,7 +161,8 @@ fi
 
 if want aur; then
   mkdir -p "$output/aur"
-  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" "$packaging/aur/PKGBUILD.in" >"$output/aur/PKGBUILD"
+  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" -e "s/@GPUI_DEPENDS@/$aur_gpui/" \
+    "$packaging/aur/PKGBUILD.in" >"$output/aur/PKGBUILD"
   srcinfo "$output/aur/PKGBUILD" >"$output/aur/.SRCINFO"
 fi
 

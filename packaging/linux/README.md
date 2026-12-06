@@ -17,6 +17,13 @@ scripts/linux/release.sh --app dist/linux-app --version 1.4.0 --output dist/linu
 (`--skip-web-build` takes an existing export), stages the app and refuses it if any ELF file has a library the loader
 can't find. `--verify DIR` rechecks a staged app.
 
+For GPUI, build the engine with `--runtime gpui`, then pass the same option to `build-app.py`. It stages the linked
+GPUI runtime without a web bundle. Packaging reads that choice from `app-manifest.json`; the package names, wrappers,
+desktop identity and update policy stay the same. The .deb and AUR metadata add GPUI's system dependencies, and RPM
+declares the libraries opened at runtime alongside its automatic ELF dependency scan. The tarball and AppImage carry
+`usr/share/doc/bay-browser/gpui-runtime.txt`, which lists the host dependencies and graphics-driver requirement.
+The existing Nix library set and Flatpak/Snap desktop runtimes supply the same font, XKB, Wayland and graphics libraries.
+
 `release.sh` writes, by default (`--formats tar,deb,rpm,appimage,aur`):
 
 | Artifact | For | Notes |
