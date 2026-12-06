@@ -643,6 +643,19 @@
           Complete Phases 0 through 4 for both Windows and Linux from macOS. The order follows code dependencies. Each phase ends with an implementation
           deliverable; Windows/Linux execution is scheduled together in Phase 5 after the full port is implemented.
         </p>
+        <div class="callout" id="commit-workflow">
+          <h3>Commit completed chunks as work progresses</h3>
+          <p>
+            Make a focused commit once a coherent, substantial piece is implemented and checked. Commit shared host contracts, widget portability, app
+            extraction and later native adapters as separate changes where they can stand on their own. Keep required dependency or lockfile updates with the
+            change that needs them.
+          </p>
+          <p>
+            Run repository lint, type checking and anti-slop checks before every commit, plus the relevant Rust formatting, Clippy and shared tests. Use a
+            short, single-line conventional commit message. Record completed chunks and remaining work here as they land; keep Windows/Linux runtime testing
+            scheduled after the full implementation.
+          </p>
+        </div>
         <article class="phase" id="phase-0">
           <div class="phase-id" aria-hidden="true">0</div>
           <div>
