@@ -370,33 +370,18 @@ impl DownloadsPanel {
                     "reveal" => (FileAction::Reveal, "The file couldn't be shown in Finder."),
                     _ => (FileAction::Copy, "The file couldn't be copied."),
                 };
-                let view = cx.weak_entity();
-                crate::platform::answer(
-                    cx,
-                    |done| crate::platform::files::perform(action, &path, done),
-                    move |ok, cx| {
-                        if !ok {
-                            let _ = view.update(cx, |view, cx| view.action_failed(message, cx));
-                        }
-                    },
-                );
+                return self.file_action(action, &path, message, window, cx, |_, _| ());
             }
             "copyPath" => bay_widgets::copy_text(&path, cx),
             "copy" => bay_widgets::copy_text(&url, cx),
             "trash" => {
-                let view = cx.weak_entity();
-                crate::platform::answer(
+                return self.file_action(
+                    FileAction::Trash,
+                    &path,
+                    "The file couldn't be moved to Trash.",
+                    window,
                     cx,
-                    |done| crate::platform::files::perform(FileAction::Trash, &path, done),
-                    move |ok, cx| {
-                        let _ = view.update(cx, |view, cx| {
-                            if ok {
-                                update_store(&view.shell, cx, |b| b.remove_download(&id));
-                            } else {
-                                view.action_failed("The file couldn't be moved to Trash.", cx);
-                            }
-                        });
-                    },
+                    move |view, cx| update_store(&view.shell, cx, |b| b.remove_download(&id)),
                 );
             }
             "remove" => update_store(&self.shell, cx, |b| b.remove_download(&id)),
@@ -404,17 +389,13 @@ impl DownloadsPanel {
                 let Some(folder) = downloads_folder() else {
                     return self.action_failed("The Downloads folder couldn't be opened.", cx);
                 };
-                let view = cx.weak_entity();
-                crate::platform::answer(
+                return self.file_action(
+                    FileAction::Open,
+                    &folder,
+                    "The Downloads folder couldn't be opened.",
+                    window,
                     cx,
-                    |done| crate::platform::files::perform(FileAction::Open, &folder, done),
-                    move |ok, cx| {
-                        if !ok {
-                            let _ = view.update(cx, |view, cx| {
-                                view.action_failed("The Downloads folder couldn't be opened.", cx)
-                            });
-                        }
-                    },
+                    |_, _| (),
                 );
             }
             "ask" => {
@@ -448,42 +429,95 @@ impl DownloadsPanel {
         cx: &mut Context<Self>,
         applied: impl FnOnce(&mut Self) + 'static,
     ) -> bool {
-        let Some(menu) = self.menu.as_mut() else {
+        let shell = self.shell.clone();
+        self.menu_action(
+            |done, cx| {
+                shell.update(cx, |shell, _| {
+                    shell.engine.call(name, profile, args, move |answer| {
+                        let failed = answer.is_null()
+                            || answer.get("error").is_some()
+                            || answer.get("ok") == Some(&Value::Bool(false));
+                        done(if failed {
+                            Err(answer
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("That action couldn't be completed. Try again.")
+                                .to_owned())
+                        } else {
+                            Ok(())
+                        });
+                    });
+                });
+            },
+            window,
+            cx,
+            move |this, _| applied(this),
+        )
+    }
+
+    fn file_action(
+        &mut self,
+        action: FileAction,
+        path: &str,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        applied: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) -> bool {
+        let message = message.to_owned();
+        self.menu_action(
+            |done, _| {
+                crate::platform::files::perform(action, path, move |ok| {
+                    done(if ok { Ok(()) } else { Err(message) });
+                })
+            },
+            window,
+            cx,
+            applied,
+        )
+    }
+
+    /// File and engine replies share the same menu identity and pending/error lifecycle.
+    fn menu_action(
+        &mut self,
+        start: impl FnOnce(Box<dyn FnOnce(Result<(), String>)>, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        applied: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) -> bool {
+        let Some(menu) = self.menu.as_mut().filter(|menu| !menu.closing) else {
             return false;
         };
         let field = menu.field.clone();
         menu.busy = true;
         menu.error = None;
-        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-        self.shell.update(cx, |shell, _| {
-            shell.engine.call(name, profile, args, move |answer| {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        start(
+            Box::new(move |answer| {
                 let _ = tx.send(answer);
-            });
-        });
+            }),
+            cx,
+        );
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let answer = rx.await.unwrap_or(Value::Null);
-            let failed = answer.is_null()
-                || answer.get("error").is_some()
-                || answer.get("ok") == Some(&Value::Bool(false));
+            let answer = rx.await.unwrap_or_else(|_| {
+                Err("That action couldn't be completed. Try again.".to_owned())
+            });
             let focus = this
                 .update(cx, |this, cx| {
-                    let current = this.menu.as_ref().is_some_and(|menu| menu.field == field);
-                    if failed {
+                    let current = this
+                        .menu
+                        .as_ref()
+                        .is_some_and(|menu| menu.field == field && !menu.closing);
+                    if let Err(message) = answer {
                         if current && let Some(menu) = this.menu.as_mut() {
                             menu.busy = false;
-                            menu.error = Some(
-                                answer
-                                    .get("error")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("That action couldn't be completed. Try again.")
-                                    .to_owned(),
-                            );
+                            menu.error = Some(message);
                             cx.notify();
                         }
                         return None;
                     }
-                    applied(this);
+                    applied(this, cx);
                     cx.notify();
                     if current {
                         this.menu = None;
