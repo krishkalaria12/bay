@@ -1,6 +1,6 @@
 // Windows/Linux launch and process accounting for Phase 5. No AppKit probes or installed profiles.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { launch, sleep } from "../lib/instance.mjs";
@@ -63,14 +63,29 @@ export async function gpuiRequest(data, command, { timeout = 15000, alive = () =
   throw new Error("GPUI harness timed out");
 }
 
+export function prepareDesktopDocuments(data, fixture) {
+  // DocumentStore::DefaultDirectory appends BayDocuments to Chromium's user-data root.
+  // The process record and GPUI dev harness still use the root passed as BAY_DATA_DIR.
+  const documents = join(data, "BayDocuments");
+  mkdirSync(documents, { recursive: true });
+
+  if (fixture) writeFileSync(join(documents, "session.json"), JSON.stringify(fixture));
+  writeFileSync(join(documents, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
+  writeFileSync(join(documents, "perf-probe"), "");
+  writeFileSync(join(documents, "dev-harness"), "");
+
+  return documents;
+}
+
 export async function launchDesktop(app, runtime, { data, background = false, fixture, env = {} }) {
+  prepareDesktopDocuments(data, fixture);
+
   const inherited = Object.fromEntries(
     ["DYLD_INSERT_LIBRARIES", "BAY_BENCH_LIBRARIES", "BAY_JS_LOCATION", "BAY_UPDATE_FEED_URL", "BAY_CHROMIUM_SWITCHES"].map((key) => [key, null]),
   );
 
   const instance = await launch(app, {
     data,
-    session: fixture,
     probe: true,
     js: "none",
     onboarded: true,

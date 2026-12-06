@@ -65,6 +65,9 @@ node scripts/gpui/state-roundtrip.mjs dist/linux-webui-app dist/linux-app
 
 On Windows, substitute `dist/windows-app` and `dist/windows-webui-app`. The state roundtrip launches WebUI, GPUI and
 WebUI sequentially on generated scratch documents. It verifies tab retention and settings written by each runtime.
+`BAY_DATA_DIR` names Chromium's scratch user-data root. Both native runtimes load persistent documents from its
+`BayDocuments` subfolder; the launcher seeds fixtures there. Process records and the GPUI request/reply harness stay
+at the scratch root. Relaunching without a fixture preserves the documents written by the preceding runtime.
 Each supplied build must live inside the checkout and pass its staging manifest verifier. Real installed profiles,
 credentials, import/sync state, updates and rollback require separate acceptance tests.
 
@@ -84,7 +87,7 @@ footprint numbers.
 For AccessKit checks, seed a scratch data directory using the existing session fixture builder:
 
 ```sh
-node --input-type=module -e "import {mkdirSync,writeFileSync} from 'node:fs'; import {session} from './scripts/lib/instance.mjs'; const d='packages/rust/target/a11y-scratch'; mkdirSync(d,{recursive:true}); writeFileSync(d+'/session.json',JSON.stringify(session({tabs:[{id:'a11y-a',url:'about:blank',title:'Example'}]})));"
+node --input-type=module -e "import {session} from './scripts/lib/instance.mjs'; import {prepareDesktopDocuments} from './scripts/gpui/desktop-platform.mjs'; prepareDesktopDocuments('packages/rust/target/a11y-scratch',session({tabs:[{id:'a11y-a',url:'about:blank',title:'Example'}]}));"
 node scripts/gpui/a11y-check.mjs --app dist/linux-app --data-dir packages/rust/target/a11y-scratch --strict --keyboard
 ```
 

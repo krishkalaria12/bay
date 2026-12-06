@@ -1,9 +1,40 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cpuSample, foregroundEvidence, gpuiRequest, inside, linuxStat, processTree, temporaryFixture, windowsProcesses } from "./desktop-platform.mjs";
+import {
+  cpuSample,
+  foregroundEvidence,
+  gpuiRequest,
+  inside,
+  linuxStat,
+  prepareDesktopDocuments,
+  processTree,
+  temporaryFixture,
+  windowsProcesses,
+} from "./desktop-platform.mjs";
+
+test("native launch seeds the host document root and preserves it across runtime relaunches", () => {
+  const data = mkdtempSync(join(tmpdir(), "bay-gpui-documents-"));
+
+  try {
+    const fixture = { tabs: [{ id: "roundtrip-a" }] };
+    const documents = prepareDesktopDocuments(data, fixture);
+    assert.equal(documents, join(data, "BayDocuments"));
+    assert.deepEqual(JSON.parse(readFileSync(join(documents, "session.json"), "utf8")), fixture);
+    assert.equal(existsSync(join(data, "session.json")), false);
+
+    for (const name of ["onboarding.json", "perf-probe", "dev-harness"]) assert.ok(existsSync(join(documents, name)), name);
+
+    const changed = { tabs: [{ id: "roundtrip-b" }] };
+    writeFileSync(join(documents, "session.json"), JSON.stringify(changed));
+    prepareDesktopDocuments(data);
+    assert.deepEqual(JSON.parse(readFileSync(join(documents, "session.json"), "utf8")), changed);
+  } finally {
+    rmSync(data, { recursive: true });
+  }
+});
 
 test("Windows CIM counters preserve creation identity and convert 100 ns CPU units", () => {
   assert.deepEqual(
