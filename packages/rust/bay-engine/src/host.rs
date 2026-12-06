@@ -261,3 +261,24 @@ mod tests {
         );
     }
 }
+
+/// Whether the app may read the person's calendars (EKAuthorizationStatus), asked without a prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarAccess {
+    NotAsked,
+    Full,
+    WriteOnly,
+    Denied,
+    Restricted,
+}
+
+/// What WebKit reports outside a page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebKitEvent {
+    /// A download as it is now (the fields of the engine's own reports, its profile with them).
+    Download(serde_json::Value),
+    /// A page asks for the camera or the microphone.
+    Permission(serde_json::Value),
+    /// It no longer does.
+    PermissionDismissed(serde_json::Value),
+}

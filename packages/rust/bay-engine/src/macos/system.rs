@@ -71,15 +71,7 @@ mod stub {
     pub(super) unsafe fn free(_: *mut c_void) {}
 }
 
-/// Whether the app may read the person's calendars (EKAuthorizationStatus), asked without a prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CalendarAccess {
-    NotAsked,
-    Full,
-    WriteOnly,
-    Denied,
-    Restricted,
-}
+pub use crate::host::CalendarAccess;
 
 pub fn calendar_access() -> CalendarAccess {
     // SAFETY: main thread; reads the status only.

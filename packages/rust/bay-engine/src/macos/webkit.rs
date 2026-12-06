@@ -6,16 +6,7 @@ use serde_json::{Value, json};
 
 use super::swift::{ask, call, subscribe};
 
-/// What WebKit reports outside a page.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-    /// A download as it is now (the fields of the engine's own reports, its profile with them).
-    Download(Value),
-    /// A page asks for the camera or the microphone.
-    Permission(Value),
-    /// It no longer does.
-    PermissionDismissed(Value),
-}
+pub use crate::host::WebKitEvent as Event;
 
 pub fn is_download(id: &str) -> bool {
     id.starts_with("wk-download-")
