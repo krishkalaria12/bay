@@ -24,7 +24,10 @@ fn script(source: &str, name: &str) -> String {
 }
 
 fn main() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo can reuse this executable across worktrees. Resolve the checkout when it runs.
+    let manifest = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
+    );
     println!("cargo:rerun-if-env-changed=SPARKLE_FRAMEWORK");
     println!("cargo:rerun-if-env-changed=BAY_DISTRIBUTION");
     let sparkle = std::env::var_os("SPARKLE_FRAMEWORK")
