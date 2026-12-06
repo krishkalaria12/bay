@@ -280,6 +280,40 @@ class ArtifactTests(unittest.TestCase):
                     build_app.stage(artifact, web, incomplete)
             self.assertFalse(incomplete.exists())
 
+    def test_gpui_app_stages_the_runtime_without_a_web_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            artifact, destination = root / "engine", root / "app"
+            manifest = self.make_artifact(artifact)
+            manifest["lock"] = engine.platform_lock("win", "gpui")
+            for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome_elf.dll", "notification_helper.exe", "resources.pak",
+                         "icudtl.dat", *build_app.web_artifacts.GPUI_RUNTIME["windows"]):
+                path = artifact / "runtime" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+                manifest["files"][f"runtime/{name}"] = engine.sha256(path)
+            (artifact / "manifest.json").write_text(json.dumps(manifest))
+            cli = root / "cli"
+            cli.mkdir()
+            (cli / "bay.exe").write_bytes(b"fixture cli")
+            (cli / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "windows-x64",
+                                                         "sha256": engine.sha256(cli / "bay.exe")}))
+            with mock.patch.object(build_app.fetch.engine, "artifact_id", return_value="fixture"):
+                with self.assertRaisesRegex(ValueError, "requires a verified CLI"):
+                    build_app.stage(artifact, None, destination, ui="gpui")
+                self.assertFalse(destination.exists())
+                build_app.stage(artifact, None, destination, cli, ui="gpui")
+            staged = build_app.web_artifacts.verify_manifest(destination)
+            self.assertEqual(staged["runtime"], "gpui")
+            self.assertTrue((destination / "Bay.exe").is_file())
+            self.assertTrue((destination / "vk_swiftshader_icd.json").is_file())
+            self.assertFalse((destination / "bay-ui").exists())
+            # A GPUI app with a WebUI bundle beside it is a mixed payload.
+            (destination / "bay-ui").mkdir()
+            (destination / "bay-ui/index.html").write_text("stale")
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                build_app.web_artifacts.verify_manifest(destination)
+
     @staticmethod
     def make_web_entry(directory):
         (directory / "index.html").write_text('<div id="root"></div><script type="module" src="/bay-native-host.js"></script><script defer src="/app.js"></script>')
@@ -371,6 +405,45 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dependency is missing"):
                 engine.archive(root, root / "missing-output")
             self.assertFalse((root / "missing-output").exists())
+
+    def test_gpui_archive_is_its_own_artifact_without_webui_bindings(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+                mock.patch.object(engine, "source_digest", return_value="digest"):
+            root = pathlib.Path(directory)
+            lock = engine.platform_lock("win", "gpui")
+            (root / "bay-engine-build.json").write_text(json.dumps({"lock": lock, "sourceDigest": "digest"}))
+            binaries = root / "chromium_git/chromium/src" / engine.LOCK["outputDirectory"]
+            binaries.mkdir(parents=True)
+            for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome.dll", "chrome_elf.dll", "notification_helper.exe",
+                         "icudtl.dat", "resources.pak", "chrome.pdb"):
+                (binaries / name).write_bytes(name.encode())
+            (binaries / "locales").mkdir()
+            (binaries / "locales/en-US.pak").write_bytes(b"en")
+            output = root / "archive"
+            # A WebUI stamp doesn't archive as GPUI, nor the reverse.
+            with self.assertRaisesRegex(RuntimeError, "sources changed"):
+                engine.archive(root, output)
+            engine.archive(root, output, runtime="gpui")
+            identifier = engine.artifact_id("win", "gpui")
+            with zipfile.ZipFile(output / f"{identifier}.zip") as archive:
+                names = archive.namelist()
+                manifest = json.loads(archive.read("manifest.json"))
+            self.assertFalse(any(name.startswith("runtime/bay-ui/") for name in names))
+            self.assertIn("runtime/locales/en-US.pak", names)
+            self.assertNotIn("mojo", manifest)
+            self.assertEqual(manifest["lock"], lock)
+            self.assertEqual(manifest["id"], identifier)
+
+    def test_verify_refuses_an_artifact_of_the_other_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self.make_artifact(directory)
+            with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):
+                fetch.verify(directory, "fixture", runtime="gpui")
+            manifest["lock"] = engine.platform_lock("win", "gpui")
+            (pathlib.Path(directory) / "manifest.json").write_text(json.dumps(manifest))
+            self.assertEqual(fetch.verify(directory, "fixture", runtime="gpui")["id"], "fixture")
+            with self.assertRaisesRegex(ValueError, "chrome-gpui build, not chrome-webui"):
+                fetch.verify(directory, "fixture")
 
     def test_signed_updater_policy_rejects_unsafe_or_incomplete_configuration(self):
         config = {"enabled": True, "version": "1.2.3", "appVersion": "1.2.3", "buildNumber": "0",

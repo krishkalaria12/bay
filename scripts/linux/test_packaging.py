@@ -88,6 +88,11 @@ class BuildAppTests(unittest.TestCase):
         make_runtime(self.engine)
         write_manifest(self.engine)
         self.web = make_web(self.root / "web")
+        self.cli = self.root / "cli"
+        self.cli.mkdir()
+        (self.cli / "bay").write_bytes(b"fixture cli")
+        (self.cli / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "linux-x64",
+                                                         "sha256": engine.sha256(self.cli / "bay")}))
 
     def test_stages_runtime_ui_and_wrapper_with_a_verifiable_manifest(self):
         app = self.root / "app"
@@ -99,6 +104,43 @@ class BuildAppTests(unittest.TestCase):
         self.assertEqual(assert_sandbox_metadata(self, app)["platform"], "linux")
         self.assertEqual((app / "engine-manifest.json").read_bytes(), (extracted / "manifest.json").read_bytes())
         build_app.fetch.verify(extracted, engine.artifact_id("linux"), platform="linux")
+
+    def make_gpui_engine(self):
+        """The fixture runtime as a GPUI build: its own pin, the GPU fallbacks, and no WebUI bindings."""
+        directory = self.root / "gpui-engine"
+        runtime = make_runtime(directory)
+        shutil.rmtree(runtime / "bay-ui")
+        for name in build_app.web_artifacts.GPUI_RUNTIME["linux"]:
+            (runtime / name).parent.mkdir(parents=True, exist_ok=True)
+            (runtime / name).write_text(name)
+        write_manifest(directory, id=engine.artifact_id("linux", "gpui"), lock=engine.platform_lock("linux", "gpui"))
+        return directory
+
+    def test_stages_a_gpui_build_without_a_web_bundle(self):
+        app = self.root / "app"
+        build_app.stage(self.make_gpui_engine(), None, app, self.cli, ui="gpui")
+        manifest = assert_sandbox_metadata(self, app)
+        self.assertEqual(manifest["runtime"], "gpui")
+        self.assertNotIn("ui", manifest)
+        self.assertFalse((app / "bay-ui").exists())
+        for name in ("bay-wrapper", "libvulkan.so.1", "libvk_swiftshader.so", "locales/en-US.pak", "ContentBlocker"):
+            self.assertTrue((app / name).exists(), name)
+        (app / "libGLESv2.so").unlink()
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            build_app.web_artifacts.verify_manifest(app)
+
+    def test_gpui_staging_refuses_a_missing_gpu_fallback_or_the_other_runtime(self):
+        gpui = self.make_gpui_engine()
+        with self.assertRaisesRegex(ValueError, "chrome-gpui build, not chrome-webui"):
+            build_app.stage(gpui, self.web, self.root / "as-webui")
+        with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):
+            build_app.stage(self.engine, None, self.root / "as-gpui", ui="gpui")
+        (gpui / "runtime/libvk_swiftshader.so").unlink()
+        write_manifest(gpui, id=engine.artifact_id("linux", "gpui"), lock=engine.platform_lock("linux", "gpui"))
+        with self.assertRaisesRegex(ValueError, "missing libvk_swiftshader.so"):
+            build_app.stage(gpui, None, self.root / "app", ui="gpui")
+        for name in ("as-webui", "as-gpui", "app"):
+            self.assertFalse((self.root / name).exists(), name)
 
     def test_staged_verification_detects_changed_installed_sandbox(self):
         app = self.root / "app"
