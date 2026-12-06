@@ -779,16 +779,24 @@
                 tests pass on Mac Metal. Readback and Chromium upload are a blocking baseline; shared GPU resources remain later optimization work.
                 <a href="https://github.com/krishkalaria12/bay/commit/9b93496d82e11590d2b27d556ba2dd40cfaa7191"><code>9b93496d8</code></a>
               </li>
+              <li>
+                Chromium reserves frame capacity before GPUI paints, binds the exact generation/size/scale, and consumes that lease during submission. Lease
+                release posts a coalesced readiness callback. Cancellation and queued focus delivery check host lifetime and stale tokens.
+                <a href="https://github.com/krishkalaria12/bay/commit/cacc9e0be884c33679e04b7f42e294a2aa8ddd36"><code>cacc9e0</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/8cd854281a5ed97f2619f587b7f8ed3c0f4f896b"><code>8cd8542</code></a>
+              </li>
             </ul>
             <p>
               Combined Mac validation passes with 1,196 workspace tests and one ignored, workspace Clippy with warnings denied, and Windows cross-target Clippy
-              for dispatch and the platform facade. Composition has twelve sanitized tests and C ABI checks. Native Windows/Linux builds and execution remain
+              for dispatch and the platform facade. Composition has 21 sanitized tests and C ABI checks. Native Windows/Linux builds and execution remain
               scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
             </p>
             <p>
               Phase 1 remains in progress. Next connect a shared hosted <code>PlatformWindow</code>, accepted-frame hit testing, browser mount and C ABI
-              callbacks, input/IME, coordinator startup and service transport. Rejected or backpressured frames must retain the previously accepted hit-test
-              scene. The complete app still needs these connections before native testing.
+              callbacks, input/IME, coordinator startup and service transport. Capacity deferral must leave the accepted input state and pending frame callbacks
+              untouched. Once painting moves cached callbacks, a render or submission failure must detach the hosted window. Acceptance means compositor
+              submission, not display presentation. The complete app still needs these connections before native testing.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
