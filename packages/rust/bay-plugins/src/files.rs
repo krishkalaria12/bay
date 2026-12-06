@@ -474,7 +474,9 @@ mod tests {
 
     #[test]
     fn the_documented_example_is_a_plugin() {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/plugins/hello-bay");
+        let example =
+            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
+                .join("../../../docs/plugins/hello-bay");
         let root = tempfile::tempdir().unwrap();
         let m = install(root.path(), &example).unwrap();
 

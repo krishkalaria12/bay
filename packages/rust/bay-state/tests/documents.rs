@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 fn fixtures(name: &str) -> DataDir {
     DataDir::new(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
             .join("tests/fixtures")
             .join(name),
     )

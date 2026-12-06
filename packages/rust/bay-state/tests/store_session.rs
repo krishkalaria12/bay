@@ -15,7 +15,7 @@ const RELOAD: f64 = 1_795_800_060_000.0;
 
 fn fixtures(name: &str) -> DataDir {
     DataDir::new(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
             .join("tests/fixtures")
             .join(name),
     )

@@ -481,7 +481,9 @@ echo step download; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
     // The installer the app ships, on an archive made here: everything it writes is in the fixture's folders.
     #[test]
     fn the_bundled_installer_installs_into_the_homes_it_is_given() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let repo =
+            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
+                .join("../../..");
         let script = std::fs::read_to_string(repo.join("apps/cli/install.sh")).unwrap();
         if cfg!(not(all(target_os = "macos", target_arch = "aarch64"))) {
             return;

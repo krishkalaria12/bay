@@ -349,9 +349,12 @@ mod tests {
 
     #[test]
     fn the_shipped_feed_is_signed_by_bays_key() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/web/public/");
-        let feed = std::fs::read(format!("{root}switches.json")).unwrap();
-        let signature = std::fs::read_to_string(format!("{root}switches.json.sig")).unwrap();
+        let root = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"),
+        )
+        .join("../../../apps/web/public");
+        let feed = std::fs::read(root.join("switches.json")).unwrap();
+        let signature = std::fs::read_to_string(root.join("switches.json.sig")).unwrap();
 
         assert!(check(&feed, &signature, "macos", "1.6.2", 0, 0).is_ok());
     }

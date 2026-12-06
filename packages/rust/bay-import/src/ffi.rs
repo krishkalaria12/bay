@@ -439,8 +439,10 @@ mod tests {
 
     #[test]
     fn history_reports_progress_and_honours_the_hosts_stop_flag() {
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../import/fixtures/home/Library/Application Support/Google/Chrome/Default");
+        let fixtures = PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"),
+        )
+        .join("../../import/fixtures/home/Library/Application Support/Google/Chrome/Default");
         let profile = tempfile::tempdir().unwrap();
         std::fs::copy(fixtures.join("History"), profile.path().join("History")).unwrap();
         let request = json!({"reader": "history", "profile": profile.path(), "chunkSize": 2});

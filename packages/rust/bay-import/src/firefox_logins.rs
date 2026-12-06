@@ -434,7 +434,7 @@ mod tests {
     }
 
     fn fixture(path: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
             .join("../../import/fixtures")
             .join(path)
     }

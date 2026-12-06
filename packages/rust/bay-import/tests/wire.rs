@@ -8,7 +8,8 @@ use bay_import::{Cancel, HistoryOptions};
 use serde_json::Value;
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../import/fixtures")
+    Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
+        .join("../../import/fixtures")
 }
 
 fn golden(name: &str) -> Value {
