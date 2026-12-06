@@ -86,6 +86,7 @@ unsafe extern "C" fn app_event(_: *mut c_void, event: *const ffi::AppEvent) {
     let event = unsafe { *event };
     let value = match event.kind {
         ffi::APP_QUIT => AppEvent::Quit,
+        ffi::APP_QUIT_CANCELLED => AppEvent::QuitCancelled,
         ffi::APP_REOPEN => AppEvent::Reopen,
         ffi::APP_ACTIVE => AppEvent::Active(true),
         ffi::APP_INACTIVE => AppEvent::Active(false),

@@ -253,6 +253,8 @@ enum {
   NNCORE_GPUI_APP_MEMORY_PRESSURE = 5,
   // text: {"urls":[...],"sourceApp":string|null}, the macOS bridge's batch.
   NNCORE_GPUI_APP_OPEN_URLS = 6,
+  // A denied preflight or beforeunload cancelled quit. Resume app work.
+  NNCORE_GPUI_APP_QUIT_CANCELLED = 7,
 };
 
 typedef struct nncore_gpui_app_event {

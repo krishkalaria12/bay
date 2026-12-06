@@ -18,6 +18,8 @@ pub type WindowSize = [f64; 2];
 pub enum AppEvent {
     /// A quit was requested. Save before answering with the host's quit reply.
     Quit,
+    /// Native quit was cancelled. Resume the saved session and background work.
+    QuitCancelled,
     /// The application was reopened with no window open.
     Reopen,
     /// The app became active or inactive, including a locked screen.
@@ -55,6 +57,7 @@ pub fn decode_app_event(message: &str) -> Option<AppEvent> {
         }
         "littleBay" => AppEvent::LittleBay,
         "quit" => AppEvent::Quit,
+        "quitCancelled" => AppEvent::QuitCancelled,
         "reopen" => AppEvent::Reopen,
         "active" => AppEvent::Active(true),
         "inactive" => AppEvent::Active(false),
@@ -226,6 +229,7 @@ mod tests {
             ("pressure:warning", AppEvent::Pressure(1)),
             ("pressure:critical", AppEvent::Pressure(2)),
             ("quit", AppEvent::Quit),
+            ("quitCancelled", AppEvent::QuitCancelled),
             ("reopen", AppEvent::Reopen),
             ("littleBay", AppEvent::LittleBay),
         ] {

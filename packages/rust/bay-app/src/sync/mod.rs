@@ -337,7 +337,23 @@ pub fn prepare_quit() {
         Ok(Ok(Err(error))) => eprintln!("bay: sync couldn't save before quitting: {error}"),
         _ => eprintln!("bay: sync couldn't finish saving before quitting"),
     }
-    handle.close();
+}
+
+/// A beforeunload denial resumes the existing worker and its store watch.
+pub fn resume_after_quit() {
+    GOING.store(false, Ordering::SeqCst);
+    if let Some(handle) = handle() {
+        handle.resume_after_quit();
+    }
+}
+
+/// The host has committed to shutdown; no later cancellation can resume work.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn stop() {
+    GOING.store(true, Ordering::SeqCst);
+    if let Some(handle) = HANDLE.with_borrow_mut(Option::take) {
+        handle.close();
+    }
 }
 
 /// Runs `then` on the main thread with a request's answer.

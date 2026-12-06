@@ -280,6 +280,15 @@ pub fn describe() -> Value {
     json!({"sharing": sharing(), "askDone": ask_done(), "title": SHARING_TITLE, "summary": SHARING_SUMMARY, "error": error()})
 }
 
+pub fn resume_after_quit() {
+    CLIENT.with_borrow_mut(|client| {
+        if let Some(client) = client.as_mut() {
+            client.client.saved.session_open = client.client.saved.sharing;
+        }
+    });
+    persist();
+}
+
 /// The scratch harness can exercise consent without reaching a real collector.
 pub fn dev(request: &Value, cx: &mut App) {
     match request.get("do").and_then(Value::as_str) {

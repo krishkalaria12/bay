@@ -317,6 +317,7 @@ pub const APP_ACTIVE: u32 = 3;
 pub const APP_INACTIVE: u32 = 4;
 pub const APP_MEMORY_PRESSURE: u32 = 5;
 pub const APP_OPEN_URLS: u32 = 6;
+pub const APP_QUIT_CANCELLED: u32 = 7;
 pub const SHOW_FOCUS: u32 = 1;
 pub const SHOW_AFTER_FIRST_FRAME: u32 = 2;
 pub const COMMAND_ACTIVATE: u32 = 1;

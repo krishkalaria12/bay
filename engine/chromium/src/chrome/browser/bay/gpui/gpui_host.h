@@ -82,6 +82,7 @@ class Host final {
   std::map<uint64_t, std::pair<nncore_gpui_task_fn, void*>> tasks_;
   uint64_t next_task_ = 0;
   base::OnceCallback<void(bool)> quit_;
+  bool preparing_quit_ = false;
   bool stopping_ = false;
   base::OneShotTimer dispatch_timer_;
 #if BUILDFLAG(IS_LINUX)

@@ -1556,6 +1556,14 @@ impl Shell {
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
+            Inbound::App(AppEvent::QuitCancelled) => {
+                if self.quitting {
+                    self.quitting = false;
+                    crate::sync::resume_after_quit();
+                    crate::telemetry::resume_after_quit();
+                    self.changed(cx);
+                }
+            }
             Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),
             Inbound::App(AppEvent::Active(active)) => {
                 let now = self.store.now();
@@ -2440,6 +2448,7 @@ pub(crate) fn refresh_later() {
 /// Releases GPUI before the embedded host's UI loop and service session shut down.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn stop() {
+    crate::sync::stop();
     let app = APP.with_borrow_mut(Option::take);
     drop(app);
     REFRESH.with_borrow_mut(|slot| *slot = None);

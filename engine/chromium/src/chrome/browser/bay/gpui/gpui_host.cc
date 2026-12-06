@@ -570,11 +570,12 @@ void Host::Emit(const char* module,
                         Borrow(json));
 }
 void Host::PrepareQuit(base::OnceCallback<void(bool)> done) {
-  if (quit_ || !app_) {
+  if (preparing_quit_ || !app_) {
     std::move(done).Run(false);
     return;
   }
   quit_ = std::move(done);
+  preparing_quit_ = true;
   nncore_gpui_app_event event{
       sizeof(event), NNCORE_GPUI_APP_QUIT, 0, {nullptr, 0}};
   app_->app_event(app_->context, &event);
@@ -585,17 +586,25 @@ void Host::ReplyQuit(bool proceed) {
       RequestQuit();
     return;
   }
-  const bool prepared = proceed && TabBroker::Get().PrepareForQuit();
-  if (prepared)
-    keep_alive_.reset();
-  std::move(quit_).Run(prepared);
+  if (!proceed || !TabBroker::Get().PrepareForQuit()) {
+    CancelQuit();
+    return;
+  }
+  keep_alive_.reset();
+  std::move(quit_).Run(true);
 }
 void Host::CancelQuit() {
+  const bool cancelled = std::exchange(preparing_quit_, false);
   if (!keep_alive_ && !stopping_)
     keep_alive_ = std::make_unique<ScopedKeepAlive>(
         KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
   if (quit_)
     std::move(quit_).Run(false);
+  if (cancelled && app_ && !stopping_) {
+    nncore_gpui_app_event event{
+        sizeof(event), NNCORE_GPUI_APP_QUIT_CANCELLED, 0, {nullptr, 0}};
+    app_->app_event(app_->context, &event);
+  }
 }
 void Host::RequestQuit() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
