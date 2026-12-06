@@ -99,6 +99,51 @@ fn subscriptions_fan_out_and_can_subscribe_again_during_delivery() {
     uninstall();
 }
 #[test]
+fn engine_events_decode_host_sessions_nested_json_before_delivery() {
+    setup();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let heard = events.clone();
+    ENGINE_SINK.with_borrow_mut(|slot| {
+        *slot = Some(Rc::new(move |event| heard.borrow_mut().push(event)));
+    });
+    for (topic, value) in [
+        (
+            "history.changed",
+            serde_json::json!({"kind":"visit", "profile":"default"}),
+        ),
+        (
+            "bookmarks.changed",
+            serde_json::json!({"kind":"add", "profile":"work"}),
+        ),
+        (
+            "downloads.changed",
+            serde_json::json!({"download":{"id":"d1"}}),
+        ),
+    ] {
+        services::emit(
+            "BayCEF".into(),
+            "onEngineEvent".into(),
+            serde_json::json!({"topic":topic, "payload":value.to_string()}),
+        );
+        drain(true);
+        let events = events.borrow();
+        let event = events.last().unwrap();
+        assert_eq!(event.topic, topic);
+        assert_eq!(event.payload, value);
+    }
+    for envelope in [
+        serde_json::json!({"topic":"history.changed", "payload":"{"}),
+        serde_json::json!({"topic":"history.changed"}),
+        serde_json::json!({"payload":"{}"}),
+    ] {
+        services::emit("BayCEF".into(), "onEngineEvent".into(), envelope);
+    }
+    drain(true);
+    assert_eq!(events.borrow().len(), 3);
+    uninstall();
+}
+
+#[test]
 fn startup_rejects_short_or_different_version_tables_before_reading_functions() {
     #[repr(C)]
     struct Prefix {

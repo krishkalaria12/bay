@@ -61,9 +61,13 @@ pub fn emit(module: String, event: String, payload: Value) {
         for handler in handlers {
             handler(&event, payload.clone());
         }
-        if module == "BayCEF" && event == "onEngineEvent" {
-            let topic = payload["topic"].as_str().unwrap_or_default().to_owned();
-            super::engine_event(topic, payload["payload"].clone());
+        if module == "BayCEF"
+            && event == "onEngineEvent"
+            && let (Some(topic), Some(json)) =
+                (payload["topic"].as_str(), payload["payload"].as_str())
+            && let Ok(value) = serde_json::from_str(json)
+        {
+            super::engine_event(topic.to_owned(), value);
         }
     });
 }
