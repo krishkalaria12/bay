@@ -13,7 +13,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
-#include "chrome/browser/bay/webui/native_host.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/profile_window.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_key_watch.h"
@@ -134,10 +134,6 @@ class WindowRegistry::Entry final : public views::WidgetObserver,
       this};
 };
 
-struct WindowRegistry::Host {
-  base::WeakPtr<NativeHost> host;
-  base::RepeatingClosure publish_host_info;
-};
 struct WindowRegistry::PendingOpen {
   raw_ptr<Profile> profile;
   std::string id;
@@ -172,20 +168,37 @@ WindowRegistry::Entry& WindowRegistry::EnsureEntry(
   entry->ObserveWidget();
   return *entry;
 }
-std::string WindowRegistry::RegisterHost(
-    BrowserWindowInterface* browser,
-    base::WeakPtr<NativeHost> host,
-    base::RepeatingClosure publish_host_info) {
-  CHECK(browser);
-  CHECK(host);
-  NativeHost* key = host.get();
-  hosts_[key] =
-      std::make_unique<Host>(std::move(host), std::move(publish_host_info));
-  OnBrowserCreated(browser);
-  return IdFor(browser);
+std::string WindowRegistry::RegisterSession(base::WeakPtr<HostSession> session) {
+  CHECK(session);
+  sessions_[session.get()] = session;
+  auto* browser = session->browser();
+  if (browser)
+    OnBrowserCreated(browser);
+  return browser ? IdFor(browser) : std::string();
 }
-void WindowRegistry::UnregisterHost(NativeHost* host) {
-  hosts_.erase(host);
+void WindowRegistry::UnregisterSession(HostSession* session) {
+  sessions_.erase(session);
+}
+std::vector<base::WeakPtr<HostSession>> WindowRegistry::Sessions() const {
+  std::vector<base::WeakPtr<HostSession>> sessions;
+  for (const auto& [raw, session] : sessions_) {
+    if (session)
+      sessions.push_back(session);
+  }
+  return sessions;
+}
+void WindowRegistry::SetCoordinatorSessionProvider(
+    CoordinatorSessionProvider provider) {
+  coordinator_session_ = std::move(provider);
+}
+base::WeakPtr<HostSession> WindowRegistry::CoordinatorSession() const {
+  auto provider = coordinator_session_;
+  auto session = provider ? provider.Run() : base::WeakPtr<HostSession>();
+  // The runtime supplies authority; the registry still rejects a window or a
+  // session that has already disconnected.
+  return session && session->is_coordinator() && sessions_.contains(session.get())
+             ? session
+             : base::WeakPtr<HostSession>();
 }
 std::string WindowRegistry::IdFor(BrowserWindowInterface* browser) const {
   auto it = entries_.find(FrameOf(browser));
@@ -200,9 +213,9 @@ bool WindowRegistry::HoldsTab(content::WebContents* contents) const {
 }
 content::WebContents* WindowRegistry::DocumentOf(
     BrowserWindowInterface* frame) const {
-  for (const auto& [host, state] : hosts_) {
-    if (host->browser() == frame)
-      return host->document_contents();
+  for (const auto& session : Sessions()) {
+    if (session && session->browser() == frame && session->document_contents())
+      return session->document_contents();
   }
   return nullptr;
 }
@@ -668,39 +681,32 @@ std::optional<gfx::Rect> WindowRegistry::Frame(const std::string& id) const {
 }
 
 void WindowRegistry::PublishHostInfo() {
-  auto* runtime = AppRuntime::GetIfStarted();
-  if (auto host =
-          runtime ? runtime->coordinator_host() : base::WeakPtr<NativeHost>())
-    host->PublishHostInfo();
-  std::vector<std::pair<base::WeakPtr<NativeHost>, base::RepeatingClosure>>
-      callbacks;
-  for (const auto& [host, state] : hosts_)
-    callbacks.emplace_back(state->host, state->publish_host_info);
-  for (auto& [host, callback] : callbacks) {
-    if (host)
-      callback.Run();
+  auto coordinator = CoordinatorSession();
+  auto sessions = Sessions();
+  if (coordinator)
+    coordinator->PublishHostInfo();
+  for (const auto& session : sessions) {
+    if (session && !session->is_coordinator())
+      session->PublishHostInfo();
   }
 }
 void WindowRegistry::Broadcast(base::DictValue event) {
-  // The coordinator hears every window; a window document its own events, for
-  // its caption and its focus.
+  // The active coordinator hears every window; a window its own events.
   if (const auto* id = event.FindString("id"))
     EmitToWindow(*id, event.Clone());
-  auto* runtime = AppRuntime::GetIfStarted();
-  if (auto host =
-          runtime ? runtime->coordinator_host() : base::WeakPtr<NativeHost>())
-    host->Emit("BayShell", "onWindowEvent", base::Value(std::move(event)));
+  if (auto coordinator = CoordinatorSession())
+    coordinator->Emit("BayShell", "onWindowEvent", base::Value(std::move(event)));
 }
 void WindowRegistry::EmitToWindow(const std::string& id,
                                   base::DictValue event) {
-  std::vector<base::WeakPtr<NativeHost>> hosts;
-  for (const auto& [host, state] : hosts_)
-    if (state->host && state->host->browser() &&
-        IdFor(state->host->browser()) == id)
-      hosts.push_back(state->host);
-  for (const auto& host : hosts) {
-    if (host)
-      host->Emit("BayShell", "onWindowEvent", base::Value(event.Clone()));
+  std::vector<base::WeakPtr<HostSession>> sessions;
+  for (const auto& session : Sessions()) {
+    if (session && session->browser() && IdFor(session->browser()) == id)
+      sessions.push_back(session);
+  }
+  for (const auto& session : sessions) {
+    if (session)
+      session->Emit("BayShell", "onWindowEvent", base::Value(event.Clone()));
   }
 }
 void WindowRegistry::BoundsChanged(BrowserWindowInterface* browser,
@@ -938,7 +944,7 @@ void WindowRegistry::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
           WindowKeyWatch::Get().AppResigned();
 #endif
-          NativeHost::EmitAppEvent("resignActive");
+          HostSession::EmitAppEvent("resignActive");
         }
       }),
       base::Milliseconds(100));

@@ -1,6 +1,5 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/webui/native_host.h"
-#include "chrome/browser/bay/webui/native_contracts.g.h"
 
 #include <set>
 #include <array>
@@ -34,7 +33,6 @@
 #include "base/trace_event/trace_event.h"
 #include "bay/core/nn_devtools_call.h"
 #include "chrome/app/chrome_command_ids.h"
-#include "chrome/browser/bay/nn_dispatch.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/clear_specks.h"
@@ -146,11 +144,11 @@ extern void (*g_bay_document_drag_enter)(content::WebContents* source,
 #endif
 #include "third_party/blink/public/common/input/web_input_event.h"
 
-extern "C" void nn_engine_set_event_sink(nn_engine_event_t sink, void* context);
-
 namespace bay {
 namespace {
 using Response = base::OnceCallback<void(const std::string&)>;
+// Document adapters used only for WebUI views, prompts and platform UI hooks.
+// Shared sessions and their engine events live in WindowRegistry.
 std::map<NativeHost*, base::WeakPtr<NativeHost>>& Hosts() {
   static base::NoDestructor<std::map<NativeHost*, base::WeakPtr<NativeHost>>>
       hosts;
@@ -229,12 +227,6 @@ void PrepareRendererForQuit(base::OnceCallback<void(bool)> completion) {
                    base::Value(base::DictValue().Set("type", "willQuit")));
 }
 #endif
-std::map<uintptr_t, base::WeakPtr<NativeHost>>& PendingOwners() {
-  static base::NoDestructor<std::map<uintptr_t, base::WeakPtr<NativeHost>>>
-      owners;
-  return *owners;
-}
-uintptr_t g_next_reply = 0;
 std::string JSON(const base::Value& value) {
   return base::WriteJson(value).value_or("null");
 }
@@ -259,65 +251,11 @@ int Number(const base::ListValue& values, size_t index, int fallback = 0) {
   const auto* value = At(values, index);
   return value && value->is_int() ? value->GetInt() : fallback;
 }
-std::optional<std::string> EngineProfilePath(const std::string& id) {
-  const bool valid =
-      id.empty() || (id.size() <= 128 &&
-                     id.find_first_not_of(
-                         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                         "0123456789-_") == std::string::npos);
-  if (!valid)
-    return std::nullopt;
-  base::FilePath root;
-  if (!base::PathService::Get(chrome::DIR_USER_DATA, &root))
-    return std::nullopt;
-  return root.AppendASCII(id.empty() ? "Default" : id).AsUTF8Unsafe();
-}
 bool Boolean(const base::ListValue& values,
              size_t index,
              bool fallback = false) {
   const auto* value = At(values, index);
   return value && value->is_bool() ? value->GetBool() : fallback;
-}
-// The hosts that get the engine's events: only the coordinator.
-std::vector<base::WeakPtr<NativeHost>> EventHosts() {
-  std::vector<base::WeakPtr<NativeHost>> hosts;
-  for (const auto& entry : Hosts()) {
-    if (entry.second && entry.second->is_coordinator())
-      hosts.push_back(entry.second);
-  }
-  return hosts;
-}
-void EmitTabStrip(base::DictValue transaction) {
-  const base::Value payload(std::move(transaction));
-  for (const auto& host : EventHosts()) {
-    if (host)
-      host->Emit("BayCEF", "onTabStrip", payload.Clone());
-  }
-}
-// A permission request goes to every window, as macOS's one document hears it:
-// the window showing the tab asks, and one the tab moves to later still can. The
-// coordinator shows no prompts.
-void EmitPermissionEvent(const char* event, base::DictValue payload) {
-  const base::Value value(std::move(payload));
-  for (const auto& [raw, host] : Hosts()) {
-    if (host && !host->is_coordinator())
-      host->Emit("BayCEF", event, value.Clone());
-  }
-}
-// Tab sleeping runs in window documents.
-void EmitSystemState(base::DictValue state) {
-  const base::Value value(std::move(state));
-  for (const auto& [raw, host] : Hosts()) {
-    if (host)
-      host->Emit("BayCEF", "onSystemState", value.Clone());
-  }
-}
-void EmitDownload(base::DictValue download) {
-  const base::Value payload(std::move(download));
-  for (const auto& host : EventHosts()) {
-    if (host)
-      host->Emit("BayCEF", "onDownload", payload.Clone());
-  }
 }
 // The window that asks about an extension install: the one showing the tab
 // that asked, else the one used last. One window document only, so the prompt
@@ -352,46 +290,6 @@ base::WeakPtr<NativeHost> PromptWindow(content::WebContents* parent,
                base::Value(std::move(prompt)));
   return target->GetWeakPtr();
 }
-void EngineEvent(void*, const char* topic, const char* json) {
-  TRACE_EVENT("browser", "Bay.EngineEvent", "topic", topic ? topic : "");
-  // The NN engine guarantees UI-thread delivery. Hosts and Mojo remotes are
-  // deliberately UI-thread confined; a background event source must post here.
-  auto parsed =
-      base::JSONReader::ReadDict(json ? json : "{}", base::JSON_PARSE_RFC);
-  if (!parsed)
-    return;
-  if (PageMessageEvents::HandleEngineEvent(topic ? topic : "", *parsed) ||
-      PageLifecycleEvents::HandleEngineEvent(topic ? topic : "", *parsed))
-    return;
-  if (const auto* path = parsed->FindString("profile")) {
-    const auto name =
-#if BUILDFLAG(IS_WIN)
-        base::FilePath::FromUTF8Unsafe(*path).BaseName().AsUTF8Unsafe();
-#else
-        base::FilePath(*path).BaseName().value();
-#endif
-    parsed->Set("profile", name == "Default" ? "" : name);
-  }
-  const std::string normalized_json = JSON(*parsed);
-  for (const auto& host : EventHosts()) {
-    if (host)
-      host->Emit("BayCEF", "onEngineEvent",
-                 base::Value(base::DictValue()
-                                 .Set("topic", topic)
-                                 .Set("payload", normalized_json)));
-  }
-  // Downloads also keep the profile they're in, for their controls.
-  const std::string_view name(topic ? topic : "");
-  const auto* profile = parsed->FindString("profile");
-  if (name == "downloads.changed") {
-    if (const auto* download = parsed->FindDict("download"))
-      EmitDownload(
-          DownloadControls::Get().Adopt(*download, profile ? *profile : ""));
-  } else if (name == "downloads.removed") {
-    if (const auto* id = parsed->FindString("id"))
-      DownloadControls::Get().Forget(*id);
-  }
-}
 int TabId(content::WebContents* contents) {
   return sessions::SessionTabHelper::IdForTab(contents).id();
 }
@@ -399,12 +297,7 @@ int TabId(content::WebContents* contents) {
 void HostEvent(const std::string& module,
                const std::string& event,
                const base::Value& payload) {
-  std::vector<base::WeakPtr<NativeHost>> hosts;
-  for (const auto& entry : Hosts())
-    hosts.push_back(entry.second);
-  for (const auto& host : hosts)
-    if (host && host->is_coordinator())
-      host->Emit(module.c_str(), event.c_str(), payload.Clone());
+  HostSession::EmitToCoordinators(module.c_str(), event.c_str(), payload);
 }
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -874,11 +767,7 @@ static void RunFromAnyApp(const char* command) {
   }
 }
 void NativeHost::EmitAppEvent(const char* type) {
-  for (const auto& [owner, host] : Hosts()) {
-    if (host)
-      host->Emit("BayShell", "onAppEvent",
-                 base::Value(base::DictValue().Set("type", type)));
-  }
+  HostSession::EmitAppEvent(type);
 }
 void NativeHost::InstallCloseHooks() {
   static const bool installed = [] {
@@ -959,18 +848,21 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
       context_(std::move(context)) {
   CHECK(context_.profile());
   CHECK_EQ(frame.GetBrowserContext(), context_.profile());
+  session_ = std::make_unique<HostSession>(context_);
+  session_->SetDocument(document_contents()->GetWeakPtr());
+  session_->SetHostInfoChangedCallback(
+      base::BindRepeating(&NativeHost::PublishHostInfo, GetWeakPtr()));
+  // AppRuntime remains the authority for the active WebUI coordinator.
+  WindowRegistry::Get().SetCoordinatorSessionProvider(base::BindRepeating([] {
+    auto* runtime = AppRuntime::GetIfStarted();
+    auto host = runtime ? runtime->coordinator_host() : base::WeakPtr<NativeHost>();
+    return host ? host->session().GetWeakPtr() : base::WeakPtr<HostSession>();
+  }));
   Hosts()[this] = GetWeakPtr();
-  if (Hosts().size() == 1)
-    nn_engine_set_event_sink(&EngineEvent, nullptr);
-  // Every Bay profile reports its downloads from now on (macOS NNCoreHost
-  // watchDownloads), whichever host asks first.
-  DownloadControls::Get().Start(base::BindRepeating(&EmitDownload));
-  TabStripMirror::Get().Start(base::BindRepeating(&EmitTabStrip));
   // Chrome's extension install prompts are Bay's (macOS nncore
   // HostExtensionInstallPrompt).
   InstallPrompts::Get().Start(base::BindRepeating(&PromptWindow));
   DisplayMediaPicker::Start(base::BindRepeating(&NativeHost::EmitDisplayMediaRequest));
-  PermissionPrompts::Start(base::BindRepeating(&EmitPermissionEvent));
   ExternalAppPrompts::Start(base::BindRepeating(&NativeHost::EmitToView));
   ContextSearch::Start(base::BindRepeating(&NativeHost::EmitToView));
   FormPrompts::Start(
@@ -1004,7 +896,7 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
                           !TabBroker::Get().IsCurrent(contents.get(), lease) ||
                           host->ContentsForTag(tag) != contents.get())
                         return;
-                      host->engine_services_->TrackTab(contents.get());
+                      host->session_->engine_services().TrackTab(contents.get());
                       auto* handle = guest_contents::GuestContentsHandle::
                           CreateForWebContents(contents.get());
                       host->ViewEvent(tag, "__surfaceChanged", base::DictValue()
@@ -1017,20 +909,6 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
   PageMenu::Start();
   DeviceChoosers::Start(base::BindRepeating(&NativeHost::EmitChromeUI));
   CastDialogs::Start(base::BindRepeating(&NativeHost::EmitChromeUI));
-  SystemState::Get().Start(base::BindRepeating(&EmitSystemState));
-  browser_services_ = std::make_unique<BrowserServices>(
-      context_,
-      base::BindRepeating(&NativeHost::InvokeBrowserEngine, GetWeakPtr()),
-      base::BindRepeating(
-          [](base::WeakPtr<NativeHost> host, const char* module,
-             const char* event, base::DictValue payload) {
-            if (host)
-              host->Emit(module, event, base::Value(std::move(payload)));
-          },
-          GetWeakPtr()));
-  engine_services_ = std::make_unique<EngineServices>(
-      context_,
-      base::BindRepeating(&NativeHost::InvokeBrowserEngine, GetWeakPtr()));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   InstallCloseHooks();
   user_scripts_ = std::make_unique<UserScripts>(
@@ -1102,11 +980,6 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
       },
       GetWeakPtr()));
 #endif
-  if (context_.window()) {
-    WindowRegistry::Get().RegisterHost(
-        context_.window(), GetWeakPtr(),
-        base::BindRepeating(&NativeHost::PublishHostInfo, GetWeakPtr()));
-  }
 }
 content::WebContents* NativeHost::document_contents() const {
   return content::WebContents::FromRenderFrameHost(&render_frame_host());
@@ -1125,9 +998,8 @@ NativeHost::~NativeHost() {
   if (PendingQuit().owner.get() == this)
     CompleteQuitPreparation(false);
 #endif
-  WindowRegistry::Get().UnregisterHost(this);
-  for (const auto& entry : pending_)
-    PendingOwners().erase(entry.first);
+  weak_factory_.InvalidateWeakPtrs();
+  session_.reset();
   Hosts().erase(this);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   bool notification_client = false;
@@ -1140,15 +1012,13 @@ NativeHost::~NativeHost() {
   if (!notification_client)
     Notifications::Get().SetEventSink({});
 #endif
-  if (Hosts().empty())
-    nn_engine_set_event_sink(nullptr, nullptr);
 }
 base::DictValue NativeHost::Info() const {
   base::ListValue modules;
   for (const char* name :
        {"BayApp", "BayCEF", "BayEasel", "BayShell", "BayWebView"})
     modules.Append(name);
-  for (const auto& module : browser_services_->Modules())
+  for (const auto& module : session_->browser_services().Modules())
     modules.Append(module.Clone());
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   modules.Append("BayKeychain");
@@ -1230,12 +1100,12 @@ base::DictValue NativeHost::Info() const {
 #if BUILDFLAG(IS_WIN)
   shell.Set("backdrop", FrameWin::BackdropEnabled() ? "mica" : "solid");
 #endif
-  auto engine_methods = browser_services_->SupportedMethods();
+  auto engine_methods = session_->browser_services().SupportedMethods();
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   for (auto& method : Keychain::SupportedMethods())
     engine_methods.Append(std::move(method));
 #endif
-  for (const auto& method : engine_services_->SupportedMethods())
+  for (const auto& method : session_->engine_services().SupportedMethods())
     engine_methods.Append(method.Clone());
 #if BUILDFLAG(IS_LINUX)
   for (auto& method : Notifications::SupportedMethods())
@@ -1334,9 +1204,9 @@ base::DictValue NativeHost::Info() const {
   auto methods = platform_services_->SupportedMethods();
   for (auto& method : Keychain::SupportedMethods())
     methods.Append(std::move(method));
-  for (const auto& method : browser_services_->SupportedMethods())
+  for (const auto& method : session_->browser_services().SupportedMethods())
     methods.Append(method.Clone());
-  for (const auto& method : engine_services_->SupportedMethods())
+  for (const auto& method : session_->engine_services().SupportedMethods())
     methods.Append(method.Clone());
   methods.Append("BayShell.windowFrame");
   for (const auto* method :
@@ -1446,6 +1316,20 @@ void NativeHost::SetClient(
     mojo::PendingRemote<mojom::NativeHostClient> client) {
   client_.reset();
   client_.Bind(std::move(client));
+  session_->SetEventSink(
+      base::BindRepeating(&NativeHost::SendEvent, GetWeakPtr()));
+  client_.set_disconnect_handler(base::BindOnce(
+      [](base::WeakPtr<NativeHost> host) {
+        if (!host)
+          return;
+        host->session_->SetEventSink({});
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+        host->appearance_->SetEventSink({});
+#if BUILDFLAG(IS_LINUX)
+        host->button_layout_->SetEventSink({});
+#endif
+#endif
+      }, GetWeakPtr()));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (!appearance_)
     appearance_ = std::make_unique<ShellAppearance>(context_);
@@ -1469,16 +1353,6 @@ void NativeHost::SetClient(
       },
       GetWeakPtr()));
 #endif
-  client_.set_disconnect_handler(base::BindOnce(
-      [](base::WeakPtr<NativeHost> host) {
-        if (host) {
-          host->appearance_->SetEventSink({});
-#if BUILDFLAG(IS_LINUX)
-          host->button_layout_->SetEventSink({});
-#endif
-        }
-      },
-      GetWeakPtr()));
   if (is_coordinator()) {
     // Activation can arrive before the trusted document connects. Drain only
     // after its Mojo client is bound; the renderer retains startup responses
@@ -1494,6 +1368,10 @@ void NativeHost::SetClient(
 void NativeHost::Emit(const char* module,
                       const char* event,
                       base::Value payload) {
+  session_->Emit(module, event, std::move(payload));
+}
+void NativeHost::SendEvent(const char* module, const char* event,
+                           base::Value payload) {
   if (!client_)
     return;
   TRACE_EVENT("browser", "Bay.NativeHost.Emit", "module", module, "event",
@@ -1553,71 +1431,6 @@ content::WebContents* NativeHost::ContentsForTag(int tag) const {
              ? found->second->contents()
              : nullptr;
 }
-void NativeHost::InvokeEngine(const std::string& name,
-                              const std::string& profile,
-                              base::DictValue args,
-                              bool raw_json,
-                              InvokeCallback callback) {
-  if (!context_.profile()) {
-    std::move(callback).Run(Failure("profile_unavailable",
-                                    "The host profile is no longer available"));
-    return;
-  }
-  const uintptr_t token = ++g_next_reply;
-  pending_.emplace(token, std::make_pair(raw_json, std::move(callback)));
-  PendingOwners()[token] = GetWeakPtr();
-  const std::string json = JSON(args);
-  if (!DispatchEngineCall(
-          name, profile.c_str(), json.c_str(),
-          [](void* context, const char* json) {
-            auto found =
-                PendingOwners().find(reinterpret_cast<uintptr_t>(context));
-            if (found == PendingOwners().end())
-              return;
-            auto owner = found->second;
-            PendingOwners().erase(found);
-            if (owner)
-              owner->CompleteEngine(reinterpret_cast<uintptr_t>(context), json);
-          },
-          reinterpret_cast<void*>(token))) {
-    CompleteEngine(token, "{\"error\":\"engine call unavailable\"}");
-    PendingOwners().erase(token);
-  }
-}
-void NativeHost::InvokeBrowserEngine(const std::string& name,
-                                     const std::string& profile_id,
-                                     base::DictValue args,
-                                     InvokeCallback callback) {
-  const auto profile = EngineProfilePath(profile_id);
-  if (!profile) {
-    std::move(callback).Run(
-        Failure("invalid_profile", "Invalid Bay profile identifier"));
-    return;
-  }
-  InvokeEngine(name, *profile, std::move(args), false, std::move(callback));
-}
-void NativeHost::CompleteEngine(uintptr_t token, const char* json) {
-  auto found = pending_.find(token);
-  if (found == pending_.end())
-    return;
-  auto [raw_json, callback] = std::move(found->second);
-  pending_.erase(found);
-  auto result =
-      base::JSONReader::Read(json ? json : "{}", base::JSON_PARSE_RFC);
-  if (!result) {
-    std::move(callback).Run(
-        Failure("invalid_result", "engine returned invalid JSON"));
-    return;
-  }
-  if (!raw_json && result->is_dict()) {
-    if (const auto* error = result->GetDict().FindString("error")) {
-      std::move(callback).Run(Failure("engine_error", *error));
-      return;
-    }
-  }
-  std::move(callback).Run(
-      Success(raw_json ? base::Value(json) : std::move(*result)));
-}
 #if BUILDFLAG(IS_LINUX)
 void NativeHost::ChooseImportFile(const base::ListValue& args,
                                   InvokeCallback callback) {
@@ -1671,30 +1484,10 @@ void NativeHost::Invoke(const std::string& module,
   // The call's synchronous part; the document times the round trip.
   TRACE_EVENT("browser", "Bay.NativeHost.Invoke", "module", module, "method",
               method, "bytes", args_json.size());
-  if (!context_.profile()) {
-    std::move(callback).Run(Failure("profile_unavailable",
-                                    "The host profile is no longer available"));
+  auto parsed = session_->ParseArguments(module, method, args_json, callback);
+  if (!parsed)
     return;
-  }
-  auto parsed = base::JSONReader::Read(args_json, base::JSON_PARSE_RFC);
-  if (!parsed || !parsed->is_list()) {
-    std::move(callback).Run(
-        Failure("invalid_args", "native arguments must be an array"));
-    return;
-  }
-  const auto& args = parsed->GetList();
-  const auto* contract = contracts::FindMethod(module, method);
-  if (!contract) {
-    std::move(callback).Run(Failure("unknown_method", "Unknown native method"));
-    return;
-  }
-  if (args.size() < contract->min_args ||
-      (contract->max_args >= 0 &&
-       args.size() > static_cast<size_t>(contract->max_args))) {
-    std::move(callback).Run(
-        Failure("invalid_args", "Invalid native argument count"));
-    return;
-  }
+  const auto& args = *parsed;
   if (module == "BayCEF" && method == "finishPageOpen") {
     const auto* offer = At(args, 0);
     const auto* target = At(args, 1);
@@ -1738,14 +1531,16 @@ void NativeHost::Invoke(const std::string& module,
   if (keychain_->Dispatch(module, method, args, callback))
     return;
 #endif
-  if (browser_services_->DispatchBrowserModule(module, method, args, callback))
+  if (session_->browser_services().DispatchBrowserModule(module, method, args,
+                                                        callback))
     return;
 #if BUILDFLAG(IS_LINUX)
   // Ahead of the engine facade, which answers every other BayCEF method.
   if (secret_storage_->Dispatch(module, method, args, callback))
     return;
 #endif
-  if (engine_services_->DispatchEngineModule(module, method, args, callback))
+  if (session_->engine_services().DispatchEngineModule(module, method, args,
+                                                      callback))
     return;
 #if BUILDFLAG(IS_LINUX)
   // These services do not depend on Windows platform initialization. The
@@ -1852,27 +1647,7 @@ void NativeHost::Invoke(const std::string& module,
     return;
 #endif
   if (module == "BayCEF" && method == "engineCall") {
-    if (!IsWebEngineCall(Text(args, 0))) {
-      std::move(callback).Run(
-          Failure("unsupported_engine_call",
-                  "This engine operation is not exposed to JavaScript"));
-      return;
-    }
-    auto arguments = base::JSONReader::ReadDict(
-        Text(args, 2).empty() ? "{}" : Text(args, 2), base::JSON_PARSE_RFC);
-    if (!arguments) {
-      std::move(callback).Run(
-          Failure("invalid_args", "engine arguments must be an object"));
-      return;
-    }
-    const auto profile = EngineProfilePath(Text(args, 1));
-    if (!profile) {
-      std::move(callback).Run(Failure(
-          "invalid_profile", "The profile must be a Bay profile identifier"));
-      return;
-    }
-    InvokeEngine(Text(args, 0), *profile, std::move(*arguments), true,
-                 std::move(callback));
+    session_->InvokeWebEngine(args, std::move(callback));
     return;
   }
   if (module == "BayCEF" && method == "engineInfo") {
@@ -2140,74 +1915,8 @@ void NativeHost::Invoke(const std::string& module,
     std::move(callback).Run(Success());
     return;
   }
-  if (module == "BayShell") {
-    auto& windows = WindowRegistry::Get();
-    if (method == "windowIds") {
-      std::move(callback).Run(Success(base::Value(windows.Ids())));
-      return;
-    }
-    if (method == "windowFrame") {
-      const auto frame = windows.Frame(Text(args, 0));
-      std::move(callback).Run(
-          Success(frame ? base::Value(base::ListValue()
-                                          .Append(frame->x())
-                                          .Append(frame->y())
-                                          .Append(frame->width())
-                                          .Append(frame->height()))
-                        : base::Value()));
-      return;
-    }
-    if (method == "windowState") {
-      auto state = windows.State(Text(args, 0));
-      std::move(callback).Run(
-          state ? Success(base::Value(std::move(*state)))
-                : Failure("window_error", "Unknown window id"));
-      return;
-    }
-    std::optional<WindowRegistry::Result> result;
-    if (method == "openWindow") {
-      if (context_.is_window() && !context_.window()) {
-        std::move(callback).Run(Failure(
-            "window_required", "The requesting window is no longer available"));
-        return;
-      }
-      const auto* options = At(args, 1);
-      if (!options || !options->is_dict()) {
-        std::move(callback).Run(
-            Failure("invalid_args", "Window options required"));
-        return;
-      }
-      const auto id = Text(args, 0);
-      // The coordinator opens browser windows from accepted state, and any
-      // window opens a utility window, which has no record in that state.
-      const auto* kind = options->GetDict().FindString("kind");
-      const bool utility = kind && IsUtilityWindowKind(*kind);
-      if (!windows.Find(id) && !windows.Ids().empty() && !is_coordinator() &&
-          !utility) {
-        std::move(callback).Run(Failure(
-            "unavailable",
-            "Only the application coordinator opens browser windows"));
-        return;
-      }
-      result = windows.Open(context_, id, options->GetDict());
-    } else if (method == "closeWindow")
-      result = windows.Close(Text(args, 0));
-    else if (method == "focusWindow")
-      result = windows.Focus(Text(args, 0));
-    else if (method == "setWindowTitle")
-      result = windows.SetTitle(Text(args, 0), Text(args, 1));
-    else if (method == "minimizeWindow")
-      result = windows.Minimize(Text(args, 0));
-    else if (method == "toggleMaximizeWindow")
-      result = windows.ToggleMaximize(Text(args, 0));
-    else if (method == "setWindowCaption")
-      result = windows.SetCaption(Text(args, 0), At(args, 1));
-    if (result) {
-      std::move(callback).Run(
-          result->ok ? Success() : Failure("window_error", result->error));
-      return;
-    }
-  }
+  if (session_->DispatchWindowModule(module, method, args, callback))
+    return;
   std::move(callback).Run(Failure(
       "unsupported_method", module + "." + method + " is not implemented"));
 }
@@ -2298,7 +2007,7 @@ void NativeHost::InvokeView(const std::string& method,
     content::WebContents* contents = mounted.contents;
     PageInteractionEvents::SetPeekLinks(
         contents, props.FindBool("peekLinks").value_or(false));
-    engine_services_->TrackTab(contents);
+    session_->engine_services().TrackTab(contents);
     if (auto muted = props.FindBool("muted"))
       contents->SetAudioMuted(*muted);
     if (auto frozen = props.FindBool("frozen"))

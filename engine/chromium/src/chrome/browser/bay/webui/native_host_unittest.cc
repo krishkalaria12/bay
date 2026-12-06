@@ -183,6 +183,21 @@ TEST_F(NativeHostTest, PlacementCapabilityAndUnknownWindowKeepCoordinatorRole) {
   }
 }
 
+TEST_F(NativeHostTest, WebUIAndSessionShareValidationAndWindowOperations) {
+  EXPECT_EQ(host_->session().context().profile(), profile());
+  EXPECT_EQ(host_->session().document_contents(), web_contents());
+  EXPECT_EQ(host_->session().is_coordinator(), host_->is_coordinator());
+  for (const char* args : {R"(["missing"])", "{}", "[]"}) {
+    base::test::TestFuture<const std::string&> shared;
+    host_->session().Invoke("BayShell", "windowState", args,
+                            shared.GetCallback());
+    EXPECT_EQ(Invoke("BayShell", "windowState", args), shared.Get());
+  }
+  auto session = host_->session().GetWeakPtr();
+  host_->ResetAndDeleteThis();
+  EXPECT_FALSE(session);
+}
+
 // A link another app opened, or a startup URL, is told apart from a page a
 // page opened and from pages the broker already holds.
 TEST_F(NativeHostTest, LaunchPagesSkipPageOpenedAndBrokerPages) {
@@ -430,6 +445,7 @@ TEST_F(NativeHostTest, AppearanceConnectReplaceDisconnectAndReconnect) {
   Invoke("BayShell", "setAppearance", R"(["light"])");
   AppearanceClient first;
   first.Connect(*host_);
+  EXPECT_TRUE(host_->session().can_receive_events());
   Invoke("BayShell", "setAppearance", R"(["dark"])");
   AppearanceClient second;
   second.Connect(*host_);
@@ -438,11 +454,13 @@ TEST_F(NativeHostTest, AppearanceConnectReplaceDisconnectAndReconnect) {
   EXPECT_EQ(second.events, (std::vector<bool>{true}));
   second.receiver.reset();
   task_environment()->RunUntilIdle();
+  EXPECT_FALSE(host_->session().can_receive_events());
   Invoke("BayShell", "setAppearance", R"(["light"])");
   task_environment()->RunUntilIdle();
   EXPECT_EQ(second.events.size(), 1u);
   second.Connect(*host_);
   task_environment()->RunUntilIdle();
+  EXPECT_TRUE(host_->session().can_receive_events());
   EXPECT_EQ(second.events, (std::vector<bool>{true, false}));
   Invoke("BayShell", "setAppearance", R"(["dark"])");
   host_->ResetAndDeleteThis();

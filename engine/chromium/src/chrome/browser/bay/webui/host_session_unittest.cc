@@ -1,0 +1,342 @@
+// Copyright 2026 Bay. Apache-2.0.
+#include "chrome/browser/bay/webui/host_session.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/memory/weak_ptr.h"
+#include "base/path_service.h"
+#include "base/test/bind.h"
+#include "base/test/scoped_path_override.h"
+#include "base/test/test_future.h"
+#include "chrome/browser/bay/webui/window_registry.h"
+#include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
+#include "chrome/common/chrome_paths.h"
+#include "chrome/test/base/testing_profile.h"
+#include "content/public/test/browser_task_environment.h"
+#include "testing/gmock/include/gmock/gmock.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace bay {
+
+// Deliberately no RenderViewHost harness, WebContents, Mojo pipe or WebUI.
+class HostSessionTest : public testing::Test {
+ protected:
+  struct Call {
+    std::string name;
+    std::string profile;
+    std::string args;
+    HostSession::EngineReply reply;
+    void* context;
+    void Complete(const char* json) const { reply(context, json); }
+  };
+  void SetUp() override { session_ = MakeSession(); }
+  void TearDown() override {
+    session_.reset();
+    WindowRegistry::Get().SetCoordinatorSessionProvider({});
+    task_environment_.RunUntilIdle();
+  }
+  std::unique_ptr<HostSession> MakeSession() {
+    return std::make_unique<HostSession>(
+        HostContext::ForCoordinator(profile_),
+        base::BindLambdaForTesting([this](std::string_view name,
+                                          const char* profile, const char* args,
+                                          HostSession::EngineReply reply,
+                                          void* context) {
+          calls_.push_back({std::string(name), profile, args, reply, context});
+          if (synchronous_reply_)
+            reply(context, synchronous_reply_);
+          return dispatch_available_;
+        }));
+  }
+  std::string Invoke(const char* module, const char* method, const char* args) {
+    base::test::TestFuture<const std::string&> result;
+    session_->Invoke(module, method, args, result.GetCallback());
+    return result.Get();
+  }
+  void ExpectError(const std::string& response, const char* code) {
+    auto result = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(result);
+    const auto* actual = result->FindStringByDottedPath("error.code");
+    ASSERT_TRUE(actual);
+    EXPECT_EQ(*actual, code);
+  }
+  void BroadcastWindowEvent() {
+    WindowRegistry::Get().Broadcast(base::DictValue().Set("type", "test"));
+  }
+  void PublishHostInfo() { WindowRegistry::Get().PublishHostInfo(); }
+  void EngineEvent(const char* topic, const char* json) {
+    HostSession::EngineEvent(nullptr, topic, json);
+  }
+  void ListPasswords(HostSession::Response response) {
+    session_->Invoke("BayCEF", "listPasswords", R"(["work"])",
+                     std::move(response));
+  }
+
+  content::BrowserTaskEnvironment task_environment_;
+  base::ScopedPathOverride user_data_{chrome::DIR_USER_DATA};
+  TestingProfile profile_;
+  std::vector<Call> calls_;
+  bool dispatch_available_ = true;
+  const char* synchronous_reply_ = nullptr;
+  std::unique_ptr<HostSession> session_;
+};
+
+TEST_F(HostSessionTest, RegistersWithoutDocumentAndPreservesCoordinatorRole) {
+  EXPECT_TRUE(session_->is_coordinator());
+  EXPECT_EQ(session_->context().profile(), &profile_);
+  EXPECT_FALSE(session_->browser());
+  EXPECT_FALSE(session_->document_contents());
+  EXPECT_TRUE(session_->window_id().empty());
+  EXPECT_FALSE(session_->can_receive_events());
+  ASSERT_EQ(WindowRegistry::Get().Sessions().size(), 1u);
+  EXPECT_EQ(WindowRegistry::Get().Sessions()[0].get(), session_.get());
+  EXPECT_EQ(Invoke("BayShell", "windowIds", "[]"), R"({"value":[]})");
+  EXPECT_EQ(Invoke("BayShell", "windowFrame", R"(["missing"])"),
+            R"({"value":null})");
+  ExpectError(Invoke("BayShell", "windowState", R"(["missing"])"),
+              "window_error");
+  ExpectError(Invoke("BayWebView", "unmount", "[1]"), "unsupported_method");
+  auto weak = session_->GetWeakPtr();
+  session_.reset();
+  EXPECT_FALSE(weak);
+  EXPECT_TRUE(WindowRegistry::Get().Sessions().empty());
+}
+
+TEST_F(HostSessionTest, ValidatesContractsAndLogicalProfilesBeforeDispatch) {
+  ExpectError(Invoke("BayCEF", "engineCall", "{}"), "invalid_args");
+  ExpectError(Invoke("BayCEF", "engineCall", "[]"), "invalid_args");
+  ExpectError(Invoke("BayCEF", "unknown", "[]"), "unknown_method");
+  ExpectError(Invoke("BayCEF", "engineCall", R"(["nn_unknown", "", "{}"])"),
+              "unsupported_engine_call");
+  ExpectError(Invoke("BayCEF", "engineCall",
+                     R"(["nn_history_query", "../Default", "{}"])"),
+              "invalid_profile");
+  ExpectError(Invoke("BayCEF", "engineCall",
+                     R"(["nn_history_query", "incognito:w1", "{}"])"),
+              "invalid_profile");
+  ExpectError(
+      Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "[]"])"),
+      "invalid_args");
+  EXPECT_TRUE(calls_.empty());
+}
+
+TEST_F(HostSessionTest, EngineRepliesStayWithTheirSessionAndCompleteOnce) {
+  base::test::TestFuture<const std::string&> first;
+  base::test::TestFuture<const std::string&> second;
+  session_->Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "{}"])",
+                   first.GetCallback());
+  auto other = MakeSession();
+  other->Invoke("BayCEF", "engineCall", R"(["nn_history_query", "work", "{}"])",
+                second.GetCallback());
+  ASSERT_EQ(calls_.size(), 2u);
+  EXPECT_EQ(calls_[0].name, "nn_history_query");
+  EXPECT_EQ(calls_[0].profile,
+            base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+                .AppendASCII("Default")
+                .AsUTF8Unsafe());
+  EXPECT_EQ(calls_[1].profile,
+            base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+                .AppendASCII("work")
+                .AsUTF8Unsafe());
+  calls_[1].Complete(R"({"id":2})");
+  EXPECT_EQ(second.Get(), R"({"value":"{\"id\":2}"})");
+  EXPECT_FALSE(first.IsReady());
+  calls_[0].Complete(R"({"id":1})");
+  EXPECT_EQ(first.Get(), R"({"value":"{\"id\":1}"})");
+  calls_[0].Complete(R"({"id":3})");
+}
+
+TEST_F(HostSessionTest, LateReplyCannotReachReplacementSession) {
+  bool old_replied = false;
+  ListPasswords(base::BindLambdaForTesting(
+      [&](const std::string&) { old_replied = true; }));
+  ASSERT_EQ(calls_.size(), 1u);
+  const auto old = calls_[0];
+  session_.reset();
+  session_ = MakeSession();
+  base::test::TestFuture<const std::string&> current;
+  ListPasswords(current.GetCallback());
+  ASSERT_EQ(calls_.size(), 2u);
+  old.Complete(R"({"passwords":[]})");
+  EXPECT_FALSE(old_replied);
+  EXPECT_FALSE(current.IsReady());
+  calls_[1].Complete(R"({"passwords":[]})");
+  EXPECT_EQ(current.Get(), R"({"value":{"passwords":[]}})");
+}
+
+TEST_F(HostSessionTest, FacadeErrorsAndRawResultsKeepExistingEnvelopes) {
+  base::test::TestFuture<const std::string&> invalid;
+  ListPasswords(invalid.GetCallback());
+  calls_.back().Complete("invalid-json");
+  ExpectError(invalid.Get(), "invalid_result");
+  base::test::TestFuture<const std::string&> failed;
+  ListPasswords(failed.GetCallback());
+  calls_.back().Complete(R"({"error":"locked"})");
+  EXPECT_EQ(failed.Get(), R"({"value":{"error":"locked"}})");
+  synchronous_reply_ = R"({"error":"locked"})";
+  EXPECT_EQ(Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "{}"])"),
+            R"({"value":"{\"error\":\"locked\"}"})");
+  synchronous_reply_ = nullptr;
+  dispatch_available_ = false;
+  base::test::TestFuture<const std::string&> unavailable;
+  ListPasswords(unavailable.GetCallback());
+  EXPECT_EQ(unavailable.Get(),
+            R"({"value":{"error":"engine call unavailable"}})");
+}
+
+TEST_F(HostSessionTest,
+       SynchronousReplyMayDestroySessionEvenOnDispatchFailure) {
+  synchronous_reply_ = R"({"passwords":[]})";
+  dispatch_available_ = false;
+  bool replied = false;
+  ListPasswords(base::BindLambdaForTesting([&](const std::string& response) {
+    EXPECT_EQ(response, R"({"value":{"passwords":[]}})");
+    replied = true;
+    session_.reset();
+  }));
+  EXPECT_TRUE(replied);
+  EXPECT_FALSE(session_);
+  EXPECT_TRUE(WindowRegistry::Get().Sessions().empty());
+  // A misbehaving engine cannot call the destroyed/replaced callback twice.
+  calls_.back().Complete(R"({"passwords":[]})");
+}
+
+TEST_F(HostSessionTest, ExpiredProfileFailsWithoutBorrowingAnotherContext) {
+  auto profile = std::make_unique<TestingProfile>();
+  auto session =
+      std::make_unique<HostSession>(HostContext::ForCoordinator(*profile));
+  profile.reset();
+  base::test::TestFuture<const std::string&> response;
+  session->Invoke("BayShell", "windowIds", "[]", response.GetCallback());
+  ExpectError(response.Get(), "profile_unavailable");
+}
+
+TEST_F(HostSessionTest, EngineEventsNormalizeProfilesAndRejectMalformedJSON) {
+  std::vector<base::Value> received;
+  session_->SetEventSink(base::BindLambdaForTesting(
+      [&](const char* module, const char* event, base::Value payload) {
+        EXPECT_EQ(std::string(module), "BayCEF");
+        EXPECT_EQ(std::string(event), "onEngineEvent");
+        received.push_back(std::move(payload));
+      }));
+  const auto path = base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+                        .AppendASCII("Default")
+                        .AsUTF8Unsafe();
+  const auto json = base::WriteJson(base::DictValue().Set("profile", path));
+  ASSERT_TRUE(json);
+  EngineEvent("history.changed", json->c_str());
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(*received[0].GetDict().FindString("topic"), "history.changed");
+  EXPECT_EQ(*received[0].GetDict().FindString("payload"), R"({"profile":""})");
+  EngineEvent("history.changed", "invalid-json");
+  EngineEvent("history.changed", "[]");
+  EXPECT_EQ(received.size(), 1u);
+}
+
+TEST_F(HostSessionTest, RegistryUsesOnlyTheRuntimeSelectedCoordinator) {
+  auto other = MakeSession();
+  int selected_events = 0;
+  int other_events = 0;
+  int selected_info = 0;
+  int other_info = 0;
+  session_->SetEventSink(base::BindLambdaForTesting(
+      [&](const char*, const char*, base::Value) { ++selected_events; }));
+  other->SetEventSink(base::BindLambdaForTesting(
+      [&](const char*, const char*, base::Value) { ++other_events; }));
+  session_->SetHostInfoChangedCallback(
+      base::BindLambdaForTesting([&] { ++selected_info; }));
+  other->SetHostInfoChangedCallback(
+      base::BindLambdaForTesting([&] { ++other_info; }));
+  BroadcastWindowEvent();
+  PublishHostInfo();
+  EXPECT_EQ(selected_events, 0);
+  EXPECT_EQ(other_events, 0);
+  EXPECT_EQ(selected_info, 0);
+  EXPECT_EQ(other_info, 0);
+  auto selected = session_->GetWeakPtr();
+  WindowRegistry::Get().SetCoordinatorSessionProvider(
+      base::BindLambdaForTesting([selected] { return selected; }));
+  BroadcastWindowEvent();
+  PublishHostInfo();
+  EXPECT_EQ(selected_events, 1);
+  EXPECT_EQ(other_events, 0);
+  EXPECT_EQ(selected_info, 1);
+  EXPECT_EQ(other_info, 0);
+  session_.reset();
+  BroadcastWindowEvent();
+  PublishHostInfo();
+  EXPECT_EQ(other_events, 0);
+  EXPECT_EQ(other_info, 0);
+}
+
+TEST_F(HostSessionTest, WindowRoleCannotBecomeTheRegistryCoordinator) {
+  class Window : public MockBrowserWindowInterface {
+   public:
+    bool IsNormalBrowser() const override { return true; }
+  };
+  testing::NiceMock<Window> window;
+  base::WeakPtrFactory<BrowserWindowInterface> weak_window(&window);
+  ON_CALL(window, GetProfile()).WillByDefault(testing::Return(&profile_));
+  ON_CALL(window, GetWeakPtr())
+      .WillByDefault(testing::Return(weak_window.GetWeakPtr()));
+  HostSession session(HostContext::ForWindow(window));
+  int delivered = 0;
+  session.SetEventSink(base::BindLambdaForTesting(
+      [&](const char*, const char*, base::Value) { ++delivered; }));
+  WindowRegistry::Get().SetCoordinatorSessionProvider(
+      base::BindLambdaForTesting(
+          [weak = session.GetWeakPtr()] { return weak; }));
+  BroadcastWindowEvent();
+  HostSession::EmitToCoordinators("BayCEF", "onEngineEvent", base::Value());
+  EXPECT_EQ(delivered, 0);
+  weak_window.InvalidateWeakPtrs();
+  base::test::TestFuture<const std::string&> response;
+  session.Invoke("BayShell", "openWindow", R"(["new", {}])",
+                 response.GetCallback());
+  ExpectError(response.Get(), "window_required");
+  EXPECT_FALSE(session.is_coordinator());
+}
+
+TEST_F(HostSessionTest, EventSinkCanDestroyAnotherSessionDuringBroadcast) {
+  auto other = MakeSession();
+  int delivered = 0;
+  auto sink = base::BindLambdaForTesting(
+      [&](const char* module, const char* event, base::Value payload) {
+        EXPECT_EQ(std::string(module), "BayCEF");
+        EXPECT_EQ(std::string(event), "onEngineEvent");
+        ++delivered;
+        other.reset();
+      });
+  session_->SetEventSink(sink);
+  other->SetEventSink(sink);
+  HostSession::EmitToCoordinators("BayCEF", "onEngineEvent", base::Value());
+  EXPECT_GE(delivered, 1);
+  EXPECT_LE(delivered, 2);
+  EXPECT_FALSE(other);
+  const int before = delivered;
+  session_->SetEventSink({});
+  EXPECT_FALSE(session_->can_receive_events());
+  HostSession::EmitToCoordinators("BayCEF", "onEngineEvent", base::Value());
+  EXPECT_EQ(delivered, before);
+}
+
+TEST_F(HostSessionTest, EventAndHostInfoCallbacksMayDestroyTheirSession) {
+  session_->SetEventSink(base::BindLambdaForTesting(
+      [&](const char*, const char*, base::Value) { session_.reset(); }));
+  session_->Emit("BayCEF", "onEngineEvent", base::Value());
+  EXPECT_FALSE(session_);
+  session_ = MakeSession();
+  session_->SetHostInfoChangedCallback(
+      base::BindLambdaForTesting([&] { session_.reset(); }));
+  session_->PublishHostInfo();
+  EXPECT_FALSE(session_);
+}
+
+}  // namespace bay

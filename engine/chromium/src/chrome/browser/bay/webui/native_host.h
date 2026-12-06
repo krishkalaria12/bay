@@ -14,6 +14,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/host_context.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/native_host.mojom.h"
 #include "content/public/browser/document_service.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -67,6 +68,7 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
   void PublishHostInfo();
   BrowserWindowInterface* browser() const { return context_.window(); }
   bool can_receive_events() const { return client_.is_bound(); }
+  HostSession& session() { return *session_; }
   // The Bay document this host serves.
   content::WebContents* document_contents() const;
   // A key the window's document runs as its command (BayShell.setKeyShortcuts).
@@ -112,16 +114,7 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
   void InvokeView(const std::string& method,
                   const base::ListValue& args,
                   InvokeCallback callback);
-  void InvokeEngine(const std::string& name,
-                    const std::string& profile,
-                    base::DictValue args,
-                    bool raw_json,
-                    InvokeCallback callback);
-  void CompleteEngine(uintptr_t token, const char* json);
-  void InvokeBrowserEngine(const std::string& name,
-                           const std::string& profile,
-                           base::DictValue args,
-                           InvokeCallback callback);
+  void SendEvent(const char* module, const char* event, base::Value payload);
   content::WebContents* ContentsForTag(int tag) const;
   base::DictValue Info() const;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -151,8 +144,7 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
   std::unique_ptr<SecretStorage> secret_storage_;
   std::unique_ptr<DocumentStore> documents_;
 #endif
-  std::unique_ptr<BrowserServices> browser_services_;
-  std::unique_ptr<EngineServices> engine_services_;
+  std::unique_ptr<HostSession> session_;
   mojo::Remote<mojom::NativeHostClient> client_;
   std::map<int, std::unique_ptr<TabObserver>> tabs_;
   std::vector<KeyShortcut> key_shortcuts_;
@@ -178,7 +170,6 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
                   const base::ListValue& args,
                   InvokeCallback callback);
   InvokeCallback shortcut_recording_;
-  std::map<uintptr_t, std::pair<bool, InvokeCallback>> pending_;
   // View tags whose mount waits for its profile to load.
   std::set<int> loading_mounts_;
   base::WeakPtrFactory<NativeHost> weak_factory_{this};

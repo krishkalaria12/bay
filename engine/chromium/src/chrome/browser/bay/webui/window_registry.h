@@ -31,7 +31,7 @@ class WebContents;
 struct BrowserWindowCreateParams;
 
 namespace bay {
-class NativeHost;
+class HostSession;
 class ProfileBrowserWindow;
 
 // UI-thread registry. A Chrome window is not a Bay application window until its
@@ -49,10 +49,15 @@ class WindowRegistry final : public BrowserCollectionObserver {
   };
 
   static WindowRegistry& Get();
-  std::string RegisterHost(BrowserWindowInterface* browser,
-                           base::WeakPtr<NativeHost> host,
-                           base::RepeatingClosure publish_host_info);
-  void UnregisterHost(NativeHost* host);
+  std::string RegisterSession(base::WeakPtr<HostSession> session);
+  void UnregisterSession(HostSession* session);
+  // Snapshots allow synchronous native callbacks to close other sessions.
+  std::vector<base::WeakPtr<HostSession>> Sessions() const;
+  // Supplied by the browser-owned runtime. A role alone never selects the
+  // active coordinator; WebUI uses AppRuntime's current connection.
+  using CoordinatorSessionProvider =
+      base::RepeatingCallback<base::WeakPtr<HostSession>()>;
+  void SetCoordinatorSessionProvider(CoordinatorSessionProvider provider);
   std::string IdFor(BrowserWindowInterface* browser) const;
   base::DictValue OptionsFor(BrowserWindowInterface* browser) const;
   bool IsUtility(BrowserWindowInterface* browser) const;
@@ -114,8 +119,8 @@ class WindowRegistry final : public BrowserCollectionObserver {
 
  private:
   friend class base::NoDestructor<WindowRegistry>;
+  friend class HostSessionTest;
   class Entry;
-  struct Host;
   struct PendingOpen;
   struct LaunchPage;
 
@@ -128,6 +133,7 @@ class WindowRegistry final : public BrowserCollectionObserver {
                                  const std::string& id,
                                  base::DictValue options,
                                  BrowserWindowCreateParams params);
+  base::WeakPtr<HostSession> CoordinatorSession() const;
   void PublishHostInfo();
   void Broadcast(base::DictValue event);
   void EmitToWindow(const std::string& id, base::DictValue event);
@@ -157,7 +163,8 @@ class WindowRegistry final : public BrowserCollectionObserver {
   bool AnyWindowActive() const;
 
   std::map<BrowserWindowInterface*, std::unique_ptr<Entry>> entries_;
-  std::map<NativeHost*, std::unique_ptr<Host>> hosts_;
+  std::map<HostSession*, base::WeakPtr<HostSession>> sessions_;
+  CoordinatorSessionProvider coordinator_session_;
   std::unique_ptr<PendingOpen> pending_open_;
   // Each Browser BrowserFor made, with its window and the frame holding it.
   struct Held {

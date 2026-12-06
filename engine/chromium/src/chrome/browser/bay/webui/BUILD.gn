@@ -17,6 +17,7 @@ source_set("webui") {
   sources = [
     "bay_webui.h",
     "host_context.h",
+    "host_session.h",
     "native_host.h",
   ]
   if (is_win || is_linux) {
@@ -68,6 +69,7 @@ source_set("impl") {
     "form_prompts.cc",
     "form_prompts.h",
     "host_context.cc",
+    "host_session.cc",
     "icon_fetch.cc",
     "icon_fetch.h",
     "install_prompts.cc",
@@ -871,6 +873,7 @@ if (is_linux) {
   test("native_host_unittests") {
     sources = [
       "native_host_unittest.cc",
+      "host_session_unittest.cc",
       "display_media_picker_unittest.cc",
       "tab_strip_mirror_unittest.cc",
       "dev_window_unittest.cc",
@@ -1035,6 +1038,7 @@ if (is_linux) {
 if (is_win) {
   test("native_host_unittests") {
     sources = [
+      "host_session_unittest.cc",
       "page_media_events_unittest.cc",
       "form_prompts_unittest.cc",
       "page_interaction_events_unittest.cc",
@@ -1049,10 +1053,12 @@ if (is_win) {
       "//base/test:test_support",
       "//chrome/browser/media/webrtc",
       "//chrome/browser/ui:test_support",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/passwords:test_support_ui",
       "//components/sessions",
       "//components/blocked_content",
       "//chrome/browser/content_settings:content_settings_factory",
+      "//chrome/common:constants",
       "//chrome/test:test_support_unit",
       "//content/test:test_support",
       "//testing/gmock",
