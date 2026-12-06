@@ -912,8 +912,18 @@
               in <a href="https://github.com/krishkalaria12/bay/commit/96404ed13"><code>96404ed13</code></a
               >. GPUI and WebUI have distinct artifact and cache identities; GPUI payloads require the CLI, locale resources and GPU fallbacks and reject a
               mixed WebUI bundle. The combined branch's engine, staging, packaging and overlay fixture run passed 92 tests and skipped 17 on Mac. Native host
-              export verification, launch and measurement tooling, and actual Windows/Linux linking and execution remain pending. No native workflow was
-              started.
+              export verification and actual Windows/Linux linking and execution remain pending. No native workflow was started.
+            </p>
+            <p>
+              <strong>Phase 5 tooling prepared:</strong> native launch and process accounting are integrated in
+              <a href="https://github.com/krishkalaria12/bay/commit/8e67d781d"><code>8e67d781d</code></a
+              >; benchmark, scratch roundtrip, AccessKit and runtime-aware smoke tooling in
+              <a href="https://github.com/krishkalaria12/bay/commit/e71bbba0b"><code>e71bbba0b</code></a
+              >. Review corrected native fixture seeding to use the host's <code>BayDocuments</code> directory while retaining the process/harness root in
+              <a href="https://github.com/krishkalaria12/bay/commit/7b15f5989"><code>7b15f5989</code></a
+              >. Fifteen JavaScript tests and five GPUI tooling tests passed on Mac.
+              <a href="gpui-platform-tooling.md">Commands and measurement limitations</a> separate process CPU/RSS evidence from unverified presentation,
+              wakeup, energy and native accessibility behavior. Windows/Linux scenarios have not been executed.
             </p>
             <p>
               Extend the existing Windows/Linux build/staging scripts and workflows to select the GPUI runtime and link/package the app library. Keep trusted
