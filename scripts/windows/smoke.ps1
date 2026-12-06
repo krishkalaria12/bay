@@ -1,22 +1,43 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$AppPath,
-    [ValidateRange(1, 120)][int]$StartupSeconds = 15
+    [ValidateRange(1, 120)][int]$StartupSeconds = 15,
+    [ValidateSet('auto', 'webui', 'gpui')][string]$Runtime = 'auto'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $AppPath = (Resolve-Path $AppPath).Path
 $directory = Split-Path $AppPath -Parent
 $required = @('chrome.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak')
-$runtime = 'webui'
 $appManifest = Join-Path $directory 'app-manifest.json'
+$engineManifest = Join-Path $directory 'engine-manifest.json'
+$declaredRuntime = $null
 if (Test-Path $appManifest) {
     $declared = (Get-Content $appManifest -Raw | ConvertFrom-Json).PSObject.Properties['runtime']
-    if ($declared) { $runtime = $declared.Value }
+    $declaredRuntime = if ($declared) { $declared.Value } else { 'webui' }
+} elseif (Test-Path $engineManifest) {
+    # Packaging retains engine provenance but removes the unsigned-input app manifest before signing.
+    $engineRuntime = (Get-Content $engineManifest -Raw | ConvertFrom-Json).lock.runtime
+    $declaredRuntime = switch ($engineRuntime) {
+        'chrome-gpui' { 'gpui' }
+        'chrome-webui' { 'webui' }
+        default { throw "Unknown packaged engine runtime: $engineRuntime" }
+    }
 }
-if ($runtime -eq 'gpui') {
-    & python (Join-Path $PSScriptRoot 'build-app.py') --verify $directory
-    if ($LASTEXITCODE -ne 0) { throw 'GPUI application manifest validation failed' }
+if ($Runtime -eq 'auto') {
+    $Runtime = if ($declaredRuntime) { $declaredRuntime } else { 'webui' }
+} elseif ($declaredRuntime -and $Runtime -ne $declaredRuntime) {
+    throw "Requested runtime $Runtime does not match the app's $declaredRuntime runtime"
+}
+if ($Runtime -eq 'gpui') {
+    if (Test-Path $appManifest) {
+        & python (Join-Path $PSScriptRoot 'build-app.py') --verify $directory
+        if ($LASTEXITCODE -ne 0) { throw 'GPUI application manifest validation failed' }
+    }
+    # Signed packages no longer match the unsigned hashes. Check their required payload without expecting those hashes.
+    $required += @('chrome_100_percent.pak', 'chrome_200_percent.pak', 'v8_context_snapshot.bin', 'locales/en-US.pak',
+        'libEGL.dll', 'libGLESv2.dll', 'd3dcompiler_47.dll', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json',
+        'bay-cli/bay.exe', 'bay-cli/manifest.json')
 } else {
     $required += @('bay-ui/index.html', 'bay-ui/native_host.mojom-webui.js')
 }

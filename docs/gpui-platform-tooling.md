@@ -53,6 +53,11 @@ After integrating the host and facade, verify that `bay_gpui_app_start`, `bay_gp
 `bay_gpui_app_abi_version` survive in the target archive and final browser. The C++ host calls them directly.
 These symbols cannot be verified on this build-tooling branch before those sibling changes are integrated.
 
+Windows smoke checks detect packaged GPUI builds from the retained `engine-manifest.json` after signing removes the
+unsigned-input `app-manifest.json`. For a custom payload without either manifest, pass `-Runtime gpui` to
+`scripts/windows/smoke.ps1`. Staged payloads retain full unsigned-hash verification; signed packages receive runtime
+file-presence checks before the smoke launch.
+
 ## Phase 5 scenarios
 
 Run these on each target after building and staging both runtimes. Windows/Linux use directories containing

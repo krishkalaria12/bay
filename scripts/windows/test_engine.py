@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +26,29 @@ fetch = load("fetch", HERE / "fetch-engine.py")
 series = load("series", engine.REPO / "engine/patches/series.py")
 build_app = load("build_app", HERE / "build-app.py")
 embed_config = load("embed_config", HERE / "embed-update-config.py")
+
+
+class PackagedSmokeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
+    def test_signed_gpui_payload_reaches_launch_without_unsigned_app_manifest_or_webui(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = pathlib.Path(directory)
+            names = ("Bay.exe", "chrome.dll", "chrome_elf.dll", "icudtl.dat", "resources.pak",
+                     *build_app.web_artifacts.GPUI_RUNTIME["windows"], "bay-cli/bay.exe", "bay-cli/manifest.json")
+            for name in names:
+                path = app / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("signed fixture")
+            (app / "engine-manifest.json").write_text(json.dumps({"lock": {"runtime": "chrome-gpui"}}))
+            driver = app / "check.ps1"
+            driver.write_text('param([string]$Smoke, [string]$App)\n'
+                              'function Start-Process { throw "fixture reached launch" }\n'
+                              'try { & $Smoke -AppPath $App; exit 1 } catch {\n'
+                              '  if ($_.Exception.Message -eq "fixture reached launch") { exit 0 }\n'
+                              '  throw\n}\n')
+            subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", driver,
+                            "-Smoke", HERE / "smoke.ps1", "-App", app / "Bay.exe"],
+                           check=True, capture_output=True, text=True)
 
 
 class SourceCheckoutTests(unittest.TestCase):
