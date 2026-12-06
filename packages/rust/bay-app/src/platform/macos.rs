@@ -1,0 +1,66 @@
+//! Reference host adapter: Chromium owns AppKit windows and GPUI draws into their root views.
+
+mod routes;
+
+use bay_engine::host::FileAction;
+use gpui::{App, Application, ExternalWindowHandle, NativeView, Window, WindowOptions};
+
+pub(crate) use crate::mac as integration;
+pub(crate) use bay_engine::macos::NativeEngine as ServiceEngine;
+pub(crate) use bay_engine::macos::{
+    on_app_event, reply_terminate, run, shell, swift, system_state, terminate, webkit,
+};
+
+pub(crate) fn service_engine() -> ServiceEngine {
+    ServiceEngine
+}
+
+pub(crate) fn application() -> Application {
+    gpui_platform::attached_macos_application()
+}
+
+pub(crate) fn window_options(chrome: &shell::ChromeWindow) -> WindowOptions {
+    // SAFETY: the live window's NSWindow and embedded root view, on the main thread.
+    let host = unsafe { ExternalWindowHandle::new(chrome.ns_window(), chrome.root_view()) };
+    WindowOptions {
+        host_window: Some(host),
+        ..WindowOptions::default()
+    }
+}
+
+/// Attaches a newly created engine page. Call before putting its view in any other hierarchy.
+pub(crate) fn attach_page(
+    page: &shell::PageView,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Result<NativeView> {
+    // SAFETY: the caller just created this page, whose view has no parent. GPUI retains it and
+    // owns its frame and ordering from this point; the engine page remains alive in Shell::live.
+    unsafe { NativeView::new(page.view(), window, cx) }
+}
+
+pub(crate) fn route_window(chrome: &shell::ChromeWindow) -> bool {
+    bay_engine::macos::route_ns_window(chrome.ns_window(), routes::GpuiRoutes)
+}
+
+pub(crate) fn open_file(path: &str) {
+    shell::file_action(FileAction::Open, path);
+}
+
+/// Native input for the settings-window development probe.
+pub(crate) fn simulate_mouse(window: &Window, steps: &str) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::AppKit(appkit) = handle.as_raw()
+    {
+        // SAFETY: the window's own view, alive during its GPUI update; main thread.
+        unsafe { shell::simulate_mouse_in_view(appkit.ns_view.as_ptr(), steps) };
+    }
+}
+
+pub(crate) fn development_data_dir() -> Option<std::path::PathBuf> {
+    Some(
+        std::path::PathBuf::from(std::env::var_os("HOME")?)
+            .join("Library/Application Support/in.krishkalaria.bay.gpui/Spike"),
+    )
+}

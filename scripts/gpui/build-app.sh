@@ -49,7 +49,7 @@ if [ "$distribution" = 1 ]; then
 else
   unset BAY_DISTRIBUTION
 fi
-cargo_args=(build -p bay-app --profile "$profile" --locked)
+cargo_args=(build -p bay-app --bin bay --profile "$profile" --locked)
 if [ "$distribution" = 1 ]; then
   # Rust runs dsymutil before its temporary native archive paths disappear.
   cargo_args[0]=rustc

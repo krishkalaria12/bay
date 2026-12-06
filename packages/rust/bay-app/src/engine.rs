@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use bay_engine::api::{Call, Engine, Event, call, dispatch};
-use bay_engine::macos::NativeEngine;
 use bay_runtime::bookmark_move::{KEPT_MS, LEGACY_FILE};
 use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
 use bay_state::store::{Effect, HistoryChange, HistoryEntry};
@@ -18,6 +17,7 @@ use gpui::{Image, ImageFormat};
 use serde_json::{Value, json};
 
 use crate::app::Inbound;
+use crate::platform::{self as host, ServiceEngine};
 
 pub mod bundled;
 
@@ -70,7 +70,7 @@ pub fn data_url(image: &Image) -> String {
 }
 
 pub struct EngineLink {
-    engine: NativeEngine,
+    engine: ServiceEngine,
     sender: UnboundedSender<Inbound>,
     /// Profiles whose history is watched and read.
     watched: HashSet<String>,
@@ -100,7 +100,7 @@ fn page_key(url: &str) -> &str {
 
 impl EngineLink {
     pub fn new(sender: UnboundedSender<Inbound>) -> Self {
-        let engine = NativeEngine;
+        let engine = host::service_engine();
         let to = sender.clone();
         engine.set_sink(Rc::new(move |event: Event| {
             let _ = to.unbounded_send(Inbound::Engine(event));
@@ -421,10 +421,7 @@ impl EngineLink {
             && self.open_when_done.remove(&d.id)
             && bay_runtime::downloads::is_finished(&d)
         {
-            bay_engine::macos::shell::file_action(
-                bay_engine::macos::shell::FileAction::Open,
-                &d.path,
-            );
+            host::open_file(&d.path);
         }
         b.upsert_download(d);
     }

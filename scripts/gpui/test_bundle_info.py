@@ -1,7 +1,9 @@
 """Distribution identity must remain compatible with the React Native app."""
 import importlib.util
+import os
 import plistlib
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,35 @@ SPEC.loader.exec_module(BUNDLE)
 
 
 class BundleIdentityTests(unittest.TestCase):
+    def test_distribution_selects_binary_before_extra_compiler_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            framework = root / "Chromium Framework.framework"
+            framework.mkdir()
+            binary = framework / "Chromium Framework"
+            binary.touch()
+            binary.chmod(0o755)
+            sparkle = root / "Sparkle.framework"
+            sparkle.mkdir()
+            (sparkle / "Sparkle").touch()
+            capture = root / "cargo-args"
+            stub = root / "cargo-stub.sh"
+            stub.write_text('cargo() { printf "%s\\n" "$@" > "$BAY_CARGO_CAPTURE"; return 73; }\n')
+            result = subprocess.run(
+                ["bash", str(SCRIPT.with_name("build-app.sh")), "--distribution", "--out", str(root / "out")],
+                env={**os.environ, "BASH_ENV": str(stub), "BAY_CARGO_CAPTURE": str(capture),
+                     "NNCORE_FRAMEWORK": str(framework), "SPARKLE_FRAMEWORK": str(sparkle),
+                     "BAY_VERSION": "1.5.4-nightly.3", "BAY_BUILD": "42.3", "BAY_UPDATE_CHANNEL": "nightly"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 73, result.stderr)
+            args = capture.read_text().splitlines()
+        compiler_flags = args.index("--")
+        self.assertEqual(args[0], "rustc")
+        self.assertEqual(args[args.index("--bin") + 1], "bay")
+        self.assertLess(args.index("--bin"), compiler_flags)
+        self.assertIn("split-debuginfo=packed", args[compiler_flags + 1:])
+
     def test_distribution_preserves_update_and_handler_contracts(self):
         with (BUNDLE.ROOT / "apps/browser/macos/Bay-macOS/Info.plist").open("rb") as file:
             shipping = plistlib.load(file)

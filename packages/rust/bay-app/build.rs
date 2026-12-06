@@ -32,7 +32,8 @@ fn main() {
         .unwrap_or_else(|| {
             manifest.join("../../../apps/browser/macos/Pods/Sparkle/Sparkle.framework")
         });
-    if sparkle.join("Sparkle").is_file()
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && sparkle.join("Sparkle").is_file()
         && let Some(parent) = sparkle.parent()
     {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", parent.display());

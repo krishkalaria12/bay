@@ -6,20 +6,17 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use bay_engine::macos::shell::{self, ChromeWindow, PageView, WindowEvent, WindowEventKind};
-use bay_engine::macos::{self as engine, AppEvent};
+use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
 use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{
-    App, AppContext, ApplicationHandle, Context, Entity, ExternalWindowHandle, NativeView,
-    WindowHandle, WindowOptions, rgb,
-};
+use gpui::{App, AppContext, ApplicationHandle, Context, Entity, NativeView, WindowHandle, rgb};
 
 use crate::menu_bar::MenuBar;
-use crate::routes::GpuiRoutes;
+use crate::platform as host;
+use crate::platform::shell::{self, ChromeWindow, PageView};
 use crate::window::BrowserWindow;
 
 /// What reaches the app from outside GPUI: queued, then handled one at a time.
@@ -27,7 +24,7 @@ use crate::window::BrowserWindow;
 /// the colour behind them in the hover mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lights {
-    pub mode: bay_engine::macos::shell::LightsMode,
+    pub mode: shell::LightsMode,
     pub center: Option<(f64, f64)>,
     pub color: [f32; 4],
 }
@@ -136,9 +133,9 @@ pub fn kick_tick() {
     });
 }
 
-pub fn run() -> i32 {
+pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     use_dev_data_dir();
-    engine::run(std::env::args(), launch)
+    host::run(args, launch)
 }
 
 /// The host glue refuses a development build without a scratch data folder (BAY_DATA_DIR), so the installed Bay's data
@@ -167,11 +164,9 @@ fn use_dev_data_dir() {
         DATA_DIR_CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(dir) = host::development_data_dir() else {
         return;
     };
-    let dir = std::path::Path::new(&home)
-        .join("Library/Application Support/in.krishkalaria.bay.gpui/Spike");
     if std::fs::create_dir_all(&dir).is_ok() {
         // SAFETY: the process is still single-threaded; Chromium hasn't started.
         unsafe { std::env::set_var("BAY_DATA_DIR", &dir) };
@@ -184,7 +179,7 @@ fn launch() {
     if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
         return check_engine();
     }
-    let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
+    let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::a11y::start(cx);
         crate::window::bind_keys(cx);
@@ -203,7 +198,7 @@ fn launch() {
         crate::chrome_tabs::start(&shell, cx);
         crate::window::start_switcher_capture(&shell, cx);
         crate::cli::start(&shell, cx);
-        crate::mac::start(&shell, cx);
+        host::integration::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
         crate::kill_switches::start(&shell, cx);
         crate::plugins::start(&shell, cx);
@@ -272,14 +267,14 @@ fn listen(sender: &UnboundedSender<Inbound>) {
         });
     });
     let to = sender.clone();
-    engine::on_app_event(move |event| {
+    host::on_app_event(move |event| {
         let _ = to.unbounded_send(Inbound::App(event));
     });
 }
 
 fn check_engine() {
     use bay_engine::api::{Call, Engine, call};
-    let native = engine::NativeEngine;
+    let native = host::service_engine();
     eprintln!("bay: engine interface version {}", native.abi_version());
     let ask = Call {
         name: "nn_prefs_get".into(),
@@ -447,7 +442,7 @@ impl Shell {
         crate::onboarding::at_launch(self, cx);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
-        let (memory, low_power, on_battery) = engine::system_state();
+        let (memory, low_power, on_battery) = host::system_state();
         self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
         self.lifecycle.system.physical_memory = memory;
         self.lifecycle.system.low_power = low_power;
@@ -696,7 +691,7 @@ impl Shell {
                 return;
             }
         }
-        engine::terminate();
+        host::terminate();
     }
 
     /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
@@ -948,7 +943,7 @@ impl Shell {
         crate::media::follow(self);
         crate::translate::follow(self, cx);
         crate::prompts::follow(self, cx);
-        crate::mac::follow(self, cx);
+        host::integration::follow(self, cx);
         crate::profile_cleanup::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
@@ -1151,11 +1146,9 @@ impl Shell {
             eprintln!("bay: the engine made no page for {}", spec.tab_id);
             return;
         };
-        let view = page.view();
-        // SAFETY: a fresh page view in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
-        let native = open.handle.update(cx, |_, window, cx| unsafe {
-            NativeView::new(view, window, cx)
-        });
+        let native = open
+            .handle
+            .update(cx, |_, window, cx| host::attach_page(&page, window, cx));
         match native {
             Ok(Ok(native)) => {
                 // Sites without a background of their own expect white (TabPageCard keeps the engine's canvas).
@@ -1187,8 +1180,8 @@ impl Shell {
             {
                 self.store.open_new_tab_panel(&window_id, None);
             }
-            Effect::CancelDownload { id } if bay_engine::macos::webkit::is_download(&id) => {
-                bay_engine::macos::webkit::download_command("cancel", &id)
+            Effect::CancelDownload { id } if host::webkit::is_download(&id) => {
+                host::webkit::download_command("cancel", &id)
             }
             Effect::CancelDownload { id } => {
                 self.engine.download_command(&self.store, "cancel", &id)
@@ -1470,7 +1463,7 @@ impl Shell {
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
-                crate::mac::page_event(self, &tab_id, &name, &payload, cx);
+                host::integration::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
                 let swipe = matches!(event, PageEvent::Swipe { .. });
@@ -1550,7 +1543,7 @@ impl Shell {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
-                crate::mac::set_active(active);
+                host::integration::set_active(active);
                 if !active {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
@@ -1647,7 +1640,7 @@ impl Shell {
         match event.kind {
             WindowEventKind::Focus => {
                 self.windows.focused(&mut self.store, &id);
-                crate::mac::window_focused(cx);
+                host::integration::window_focused(cx);
             }
             WindowEventKind::Frame => self.windows.moved(&mut self.store, &id, event.frame),
             WindowEventKind::Close => {
@@ -1681,7 +1674,7 @@ impl Shell {
         {
             eprintln!("bay: the session couldn't be saved: {error}");
         }
-        engine::reply_terminate(true);
+        host::reply_terminate(true);
     }
 
     /// How long the tick sleeps: until the next save, reopening or visit falls due, 50 ms while the harness is in use
@@ -1729,7 +1722,7 @@ impl Shell {
         // The calendar's reads and alert, and the sweep of the call groups.
         if !self.quitting {
             changed |= crate::calendar::tick(&mut self.store, cx);
-            crate::mac::tick();
+            host::integration::tick();
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {
@@ -1739,7 +1732,7 @@ impl Shell {
         if !self.reopening.0.is_empty() && now >= self.reopening.1 {
             let tab = self.reopening.0.remove(0);
             self.reopening.1 = now + bay_runtime::lifecycle::RELOAD_SPACING_MS;
-            let (memory, low_power, on_battery) = engine::system_state();
+            let (memory, low_power, on_battery) = host::system_state();
             let s = &mut self.lifecycle.system;
             (s.physical_memory, s.low_power, s.on_battery) = (memory, low_power, on_battery);
             if !low_power && !on_battery && s.pressure == bay_runtime::lifecycle::Pressure::Normal {
@@ -1979,7 +1972,7 @@ impl Shell {
                             });
                         Some(Ok(serde_json::Value::Null))
                     }
-                    // A Swift service (bay_engine::macos::swift): `{"app": "swift", "name": "tidyNames.available",
+                    // A native Swift service: `{"app": "swift", "name": "tidyNames.available",
                     // "args": {…}}`; its answer goes to the log.
                     "swift" => {
                         let name = command.get("name").and_then(|v| v.as_str())?.to_owned();
@@ -1987,7 +1980,7 @@ impl Shell {
                             .get("args")
                             .cloned()
                             .unwrap_or_else(|| serde_json::json!({}));
-                        bay_engine::macos::swift::call(&name.clone(), &args, move |answer| {
+                        host::swift::call(&name.clone(), &args, move |answer| {
                             eprintln!("bay-dev swift {name}: {answer}")
                         });
                         Some(Ok(serde_json::Value::Null))
@@ -2070,7 +2063,7 @@ impl Shell {
                     "mac" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {
-                            let answer = crate::mac::dev(&request, &entity, cx);
+                            let answer = host::integration::dev(&request, &entity, cx);
                             eprintln!("bay-dev mac: {answer}");
                         });
                         Some(Ok(serde_json::Value::Null))
@@ -2185,18 +2178,7 @@ impl Shell {
             let handle: gpui::AnyWindowHandle = handle.into();
             cx.defer(move |cx| {
                 let _ = cx.update_window(handle, |_, window, _| {
-                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                    if let Ok(h) = HasWindowHandle::window_handle(window)
-                        && let RawWindowHandle::AppKit(appkit) = h.as_raw()
-                    {
-                        // SAFETY: the settings window's own view, alive while its handle updates; main thread.
-                        unsafe {
-                            bay_engine::macos::shell::simulate_mouse_in_view(
-                                appkit.ns_view.as_ptr(),
-                                &steps,
-                            )
-                        };
-                    }
+                    host::simulate_mouse(window, &steps);
                 });
             });
             mouse = None;
@@ -2346,12 +2328,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     if let Some((profile, neighbours)) = &profile {
         chrome.set_profile(profile, neighbours);
     }
-    // SAFETY: the live window's own NSWindow and the root view embedded in it, on the main thread.
-    let host = unsafe { ExternalWindowHandle::new(chrome.ns_window(), chrome.root_view()) };
-    let options = WindowOptions {
-        host_window: Some(host),
-        ..WindowOptions::default()
-    };
+    let options = host::window_options(&chrome);
     let id = spec.id.clone();
     let view_shell = shell.clone();
     let handle = cx.open_window(options, |window, cx| {
@@ -2364,7 +2341,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
             return;
         }
     };
-    if !engine::route_ns_window(chrome.ns_window(), GpuiRoutes) {
+    if !host::route_window(&chrome) {
         eprintln!("bay: the window's input couldn't be routed to GPUI");
     }
     // A window opened beside others shows once its content has drawn (Windows.swift holdUntilContent), else it shows
