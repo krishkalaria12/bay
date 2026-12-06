@@ -116,3 +116,20 @@ fn a_failed_clear_says_what_went_and_what_stayed() {
     assert!(clear_failed(true, false).contains("engine's history"));
     assert!(clear_failed(false, true).starts_with("Cookies, site data"));
 }
+
+#[test]
+fn favicon_initial_uses_the_displayed_host_and_skips_numeric_hosts() {
+    use bay_runtime::history_page::favicon_initial;
+    assert_eq!(favicon_initial("https://www.example.com/a"), "E");
+    assert_eq!(favicon_initial("HTTPS://user:secret@example.com:443/"), "E");
+    assert_eq!(favicon_initial("ftp://files.example.com/"), "F");
+    for url in [
+        "https://127.0.0.1/",
+        "http://[::1]/",
+        "bay://library",
+        "file:///tmp/a",
+        "",
+    ] {
+        assert!(favicon_initial(url).is_empty(), "{url}");
+    }
+}

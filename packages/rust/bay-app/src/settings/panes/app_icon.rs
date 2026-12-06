@@ -101,14 +101,26 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
         let selected = *id == chosen;
         let preview = PREVIEWS.with(|p| p[i].clone());
         let id = (*id).to_owned();
+        let group = SharedString::from(format!("app-icon-{id}"));
         div()
-            .id(SharedString::from(format!("app-icon-{id}")))
+            .id(group.clone())
+            .group(group.clone())
             .w(px(72.))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(5.))
             .role(gpui::Role::RadioButton)
+            .aria_label(*name)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
                 system::set_default_string(DEFAULTS_KEY, &id);
@@ -133,7 +145,9 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     } else {
                         gpui::transparent_black().into()
                     })
-                    .when(!selected, |d| d.hover(move |d| d.bg(color(form.selected))))
+                    .when(!selected, |d| {
+                        d.group_hover(group, move |d| d.bg(color(form.selected)))
+                    })
                     .child(gpui::img(preview).size(px(CHOICE_SIZE))),
             )
             .child(
@@ -143,9 +157,17 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     .gap(px(4.))
                     .when(selected, |d| {
                         d.child(
-                            Icon::new("checkmark.circle.fill")
-                                .size(11.)
-                                .color(color(form.accent)),
+                            div()
+                                .size(px(13.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("checkmark.circle.fill")
+                                        .size(11.)
+                                        .color(color(form.accent)),
+                                ),
                         )
                     })
                     .child(

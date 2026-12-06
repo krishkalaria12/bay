@@ -264,12 +264,15 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
             });
             Ok(Value::Null)
         }
-        "openPeek" => Ok(json!(b.open_peek(
-            text(&args, "from")?,
-            text(&args, "url")?,
-            None,
-            None
-        ))),
+        "openPeek" => Ok(json!(
+            b.open_peek(
+                text(&args, "from")?,
+                text(&args, "url")?,
+                None,
+                args.get("point")
+                    .and_then(|point| serde_json::from_value(point.clone()).ok())
+            )
+        )),
         "toggleSidebar" => {
             b.toggle_sidebar(&window.ok_or("no window")?);
             Ok(Value::Null)
@@ -282,7 +285,12 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
 pub struct Harness {
     dir: PathBuf,
     last: Option<String>,
+    /// The request file as last read with nothing new in it (modified, length), and when, so an idle poll is a stat.
+    seen: Option<(std::time::SystemTime, u64, std::time::Instant)>,
 }
+
+/// How long an unchanged request file goes unread: past it, it's read again (a coarse clock can hide a rewrite).
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn request_id(source: &str) -> Option<&str> {
     source
@@ -300,7 +308,33 @@ impl Harness {
         let last = std::fs::read_to_string(dir.join(REQUEST))
             .ok()
             .and_then(|s| request_id(&s).map(str::to_owned));
-        Self { dir, last }
+        Self {
+            dir,
+            last,
+            seen: None,
+        }
+    }
+
+    /// Whether a new request waits: a stat while the file is unchanged.
+    pub fn waiting(&mut self) -> bool {
+        let path = self.dir.join(REQUEST);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return false;
+        };
+        let Ok(modified) = meta.modified() else {
+            return true;
+        };
+        if self.seen.is_some_and(|(at, len, read)| {
+            (at, len) == (modified, meta.len()) && read.elapsed() < RECHECK
+        }) {
+            return false;
+        }
+        let fresh = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| request_id(&s).map(str::to_owned))
+            .is_some_and(|id| self.last.as_deref() != Some(id.as_str()));
+        self.seen = (!fresh).then(|| (modified, meta.len(), std::time::Instant::now()));
+        fresh
     }
 
     pub fn dir(&self) -> &Path {

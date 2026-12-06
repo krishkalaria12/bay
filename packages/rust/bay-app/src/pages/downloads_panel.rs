@@ -10,6 +10,7 @@ use bay_runtime::history_page::host_label;
 use bay_state::model::Download;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{GlassPanel, Icon, color};
+use gpui::AnimationExt as _;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
@@ -90,6 +91,8 @@ pub struct DownloadsPanel {
     scroll: ScrollHandle,
     /// ⌘K's or ⌘P's menu, drawn in the palette.
     menu: Option<menu::PaletteMenu>,
+    /// How many times it has opened: each opening plays its entrance again.
+    opened: usize,
 }
 
 impl DownloadsPanel {
@@ -117,6 +120,7 @@ impl DownloadsPanel {
             filter: Filter::All,
             selected: 0,
             shown: false,
+            opened: 0,
             ask_where: None,
             scroll: ScrollHandle::new(),
             menu: None,
@@ -136,7 +140,9 @@ impl DownloadsPanel {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_open(cx);
         if open && !self.shown {
+            self.opened += 1;
             self.menu = None;
+            crate::new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
             self.filter = Filter::All;
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
@@ -287,7 +293,7 @@ impl DownloadsPanel {
     /// ⌘K: what can be done with the selected download, then the panel's own (downloadActions), in the palette's
     /// menu.
     fn actions(&mut self, _: &Actions, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() {
+        if self.menu.as_ref().is_some_and(|menu| !menu.closing) {
             return self.close_menu(window, cx);
         }
         let d = self.current(cx);
@@ -490,6 +496,16 @@ impl Render for DownloadsPanel {
             return div().into_any_element();
         }
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        let placeholder = color(&theme.placeholder);
+        self.field.update(cx, |field, cx| {
+            field.style(placeholder.into(), 20., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
+        let reduced = crate::new_tab::motion::reduced(cx);
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = (vw - 32.).min(760.);
@@ -623,37 +639,26 @@ impl Render for DownloadsPanel {
                 .into_any_element()
         };
 
+        // FooterButton (CommandBarContent.tsx): its label and keycaps, the row's hover behind them.
         let footer_button = |id: &'static str, label: &str, hint: &str| {
             div()
                 .id(id)
-                .h(px(26.))
-                .pl(px(10.))
-                .pr(px(4.))
+                .h(px(30.))
+                .px(px(9.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .rounded(px(14.))
+                .justify_center()
+                .gap(px(7.))
+                .rounded(px(16.))
                 .hover(|s| s.bg(color(&theme.row_hover)))
                 .child(
                     div()
                         .text_size(px(12.))
+                        .line_height(relative(1.2))
                         .text_color(color(&theme.text_primary))
                         .child(SharedString::from(label.to_owned())),
                 )
-                .child(
-                    div()
-                        .h(px(20.))
-                        .min_w(px(20.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .bg(chip_fill)
-                        .text_size(px(11.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(hint.to_owned())),
-                )
+                .child(menu::keycaps(&theme, hint))
         };
         let footer = div()
             .h(px(FOOTER))
@@ -694,9 +699,9 @@ impl Render for DownloadsPanel {
                     .gap(px(2.))
                     .p(px(2.))
                     .rounded(px(18.))
-                    .bg(chip_fill)
+                    .bg(color(if theme.dark { "#FFFFFF09" } else { "#00000006" }))
                     .border(px(0.5))
-                    .border_color(chip_edge)
+                    .border_color(color(if theme.dark { "#FFFFFF13" } else { "#0000000C" }))
                     .child(
                         footer_button("downloads-primary", primary_title(primary), "↩").on_click(
                             cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
@@ -757,7 +762,18 @@ impl Render for DownloadsPanel {
                                     .child(footer),
                             ),
                         )
-                        .children(self.render_menu(&theme, width, height, cx)),
+                        .children(self.render_menu(&theme, width, height, cx))
+                        // Fades in as it rises 6 pt: 150 ms, cubic ease-out (DownloadsPanel's appear).
+                        .with_animation(
+                            SharedString::from(format!("downloads-appear-{}", self.opened)),
+                            gpui::Animation::new(std::time::Duration::from_millis(if reduced {
+                                1
+                            } else {
+                                150
+                            }))
+                            .with_easing(|t| 1. - (1. - t).powi(3)),
+                            |d, t| d.opacity(t).mt(px((1. - t) * 6.)),
+                        ),
                 ),
         )
         .with_priority(1)
@@ -892,6 +908,7 @@ fn empty(theme: &bay_theme::Theme, filtered: bool) -> impl IntoElement {
                 div()
                     .mt(px(12.))
                     .text_size(px(15.))
+                    .line_height(relative(1.2))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(color(&theme.text_primary))
                     .child("No matching downloads"),
@@ -900,6 +917,7 @@ fn empty(theme: &bay_theme::Theme, filtered: bool) -> impl IntoElement {
                 div()
                     .mt(px(4.))
                     .text_size(px(13.))
+                    .line_height(relative(1.2))
                     .text_color(color(&theme.text_secondary))
                     .child("Try another name, or show all files."),
             );
@@ -912,12 +930,18 @@ fn empty(theme: &bay_theme::Theme, filtered: bool) -> impl IntoElement {
             .items_center()
             .justify_center()
             .bg(color("#5EC2CB"))
-            .child(Icon::new("arrow.down.circle").size(30.).weight(500).color(gpui::white().into())),
+            .child(
+                Icon::new("arrow.down.circle")
+                    .size(30.)
+                    .weight(500)
+                    .color(gpui::white().into()),
+            ),
     )
     .child(
         div()
             .mt(px(18.))
             .text_size(px(17.))
+            .line_height(relative(1.2))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color(&theme.text_primary))
             .child("Nothing downloaded yet"),
@@ -927,7 +951,59 @@ fn empty(theme: &bay_theme::Theme, filtered: bool) -> impl IntoElement {
             .mt(px(6.))
             .max_w(px(320.))
             .text_size(px(13.))
+            .line_height(px(17.))
+            .text_center()
             .text_color(color(&theme.text_secondary))
-            .child("Files you download land in Downloads and are listed here, one Enter from the Finder."),
+            .child(
+                "Files you download land in Downloads and are listed here, one Enter from Finder.",
+            ),
     )
+    .child(open_folder_button(theme))
+}
+
+/// The empty state's button (EmptyState): the theme inverted, light on dark and dark on light, with its ↩ keycap.
+fn open_folder_button(theme: &bay_theme::Theme) -> impl IntoElement {
+    let (fill, hover, ink, cap, cap_ink) = if theme.dark {
+        ("#EDEDF0", "#FFFFFF", "#1C1C1E", "#0000001A", "#1C1C1E99")
+    } else {
+        ("#1C1C1E", "#000000", "#FFFFFF", "#FFFFFF26", "#FFFFFFB3")
+    };
+    div()
+        .id("downloads-empty-open")
+        .mt(px(18.))
+        .h(px(30.))
+        .pl(px(11.))
+        .pr(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .bg(color(fill))
+        .hover(move |s| s.bg(color(hover)))
+        .on_click(|_, _, _| {
+            if let Some(folder) = downloads_folder() {
+                file_action(FileAction::Open, &folder);
+            }
+        })
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(relative(1.2))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color(ink))
+                .child("Open Downloads Folder"),
+        )
+        .child(
+            div()
+                .h(px(22.))
+                .min_w(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .bg(color(cap))
+                .text_size(px(12.))
+                .text_color(color(cap_ink))
+                .child("↩"),
+        )
 }

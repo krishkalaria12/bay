@@ -87,6 +87,7 @@ impl Pages {
 /// The window's colours, as its chrome has them.
 pub fn page_theme(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &App) -> Theme {
     let look = bay_theme::LookInputs {
+        contrast: crate::a11y::increase_contrast(),
         app_dark: matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -141,23 +142,65 @@ pub fn page_header(
         )
 }
 
+/// FaviconFallback's host initial tile, while the engine has no icon for the page.
+pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
+    if let Some(image) = crate::engine::bundled::site_icon(url, theme.dark) {
+        return gpui::img(image).size(px(16.)).into_any_element();
+    }
+    let initial = bay_runtime::history_page::favicon_initial(url);
+    if initial.is_empty() {
+        return Icon::new("globe")
+            .size(13.)
+            .color(color(&theme.text_secondary))
+            .into_any_element();
+    }
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(14.))
+                .rounded(px(4.48))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color(if theme.dark { "#F7F5FF33" } else { "#00000021" }))
+                .text_size(px(9.))
+                .line_height(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(initial)),
+        )
+        .into_any_element()
+}
+
 /// The search field's frame (SearchField): a magnifier and the field in a rounded box.
 pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
     let form = form_colors(theme.dark);
     div()
-        .h(px(32.))
-        .px(px(10.))
+        .h(px(28.))
+        .px(px(8.))
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .rounded(px(8.))
         .bg(color(form.field))
-        .border(px(0.5))
+        .border(px(1.))
         .border_color(color(form.field_border))
         .child(
-            Icon::new("magnifyingglass")
-                .size(12.)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .size(px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(12.)
+                        .color(color(&theme.text_secondary)),
+                ),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(field))
         .into_any_element()
@@ -165,6 +208,18 @@ pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
 
 /// Nothing to list (PageLayout.tsx EmptyState).
 pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str>) -> AnyElement {
+    empty_state_sized(theme, icon, 30., 40., title, subtitle)
+}
+
+/// EmptyState with its symbol's size and the box it sits in (History and Downloads 30 in 40, Bookmarks 26 in 36).
+pub fn empty_state_sized(
+    theme: &Theme,
+    icon: &str,
+    size: f32,
+    frame: f32,
+    title: &str,
+    subtitle: Option<&str>,
+) -> AnyElement {
     div()
         .flex_1()
         .flex()
@@ -173,7 +228,19 @@ pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str
         .justify_center()
         .pb(px(80.))
         .gap(px(8.))
-        .child(Icon::new(icon).size(30.).color(color(&theme.text_tertiary)))
+        .line_height(gpui::relative(1.2))
+        .child(
+            div()
+                .size(px(frame))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(icon)
+                        .size(size)
+                        .color(color(&theme.text_tertiary)),
+                ),
+        )
         .child(
             div()
                 .text_size(px(15.))
@@ -185,6 +252,7 @@ pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str
             d.child(
                 div()
                     .max_w(px(360.))
+                    .text_center()
                     .text_size(px(13.))
                     .text_color(color(&theme.text_tertiary))
                     .child(SharedString::from(subtitle.to_owned())),
@@ -200,32 +268,103 @@ pub fn button(
     primary: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    button_frame(id, primary, theme)
+        .aria_label(SharedString::from(title.to_owned()))
+        .child(SharedString::from(title.to_owned()))
+}
+
+/// A push button's box, fills and type, without its title.
+fn button_frame(id: impl Into<gpui::ElementId>, primary: bool, theme: &Theme) -> Stateful<Div> {
     let form = form_colors(theme.dark);
-    let (bg, hover, text) = if primary {
-        (color(form.accent), color(form.accent), gpui::white().into())
+    let (bg, hover, pressed, text) = if primary {
+        (
+            color(form.accent),
+            color(form.accent),
+            color("#0060D0"),
+            gpui::white().into(),
+        )
     } else {
         (
             color(form.control),
             color(form.control_hover),
+            color(form.control_pressed),
             color(&theme.text_primary),
         )
     };
     div()
         .id(id.into())
-        .h(px(26.))
-        .px(px(12.))
+        .flex_none()
+        .h(px(22.))
+        .px(px(10.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .justify_center()
+        .gap(px(5.))
+        .rounded(px(5.5))
         .bg(bg)
         .when(!primary, |d| {
-            d.border(px(0.5)).border_color(color(form.control_border))
+            d.border(px(1.)).border_color(color(form.control_border))
         })
         .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
         .text_size(px(13.))
         .text_color(text)
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+}
+
+/// A push button with a symbol before its title (Button's `icon`).
+pub fn icon_text_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    icon: &str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let ink = color(&theme.text_primary);
+    button_frame(id, false, theme)
+        .child(
+            div()
+                .size(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(icon).size(11.).color(ink)),
+        )
         .child(SharedString::from(title.to_owned()))
+}
+
+/// A small square button with a symbol (ui/primitives IconButton): the toolbar's hover and pressed fills.
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    icon: &str,
+    size: f32,
+    boxed: f32,
+    radius: f32,
+    tooltip: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (hover, pressed) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
+    div()
+        .id(id.into())
+        .tooltip(bay_widgets::tooltip(tooltip))
+        .flex_none()
+        .size(px(boxed))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
+        .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .aria_label(tooltip)
+        .child(Icon::new(icon).size(size).color(color(&theme.icon)))
 }
 
 /// A pop-up button (settings/controls.tsx PopUp): the chosen option's title and the accent's chevrons. The caller
@@ -249,9 +388,23 @@ pub fn pop_up(
         .rounded(px(5.5))
         .bg(color(form.control))
         .hover(|d| d.bg(color(form.control_hover)))
+        .active(|d| d.bg(color(form.control_pressed)))
         .border(px(1.))
         .border_color(color(form.control_border))
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(
+            if title.is_empty() {
+                "Choose an option"
+            } else {
+                title
+            }
+            .to_owned(),
+        ))
+        .aria_value(SharedString::from(title.to_owned()))
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .child(
             div()
                 .flex_1()
@@ -279,6 +432,21 @@ pub fn pop_up(
 
 /// A checkbox (settings/controls.tsx Checkbox).
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    checkbox_mark(id, on, theme)
+        .role(gpui::Role::CheckBox)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+}
+
+/// The check's drawing when a labelled parent row owns its accessibility and input.
+pub fn checkbox_mark(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
     let form = form_colors(theme.dark);
     div()
         .id(id.into())
@@ -286,21 +454,20 @@ pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stat
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(3.5))
         .when(on, |d| d.bg(color(form.accent)))
         .when(!on, |d| {
             d.border(px(1.))
-                .border_color(color(form.field_border))
-                .bg(color(form.field))
-        })
-        .role(gpui::Role::CheckBox)
-        .aria_toggled(if on {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
+                .border_color(color(form.control_border))
+                .bg(color(form.control))
         })
         .when(on, |d| {
-            d.child(Icon::new("checkmark").size(9.).color(gpui::white().into()))
+            d.child(
+                Icon::new("checkmark")
+                    .size(9.)
+                    .weight(700)
+                    .color(gpui::white().into()),
+            )
         })
 }
 

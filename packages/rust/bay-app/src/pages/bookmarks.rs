@@ -23,7 +23,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 
-use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
+use super::{
+    button, empty_state, empty_state_sized, open_from_page, page_header, page_theme, search_box,
+};
 use crate::app::{Shell, update_store};
 use crate::prompts::{ConfirmOptions, change_store, when_confirmed};
 
@@ -411,6 +413,15 @@ impl BookmarksPage {
 impl Render for BookmarksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let form = form_colors(theme.dark);
         let query = self.search.read(cx).text().to_owned();
         let searching = !query.trim().is_empty();
@@ -429,7 +440,7 @@ impl Render for BookmarksPage {
                 .size_full()
                 .flex()
                 .flex_col()
-                .bg(color(&theme.card))
+                .line_height(gpui::relative(1.2))
                 .child(empty_state(
                     &theme,
                     "bookmark",
@@ -526,22 +537,17 @@ impl Render for BookmarksPage {
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
-                div()
-                    .id("bookmarks-organize")
-                    .tooltip(bay_widgets::tooltip("Organize"))
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .hover(|d| d.bg(color(form.control_hover)))
-                    .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
-                    .child(
-                        Icon::new("ellipsis.circle")
-                            .size(15.)
-                            .color(color(&theme.icon)),
-                    )
-                    .into_any_element(),
+                super::icon_button(
+                    "bookmarks-organize",
+                    "ellipsis.circle",
+                    15.,
+                    30.,
+                    7.,
+                    "Organize",
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
+                .into_any_element(),
             ]
         } else {
             vec![
@@ -716,7 +722,7 @@ impl Render for BookmarksPage {
                     .when_some(shown_folder, |d, folder| {
                         d.child(
                             button("bookmarks-open-all", "Open All", false, &theme)
-                                .when(ids.is_empty(), |b| b.opacity(0.5))
+                                .when(ids.is_empty(), |b| b.opacity(0.45))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_all(&folder, FolderMode::Tabs, cx)
                                 })),
@@ -725,13 +731,15 @@ impl Render for BookmarksPage {
             )
             .child(div().h(px(1.)).flex_none().bg(color(form.separator)));
         if rows.is_empty() {
-            group = group.child(empty_state(
+            group = group.child(empty_state_sized(
                 &theme,
                 if searching {
                     "magnifyingglass"
                 } else {
                     "bookmark"
                 },
+                26.,
+                36.,
                 if searching {
                     "No search results found"
                 } else {
@@ -830,7 +838,7 @@ impl Render for BookmarksPage {
             .relative()
             .flex()
             .flex_col()
-            .bg(color(&theme.card))
+            .line_height(gpui::relative(1.2))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -904,10 +912,7 @@ fn bookmark_row(
             shell.engine.favicon(&ctx.profile, url, favicon)
         }) {
             Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => Icon::new("globe")
-                .size(14.)
-                .color(color(&theme.text_secondary))
-                .into_any_element(),
+            None => crate::pages::favicon_fallback(url, theme),
         }
     };
     let bg = if selected {
@@ -1035,27 +1040,21 @@ fn bookmark_row(
                 .child(SharedString::from(detail.to_owned())),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("bookmark-more-{id}")))
-                .tooltip(bay_widgets::tooltip("More actions"))
-                .flex_none()
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .invisible()
-                .group_hover(group, |s| s.visible())
-                .hover(|d| d.bg(color(form.control_hover)))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    menu(cx);
-                })
-                .child(
-                    Icon::new("ellipsis")
-                        .size(13.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            super::icon_button(
+                SharedString::from(format!("bookmark-more-{id}")),
+                "ellipsis",
+                13.,
+                24.,
+                6.,
+                "More actions",
+                theme,
+            )
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                menu(cx);
+            }),
         )
         .when(ctx.indicator == Some(index), |d| {
             d.child(drop_line(form.accent, true))
@@ -1076,6 +1075,7 @@ fn bookmark_row(
                 .relative()
                 .top(px(*dy))
                 .rounded(px(7.))
+                .line_height(gpui::relative(1.2))
                 .bg(color(&theme.card))
                 .opacity(0.85)
                 .child(row);

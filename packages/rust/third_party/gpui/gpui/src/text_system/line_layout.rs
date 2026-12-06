@@ -269,7 +269,9 @@ impl LineLayout {
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            // A space at the end of a line hangs past the wrap width, as Core Text and TextKit let it, so a
+            // word that just fits keeps its line.
+            if byte != b' ' && width > wrap_width && boundary > last_boundary {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines.saturating_sub(1)
@@ -993,6 +995,37 @@ mod tests {
                 .compute_wrap_boundaries("a", px(10.), None, &mut WrapScratch::default())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn test_wrap_lets_trailing_spaces_hang() {
+        // TextKit keeps the spaces after a word that fits; a long word still breaks at the width.
+        for (text, expected) in [
+            ("ab cd ef", vec![6]),
+            ("ab cd ", vec![]),
+            ("ab cd     ef", vec![10]),
+            ("        ef", vec![8]),
+            ("abcdefgh", vec![5]),
+        ] {
+            let mut layout = make_layout(
+                (0..text.len())
+                    .map(|i| glyph_at(i as f32 * 10., i))
+                    .collect(),
+            );
+            layout.width = px(text.len() as f32 * 10.);
+            layout.len = text.len();
+            assert_eq!(
+                layout.compute_wrap_boundaries(text, px(50.), None, &mut WrapScratch::default()),
+                expected
+                    .into_iter()
+                    .map(|glyph_ix| WrapBoundary {
+                        run_ix: 0,
+                        glyph_ix
+                    })
+                    .collect::<SmallVec<[WrapBoundary; 1]>>(),
+                "{text:?}",
+            );
+        }
     }
 
     #[test]

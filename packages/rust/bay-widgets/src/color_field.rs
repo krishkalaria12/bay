@@ -21,6 +21,7 @@ pub struct ColorField {
     colors: Vec<String>,
     change: Option<Change>,
     layout: Option<Box<dyn Fn(Bounds<Pixels>)>>,
+    dark: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -42,7 +43,14 @@ impl ColorField {
             colors,
             change: None,
             layout: None,
+            dark: None,
         }
+    }
+
+    /// The theme's appearance, for the field's fill and dots; the window's when not given.
+    pub fn dark(mut self, dark: bool) -> Self {
+        self.dark = Some(dark);
+        self
     }
 
     pub fn geometry(mut self, radius: f32, primary: f32, companion: f32) -> Self {
@@ -70,6 +78,7 @@ impl ColorField {
             colors,
             change,
             layout,
+            dark,
         } = self;
         let placed = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let at = placed.clone();
@@ -80,28 +89,41 @@ impl ColorField {
                     layout(bounds);
                 }
             },
+            // ThemeEditor's field: a faint fill and the dots image (theme-dots-*.png, 268×236: 2 pt dots every 6 pt,
+            // from 2 in and 4 down), stretched to the field. The colours themselves are only its dots.
             move |bounds, _, window, _| {
-                let cell = width / 64.;
-                for row in 0..(height / cell).ceil() as usize {
-                    for col in 0..64 {
-                        let (dx, dy) = (
-                            col as f32 * cell + cell / 2. - width / 2.,
-                            row as f32 * cell + cell / 2. - height / 2.,
+                let dark = dark.unwrap_or_else(|| {
+                    matches!(
+                        window.appearance(),
+                        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+                    )
+                });
+                let (fill, dot) = if dark {
+                    (
+                        gpui::hsla(0., 0., 1., 8. / 255.),
+                        gpui::hsla(0., 0., 1., 21. / 255.),
+                    )
+                } else {
+                    (
+                        gpui::hsla(0., 0., 0., 13. / 255.),
+                        gpui::hsla(0., 0., 0., 31. / 255.),
+                    )
+                };
+                window.paint_quad(gpui::fill(bounds, fill));
+                let (sx, sy) = (width / 268., height / 236.);
+                for row in 0..(236. / 6.) as usize {
+                    for col in 0..(268. / 6.) as usize {
+                        let (x, y) = (2. + col as f32 * 6., 4. + row as f32 * 6.);
+                        window.paint_quad(
+                            gpui::fill(
+                                Bounds::new(
+                                    bounds.origin + point(px(x * sx), px(y * sy)),
+                                    gpui::size(px(2. * sx), px(2. * sy)),
+                                ),
+                                dot,
+                            )
+                            .corner_radii(px(sx.min(sy))),
                         );
-                        let distance = (dx.hypot(dy) / radius).min(1.);
-                        let angle = (dy.atan2(dx) / std::f32::consts::TAU).rem_euclid(1.);
-                        let mut fill: gpui::Hsla =
-                            color(&wheel_color(angle as f64, distance as f64)).into();
-                        if distance >= 1. {
-                            fill = fill.opacity(0.35);
-                        }
-                        window.paint_quad(gpui::fill(
-                            Bounds::new(
-                                bounds.origin + point(px(col as f32 * cell), px(row as f32 * cell)),
-                                gpui::size(px(cell + 0.5), px(cell + 0.5)),
-                            ),
-                            fill,
-                        ));
                     }
                 }
             },

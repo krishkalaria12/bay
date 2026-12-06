@@ -158,6 +158,7 @@ impl SpacePanel {
         let (thumb_w, thumb_h) = (8. + 8. * value as f32, 28. + 10. * value as f32);
         div()
             .id("theme-intensity")
+            .map(|d| crate::motion::probe::track("theme-intensity", d))
             .relative()
             .flex_none()
             .w(px(width))
@@ -169,7 +170,7 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(Some((value + 0.05).min(1.)), None, cx)
+                        this.set_dial(Some(((value + 0.1) * 10.).round().min(10.) / 10.), None, cx)
                     })
                 }
             })
@@ -177,7 +178,7 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(Some((value - 0.05).max(0.)), None, cx)
+                        this.set_dial(Some(((value - 0.1) * 10.).round().max(0.) / 10.), None, cx)
                     })
                 }
             })
@@ -298,6 +299,7 @@ impl SpacePanel {
         .inset_0();
         div()
             .id("theme-grain")
+            .map(|d| crate::motion::probe::track("theme-grain", d))
             .relative()
             .flex_none()
             .size(px(size))
@@ -308,7 +310,11 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(None, Some((value + 1. / DIAL_STEPS as f64).min(1.)), cx)
+                        this.set_dial(
+                            None,
+                            Some(((steps + 1) % DIAL_STEPS) as f64 / DIAL_STEPS as f64),
+                            cx,
+                        )
                     })
                 }
             })
@@ -316,7 +322,13 @@ impl SpacePanel {
                 let panel = cx.entity();
                 move |_, _, cx| {
                     panel.update(cx, |this, cx| {
-                        this.set_dial(None, Some((value - 1. / DIAL_STEPS as f64).max(0.)), cx)
+                        this.set_dial(
+                            None,
+                            Some(
+                                ((steps + DIAL_STEPS - 1) % DIAL_STEPS) as f64 / DIAL_STEPS as f64,
+                            ),
+                            cx,
+                        )
                     })
                 }
             })

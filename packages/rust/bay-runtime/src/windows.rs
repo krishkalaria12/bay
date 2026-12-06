@@ -223,6 +223,33 @@ fn little_bay_size(b: &Browser) -> Option<[f64; 2]> {
     }
 }
 
+/// The other main window under a source-relative pointer, in AppKit screen coordinates.
+pub fn window_under_pointer(
+    b: &bay_state::Browser,
+    source: &str,
+    x: f64,
+    y: f64,
+) -> Option<(String, f64, f64)> {
+    let from = b.windows.get(source)?;
+    if from.incognito {
+        return None;
+    }
+    let [fx, fy, _, height] = from.frame?.map(|v| v.0);
+    let (px, py) = (fx + x, fy + height - y);
+    b.ui.focus_order
+        .iter()
+        .filter(|id| id.as_str() != source)
+        .find_map(|id| {
+            let w = b.windows.get(id)?;
+            if w.incognito || w.is_small() {
+                return None;
+            }
+            let [fx, fy, fw, fh] = w.frame?.map(|v| v.0);
+            (px >= fx && px <= fx + fw && py >= fy && py <= fy + fh)
+                .then(|| (id.clone(), px - fx, fy + fh - py))
+        })
+}
+
 /// Tabs dragged out of their window and let go at `x`, `y` (points from its content's top-left; windowDrop.ts
 /// dropTabsOutside): over another of the app's windows they move there; elsewhere they open in a new window whose top
 /// left is near the pointer, the size of theirs. A private window keeps its tabs, as does one whose every tab went.
@@ -242,19 +269,8 @@ pub fn drop_tabs_outside(
     let frame = from.frame.map(|f| f.map(|v| v.0));
     // AppKit's screen points, from the bottom-left.
     let point = frame.map(|[fx, fy, _, height]| (fx + x, fy + height - y));
-    let over = point.and_then(|(px, py)| {
-        b.ui.focus_order.iter().find(|id| {
-            *id != source
-                && b.windows.get(*id).is_some_and(|w| {
-                    !w.incognito
-                        && !w.is_small()
-                        && w.frame.is_some_and(|[fx, fy, fw, fh]| {
-                            px >= fx.0 && px <= fx.0 + fw.0 && py >= fy.0 && py <= fy.0 + fh.0
-                        })
-                })
-        })
-    });
-    if let Some(over) = over.cloned() {
+    let over = window_under_pointer(b, source, x, y).map(|(id, _, _)| id);
+    if let Some(over) = over {
         b.move_tabs_to_window(tab_ids, Some(&over));
         return Some(over);
     }
@@ -285,4 +301,26 @@ pub fn drop_tabs_outside(
             ..Default::default()
         }),
     )
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+    use bay_state::{Browser, number::JsNumber, store::CreateWindow};
+    #[test]
+    fn pointer_crosses_into_the_other_window_without_changing_screen_geometry() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let source = b.create_window(CreateWindow::default());
+        let target = b.create_window(CreateWindow::default());
+        b.windows.get_mut(&source).unwrap().frame = Some([0., 0., 800., 600.].map(JsNumber));
+        b.windows.get_mut(&target).unwrap().frame = Some([800., 0., 800., 600.].map(JsNumber));
+        b.ui.focus_order = vec![target.clone(), source.clone()];
+        assert_eq!(
+            window_under_pointer(&b, &source, 820., 21.),
+            Some((target.clone(), 20., 21.))
+        );
+        assert_eq!(window_under_pointer(&b, &source, 500., 21.), None);
+        b.windows.get_mut(&target).unwrap().incognito = true;
+        assert_eq!(window_under_pointer(&b, &source, 820., 21.), None);
+    }
 }

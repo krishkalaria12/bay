@@ -17,6 +17,11 @@ on:
         type: choice
         options: [nightly, stable]
         default: nightly
+      runtime:
+        description: "Nightly app implementation (GPUI remains opt-in)"
+        type: choice
+        options: [react-native, gpui]
+        default: react-native
       version:
         description: "Stable: the version committed in MARKETING_VERSION (1.5.3). Nightly: leave empty for the next one"
         type: string
@@ -54,6 +59,7 @@ jobs:
       dry_run: ${{ steps.plan.outputs.dry_run }}
       dist: ${{ steps.plan.outputs.dist }}
       tree: ${{ steps.plan.outputs.tree }}
+      runtime: ${{ steps.plan.outputs.runtime }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,17 +72,20 @@ jobs:
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
           FORCE: ${{ inputs.force && 'true' || 'false' }}
+          RUNTIME: ${{ inputs.runtime || vars.BAY_NIGHTLY_RUNTIME || 'react-native' }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           check() { if [ "$DRY_RUN" = true ]; then echo "::warning::$* (a real release would stop here)"; else fail "$*"; fi; }
           skip=false
+          case "$RUNTIME" in react-native|gpui) ;; *) fail "runtime must be react-native or gpui" ;; esac
+          [ "$RUNTIME" != gpui ] || [ "$CHANNEL" = nightly ] || fail "GPUI rollout is nightly-only until the gates pass"
           [ "$GITHUB_REF" = refs/heads/main ] || check "releases are made from main, not $GITHUB_REF"
           if [ "$CHANNEL" = nightly ]; then
             [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]] || fail "a nightly is <next stable>-nightly.<n>, not $VERSION (or leave it empty)"
             [ -n "$VERSION" ] || VERSION="$(scripts/release/next-nightly.sh)"
             last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
-            if [ -n "$last" ] && [ "$FORCE" != true ] && git diff --quiet "$last" HEAD -- apps/browser apps/cli packages engine; then
+            if [ -n "$last" ] && [ "$FORCE" != true ] && git diff --quiet "$last" HEAD -- apps/browser apps/cli packages engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml; then
               echo "::notice::the app hasn't changed since $last: no nightly tonight"
               skip=true
             fi
@@ -99,9 +108,11 @@ jobs:
             echo "dry_run=$DRY_RUN"
             echo "dist=$dist"
             echo "tree=$tree"
+            echo "runtime=$RUNTIME"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Bay $VERSION ($CHANNEL)"
+            echo "- runtime $RUNTIME"
             echo "- commit \`$GITHUB_SHA\`, engine tree \`${tree:0:12}\`"
             if [ "$skip" = true ]; then echo "- skipped: nothing changed in the app since the last release"
             elif [ "$DRY_RUN" = true ]; then echo "- dry run: a release candidate, nothing published"
@@ -131,6 +142,10 @@ jobs:
       - run: pnpm typecheck
       - name: Tests
         run: |
+          python3 -m unittest discover -s scripts/gpui -p 'test_*.py'
+          for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do
+            bash -n "$script"
+          done
           pnpm turbo run test --filter=@bay/core --filter=@bay/browser
           pnpm --filter @bay/sync exec node --test "src/**/*.test.ts"
 
@@ -145,6 +160,7 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       CHANNEL: ${{ needs.plan.outputs.channel }}
       DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+      RUNTIME: ${{ needs.plan.outputs.runtime }}
       DIST: ${{ needs.plan.outputs.dist }}
       TREE: ${{ needs.plan.outputs.tree }}
     steps:
@@ -205,7 +221,7 @@ jobs:
         run: node packages/desktop/scripts/test-updater.mjs
       - name: Build
         run: |
-          args=("$VERSION" --channel "$CHANNEL" --phase build)
+          args=("$VERSION" --channel "$CHANNEL" --runtime "$RUNTIME" --phase build)
           [ "$DRY_RUN" != true ] || args+=(--rc)
           scripts/release.sh "${args[@]}"
       - name: Pack the build
@@ -234,6 +250,7 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       CHANNEL: ${{ needs.plan.outputs.channel }}
       DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+      RUNTIME: ${{ needs.plan.outputs.runtime }}
       DIST: ${{ needs.plan.outputs.dist }}
     steps:
       - uses: actions/checkout@v7
@@ -275,7 +292,7 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
           export RELEASE_BUILD_INPUT="$RUNNER_TEMP/build-in"
-          args=("$VERSION" --channel "$CHANNEL" --phase sign)
+          args=("$VERSION" --channel "$CHANNEL" --runtime "$RUNTIME" --phase sign)
           [ "$DRY_RUN" != true ] || args+=(--rc)
           scripts/release.sh "${args[@]}"
       # Written here, not in a script, so nothing the job ran can change what removes the keys.
@@ -302,7 +319,7 @@ jobs:
           package-manager-cache: false
       - name: Launch check
         run: |
-          args=("$VERSION" --channel "$CHANNEL" --phase check)
+          args=("$VERSION" --channel "$CHANNEL" --runtime "$RUNTIME" --phase check)
           [ "$DRY_RUN" != true ] || args+=(--rc)
           scripts/release.sh "${args[@]}"
       - name: Update signature

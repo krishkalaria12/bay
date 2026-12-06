@@ -73,14 +73,15 @@ pub fn describe(cx: &App) -> Value {
         "pages": s.pages.keys().collect::<Vec<_>>(),
         "anchors": anchors,
         "menus": MENUS.with_borrow(Value::clone),
+        "polling": POLLING.get(),
     })
 }
 
 /// A check's step: `{"app": "extensions", "do": …, "window": id?}` with "refresh", "loadUnpacked" {path},
 /// "confirmInstall", "cancelInstall", "activate" {id}, "pin" / "enable" {id, value}, "remove" {id} (without the
 /// alert), "togglePanel" {id}, "closePopup", "pinDialog", "closePinDialog", "describeMenus" {id}
-/// (its menu and the puzzle's, read next), and "menu" {menu: "overflow" |
-/// "extension", id?, choose} (a menu's choice run as if picked; the menu itself is never shown).
+/// (its menu and the puzzle's, read next), "menu" {menu: "overflow" | "extension", id?, choose} (a menu's choice run
+/// as if picked; the menu itself is never shown), and "active" {value} (the app as active or not, for the poll).
 pub fn dev(command: Value, cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
@@ -117,6 +118,7 @@ pub fn dev(command: Value, cx: &mut App) {
         }
         Some("togglePanel") => toggle_side_panel(&window_id, &id, cx),
         Some("closePopup") => close_popup(cx),
+        Some("active") => set_active(value, cx),
         Some("pinDialog") => open_pin_dialog(&window_id, cx),
         Some("closePinDialog") => close_pin_dialog(cx),
         Some("describeMenus") => {

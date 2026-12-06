@@ -13,7 +13,7 @@ use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight, Role, SharedString, div,
-    ease_out_quint, prelude::*, px,
+    prelude::*, px,
 };
 
 use super::popover::row_fill;
@@ -175,6 +175,7 @@ fn button(
         .child(
             div()
                 .text_size(px(13.))
+                .line_height(gpui::relative(1.2))
                 .font_family(".AppleSystemUIFont")
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(&theme.text_primary))
@@ -230,6 +231,7 @@ pub fn bar(
             "Share Quote",
             "Share Quote".to_owned(),
         )
+        .px(px(8.))
         .when(site.quoting, |d| d.opacity(0.5))
         .tooltip(bay_widgets::tooltip(
             "Copy the selected text as a card and link",
@@ -248,34 +250,54 @@ pub fn bar(
             .left(px(x as f32))
             .top(px(y as f32))
             .child(
-                div()
+                gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
+                    .blending(gpui::VisualEffectBlending::WithinWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .relative()
                     .h(px(POPOVER_HEIGHT as f32))
                     .p(px(3.))
                     .flex()
                     .items_center()
                     .rounded(px(10.))
-                    .bg(color(if theme.dark {
-                        "rgba(38,36,37,0.94)"
-                    } else {
-                        "rgba(252,251,252,0.96)"
-                    }))
                     .border(px(0.5))
                     .border_color(color(if theme.dark {
                         "rgba(255,255,255,0.14)"
                     } else {
                         "rgba(0,0,0,0.12)"
                     }))
-                    .shadow_lg()
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.16 }),
+                        offset: gpui::point(px(0.), px(6.)),
+                        blur_radius: px(14.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
                     .occlude()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(10.))
+                            .pointer_events_none()
+                            .bg(color(if theme.dark {
+                                "rgba(38,36,37,0.72)"
+                            } else {
+                                "rgba(252,251,252,0.7)"
+                            })),
+                    )
                     .child(search_button)
                     .children(quote_button),
             )
             .with_animation(
                 SharedString::from(key),
-                Animation::new(std::time::Duration::from_millis(150)).with_easing(ease_out_quint()),
+                Animation::new(std::time::Duration::from_millis(150))
+                    .with_easing(|t| 1. - (1. - t).powi(3)),
                 move |d, t| {
                     let rise = (1. - t) * if above { 3. } else { -3. };
-                    d.opacity(t).mt(px(rise))
+                    d.opacity(t)
+                        .scale(0.94 + 0.06 * t)
+                        .transform_origin(gpui::point(0.5, if above { 1. } else { 0. }))
+                        .mt(px(rise))
                 },
             )
             .into_any_element(),

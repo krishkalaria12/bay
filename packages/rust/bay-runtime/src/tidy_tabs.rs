@@ -417,6 +417,38 @@ pub const WAVE_AMPLITUDE: f64 = 3.;
 pub const WAVE_CYCLES_PER_SECOND: f64 = 5.;
 pub const WAVE_RAMP_SECONDS: f64 = 0.4;
 
+/// PinnedDivider's useTrailing: visibility follows Reduce Motion, while the retained native wave follows the run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DividerWave {
+    wave: Wave,
+    visible: bool,
+    hide_at: Option<f64>,
+}
+
+impl DividerWave {
+    pub fn update(&mut self, running: bool, reduced: bool, now: f64) -> Option<Wave> {
+        if running && !reduced {
+            self.visible = true;
+            self.hide_at = None;
+        } else if self.visible && self.hide_at.is_none() {
+            self.hide_at = Some(now + WAVE_RAMP_SECONDS);
+        }
+        if self.hide_at.is_some_and(|at| now >= at) {
+            self.visible = false;
+        }
+        if !self.visible {
+            self.wave = Wave::default();
+            return None;
+        }
+        self.wave.set_running(running, now);
+        Some(self.wave)
+    }
+
+    pub fn shown(&self, now: f64) -> bool {
+        self.visible && self.hide_at.is_none_or(|at| now < at)
+    }
+}
+
 /// The divider's line while Tidy works: it becomes a sine wave travelling left, and flattens once the answer is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wave {

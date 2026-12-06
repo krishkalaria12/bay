@@ -154,6 +154,30 @@ fn the_session_saves_once_the_store_is_quiet() {
 }
 
 #[test]
+fn a_background_saver_writes_off_the_thread_and_quitting_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = browser();
+    window(&mut b, "https://a.com");
+    let mut saver = Saver::in_background(DataDir::new(dir.path()));
+    saver.changed(&b);
+    b.advance(800.0);
+    assert!(saver.tick(&b).unwrap(), "handed to the writer");
+    window(&mut b, "https://b.com");
+    assert!(
+        saver.flush(&b).unwrap(),
+        "quitting writes what changed since"
+    );
+    let saved = std::fs::read_to_string(dir.path().join("session.json")).unwrap();
+    assert!(saved.contains("https://b.com"), "the last document wins");
+    saver.changed(&b);
+    b.advance(800.0);
+    assert!(
+        !saver.tick(&b).unwrap(),
+        "the same session isn't written again"
+    );
+}
+
+#[test]
 fn a_tab_dragged_out_opens_a_window_at_the_pointer_or_joins_the_one_under_it() {
     use bay_state::number::JsNumber;
     let mut b = browser();

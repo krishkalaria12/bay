@@ -44,6 +44,7 @@ pub fn stepper(
             .flex()
             .justify_center()
             .text_size(px(12.))
+            .line_height(px(15.))
             .text_color(color(if (zoom - 1.).abs() < 1e-9 {
                 &theme.text_secondary
             } else {
@@ -88,6 +89,7 @@ pub fn bubble(
                 div()
                     .flex_1()
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .text_color(color(&theme.text_primary))
                     .child(SharedString::from(label(zoom))),
             )

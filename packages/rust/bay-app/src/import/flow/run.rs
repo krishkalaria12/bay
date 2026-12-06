@@ -350,9 +350,17 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
     if path.is_none() && bay_engine::macos::swift::ask("import.safariAccess", &json!({})) != true {
         return flow.set_step(Step::Safari, cx);
     }
-    let kinds = ["bookmarks", "history", "tabs", "passwords", "cookies"]
-        .map(str::to_owned)
-        .into();
+    let kinds = if path.is_some() {
+        ["bookmarks", "history", "tabs", "passwords", "cookies"]
+            .map(str::to_owned)
+            .into()
+    } else {
+        ["bookmarks", "history", "tabs"]
+            .into_iter()
+            .chain(flow.safari_cookies.then_some("cookies"))
+            .map(str::to_owned)
+            .collect()
+    };
     begin(flow, &kinds, cx);
     let (job, cancel) = (flow.job.clone(), flow.cancel.clone());
     cx.spawn(async move |this, cx| {
@@ -425,27 +433,75 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
     .detach();
 }
 
-pub(super) fn dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
+pub(super) fn dia(flow: &mut ImportFlow, ask: bool, cx: &mut Context<ImportFlow>) {
+    if flow.unlocking {
+        return;
+    }
     flow.prepare_job();
     let job = flow.job.clone();
     let cancel = flow.cancel.clone();
     let choice = flow.choice;
     flow.unlocking = true;
+    flow.error = None;
+    cx.notify();
     cx.spawn(async move |this, cx| {
-        let status = service("import.diaStatus", json!({"ask": true})).await;
+        let status = service("import.diaStatus", json!({"ask": ask})).await;
         if !active(&this, cx, &job, &cancel) {
             return;
         }
-        let result = if status == "granted" {
-            service("import.diaTabs", json!({})).await
-        } else {
-            json!({"error": "Allow Bay to read Dia's tabs in System Settings, then try again."})
-        };
+        let status = logic::DiaStatus::parse(status.as_str().unwrap_or("denied"));
+        let _ = this.update(cx, |f, cx| {
+            f.dia_status = if status == logic::DiaStatus::Granted {
+                logic::DiaStatus::Reading
+            } else {
+                status
+            };
+            if status != logic::DiaStatus::Granted {
+                f.unlocking = false;
+            }
+            cx.notify();
+        });
+        if status != logic::DiaStatus::Granted {
+            if status == logic::DiaStatus::NotRunning {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(logic::DIA_POLL_MS))
+                        .await;
+                    if !active(&this, cx, &job, &cancel) {
+                        return;
+                    }
+                    let waiting = this
+                        .update(cx, |f, _| {
+                            f.step == Step::Dia && f.dia_status == logic::DiaStatus::NotRunning
+                        })
+                        .unwrap_or(false);
+                    if !waiting {
+                        return;
+                    }
+                    let status = service("import.diaStatus", json!({"ask": false})).await;
+                    if status != "notRunning" {
+                        let _ = this.update(cx, |f, cx| {
+                            if f.job == job && !cancel.load(Ordering::Relaxed) {
+                                dia(f, false, cx);
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+        let result = service("import.diaTabs", json!({})).await;
         let _ = this.update(cx, |f, cx| {
             if f.choice != choice || f.job != job || cancel.load(Ordering::Relaxed) {
                 return;
             }
             f.unlocking = false;
+            f.dia_status = match result["code"].as_str() {
+                Some("notRunning") => logic::DiaStatus::NotRunning,
+                Some("locked") => logic::DiaStatus::Denied,
+                _ => logic::DiaStatus::Granted,
+            };
             match serde_json::from_value::<DiaTabs>(result.clone()) {
                 Ok(data) if result.get("error").is_none() => {
                     f.error = data.empty_text().map(str::to_owned);
@@ -458,7 +514,14 @@ pub(super) fn dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                         f.step = Step::Profiles;
                     }
                 }
-                _ => f.error = result["error"].as_str().map(str::to_owned),
+                _ if !matches!(
+                    f.dia_status,
+                    logic::DiaStatus::NotRunning | logic::DiaStatus::Denied
+                ) =>
+                {
+                    f.error = result["error"].as_str().map(|e| format!("{e}. Try again."));
+                }
+                _ => {}
             }
             cx.notify();
         });

@@ -57,6 +57,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             .child(
                 div()
                     .text_size(px(12.5))
+                    .line_height(px(15.))
                     .text_color(secondary)
                     .child("Bay needs Local Network access to find Cast devices."),
             )
@@ -64,6 +65,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                 div()
                     .id("cast-network")
                     .text_size(px(12.))
+                    .line_height(px(15.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(accent)
                     .hover(|d| d.underline())
@@ -80,8 +82,8 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             .px(px(14.))
             .pt(px(12.))
             .pb(px(4.))
-            .child(crate::import::spinner(&theme, 14.))
-            .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(secondary).child(
+            .child(crate::site::popover::activity_indicator(&theme, 14.))
+            .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(px(15.)).text_color(secondary).child(
                 "Looking for devices… Cast devices need to be on the same Wi‑Fi network as this computer.",
             ))
             .into_any_element()
@@ -113,9 +115,17 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                 .gap(px(9.))
                 .px(px(14.))
                 .child(
-                    Icon::new("tv.and.mediabox")
-                        .size(14.)
-                        .color(color(&theme.icon)),
+                    div()
+                        .size(px(20.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("tv.and.mediabox")
+                                .size(14.)
+                                .color(color(&theme.icon)),
+                        ),
                 )
                 .child(
                     kit::line(dialog.title(screen).to_owned(), 13.)
@@ -164,16 +174,25 @@ fn sources_button(
         .px(px(8.))
         .rounded(px(6.))
         .text_size(px(12.))
+        .line_height(px(15.))
         .text_color(secondary)
         .hover(move |d| d.bg(hover))
         .role(gpui::Role::Button)
         .tooltip(bay_widgets::tooltip("Source"))
         .child("Sources")
         .child(
-            Icon::new("chevron.down")
-                .size(8.)
-                .weight(600)
-                .color(secondary),
+            div()
+                .size(px(10.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("chevron.down")
+                        .size(8.)
+                        .weight(600)
+                        .color(secondary),
+                ),
         )
         .on_click(move |_, _, cx| {
             let (shell, tab) = (shell.clone(), tab.clone());
@@ -252,7 +271,9 @@ fn sink_row(shell: &Entity<Shell>, tab_id: &str, sink: &CastSink, theme: &Theme)
                     })))
                 }),
         )
-        .when(busy, |d| d.child(crate::import::spinner(theme, 16.)))
+        .when(busy, |d| {
+            d.child(crate::site::popover::activity_indicator(theme, 16.))
+        })
         .when(active, |d| {
             d.child(
                 kit::prompt_button(format!("cast-stop:{}", sink.id), "Stop", false, theme)

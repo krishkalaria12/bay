@@ -1,9 +1,30 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// The share sheet (Capture.swift's CaptureFiles.share and shareQuote, SharedFoldersModule's share) and the shared
 /// folders' watch (SharedFoldersModule.watch). A test instance notes what it would share and never opens the sheet; it
 /// watches only folders inside its own data folder.
 func registerSharingServices() {
+  // ShellModule.openTextFile: one UTF-8 file, up to a megabyte; cancellation has no result.
+  MacServices.on("sharing.openText") { args, reply in
+    func read(_ url: URL) {
+      guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
+        let text = try? String(contentsOf: url, encoding: .utf8) else { return reply(NSNull()) }
+      reply(text)
+    }
+    if TestInstance.isOne {
+      guard let root = ProcessInfo.processInfo.environment["BAY_DATA_DIR"] else { return reply(NSNull()) }
+      return read(URL(fileURLWithPath: root).appendingPathComponent("boost-import.json"))
+    }
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    panel.allowedContentTypes = (args["extensions"] as? [String] ?? []).compactMap { UTType(filenameExtension: $0) }
+    panel.begin { response in
+      guard response == .OK, let url = panel.url else { return reply(NSNull()) }
+      read(url)
+    }
+  }
   MacServices.on("sharing.saveText") { args, reply in
     guard let name = args["name"] as? String, let text = args["text"] as? String else { return reply(false) }
     let leaf = URL(fileURLWithPath: name).lastPathComponent

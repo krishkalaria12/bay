@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+pub(crate) mod probe;
 mod tear_off;
 pub use tear_off::{describe, dev};
 pub use tear_off::{end_drag, grow_window, prepare_drag};
@@ -20,6 +21,9 @@ pub fn haptic(pattern: &str) {
 
 /// What a browser window animates on its own: the spaces' pager and a download's flight to its button.
 pub struct WindowMotion {
+    pub library: crate::sidebar::library_slide::LibrarySlide,
+    pub sidebar_dock: Option<bay_runtime::sidebar_motion::Slide>,
+    pub sidebar_peek: bay_runtime::sidebar_motion::Slide,
     /// The spaces two fingers page between (SpaceSwipe.tsx with NNPager).
     pub pager: bay_runtime::motion::Pager,
     /// The width a space's page takes (the sidebar's).
@@ -35,6 +39,9 @@ pub struct WindowMotion {
 impl Default for WindowMotion {
     fn default() -> Self {
         Self {
+            library: Default::default(),
+            sidebar_dock: None,
+            sidebar_peek: bay_runtime::sidebar_motion::Slide::new(0.),
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             pending: None,
@@ -77,10 +84,16 @@ impl crate::window::BrowserWindow {
             self.motion.flight = None;
         }
         let shell = self.shell.read(cx);
-        self.motion.pager.moving()
+        crate::tab_strip::moving(&self.id)
+            || self.sidebar.rows.moving(now)
+            || self.sidebar.badges.moving(now)
+            || self.sidebar.spaces.moving(now)
+            || crate::little_bay::moving(&self.id)
+            || self.motion.pager.moving()
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
-            || crate::tidy::divider::waving(&shell.store, &self.id)
+            || crate::new_tab::motion::moving(&self.id, cx)
+            || crate::tidy::divider::waving(&shell.store, &self.id, cx)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
                     .nav_swipes
@@ -168,6 +181,13 @@ impl crate::window::BrowserWindow {
             ScrollPhase::None => {}
         }
         self.motion.travel.is_some()
+    }
+
+    /// Selects a footer icon with the same pager spring used by the trackpad.
+    pub fn pager_select(&mut self, target: usize, cx: &mut gpui::Context<Self>) {
+        self.motion.pager.step_to(target, now());
+        self.page_to(target, cx);
+        cx.notify();
     }
 
     /// A wheel's step between spaces: the pages settle on the next one, which the window then shows.

@@ -3,8 +3,11 @@
 //! `command|arg`; picking one queues it for crate::commands. Its states (enabled, checked, titles) follow the store.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
+use bay_runtime::menu_lists::BookmarkMenus;
 use bay_state::Browser;
+use bay_state::store::Bookmarks;
 use bay_widgets::{MenuItem, MenuState, set_menu_bar, update_menu_bar};
 use futures::channel::mpsc::UnboundedSender;
 
@@ -58,16 +61,19 @@ struct Dynamic {
     /// History's recently closed tabs and windows, and groups: (entry id, title).
     closed: Vec<(String, String)>,
     closed_groups: Vec<(String, String)>,
-    /// Bookmarks' lists, for the focused window's space.
-    bookmarks: bay_runtime::menu_lists::BookmarkMenus,
+    /// Bookmarks' lists, for the focused window's space: shared while the bookmarks stay the same.
+    bookmarks: Rc<BookmarkMenus>,
     /// Extensions' own items for the window in front: (id, name, icon).
     extensions: Vec<(String, String, String)>,
     /// The person's shortcuts (Settings › Shortcuts).
     shortcuts: bay_runtime::shortcuts::Overrides,
 }
 
+/// The bookmark menus last built, with the space and the bookmarks they were built from.
+type BookmarkCache = Option<(String, Bookmarks, Rc<BookmarkMenus>)>;
+
 impl Dynamic {
-    fn of(b: &Browser) -> Self {
+    fn of(b: &Browser, cache: &mut BookmarkCache) -> Self {
         let current =
             b.ui.focused_window_id
                 .as_ref()
@@ -93,7 +99,7 @@ impl Dynamic {
             .collect();
         let bookmarks = b
             .resolve_window_id(None)
-            .map(|w| bay_runtime::menu_lists::bookmark_menus(b, &w))
+            .map(|w| bookmark_menus(b, &w, cache))
             .unwrap_or_default();
         Self {
             spaces,
@@ -112,7 +118,7 @@ impl PartialEq for Dynamic {
         self.spaces == other.spaces
             && self.closed == other.closed
             && self.closed_groups == other.closed_groups
-            && self.bookmarks == other.bookmarks
+            && (Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks)
             && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
             && self.windows.len() == other.windows.len()
@@ -124,10 +130,28 @@ impl PartialEq for Dynamic {
     }
 }
 
+/// The window's bookmark menus (bookmarkMenus), built again only when the bookmarks or the window's space changed.
+fn bookmark_menus(b: &Browser, window_id: &str, cache: &mut BookmarkCache) -> Rc<BookmarkMenus> {
+    let space = bay_runtime::bookmarks_page::bookmark_space_id(b, window_id);
+    if let Some((built_for, bookmarks, menus)) = cache.as_ref()
+        && *built_for == space
+        && *bookmarks == b.bookmarks
+    {
+        return menus.clone();
+    }
+    let menus = Rc::new(bay_runtime::menu_lists::bookmark_menus(b, window_id));
+    *cache = Some((space, b.bookmarks.clone(), menus.clone()));
+    menus
+}
+
 pub struct MenuBar {
     sender: UnboundedSender<Inbound>,
     built: Option<Dynamic>,
-    states: BTreeMap<String, MenuState>,
+    /// Every command id the built bar holds, sorted, for crate::commands::states.
+    ids: Vec<String>,
+    /// Each id's state as last sent, in `ids`' order; empty until sent.
+    states: Vec<MenuState>,
+    bookmarks: BookmarkCache,
 }
 
 impl MenuBar {
@@ -135,7 +159,9 @@ impl MenuBar {
         Self {
             sender,
             built: None,
-            states: BTreeMap::new(),
+            ids: Vec::new(),
+            states: Vec::new(),
+            bookmarks: None,
         }
     }
 
@@ -146,35 +172,48 @@ impl MenuBar {
 
     /// Builds the bar.
     pub fn install(&mut self, b: &Browser, app: &commands::AppFacts) {
-        let dynamic = Dynamic::of(b);
+        let dynamic = Dynamic::of(b, &mut self.bookmarks);
+        self.build(dynamic, b, app);
+    }
+
+    fn build(&mut self, dynamic: Dynamic, b: &Browser, app: &commands::AppFacts) {
         let to = self.sender.clone();
-        let items = with_shortcuts(bar(&dynamic), &dynamic.shortcuts);
+        let items = bar(&dynamic);
+        self.ids = command_ids(&items);
+        let items = with_shortcuts(items, &dynamic.shortcuts);
         set_menu_bar(&items, move |id| {
             let _ = to.unbounded_send(Inbound::Menu(id.to_owned()));
         });
-        self.built = Some(dynamic);
+        self.built = Some(dynamic.clone());
         self.states.clear();
-        self.refresh(b, app);
+        self.update_states(dynamic, b, app);
     }
 
     /// Follows the store: the bar is built again when its spaces or windows changed, and its commands' states change
     /// in place otherwise.
     pub fn refresh(&mut self, b: &Browser, app: &commands::AppFacts) {
-        let dynamic = Dynamic::of(b);
+        let dynamic = Dynamic::of(b, &mut self.bookmarks);
         if self.built.as_ref() != Some(&dynamic) {
-            return self.install(b, app);
+            return self.build(dynamic, b, app);
         }
-        let mut states = commands::states(b, app);
+        self.update_states(dynamic, b, app);
+    }
+
+    fn update_states(&mut self, dynamic: Dynamic, b: &Browser, app: &commands::AppFacts) {
+        let mut states = commands::states(b, app, &self.ids);
+        // Every window has its item in Move to Window.
         for (id, title) in dynamic.windows {
-            states
-                .entry(format!("moveTabToWindow|{id}"))
-                .or_default()
-                .title = Some(title);
+            if let Ok(at) = self.ids.binary_search(&format!("moveTabToWindow|{id}")) {
+                states[at].title = Some(title);
+            }
         }
-        let changed: BTreeMap<String, MenuState> = states
+        let changed: BTreeMap<String, MenuState> = self
+            .ids
             .iter()
-            .filter(|(id, state)| self.states.get(*id) != Some(*state))
-            .map(|(id, state)| (id.clone(), state.clone()))
+            .zip(&states)
+            .enumerate()
+            .filter(|(at, (_, state))| self.states.get(*at) != Some(*state))
+            .map(|(_, (id, state))| (id.clone(), state.clone()))
             .collect();
         if !changed.is_empty() {
             update_menu_bar(&changed);
@@ -183,10 +222,10 @@ impl MenuBar {
     }
 }
 
-/// Every command id the bar holds, for crate::commands::states.
-pub fn command_ids(b: &Browser) -> Vec<String> {
+/// Every command id the bar holds, sorted, for crate::commands::states.
+fn command_ids(items: &[MenuItem]) -> Vec<String> {
     let mut ids = Vec::new();
-    collect(&bar(&Dynamic::of(b)), &mut ids);
+    collect(items, &mut ids);
     ids.sort();
     ids.dedup();
     ids
@@ -773,8 +812,14 @@ fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
 
 /// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
 pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
-    let items = serde_json::to_value(bar(&Dynamic::of(b))).unwrap_or_default();
-    bay_runtime::shortcuts::shortcut_list(&items)
+    let items = serde_json::to_value(bar(&Dynamic::of(b, &mut None))).unwrap_or_default();
+    let mut shortcuts = bay_runtime::shortcuts::shortcut_list(&items);
+    // Menus.swift exposes Quit as a standard AppKit action, with fixed keys.
+    for item in shortcuts.iter_mut().filter(|item| item.id == "quit") {
+        item.id = format!("std:{} > {}", item.path.join(" > "), item.title);
+        item.remappable = false;
+    }
+    shortcuts
 }
 
 /// The bar with the person's keys on its commands (Menus.swift applyShortcuts).

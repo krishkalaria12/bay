@@ -170,7 +170,14 @@ pub fn render(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+            offset: gpui::point(px(0.), px(8.)),
+            blur_radius: px(20.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .line_height(gpui::relative(1.2))
         .occlude()
         .child(
             div()
@@ -221,6 +228,7 @@ pub fn render(
                         .items_center()
                         .justify_center()
                         .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                        .active(|d| d.bg(color(&theme.toolbar_pressed)))
                         .tooltip(bay_widgets::tooltip("Ignore"))
                         .on_mouse_down(MouseButton::Left, dismiss)
                         .child(
@@ -283,17 +291,26 @@ pub fn render(
                 .children(main_button)
                 .children(open_all),
         );
+    let reduced = crate::new_tab::motion::reduced(cx);
     let card = card.with_animation(
         SharedString::from(format!("meeting-alert-{}", event.occurrence)),
-        Animation::new(std::time::Duration::from_millis(650)),
-        |card, t| {
+        Animation::new(std::time::Duration::from_millis(if reduced {
+            1
+        } else {
+            650
+        })),
+        move |card, t| {
             let spring = bay_runtime::motion::SpringRun::new(
                 bay_runtime::motion::Spring::bouncy(14., 6.),
                 0.,
                 1.,
                 0.,
             );
-            let shown = spring.value(f64::from(t) * 0.65) as f32;
+            let shown = if reduced || t == 1. {
+                1.
+            } else {
+                spring.value(f64::from(t) * 0.65) as f32
+            };
             card.opacity(shown.clamp(0., 1.))
                 .scale(0.97 + shown * 0.03)
                 .mt(px(-10. * (1. - shown)))

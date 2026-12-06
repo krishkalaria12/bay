@@ -43,6 +43,13 @@ jobs:
           node --test "apps/android/scripts/*.test.ts"
       - name: Engine freshness checks
         run: node --test scripts/tests/test-engine-fresh.mjs
+      - name: GPUI release and benchmark tooling
+        run: |
+          node --test scripts/gpui/bench-metrics.test.mjs scripts/gpui/bench-instance.test.mjs
+          python3 -m unittest discover -s scripts/gpui -p 'test_*.py'
+          for script in scripts/gpui/build-app.sh scripts/gpui/bench-start.sh scripts/gpui/test-start.sh scripts/release/gpui-archive.sh; do
+            bash -n "$script"
+          done
       # The patch series' platform routing, the Android engine's build driver, and the archive that resumes its
       # runner stages (GNU tar and zstd here).
       - name: Engine scripts

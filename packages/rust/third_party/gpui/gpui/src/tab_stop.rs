@@ -164,6 +164,12 @@ impl TabStopMap {
         self.insertion_history.len()
     }
 
+    pub(crate) fn is_tab_stop(&self, id: &FocusId) -> bool {
+        self.by_id
+            .get(id)
+            .is_some_and(|index| self.nodes[*index].tab_stop)
+    }
+
     pub(crate) fn tab_stop_count(&self) -> usize {
         self.by_id
             .values()

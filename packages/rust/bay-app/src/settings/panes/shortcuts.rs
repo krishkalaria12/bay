@@ -70,6 +70,7 @@ pub(super) fn start_recording(
 pub(super) fn shortcut_field(
     view: &SettingsWindow,
     field_id: &str,
+    label: &str,
     combo: &Combo,
     remappable: bool,
     recording: bool,
@@ -105,6 +106,10 @@ pub(super) fn shortcut_field(
     let accent = form.accent;
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
+        .relative()
+        .child(crate::settings::controls::probe(format!(
+            "shortcut-{field_id}"
+        )))
         .min_w(px(110.))
         .h(px(24.))
         .px(px(8.))
@@ -127,6 +132,13 @@ pub(super) fn shortcut_field(
             form.control_border
         }))
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(format!("Shortcut for {label}")))
+        .aria_value(SharedString::from(text.clone()))
+        .aria_description("Press to record a shortcut")
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -166,6 +178,10 @@ pub(super) fn shortcut_field(
             d.child(
                 div()
                     .id(SharedString::from(format!("clear-{field_id}")))
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                     .size(px(14.))
                     .flex()
                     .items_center()
@@ -231,6 +247,7 @@ fn action_row(
     controls.push(shortcut_field(
         view,
         &item.id,
+        &item.title,
         &effective(item, overrides),
         item.remappable,
         recording,
@@ -307,7 +324,7 @@ pub(super) fn pane(
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().child(crate::pages::search_box(theme, query.into_any_element())))
+            .child(div().flex_1().child(crate::settings::controls::search_field(theme, &query, cx)))
             .child(filter_pop_up)
             .child(reset_all)
             .into_any_element(),

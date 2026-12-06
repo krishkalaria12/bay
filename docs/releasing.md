@@ -59,6 +59,35 @@ Or on this Mac, as before: `bash scripts/release.sh <version>` (with
 A nightly by hand: `gh workflow run release.yml` (`-f force=true` even if nothing changed), or locally
 `bash scripts/release.sh "$(scripts/release/next-nightly.sh)" --channel nightly` and `publish.sh`.
 
+## GPUI nightly preparation
+
+React Native remains the default. The release workflow accepts `runtime=gpui` for the nightly channel. A scheduled
+nightly can select it with the repository variable `BAY_NIGHTLY_RUNTIME=gpui`; unset that variable to keep the default.
+The existing version, signing, notarization, content-blocker and Sparkle signature checks apply to either runtime.
+GPUI stable releases are rejected. Enabling stable requires a separate change after the rollout gates in
+`docs/gpui-desktop-plan.html` pass.
+
+The GPUI archive uses `scripts/gpui/build-app.sh --distribution`, with the same `Bay.app`, executable `Bay`,
+`in.krishkalaria.bay` identity, document handlers, URL schemes, update key and feed. Its plist comes from the React
+Native app's plist. The existing Developer ID export supplies the existing keychain groups and provisioning profile.
+The data stays in `~/Library/Application Support/in.krishkalaria.bay`, including `Chromium/Default` and `Profile <id>`.
+Development bundles keep their `.gpui` identity and separate scratch data. An ad-hoc distribution still requires
+`BAY_DATA_DIR`; NNCore refuses an unsigned build access to the installed profile.
+
+Build a local ad-hoc candidate without running a release, using an available staged engine and Sparkle from Pods:
+
+```bash
+BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
+  scripts/gpui/build-app.sh --distribution --out packages/rust/target/p5-nightly-release
+python3 -m unittest discover -s scripts/gpui -p 'test_*.py'
+node scripts/gpui/state-roundtrip.mjs
+```
+
+The round trip uses only reference builds and generated scratch documents. It compiles a fresh offscreen guard and
+keeps app-readable files in the OS temporary directory, runs RN, GPUI and RN sequentially, and writes its evidence
+under `packages/rust/target/roundtrip`. Real sign-ins, passkeys and a signed Sparkle installation remain distribution
+acceptance checks before the channel switches.
+
 ## CI
 
 - **plan** works out the version (the next nightly, or checks a stable's against `MARKETING_VERSION`, its notes and

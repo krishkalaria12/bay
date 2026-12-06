@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::{button, checkbox, pop_up};
+use super::{button, pop_up};
 use crate::app::{Shell, update_store};
 
 /// The dialog closed: cleared, or cancelled.
@@ -101,6 +101,7 @@ impl Render for ClearData {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = {
             let look = bay_theme::LookInputs {
+                contrast: crate::a11y::increase_contrast(),
                 app_dark: matches!(
                     window.appearance(),
                     gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -134,6 +135,17 @@ impl Render for ClearData {
                     .child(
                         div()
                             .id(id)
+                            .role(gpui::Role::CheckBox)
+                            .aria_label(SharedString::from(title.to_owned()))
+                            .aria_toggled(if on {
+                                gpui::Toggled::True
+                            } else {
+                                gpui::Toggled::False
+                            })
+                            .focusable()
+                            .tab_stop(true)
+                            .keyboard_click_on_key_down()
+                            .on_focus_visible_paint(crate::a11y::focus_ring(theme_ref.dark))
                             .flex()
                             .items_center()
                             .gap(px(7.))
@@ -145,7 +157,7 @@ impl Render for ClearData {
                                 }
                                 cx.notify();
                             }))
-                            .child(checkbox(
+                            .child(crate::pages::checkbox_mark(
                                 SharedString::from(format!("{id}-box")),
                                 on,
                                 theme_ref,

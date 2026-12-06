@@ -16,6 +16,57 @@ thread_local! {
     /// The setting the sidebar's search chose, by title, and where its row was last drawn (useSearchHighlight).
     static MARK: std::cell::RefCell<Option<(String, Option<gpui::Bounds<gpui::Pixels>>)>> =
         const { std::cell::RefCell::new(None) };
+    static BOUNDS: std::cell::RefCell<std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static FIELDS: std::cell::RefCell<Vec<gpui::WeakEntity<bay_widgets::text_input::TextInput>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn remember_field(field: &Entity<bay_widgets::text_input::TextInput>) {
+    FIELDS.with_borrow_mut(|fields| fields.push(field.downgrade()));
+}
+
+pub fn style_fields(theme: &Theme, cx: &mut App) {
+    FIELDS.with_borrow_mut(|fields| {
+        fields.retain(|field| {
+            let Some(field) = field.upgrade() else {
+                return false;
+            };
+            field.update(cx, |field, cx| {
+                field.set_selection_color(color(&theme.selection).into(), cx);
+                let cursor = if field.is_multiline() {
+                    form_colors(theme.dark).accent
+                } else {
+                    &theme.text_primary
+                };
+                field.set_cursor_color(color(cursor).into(), cx);
+                field.set_placeholder_color(color(&theme.text_tertiary).into(), cx);
+                field.set_tab_navigation(true, cx);
+            });
+            true
+        })
+    });
+}
+
+/// Layout measurements for the background harness, with no input or field contents.
+pub fn geometry() -> serde_json::Value {
+    BOUNDS.with_borrow(|bounds| serde_json::Value::Object(bounds.iter().map(|(id, b)| {
+        (id.clone(), serde_json::json!({"x": f32::from(b.left()), "y": f32::from(b.top()), "width": f32::from(b.size.width), "height": f32::from(b.size.height)}))
+    }).collect()))
+}
+
+pub fn probe(id: impl Into<String>) -> AnyElement {
+    let id = id.into();
+    gpui::canvas(
+        move |bounds, _, _| {
+            BOUNDS.with_borrow_mut(|all| {
+                all.insert(id.clone(), bounds);
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 /// Marks the setting with this title for a moment (None: none).
@@ -45,7 +96,7 @@ fn mark_probe() -> AnyElement {
         |_, _, _, _| {},
     )
     .absolute()
-    .size_full()
+    .inset_0()
     .into_any_element()
 }
 
@@ -61,36 +112,55 @@ pub fn section_header_with(
     title: &str,
     description: Option<AnyElement>,
 ) -> AnyElement {
+    section_header_action(theme, title, description, None)
+}
+
+/// A section header's text and optional trailing action share the same horizontal inset.
+pub fn section_header_action(
+    theme: &Theme,
+    title: &str,
+    description: Option<AnyElement>,
+    action: Option<AnyElement>,
+) -> AnyElement {
     let mark = marked(title);
     div()
         .relative()
+        .child(probe(format!("section-{title}")))
         .when(mark, |d| d.child(mark_probe()))
         .mt(px(22.))
         .mb(px(8.))
         .px(px(2.))
         .flex()
-        .flex_col()
+        .items_end()
         .child(
             div()
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if mark {
-                    color(form_colors(theme.dark).accent)
-                } else {
-                    color(&theme.text_primary)
-                })
-                .child(SharedString::from(title.to_owned())),
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(if mark {
+                            color(form_colors(theme.dark).accent)
+                        } else {
+                            color(&theme.text_primary)
+                        })
+                        .child(SharedString::from(title.to_owned())),
+                )
+                .when_some(description, |d, text| {
+                    d.child(
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(color(&theme.text_secondary))
+                            .child(text),
+                    )
+                }),
         )
-        .when_some(description, |d, text| {
-            d.child(
-                div()
-                    .mt(px(3.))
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(text),
-            )
-        })
+        .children(action)
         .into_any_element()
 }
 
@@ -127,6 +197,7 @@ pub fn row(
     let mark = marked(title);
     div()
         .relative()
+        .child(probe(format!("row-{title}")))
         .when(mark, |d| {
             d.bg(color(&format!("{}2E", form_colors(theme.dark).accent)))
                 .child(mark_probe())
@@ -179,7 +250,8 @@ pub fn icon_row(
         .child(
             div()
                 .flex_none()
-                .size(px(16.))
+                .min_w(px(16.))
+                .min_h(px(16.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -194,39 +266,111 @@ pub fn icon_row(
         .into_any_element()
 }
 
-/// The switch (Toggle).
+thread_local! {
+    static FLIPS: std::cell::RefCell<std::collections::HashMap<String, bay_runtime::settings_panes::toggle::Toggle>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static PANE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static REDUCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A pane remount starts each switch at its current value, as useSharedValue does.
+pub fn prepare(pane: String, reduced: bool) {
+    BOUNDS.with_borrow_mut(|bounds| bounds.clear());
+    PANE.with_borrow_mut(|previous| {
+        if *previous != pane {
+            FLIPS.with_borrow_mut(|switches| switches.clear());
+            *previous = pane;
+        }
+    });
+    REDUCED.set(reduced);
+}
+
+fn mix(from: gpui::Rgba, to: gpui::Rgba, t: f32) -> gpui::Rgba {
+    use bay_runtime::settings_panes::toggle::color_channel;
+    gpui::Rgba {
+        r: color_channel(from.r, to.r, t),
+        g: color_channel(from.g, to.g, t),
+        b: color_channel(from.b, to.b, t),
+        a: from.a + (to.a - from.a) * t,
+    }
+}
+
+/// The switch (Toggle): its track fades to the accent and its knob slides over as it flips.
 pub fn toggle(
     id: impl Into<gpui::ElementId>,
     on: bool,
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
+    use bay_runtime::settings_panes::toggle::Toggle;
+    use gpui::{Animation, AnimationExt};
     let form = form_colors(theme.dark);
+    let id: gpui::ElementId = id.into();
+    let key = id.to_string();
+    let now = crate::motion::now();
+    let motion = FLIPS.with_borrow_mut(|m| {
+        let seen = m.entry(key.clone()).or_insert_with(|| Toggle::new(on));
+        seen.update(on, REDUCED.get(), now);
+        *seen
+    });
+    let (off, accent) = (color(form.switch_off), color(form.accent));
+    let trace_key = key.clone();
+    let reduced = REDUCED.get();
+    let track = move |d: Div, t: f32| {
+        super::motion_probe::record(&trace_key, t, motion.generation, reduced);
+        d.size_full()
+            .p(px(1.5))
+            .rounded(px(9.))
+            .bg(mix(off, accent, t))
+            .child(
+                div()
+                    .ml(px(14. * t))
+                    .size(px(15.))
+                    .rounded(px(7.5))
+                    .bg(gpui::white())
+                    .border(px(0.5))
+                    .border_color(color("rgba(0,0,0,0.12)")),
+            )
+    };
+    let body = if !motion.moving(now) {
+        track(div(), motion.to as f32).into_any_element()
+    } else {
+        div()
+            .size_full()
+            .with_animation(
+                SharedString::from(format!("{key}-flip-{}", motion.generation)),
+                Animation::new(std::time::Duration::from_secs_f64(Toggle::SECONDS)),
+                move |d, t| {
+                    track(
+                        d,
+                        motion.value(motion.start + f64::from(t) * Toggle::SECONDS) as f32,
+                    )
+                },
+            )
+            .into_any_element()
+    };
     div()
-        .id(id.into())
+        .id(id)
+        .relative()
+        .child(probe(format!("toggle-{key}")))
         .flex_none()
         .w(px(32.))
         .h(px(18.))
-        .p(px(1.5))
-        .rounded(px(9.))
-        .bg(color(if on { form.accent } else { form.switch_off }))
         .when(disabled, |d| d.opacity(0.45))
-        .flex()
-        .when(on, |d| d.justify_end())
+        .when(!disabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+        })
         .role(gpui::Role::Switch)
+        .aria_disabled(disabled)
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {
             gpui::Toggled::False
         })
-        .child(
-            div()
-                .size(px(15.))
-                .rounded(px(7.5))
-                .bg(gpui::white())
-                .border(px(0.5))
-                .border_color(color("rgba(0,0,0,0.12)")),
-        )
+        .child(body)
 }
 
 /// A setting's value as a switch reads it.
@@ -262,6 +406,10 @@ pub fn setting_toggle(
         false,
         theme,
     )
+    .aria_label(SharedString::from(title.to_owned()))
+    .when_some(description, |d, hint| {
+        d.aria_description(SharedString::from(hint.to_owned()))
+    })
     .on_click(move |_, _, cx| set_setting(&shell, key, Value::Bool(!on), cx))
     .into_any_element();
     row(theme, title, description, Some(switch))
@@ -305,12 +453,17 @@ pub fn pop_up_row(
         .find(|(v, _)| *v == current)
         .map_or("", |(_, t)| *t);
     let current = current.to_owned();
-    let control = crate::pages::pop_up(
+    let control = pop_up(
         SharedString::from(format!("popup-{title}")),
         shown,
         min_width,
         theme,
     )
+    .aria_label(SharedString::from(title.to_owned()))
+    .aria_value(shown)
+    .when_some(description, |d, hint| {
+        d.aria_description(SharedString::from(hint.to_owned()))
+    })
     .on_click(move |_, _, cx| {
         let items: Vec<MenuItem> = options
             .iter()
@@ -322,6 +475,259 @@ pub fn pop_up_row(
     })
     .into_any_element();
     row(theme, title, description, Some(control))
+}
+
+/// The native form's intrinsic minimum resolves to this width; keep that constraint local to Settings.
+pub fn pop_up(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    width: f32,
+    theme: &Theme,
+) -> Stateful<Div> {
+    pop_up_enabled(id, title, width, true, theme)
+}
+
+pub fn pop_up_enabled(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    width: f32,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let probe = probe(format!("popup-{id}"));
+    crate::pages::pop_up(id, title, width, theme)
+        .relative()
+        .child(probe)
+        .flex_none()
+        .w(px(width))
+        .when(enabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+        })
+        .aria_disabled(!enabled)
+        .when(!enabled, |d| d.tab_stop(false).active(|style| style))
+}
+
+/// The earlier panes' push button, with the same keyboard access as Button.
+pub fn push_button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    primary: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let bounds = probe(format!("button-{id}"));
+    crate::pages::button(id, title, primary, theme)
+        .relative()
+        .child(bounds)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+}
+
+pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    crate::pages::checkbox(id, on, theme)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+}
+
+/// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    Default,
+    Primary,
+    Destructive,
+    Link,
+}
+
+/// A push button (Button), a symbol before its title when given; one that's off is dimmed, and its caller leaves it
+/// without a click.
+pub fn button(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    kind: ButtonKind,
+    icon: Option<&str>,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let form = form_colors(theme.dark);
+    let ink = match kind {
+        ButtonKind::Primary => gpui::white().into(),
+        ButtonKind::Destructive => color(form.destructive),
+        ButtonKind::Link => color(form.accent),
+        ButtonKind::Default => color(&theme.text_primary),
+    };
+    let id = id.into();
+    let probe = probe(format!("button-{id}"));
+    let base = div()
+        .id(id)
+        .relative()
+        .child(probe)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .text_size(px(13.))
+        .text_color(ink)
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(title.to_owned()))
+        .aria_disabled(!enabled)
+        .when(!enabled, |d| d.opacity(0.45))
+        .when(enabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+        })
+        .when_some(icon, |d, icon| {
+            d.child(
+                div()
+                    .size(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(11.).color(ink)),
+            )
+        });
+    let title = SharedString::from(title.to_owned());
+    match kind {
+        ButtonKind::Link => base.child(div().hover(|d| d.underline()).child(title)),
+        ButtonKind::Primary => base
+            .h(px(22.))
+            .px(px(10.))
+            .rounded(px(5.5))
+            .bg(color(form.accent))
+            .when(enabled, |d| d.active(|d| d.bg(color("#0060D0"))))
+            .child(title),
+        ButtonKind::Default | ButtonKind::Destructive => base
+            .h(px(22.))
+            .px(px(10.))
+            .rounded(px(5.5))
+            .bg(color(form.control))
+            .border(px(1.))
+            .border_color(color(form.control_border))
+            .hover(|d| d.bg(color(form.control_hover)))
+            .when(enabled, |d| d.active(|d| d.bg(color(form.control_pressed))))
+            .child(title),
+    }
+}
+
+/// A text field's box (TextField): 24 points tall, `width` wide or the row's.
+pub fn field_box(
+    theme: &Theme,
+    field: &Entity<bay_widgets::text_input::TextInput>,
+    width: Option<f32>,
+) -> AnyElement {
+    let form = form_colors(theme.dark);
+    div()
+        .relative()
+        .child(probe(format!("field-{:?}", field.entity_id())))
+        .when_some(width, |d, w| d.w(px(w)).flex_none())
+        .when(width.is_none(), |d| d.w_full())
+        .h(px(24.))
+        .px(px(7.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .into_any_element()
+}
+
+/// SearchField in Settings, including its clear button and Escape behavior.
+pub fn search_field(
+    theme: &Theme,
+    field: &Entity<bay_widgets::text_input::TextInput>,
+    cx: &mut App,
+) -> AnyElement {
+    let form = form_colors(theme.dark);
+    field.update(cx, |field, cx| {
+        field.style(color(&theme.text_tertiary).into(), 13., cx)
+    });
+    let clear = field.clone();
+    let escape = field.clone();
+    let nonempty = !field.read(cx).text().is_empty();
+    let id = format!("settings-search-{:?}", field.entity_id());
+    div()
+        .id(SharedString::from(id.clone()))
+        .relative()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded(px(8.))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .child(probe(id))
+        .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                escape.update(cx, |field, cx| field.set_text("", cx));
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            div()
+                .size(px(14.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(12.)
+                        .color(color(&theme.text_secondary)),
+                ),
+        )
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .when(nonempty, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "settings-search-clear-{:?}",
+                        field.entity_id()
+                    )))
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .tooltip(bay_widgets::tooltip("Clear"))
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                    .on_click(move |_, _, cx| clear.update(cx, |field, cx| field.set_text("", cx)))
+                    .child(
+                        Icon::new("xmark.circle.fill")
+                            .size(12.)
+                            .color(color(&theme.text_tertiary)),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+/// The shadow under a sheet's panel (Sheet's Surface: radius 30, 12 down, the theme's panel shadow).
+pub fn sheet_shadow(theme: &Theme) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+        offset: gpui::point(px(0.), px(12.)),
+        blur_radius: px(30.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 /// A pane not drawn yet: what it holds, and that it comes later.

@@ -18,17 +18,14 @@ use crate::settings::controls::{group, row, section_header, setting_toggle, togg
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
-    let dir = std::env::var_os("BAY_DATA_DIR")?;
-    bay_state::DataDir::new(dir)
-        .read(live_doc::LIVE_DOC)
-        .ok()
-        .flatten()
+    let dir = crate::app::data_dir()?;
+    dir.read(live_doc::LIVE_DOC).ok().flatten()
 }
 
 /// Writes live.json whole (nothing without a data folder).
 pub(super) fn write_live(text: &str) {
-    if let Some(dir) = std::env::var_os("BAY_DATA_DIR")
-        && let Err(error) = bay_state::DataDir::new(dir).write(live_doc::LIVE_DOC, text)
+    if let Some(dir) = crate::app::data_dir()
+        && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
     {
         eprintln!("bay: live.json couldn't be saved: {error}");
     }
@@ -42,6 +39,11 @@ fn update(patch: Value, cx: &mut App) {
 
 fn switch(id: &'static str, on: bool, key: &'static str, theme: &Theme) -> AnyElement {
     toggle(id, on, false, theme)
+        .aria_label(match id {
+            "setting-calendarPreviewTabs" => "Calendar",
+            "setting-calendarTimeToNext" => "Show time to next meeting",
+            _ => "Show calendar preview",
+        })
         .on_click(move |_, _, cx| update(json!({ key: !on }), cx))
         .into_any_element()
 }
@@ -62,10 +64,12 @@ pub(super) fn preview_toggle(theme: &Theme) -> AnyElement {
     )
 }
 
-fn access_row(access: CalendarAccess, count: usize, theme: &Theme) -> AnyElement {
+fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme) -> AnyElement {
     let connected = access == CalendarAccess::Full;
     let denied = matches!(access, CalendarAccess::Denied | CalendarAccess::Restricted);
-    let text = if connected {
+    let text = if fixture {
+        "Development build: using calendar-fixture.json".to_owned()
+    } else if connected {
         format!(
             "Connected · {}",
             if count == 1 {
@@ -149,6 +153,17 @@ fn calendar_list(
         let shown = !settings.hidden_calendar_ids.contains(&id);
         let check = div()
             .id(SharedString::from(format!("calendar-{id}")))
+            .role(gpui::Role::CheckBox)
+            .aria_label(SharedString::from(name.clone()))
+            .aria_toggled(if shown {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
             .flex()
             .items_center()
             .gap(px(7.))
@@ -163,7 +178,7 @@ fn calendar_list(
                     cx.refresh_windows();
                 }
             })
-            .child(crate::pages::checkbox(
+            .child(crate::pages::checkbox_mark(
                 SharedString::from(format!("calendar-box-{id}")),
                 shown,
                 theme,
@@ -210,6 +225,7 @@ pub(super) fn pane(
     let fixture = crate::calendar::with(|c| {
         (c.access == crate::calendar::Access::Fixture).then(|| c.calendars.clone())
     });
+    let is_fixture = fixture.is_some();
     let (access, calendars) = match fixture {
         Some(list) => (
             CalendarAccess::Full,
@@ -258,7 +274,10 @@ pub(super) fn pane(
                 "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app's accounts.",
             ),
         ),
-        group(theme, vec![access_row(access, calendars.len(), theme)]),
+        group(
+            theme,
+            vec![access_row(access, calendars.len(), is_fixture, theme)],
+        ),
         section_header(theme, "Meeting alerts", None),
         group(
             theme,
@@ -335,11 +354,14 @@ pub(super) fn pane(
         ));
         out.push(group(theme, lists));
     } else if access == CalendarAccess::Full {
-        out.push(parts::note(
-            theme,
-            "No calendars found. Add accounts in the Calendar app.",
-            None,
-        ));
+        out.push(
+            div()
+                .mt(px(12.))
+                .text_size(px(12.))
+                .text_color(color(&theme.text_secondary))
+                .child("No calendars found. Add accounts in the Calendar app.")
+                .into_any_element(),
+        );
     }
     out
 }

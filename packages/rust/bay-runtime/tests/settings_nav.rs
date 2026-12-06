@@ -38,6 +38,41 @@ fn a_search_finds_panes_by_title_and_words() {
 }
 
 #[test]
+fn the_sidebar_lists_the_panes_in_the_react_order() {
+    let ids: Vec<Vec<&str>> = search("")
+        .iter()
+        .map(|s| s.iter().map(|i| i.id).collect())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            vec![
+                "general",
+                "search",
+                "appearance",
+                "tabs",
+                "sync",
+                "shortcuts"
+            ],
+            vec![
+                "spaces",
+                "liveFolders",
+                "links",
+                "engines",
+                "passwords",
+                "autofill",
+                "privacy",
+                "extensions",
+                "plugins",
+                "calendar",
+                "advanced",
+            ],
+        ]
+    );
+    assert_eq!(item_of("engines").icon, "safari.fill");
+}
+
+#[test]
 fn a_search_finds_single_settings_titles_first() {
     use bay_runtime::settings_nav::{find_settings, settings};
     assert!(settings().len() > 80);
@@ -54,6 +89,9 @@ fn a_search_finds_single_settings_titles_first() {
     let dark = find_settings("dark");
     assert_eq!(dark[0].pane, "appearance", "found by its words");
     assert!(find_settings("calculator")[0].title == "Calculator");
+    let diagnostics = find_settings("crash reports");
+    assert_eq!(diagnostics[0].id, "privacy.diagnostics");
+    assert_eq!(diagnostics[0].title, "Crash reports and usage");
     assert!(find_settings("xyzzy plugh").is_empty());
 }
 

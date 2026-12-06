@@ -129,24 +129,38 @@ impl Browser {
 
     /// The tabs the window lists for a space (its shown one by default), in the list's order.
     pub fn view_tab_ids(&self, window_id: &str, space_id: Option<&str>) -> Vec<String> {
-        let Some(w) = self.windows.get(window_id) else {
-            return Vec::new();
-        };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() {
-            w.id.clone()
-        } else {
-            self.space_list_key(space)
-        };
-        self.list_ids(&key)
+        self.view_tabs(window_id, space_id).cloned().collect()
+    }
+
+    /// How many tabs `view_tab_ids` holds, without collecting them.
+    pub fn view_tab_count(&self, window_id: &str, space_id: Option<&str>) -> usize {
+        self.view_tabs(window_id, space_id).count()
+    }
+
+    fn view_tabs<'a>(
+        &'a self,
+        window_id: &str,
+        space_id: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a String> {
+        let w = self.windows.get(window_id);
+        let space = w.map_or("", |w| {
+            if w.is_small() {
+                w.space_id.as_str()
+            } else {
+                space_id.unwrap_or(&w.space_id)
+            }
+        });
+        let key = w.map(|w| {
+            if w.is_small() {
+                w.id.clone()
+            } else {
+                self.space_list_key(space)
+            }
+        });
+        key.map(|key| self.list_ids(&key))
+            .unwrap_or_default()
             .iter()
-            .filter(|id| self.tabs.get(*id).is_some_and(|t| t.space_id == space))
-            .cloned()
-            .collect()
+            .filter(move |id| self.tabs.get(*id).is_some_and(|t| t.space_id == space))
     }
 
     /// A space's tabs, in their list's order.

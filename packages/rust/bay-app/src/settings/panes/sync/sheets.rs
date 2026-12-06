@@ -64,21 +64,32 @@ fn sheet_frame(
     body: Vec<AnyElement>,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let panel = div()
-        .id(SharedString::from(format!("{id}-panel")))
-        .w(px(width))
-        .p(px(20.))
-        .flex()
-        .flex_col()
-        .rounded(px(14.))
-        .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow_lg()
-        .text_color(color(&theme.text_primary))
-        .whitespace_normal()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .children(body);
+    let panel = probe::track(
+        id,
+        div()
+            .id(SharedString::from(format!("{id}-panel")))
+            .w(px(width))
+            .max_h(gpui::relative(0.9))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .rounded(px(14.))
+            .bg(color(&theme.panel))
+            .border(px(0.5))
+            .border_color(color(&theme.panel_border))
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                offset: gpui::point(px(0.), px(12.)),
+                blur_radius: px(30.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .line_height(gpui::relative(1.2))
+            .text_color(color(&theme.text_primary))
+            .whitespace_normal()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(body),
+    );
     div()
         .absolute()
         .inset_0()
@@ -113,6 +124,7 @@ fn kit_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
+    let warning_text = "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.";
     let warning = div()
         .mt(px(14.))
         .p(px(10.))
@@ -125,15 +137,41 @@ fn kit_sheet(
             "rgba(255,149,0,0.1)"
         }))
         .child(
-            Icon::new("exclamationmark.triangle.fill")
-                .size(12.)
-                .color(color("#FF9500")),
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("exclamationmark.triangle.fill")
+                        .size(12.)
+                        .color(color("#FF9500")),
+                ),
         )
-        .child(kit::note(
-            "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.",
-            12.,
-            &theme.text_primary,
-        ).flex_1().min_w_0());
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(color(&theme.text_primary))
+                .line_height(px(16.))
+                .flex_1()
+                .min_w_0()
+                .child(gpui::StyledText::new(warning_text).with_highlights(
+                    warning_text.match_indices("another").map(|(at, word)| {
+                        (
+                            at..at + word.len(),
+                            gpui::HighlightStyle {
+                                underline: Some(gpui::UnderlineStyle {
+                                    thickness: px(1.),
+                                    color: None,
+                                    wavy: false,
+                                }),
+                                ..Default::default()
+                            },
+                        )
+                    }),
+                )),
+        );
     let text = div()
         .flex_1()
         .min_w_0()
@@ -173,11 +211,13 @@ fn kit_sheet(
         |view, cx| {
             let items = [
                 MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
+                MenuItem::action("share", "Share…").symbol("square.and.arrow.up"),
                 MenuItem::separator(),
                 MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
             ];
             match show_menu(&items).as_deref() {
                 Some("copy") => crate::sync::kit::copy_kit(cx),
+                Some("share") => crate::sync::kit::share_kit(cx),
                 Some("text") => save_kit(view, true, cx),
                 _ => {}
             }
@@ -237,7 +277,11 @@ fn phrase_sheet(
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
     let placeholder = bay_widgets::color(&theme.text_tertiary).into();
-    input.update(cx, |field, cx| field.style(placeholder, 13., cx));
+    input.update(cx, |field, cx| {
+        field.style(placeholder, 13., cx);
+        field.set_metrics(18., 0., cx);
+        field.set_selection_color(color(&theme.selection).into(), cx);
+    });
     let text = input.read(cx).text().to_string();
     let count = word_count(&text);
     let info = crate::sync::folder_info();
@@ -289,7 +333,7 @@ fn phrase_sheet(
         div()
             .mt(px(12.))
             .h(px(96.))
-            .p(px(4.))
+            .p(px(8.))
             .rounded(px(7.))
             .bg(bay_widgets::color(form.field))
             .border(px(1.))
@@ -304,8 +348,12 @@ fn phrase_sheet(
         div()
             .mt(px(6.))
             .flex()
-            .child(kit::note(error.as_deref().unwrap_or(""), 11.5, form.destructive).flex_1())
-            .child(counter)
+            .child(
+                kit::note(error.as_deref().unwrap_or(""), 11.5, form.destructive)
+                    .line_height(px(15.))
+                    .flex_1(),
+            )
+            .child(counter.line_height(gpui::relative(1.2)))
             .into_any_element(),
         div()
             .mt(px(10.))
@@ -313,9 +361,17 @@ fn phrase_sheet(
             .items_center()
             .gap(px(6.))
             .child(
-                Icon::new("folder")
-                    .size(11.)
-                    .color(color(&theme.text_secondary)),
+                div()
+                    .size(px(14.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("folder")
+                            .size(11.)
+                            .color(color(&theme.text_secondary)),
+                    ),
             )
             .child(
                 kit::note(
@@ -323,11 +379,15 @@ fn phrase_sheet(
                     11.5,
                     &theme.text_secondary,
                 )
-                .flex_1(),
+                .line_height(gpui::relative(1.2))
+                .flex_1()
+                .min_w_0()
+                .truncate(),
             )
             .when(!crate::sync::ui().enabled, |d| {
                 d.child(
-                    kit::button("sync-phrase-folder", "Change…", Kind::Plain, true, theme)
+                    kit::button("sync-phrase-folder", "Change…", Kind::Link, true, theme)
+                        .line_height(px(16.))
                         .on_click(cx.listener(|_, _, _, cx| choose_folder(cx))),
                 )
             })
@@ -391,6 +451,7 @@ fn connect_sheet(
                     12.,
                     &theme.text_secondary,
                 )
+                .line_height(px(16.))
                 .flex_1(),
             )
             .into_any_element(),
@@ -409,7 +470,7 @@ fn connect_sheet(
                         .w(gpui::relative(0.25))
                         .py(px(3.))
                         .flex()
-                        .gap(px(4.))
+                        .gap(px(7.5))
                         .text_size(px(12.5))
                         .font_family("Menlo")
                         .child(
@@ -486,10 +547,12 @@ fn phone_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
+    let has_digits = digits.is_some();
     let error_line = |error: Option<String>| {
         error.map(|e| {
             kit::note(&e, 11.5, form.destructive)
-                .mt(px(8.))
+                .line_height(px(15.))
+                .mt(px(if has_digits { 10. } else { 6. }))
                 .into_any_element()
         })
     };
@@ -527,13 +590,17 @@ fn phone_sheet(
                 .justify_center()
                 .text_size(px(34.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(
+                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                    "tnum".into(),
+                    1,
+                )])))
+                .gap(px(6.))
+                .pr(px(6.))
+                .children(
                     digits
                         .chars()
-                        .map(String::from)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ))
+                        .map(|digit| div().child(SharedString::from(digit.to_string()))),
+                )
                 .into_any_element(),
         ];
         out.extend(error_line(error));
@@ -584,32 +651,17 @@ fn phone_sheet(
         ));
         return out;
     }
+    input.update(cx, |field, cx| {
+        field.style(color(&theme.text_tertiary).into(), 20., cx);
+        field.set_metrics(26., 0., cx);
+        field.set_tracking(2., cx);
+        // NSTextField paints this 20 pt Menlo placeholder above the field editor's text.
+        field.set_placeholder_offset(-5., cx);
+        field.set_selection_color(color(&theme.selection).into(), cx);
+        field.set_caret_color(color(&theme.text_primary).into(), cx);
+    });
     let code = bay_sync_engine::normalize_code(input.read(cx).text());
     let ready = bay_sync_engine::is_code(&code);
-    let find = move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-        let Some(handle) = crate::sync::handle() else {
-            return;
-        };
-        if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.pane_state.sync_sheet.as_mut() {
-            *busy = true;
-            *error = None;
-        }
-        answered(handle.find_phone(&code), cx, |view, found, _| {
-            if let Some(SyncSheet::AddPhone {
-                busy,
-                error,
-                digits,
-                ..
-            }) = view.pane_state.sync_sheet.as_mut()
-            {
-                *busy = false;
-                match found {
-                    Ok(found) => *digits = Some(found),
-                    Err(problem) => *error = Some(phone_problem(problem).into()),
-                }
-            }
-        });
-    };
     let mut out = vec![
         kit::sheet_title("Add a Phone"),
         body(
@@ -618,16 +670,21 @@ fn phone_sheet(
         ),
         div()
             .mt(px(14.))
-            .on_key_down(cx.listener({
-                let find = find.clone();
-                move |view, e: &gpui::KeyDownEvent, _, cx| {
-                    if e.keystroke.key == "enter" && ready && !busy {
-                        cx.stop_propagation();
-                        find(view, cx);
-                    }
-                }
-            }))
-            .child(kit::field(input, None, theme))
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .bg(color(form.field))
+                    .border(px(1.))
+                    .border_color(color(if error.is_some() {
+                        form.destructive
+                    } else {
+                        form.field_border
+                    }))
+                    .font_family("Menlo")
+                    .child(input.clone()),
+            )
             .into_any_element(),
     ];
     out.extend(error_line(error));
@@ -650,11 +707,54 @@ fn phone_sheet(
                 !busy && ready,
                 theme,
                 cx,
-                find,
+                find_phone,
             ),
         ],
     ));
     out
+}
+
+pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(SyncSheet::AddPhone {
+        input,
+        busy: false,
+        digits: None,
+        done: false,
+        ..
+    }) = view.pane_state.sync_sheet.as_ref()
+    else {
+        return;
+    };
+    let code = bay_sync_engine::normalize_code(input.read(cx).text());
+    if !bay_sync_engine::is_code(&code) {
+        return;
+    }
+    let Some(handle) = crate::sync::handle() else {
+        return;
+    };
+    let requested = input.clone();
+    if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.pane_state.sync_sheet.as_mut() {
+        *busy = true;
+        *error = None;
+    }
+    answered(handle.find_phone(&code), cx, move |view, found, _| {
+        if let Some(SyncSheet::AddPhone {
+            input,
+            busy,
+            error,
+            digits,
+            ..
+        }) = view.pane_state.sync_sheet.as_mut()
+            && *input == requested
+        {
+            *busy = false;
+            match found {
+                Ok(found) => *digits = Some(found),
+                Err(problem) => *error = Some(phone_problem(problem).into()),
+            }
+        }
+    });
+    cx.notify();
 }
 
 fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
@@ -698,7 +798,11 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
     ]
 }
 
-fn finish_stop(view: &mut SettingsWindow, delete: bool, cx: &mut Context<SettingsWindow>) {
+pub(super) fn finish_stop(
+    view: &mut SettingsWindow,
+    delete: bool,
+    cx: &mut Context<SettingsWindow>,
+) {
     let Some(handle) = crate::sync::handle() else {
         return;
     };
@@ -722,7 +826,7 @@ fn delete_sheet(
         .mt(px(12.))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(7.))
         .role(gpui::Role::CheckBox)
         .aria_toggled(if understood {
             gpui::Toggled::True
@@ -743,8 +847,11 @@ fn delete_sheet(
                 .flex()
                 .items_center()
                 .justify_center()
-                .border(px(1.))
-                .border_color(color(form.control_border))
+                .when(!understood, |d| {
+                    d.bg(color(form.control))
+                        .border(px(1.))
+                        .border_color(color(form.control_border))
+                })
                 .when(understood, |d| {
                     d.bg(color(form.accent)).child(
                         Icon::new("checkmark")
@@ -756,7 +863,7 @@ fn delete_sheet(
         )
         .child(kit::note(
             "I understand this cannot be undone",
-            12.5,
+            13.,
             &theme.text_primary,
         ));
     vec![
@@ -765,7 +872,7 @@ fn delete_sheet(
             "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each Mac stays.",
             theme,
         ),
-        check.into_any_element(),
+        probe::track("sync-delete-understood", check).into_any_element(),
         kit::buttons(
             vec![],
             vec![
@@ -800,10 +907,124 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
     };
     let name = name.to_owned();
     let _ = handle.update(cx, |view, _, cx| {
+        if let Some(fixture) = name
+            .strip_prefix("fixture:")
+            .filter(|_| std::env::var_os("BAY_BACKGROUND").is_some())
+        {
+            let base = if fixture.starts_with("phone") {
+                "addPhone"
+            } else if fixture.starts_with("phrase") {
+                "phrase"
+            } else if fixture.starts_with("connect") {
+                "connect"
+            } else if fixture.starts_with("delete") {
+                "delete"
+            } else {
+                "kit"
+            };
+            show(view, base, cx);
+            match view.pane_state.sync_sheet.as_mut() {
+                Some(SyncSheet::AddPhone {
+                    input,
+                    busy,
+                    error,
+                    digits,
+                    done,
+                }) => {
+                    if matches!(fixture, "phoneCode" | "phoneBusy" | "phoneError") {
+                        input.update(cx, |f, cx| {
+                            f.set_text("ABCD-EFGH", cx);
+                            f.move_to_end(cx);
+                        });
+                    }
+                    *busy = fixture == "phoneBusy";
+                    if fixture == "phoneError" {
+                        *error = Some(phone_problem(bay_sync_engine::Found::NotFound).into());
+                    }
+                    if fixture.starts_with("phoneDigits") {
+                        *digits = Some("1234".into());
+                    }
+                    if fixture == "phoneDigitsBusy" {
+                        *busy = true;
+                    }
+                    if fixture == "phoneDigitsError" {
+                        *error = Some(
+                            "Couldn’t reach Bay’s sync. Check your connection and try again."
+                                .into(),
+                        );
+                    }
+                    *done = fixture == "phoneDone";
+                }
+                Some(SyncSheet::Phrase { input, busy, error }) => {
+                    if matches!(fixture, "phraseCount" | "phraseBusy" | "phraseError") {
+                        input.update(cx, |f, cx| {
+                            f.set_text("abandon ".repeat(24), cx);
+                            f.move_to_end(cx);
+                        });
+                    }
+                    if fixture == "phraseMany" {
+                        input.update(cx, |f, cx| {
+                            f.set_text("abandon ".repeat(25), cx);
+                            f.move_to_end(cx);
+                        });
+                    }
+                    *busy = fixture == "phraseBusy";
+                    if fixture == "phraseError" {
+                        *error = Some("Recovery phrase must be exactly 24 words.".into());
+                    }
+                }
+                Some(SyncSheet::Connect { words, .. }) if fixture == "connectWords" => {
+                    *words = Some(vec!["abandon".into(); 24]);
+                }
+                Some(SyncSheet::Kit { saved, .. }) if fixture == "kitSaved" => {
+                    *saved = Some("/fixture/Bay Recovery Kit.pdf".into());
+                }
+                Some(SyncSheet::Delete { understood, busy }) => {
+                    *understood = fixture != "deleteUnchecked";
+                    *busy = fixture == "deleteBusy";
+                }
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
         if name == "close" {
             close(view, cx);
         } else {
             show(view, &name, cx);
         }
     });
+}
+
+/// The fixture sheet's input path and state, without touching a relay or the clipboard.
+pub fn check_sheet(shell: &Entity<Shell>, text: Option<&str>, cx: &mut App) -> serde_json::Value {
+    use gpui::EntityInputHandler;
+    use serde_json::json;
+    if std::env::var_os("BAY_BACKGROUND").is_none() {
+        return serde_json::Value::Null;
+    }
+    let Some(handle) = shell.read(cx).settings_window else {
+        return serde_json::Value::Null;
+    };
+    handle.update(cx, |view, window, cx| {
+        let input = match view.pane_state.sync_sheet.as_ref() {
+            Some(SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. }) => Some(input.clone()),
+            _ => None,
+        };
+        if let (Some(input), Some(text)) = (&input, text) {
+            input.update(cx, |field, cx| {
+                let length = field.text().encode_utf16().count();
+                field.replace_text_in_range(Some(0..length), text, window, cx);
+            });
+        }
+        let mut state = match view.pane_state.sync_sheet.as_ref() {
+            Some(SyncSheet::Phrase { input, busy, error }) => json!({"sheet":"phrase", "text":input.read(cx).text(), "busy":busy,"error":error,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
+            Some(SyncSheet::AddPhone { input, busy, error, digits, done }) => json!({"sheet":"phone", "text":input.read(cx).text(), "busy":busy,"error":error,"digits":digits,"done":done,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
+            Some(SyncSheet::Delete { understood, busy }) => json!({"sheet":"delete","understood":understood,"busy":busy}),
+            None => serde_json::Value::Null,
+            _ => json!({"sheet":"other"}),
+        };
+        if state.is_object() { state["controls"] = probe::frames(); }
+        state
+    }).unwrap_or(serde_json::Value::Null)
 }

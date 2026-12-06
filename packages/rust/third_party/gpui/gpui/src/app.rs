@@ -3184,6 +3184,16 @@ impl App {
         }
     }
 
+    /// Transfers an already-owned pointer gesture to the existing drag and drop path.
+    pub fn start_drag(&mut self, drag: AnyDrag, window: &mut Window) -> bool {
+        if self.active_drag.is_some() {
+            return false;
+        }
+        self.active_drag = Some(drag);
+        window.refresh();
+        true
+    }
+
     /// Is there currently something being dragged?
     pub fn has_active_drag(&self) -> bool {
         self.active_drag.is_some()

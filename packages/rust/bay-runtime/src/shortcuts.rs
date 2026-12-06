@@ -181,7 +181,6 @@ pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
     let mut out = Vec::new();
     let mut seen = Vec::new();
     walk(bar, &[], &mut seen, &mut out, false);
-    walk(bar, &[], &mut seen, &mut out, true);
     out
 }
 
@@ -745,7 +744,7 @@ mod hidden_action_tests {
     use serde_json::json;
 
     #[test]
-    fn hidden_only_actions_can_be_remapped_without_listing_duplicate_alternates() {
+    fn hidden_actions_stay_out_of_the_settings_list() {
         let list = shortcut_list(&json!([{"title": "Tabs", "children": [
             {"id": "newTab", "title": "New Tab", "key": "t", "modifiers": ["command"]},
             {"id": "newTab", "title": "New Tab Alternate", "hidden": true, "key": "t", "modifiers": ["control"]},
@@ -754,7 +753,7 @@ mod hidden_action_tests {
         ]} ]));
         assert_eq!(
             list.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
-            ["newTab", "selectTab|1", "siteControls"]
+            ["newTab"]
         );
         assert!(list.iter().all(|item| item.remappable));
         let overrides = with_shortcut(
@@ -763,8 +762,12 @@ mod hidden_action_tests {
             Some(&Combo::new("s", &["option", "command"])),
         );
         assert_eq!(
-            effective(&list[2], &overrides),
-            Combo::new("s", &["option", "command"])
+            overrides.get("siteControls"),
+            Some(&vec![
+                "s".to_owned(),
+                "option".to_owned(),
+                "command".to_owned()
+            ])
         );
     }
 }

@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 use crate::app::Inbound;
 
+pub mod bundled;
+
 /// What an engine answer brings back to the app's queue.
 pub enum Answer {
     History {
@@ -73,7 +75,9 @@ pub struct EngineLink {
     /// Profiles whose history is watched and read.
     watched: HashSet<String>,
     /// Icons by (profile, page without its fragment, or icon address): None when Chrome has none.
-    favicons: HashMap<(String, String), Option<Favicon>>,
+    favicons: bay_runtime::icon_cache::IconCache<Option<Favicon>>,
+    /// Icons the cache let go of, their decoded images to release from GPUI's (`release_icons`).
+    let_go: Vec<Favicon>,
     /// Asked for and not answered yet, and asked for since the last batch.
     asking: HashSet<(String, String)>,
     wanted: Vec<(String, String, bool)>,
@@ -87,8 +91,11 @@ pub struct EngineLink {
     pub open_when_done: HashSet<String>,
 }
 
-fn page_key(url: &str) -> String {
-    url.split('#').next().unwrap_or(url).to_owned()
+/// Past this many icons, those no row drew since the cache last made room are let go.
+const FAVICONS_KEPT: usize = 1024;
+
+fn page_key(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
 }
 
 impl EngineLink {
@@ -102,14 +109,15 @@ impl EngineLink {
             engine,
             sender,
             watched: HashSet::new(),
-            favicons: HashMap::new(),
+            favicons: bay_runtime::icon_cache::IconCache::new(FAVICONS_KEPT),
+            let_go: Vec::new(),
             asking: HashSet::new(),
             wanted: Vec::new(),
             bookmarks: BookmarkSync::default(),
             legacy_bookmarks: None,
             cache_scheduled: false,
             open_when_done: HashSet::new(),
-            data: std::env::var_os("BAY_DATA_DIR").map(DataDir::new),
+            data: crate::app::data_dir(),
         }
     }
 
@@ -400,7 +408,7 @@ impl EngineLink {
                             .and_then(Value::as_str)
                             .and_then(decode);
                         self.asking.remove(&(profile.clone(), url.clone()));
-                        self.favicons.insert((profile.clone(), url.clone()), image);
+                        self.keep_favicon(&profile, url, image);
                     }
                 }
             }
@@ -487,12 +495,11 @@ impl EngineLink {
         if page.is_empty() {
             return None;
         }
-        self.lookup(profile, &page_key(page), true)
+        self.lookup(profile, page_key(page), true)
     }
 
     fn lookup(&mut self, profile: &str, url: &str, page: bool) -> Option<Favicon> {
-        let key = (profile.to_owned(), url.to_owned());
-        if let Some(found) = self.favicons.get(&key) {
+        if let Some(found) = self.favicons.get(profile, url) {
             return found.clone();
         }
         if let Some(png) = url.strip_prefix("data:image/png;base64,") {
@@ -500,13 +507,33 @@ impl EngineLink {
                 .decode(png)
                 .ok()
                 .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b)));
-            self.favicons.insert(key, image.clone());
+            self.keep_favicon(profile, url, image.clone());
             return image;
         }
-        if self.asking.insert(key) {
+        if self.asking.insert((profile.to_owned(), url.to_owned())) {
+            if self.wanted.is_empty() {
+                crate::app::kick_tick();
+            }
             self.wanted.push((profile.to_owned(), url.to_owned(), page));
         }
         None
+    }
+
+    fn keep_favicon(&mut self, profile: &str, url: &str, icon: Option<Favicon>) {
+        let gone = self.favicons.insert(profile, url, icon);
+        self.let_go.extend(gone.into_iter().flatten());
+    }
+
+    /// Releases the decoded images of the icons the cache let go of.
+    pub fn release_icons(&mut self, cx: &mut gpui::App) {
+        for icon in self.let_go.drain(..) {
+            icon.remove_asset(cx);
+        }
+    }
+
+    /// Icons wait for the next batch.
+    pub fn wants_icons(&self) -> bool {
+        !self.wanted.is_empty()
     }
 
     /// Asks Chrome for the icons asked for since the last batch, one call per profile.
@@ -527,7 +554,7 @@ impl EngineLink {
             // A private profile has no store: it shows the icons pages report, nothing more.
             if profile.starts_with("incognito") {
                 for url in pages.iter().chain(&icons) {
-                    self.favicons.insert((profile.clone(), url.clone()), None);
+                    self.keep_favicon(&profile, url, None);
                 }
                 continue;
             }

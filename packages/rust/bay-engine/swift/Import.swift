@@ -139,6 +139,13 @@ func registerImportServices() {
       return try ImportServices.json(DiaTabsImport.read(from: DiaAppleEvents()))
     }
   }
+  MacServices.on("import.openDia") { _, reply in
+    guard !ImportServices.testing else { return reply(false) }
+    guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DiaAutomation.bundleIdentifier) else { return reply(false) }
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = false
+    NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in reply(error == nil) }
+  }
   MacServices.on("import.settings") { args, reply in
     guard !ImportServices.testing else { return reply(false) }
     let pane = args["pane"] as? String == "automation" ? "Privacy_Automation" : "Privacy_AllFiles"

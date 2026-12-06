@@ -293,7 +293,10 @@ fn button(
         None if dark => base.bg(rgb(0x2c2c2e)).hover(|b| b.bg(rgb(0x3a3a3c))),
         None => base.bg(rgba(0x0000000f)).hover(|b| b.bg(rgba(0x0000001a))),
     };
-    let base = base.child(SharedString::from(title.to_owned()));
+    let base = base
+        .active(|b| b.opacity(0.8))
+        .line_height(px(17.))
+        .child(SharedString::from(title.to_owned()));
     match key_cap {
         Some("ESC") => base.child(
             div()
@@ -307,13 +310,17 @@ fn button(
                 .px(px(4.))
                 .py(px(1.))
                 .text_size(px(9.))
+                .line_height(px(11.))
+                .flex()
+                .gap(px(0.5))
+                .pr(px(4.5))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(if dark {
                     rgba(0xffffff8c)
                 } else {
                     rgba(0x00000073)
                 })
-                .child("ESC"),
+                .children(["E", "S", "C"].map(|letter| div().child(letter))),
         ),
         Some(cap) => base.child(
             div()
@@ -370,6 +377,14 @@ impl Render for AppDialogView {
                 .child(SharedString::from(m.to_owned()))
         });
         let field = self.input.clone().map(|input| {
+            input.update(cx, |field, cx| {
+                field.style(color(&theme.placeholder).into(), 14., cx);
+                field.set_ink(
+                    color(&theme.text_primary).into(),
+                    color(&theme.selection).into(),
+                    cx,
+                );
+            });
             div()
                 .mt(px(14.))
                 .h(px(34.))
@@ -434,6 +449,7 @@ impl Render for AppDialogView {
                         inset: false,
                     }])
                     .p(px(24.))
+                    .line_height(gpui::relative(1.2))
                     .flex()
                     .flex_col()
                     .child(
@@ -442,12 +458,20 @@ impl Render for AppDialogView {
                             .rounded(px(7.))
                             .overflow_hidden()
                             .bg(rgb(0xffffff))
+                            .shadow(vec![gpui::BoxShadow {
+                                color: gpui::hsla(0., 0., 0., 0.25),
+                                offset: gpui::point(px(0.), px(1.)),
+                                blur_radius: px(3.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
                             .child(img(APP_ICON.with(Arc::clone)).size(px(28.))),
                     )
                     .child(
                         div()
                             .mt(px(16.))
                             .text_size(px(17.))
+                            .line_height(px(21.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(color(&theme.text_primary))
                             .child(SharedString::from(request.title().to_owned())),

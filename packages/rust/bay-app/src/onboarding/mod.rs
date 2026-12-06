@@ -6,6 +6,8 @@ mod handoff;
 mod intro;
 mod steps;
 pub(crate) mod tour;
+mod tracked;
+mod tween;
 mod ui;
 
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};
@@ -30,9 +32,7 @@ struct Onboard {
 impl Global for Onboard {}
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR")
-        .filter(|d| !d.is_empty())
-        .map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 fn read_saved() -> Option<String> {
@@ -249,6 +249,8 @@ pub fn describe(cx: &App) -> serde_json::Value {
         "picked": view.state.postcard_lines(),
         "import": view.handoff.flow.read(cx).describe(),
         "phase": format!("{:?}", view.handoff.phase(cx)),
+        "motion": view.handoff.describe_motion(),
+        "intro":view.intro.as_ref().map(intro::Intro::describe),
     })
 }
 
@@ -262,6 +264,9 @@ pub struct OnboardingView {
     /// The steps' own choices while they show.
     steps: steps::StepState,
     intro: Option<intro::Intro>,
+    card_progress: std::rc::Rc<std::cell::Cell<f32>>,
+    presence_progress: std::rc::Rc<std::cell::Cell<f32>>,
+    exit_from: (f32, f32),
 }
 
 impl OnboardingView {
@@ -272,18 +277,11 @@ impl OnboardingView {
         let seen = read_saved()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .is_some_and(|s| s["introSeen"] == true);
-        let reduced =
-            bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
+        let reduced = cx.reduce_motion()
+            || bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
                 == true;
         let intro = (state.step == logic::FIRST_STEP && !seen && !reduced)
             .then(|| intro::Intro::new(state.session));
-        if intro.is_some() {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(intro::END).await;
-                let _ = this.update(cx, |v, cx| v.finish_intro(cx));
-            })
-            .detach();
-        }
         Self {
             shell,
             state,
@@ -291,6 +289,9 @@ impl OnboardingView {
             handoff,
             steps,
             intro,
+            card_progress: Default::default(),
+            presence_progress: Default::default(),
+            exit_from: (1., 1.),
         }
     }
 
@@ -327,6 +328,9 @@ impl OnboardingView {
 
     /// Get Started: done for good, and the card leaves.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
+        if self.state.leaving {
+            return;
+        }
         save(serde_json::json!({"completedAt": now()}));
         self.intro = None;
         if self.handoff.background {
@@ -338,13 +342,15 @@ impl OnboardingView {
             );
         }
         self.state.leaving = true;
+        self.exit_from = (self.card_progress.get(), self.presence_progress.get());
         let session = self.state.session;
         let tour_after = self.state.tour_after;
         let window = self.state.window_id.clone();
         cx.notify();
+        let duration = if cx.reduce_motion() { 0 } else { 420 };
         cx.spawn(async move |_, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(420))
+                .timer(std::time::Duration::from_millis(duration))
                 .await;
             cx.update(|cx| {
                 let current = cx
@@ -366,7 +372,7 @@ impl OnboardingView {
     fn dev(&mut self, command: &serde_json::Value, cx: &mut Context<Self>) {
         let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).unwrap_or("");
         if arg("do") == "skipIntro" {
-            return self.finish_intro(cx);
+            return intro::skip(self, cx);
         }
         if let Some(step) = Step::parse(arg("go")) {
             return self.go(step, cx);
@@ -410,19 +416,71 @@ impl OnboardingView {
         self.advance(None, cx);
     }
 
-    fn dark(window: &Window) -> bool {
-        matches!(
-            window.appearance(),
-            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        )
+    /// The appearance setting, or the window's own for "auto" (useTheme().dark): the store changes before AppKit
+    /// tells the window, and this view re-renders on the store.
+    fn dark(&self, window: &Window, cx: &App) -> bool {
+        match self.shell.read(cx).store.settings.str("appearance") {
+            Some("light") => false,
+            Some("dark") => true,
+            _ => matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            ),
+        }
+    }
+}
+
+impl OnboardingView {
+    /// What React's fullScreenUI material shows of the window under the overlay: the window, blurred. A within-window
+    /// material can't sample GPUI's own drawing (it shows the empty material instead), so this paints the blurred
+    /// window's colours: the space's window tint, top to bottom, mostly under its page card.
+    fn blurred_window(&self, dark: bool, cx: &App) -> gpui::Div {
+        let b = &self.shell.read(cx).store;
+        let space = b
+            .windows
+            .get(&self.state.window_id)
+            .and_then(|w| b.spaces.get(&w.space_id));
+        let theme = bay_theme::theme_for(&bay_theme::space_theme_key(space, dark, false));
+        let [top, bottom] = &theme.window_tint;
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(bay_widgets::color(top), 0.),
+                gpui::linear_color_stop(bay_widgets::color(bottom), 1.),
+            ))
+            .child(
+                div()
+                    .size_full()
+                    .bg(bay_widgets::color(&theme.card))
+                    // Measured against the reference's light and dark backdrops.
+                    .opacity(if dark { 0.5 } else { 0.8 }),
+            )
     }
 }
 
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::of(Self::dark(window));
+        let colors = Colors::of(self.dark(window, cx));
         if self.intro.is_some() {
-            return intro::render(self, &colors, window, cx);
+            let intro = intro::render(self, &colors, window, cx);
+            return div()
+                .id("onboarding")
+                .absolute()
+                .inset_0()
+                .child(
+                    gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
+                        .blending(gpui::VisualEffectBlending::WithinWindow)
+                        .state(gpui::VisualEffectState::Active)
+                        .absolute()
+                        .inset_0(),
+                )
+                .child(div().absolute().inset_0().bg(colors.overlay))
+                .child(intro)
+                .into_any_element();
         }
         if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);
@@ -433,18 +491,24 @@ impl Render for OnboardingView {
         let height = card_h.min((f32::from(viewport.height) - margin * 2.).max(0.));
         let leaving = self.state.leaving;
         let body = match self.state.step {
-            Step::Import => handoff::render(self, width, height, window, cx),
+            Step::Import => handoff::render(
+                self,
+                (width - 1.).max(0.),
+                (height - 1.).max(0.),
+                window,
+                cx,
+            ),
             _ => steps::render(self, &colors, window, cx),
         };
         let status = (self.state.step != Step::Import)
             .then(|| handoff::background_status(self, cx))
             .flatten();
         let bottom = ((f32::from(viewport.height) - height) / 2. - 40.).max(6.);
-        let key = format!(
-            "onboarding-card-{}-{}-{leaving}",
-            self.state.session,
-            self.state.step.name()
-        );
+        // The card comes in once, as the intro ends (the steps reveal their own parts).
+        let key = format!("onboarding-card-{}-{leaving}", self.state.session);
+        let card_progress = self.card_progress.clone();
+        let presence_progress = self.presence_progress.clone();
+        let (card_from, presence_from) = self.exit_from;
         div()
             .id("onboarding")
             .track_focus(&self.focus)
@@ -457,22 +521,23 @@ impl Render for OnboardingView {
             .top_0()
             .left_0()
             .size_full()
+            // React Native's Text takes the font's own line height where a style gives none.
+            .line_height(gpui::relative(1.2))
             .occlude()
-            .bg(colors.backdrop)
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.start_window_move()
             })
             .flex()
             .items_center()
             .justify_center()
+            .child(self.blurred_window(colors.dark, cx))
             .child(
-                gpui::visual_effect(gpui::VisualEffectMaterial::HudWindow)
-                    .blending(gpui::VisualEffectBlending::WithinWindow)
-                    .state(gpui::VisualEffectState::Active)
+                div()
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
+                    .size_full()
+                    .bg(colors.overlay),
             )
             .child(
                 div()
@@ -495,18 +560,33 @@ impl Render for OnboardingView {
                     .child(body)
                     .with_animation(
                         gpui::ElementId::Name(key.into()),
+                        // In on Animated's spring (tension 60, friction 9); out over 420 ms, easing in (cubic).
                         gpui::Animation::new(std::time::Duration::from_millis(if leaving {
                             420
                         } else {
-                            360
+                            700
                         }))
-                        .with_easing(gpui::ease_out_quint()),
-                        move |d, t| {
+                        .with_easing(move |t| {
                             if leaving {
-                                d.opacity(1. - t)
+                                t.powi(3)
                             } else {
-                                d.opacity(t).mt(px((1. - t) * 24.))
+                                bay_runtime::motion::Spring::tension(60., 9.)
+                                    .progress(f64::from(t) * 0.7)
+                                    as f32
                             }
+                        }),
+                        move |d, t| {
+                            let card = if leaving {
+                                card_from + (2. - card_from) * t
+                            } else {
+                                t
+                            };
+                            card_progress.set(card);
+                            crate::motion::probe::sample("onboarding-card", card);
+                            d.opacity(if card <= 1. { card } else { 2. - card }.clamp(0., 1.))
+                                .relative()
+                                .top(px((1. - card).max(0.) * 24.))
+                                .scale(0.97 + 0.03 * card)
                         },
                     ),
             )
@@ -530,8 +610,20 @@ impl Render for OnboardingView {
                     420
                 } else {
                     260
-                })),
-                move |d, t| d.opacity(if leaving { 1. - t } else { t }),
+                }))
+                .with_easing(move |t| {
+                    if leaving {
+                        t.powi(3)
+                    } else {
+                        1. - (1. - t).powi(2)
+                    }
+                }),
+                move |d, t| {
+                    let opacity = if leaving { presence_from * (1. - t) } else { t };
+                    presence_progress.set(opacity);
+                    crate::motion::probe::sample("onboarding-presence", opacity);
+                    d.opacity(opacity)
+                },
             )
             .into_any_element()
     }

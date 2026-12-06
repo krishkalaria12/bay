@@ -10,8 +10,8 @@ use gpui::{
 use serde_json::json;
 
 use crate::app::update_store;
-use crate::pages::button;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
@@ -82,6 +82,7 @@ pub(super) fn advanced(
                     Some("On an empty bookmarks bar."),
                     Some(
                         toggle("setting-showBookmarksImport", show_import, false, theme)
+                            .aria_label("Show the Import bookmarks button")
                             .on_click({
                                 let shell = shell.clone();
                                 move |_, _, cx| {
