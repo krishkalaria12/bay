@@ -262,6 +262,7 @@ impl Backend {
                 Some((job.clone(), args[0].as_str().unwrap_or_default().to_owned()));
         }
         let backend = self.clone();
+        let original_token = (method == "writeImported").then(|| args[0].clone());
         (self.transport)(
             method,
             args,
@@ -270,6 +271,15 @@ impl Backend {
                     backend.in_flight.borrow_mut().take();
                 }
                 let mut reply = decode(method, answer);
+                // Host validation can reject a destination before the native
+                // writer consumes the token. Keep its ownership for retry or
+                // disposal. An already consumed token still fails natively.
+                if reply.get("error").is_some()
+                    && reply.get("token").is_none()
+                    && let Some(token) = original_token
+                {
+                    reply["token"] = token;
+                }
                 if let Some(job) = job {
                     let token = reply["vaultToken"]
                         .as_str()
@@ -504,6 +514,45 @@ mod tests {
     }
 
     #[test]
+    fn destination_rejection_preserves_the_owned_snapshot_for_another_space() {
+        let f = Fixture::new();
+        f.begin("a");
+        f.call("import.read", json!({"job":"a", "kinds":["cookies"]}));
+        f.reply("importData", Ok(json!(r#"{"vaultToken":"staged"}"#)));
+        f.result();
+        f.call(
+            "import.write",
+            json!({"job":"a", "token":"staged", "profile":"unavailable", "kinds":["cookies"]}),
+        );
+        f.reply(
+            "writeImported",
+            Err("Destination is unavailable".to_owned()),
+        );
+        let rejected = f.result();
+        assert_eq!(rejected["error"], "Destination is unavailable");
+        assert_eq!(rejected["token"], "staged");
+        f.call(
+            "import.write",
+            json!({"job":"a", "token":rejected["token"], "profile":"next", "kinds":["cookies"]}),
+        );
+        assert_eq!(
+            f.reply(
+                "writeImported",
+                Ok(json!(r#"{"cookies":1,"token":"successor"}"#))
+            ),
+            json!(["staged", "next", ["cookies"]])
+        );
+        assert_eq!(f.result()["cookies"], 1);
+        f.call("import.forget", json!({"job":"a"}));
+        assert_eq!(
+            f.reply("discardImported", Ok(Value::Null)),
+            json!(["successor"])
+        );
+        f.reply("forgetUnlockedKeys", Ok(Value::Null));
+        assert_eq!(f.result(), true);
+    }
+
+    #[test]
     fn cancellation_of_an_active_write_uses_its_owned_native_token() {
         let f = Fixture::new();
         f.begin("a");
@@ -519,6 +568,10 @@ mod tests {
         f.reply("writeImported", Err("The import was cancelled".to_owned()));
         assert_eq!(f.result()["code"], "cancelled");
         assert_eq!(f.reply("cancelImport", Ok(Value::Null)), json!(["writing"]));
+        assert_eq!(
+            f.reply("discardImported", Ok(Value::Null)),
+            json!(["writing"])
+        );
         f.reply("forgetUnlockedKeys", Ok(Value::Null));
         assert_eq!(f.result(), true);
         assert!(f.pending.borrow().is_empty());
