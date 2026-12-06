@@ -81,6 +81,7 @@ impl Handoff {
             flow
         });
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
+        #[cfg(target_os = "macos")]
         let found = crate::import::places()
             .map(|p| p.installed())
             .unwrap_or_default()
@@ -90,6 +91,8 @@ impl Handoff {
                 name: v["name"].as_str().unwrap_or("").to_owned(),
             })
             .collect();
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let found = Vec::new();
         Self {
             flow,
             found,

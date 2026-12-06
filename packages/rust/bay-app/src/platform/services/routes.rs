@@ -7,6 +7,10 @@
 
 use serde_json::{Value, json};
 
+#[cfg(test)]
+#[path = "../../import/backend.rs"]
+mod import_backend;
+
 /// One call to the host's service bus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostCall {
@@ -47,6 +51,8 @@ pub enum Route {
     },
     /// Shared-folder watching follows a whole set; the transport keeps the previous one (see [`watch_folders`]).
     WatchFolders(Vec<String>),
+    /// Import jobs retain native tokens and adapt their asynchronous replies.
+    Import,
     /// No Windows/Linux service: null, with the feature's capability off.
     Unsupported,
 }
@@ -84,6 +90,9 @@ fn updater_action(args: &Value) -> Route {
 /// The route for `verb` with its Swift-shaped `args` object.
 pub fn route(verb: &str, args: &Value) -> Route {
     match verb {
+        "import.begin" | "import.list" | "import.chooseFile" | "import.read" | "import.write"
+        | "import.unlock" | "import.forget" | "import.extensions" | "import.extension"
+        | "import.debug" => Route::Import,
         // Registering a native notification sink still needs extraction from NativeHost.
         "notifications.start" => Route::Unsupported,
         "notifications.permission" => host("BayApp", "notificationPermission", json!([])),
@@ -354,6 +363,7 @@ pub fn event_modules(area: &str) -> &'static [&'static str] {
         "notifications" | "updater" => &["BayApp"],
         "sharing" => &["BaySharedFolders"],
         "engine" => &["BayCEF"],
+        "import" => &["BayImport"],
         _ => &[],
     }
 }
@@ -370,6 +380,7 @@ pub enum HostEvent {
 /// Translates the host's `event` from `module`; None for events no app area hears.
 pub fn host_event(module: &str, event: &str, payload: Value) -> Option<HostEvent> {
     Some(match (module, event) {
+        ("BayImport", "onImportEvent") => HostEvent::Deliver("import.progress", payload),
         ("BayCEF", "onTabStrip") => HostEvent::Deliver("engine.tabStrip", payload),
         ("BayApp", "onNotificationResponse") => {
             HostEvent::Deliver("notifications.response", payload)
@@ -492,6 +503,30 @@ mod tests {
         ] {
             assert_eq!(route(verb, &json!({})), Route::Unsupported, "{verb}");
         }
+    }
+
+    #[test]
+    fn portable_import_verbs_keep_job_state_and_progress() {
+        for verb in [
+            "import.begin",
+            "import.list",
+            "import.chooseFile",
+            "import.read",
+            "import.write",
+            "import.unlock",
+            "import.forget",
+            "import.extensions",
+            "import.extension",
+            "import.debug",
+        ] {
+            assert_eq!(route(verb, &json!({})), Route::Import, "{verb}");
+        }
+        let progress = json!({"jobId":"gpui-import-1/read-2", "kind":"history", "phase":"start", "processed":0});
+        assert_eq!(event_modules("import"), ["BayImport"]);
+        assert_eq!(
+            host_event("BayImport", "onImportEvent", progress.clone()),
+            Some(HostEvent::Deliver("import.progress", progress))
+        );
     }
 
     #[test]

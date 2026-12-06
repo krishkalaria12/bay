@@ -54,7 +54,10 @@ routed verbs use `call`/`services::answer`.
 | translate.* | none (BayTranslate is in the contracts, not implemented) | same | unsupported (`on_device_translation`): `translate::available()` is false |
 | tidyTabs.*, tidyNames.*, askPage.* | none | none | unsupported (`on_device_model`): status parses as unavailable |
 | import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
-| import.begin / read / write / unlock / forget / extension / settings / debug | BayImport.* (other shapes: importData, writeImported…) | same | extract + adapter: the Rust import flow still speaks Swift's job protocol |
+| import.chooseFile | BayImport.chooseImportFile [bookmarksHTML / passwordsCSV] → native path or null on cancel | same | adapted; shared import::choose_file helper feeds bookmarks and Settings password CSV reads |
+| import.list / begin / read / write / unlock / forget / extensions / extension / debug | import/backend.rs owns jobs; BayImport.listBrowsers / importData / writeImported / unlockBrowser + isBrowserUnlocked / cancelImport + discardImported + forgetUnlockedKeys / listExtensions / writeExtension | same | adapted; native-session data dispatch is supplied by DesktopServices |
+| import.progress (event) | BayImport.onImportEvent → import.progress, with native read jobId | same | adapted; native event fanout is supplied by DesktopServices |
+| import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting, feedback draft) | none | none | unsupported (`mac_integration`) |
 | accessibility.start / changed | none | none | unsupported (`accessibility_state`): app assumes no screen reader running |
 | telemetry.id / info | none (BayApp.systemInfo differs) | same | unsupported: no telemetry id, nothing is sent |
@@ -65,6 +68,15 @@ routed verbs use `call`/`services::answer`.
 | engine.tabStrips / tabStripCommand / tabStrip | BayCEF.tabStrips [] / tabStripCommand [id, command] / onTabStrip | same | wired; subscriptions fan out alongside the engine host |
 | profiles.deleteData | BayCEF.deleteProfileData [profile] | same | wired; preserves `{remaining}` and queued retry on failure |
 | webkit.* | none | none | unsupported (`webkit_pages`) |
+
+The portable import adapter preserves discovered browser and source-profile IDs, including sandbox roots, and parses
+BayImport's JSON-string results. Reads get unique native job IDs. Job cancellation immediately cancels the active
+reader, rejects queued operations and disposes any late vault token. Writes consume an owned token and retain its
+native successor for the next destination. Successors keep the original ten-minute expiry. Job cleanup discards
+unconsumed tokens; unlocked keys are forgotten after the last job ends. The native backend never sends cookies or
+card values through the GPUI service bus. Extensions offered by the existing portable reader are enabled Chrome Web
+Store extensions; writing them uses the verified engine import operation and its storage hydration. Firefox/local
+extension discovery and preparation remain unavailable in this backend. macOS keeps its existing Swift services.
 
 ## Window and page hosting (`platform::shell`)
 
@@ -219,7 +231,7 @@ Remaining native-host work, grouped by app caller:
 | settings/panes/general; onboarding/steps; command_bar; platform::desktop | Extract default_browser, platform_services_win/autostart_linux, external URL opening | Status cache begins off; native failure leaves state unchanged; external-link callers receive false |
 | updates; platform::services | Extract updater_service_win/app_services_linux and events; implement Windows channel selection if offered | Default unavailable update state; no update success on null/error |
 | desktop::notifications; prompts notification permission | Extract notification sink/events, preserve page notification identifiers and page click/close delivery | No permission/post success on unavailable service; unresolved page action logs failure |
-| import/flow and import/flow/run | Adapt Swift import job verbs to BayImport importData/writeImported/unlock protocol, OS paths and decryptors | Existing error/cancel states; Safari/Dia-only choices filtered; portable import is not claimed working |
+| import/flow and import/flow/run | Dispatch BayImport data services from DesktopServices, forwarding onImportEvent to coordinator sessions | Rust job adapter and shared native fixtures cover reads, staging, cancellation and store extension writes; native Windows/Linux execution remains unverified |
 | sync/mod, sync/kit, settings/panes/sync | Extract BaySync.readPasswords and save-file service; adapt recovery-kit PDF if required | Password handoff unavailable; PDF renderer off; text kit/copy remains available; no iCloud-only blocker on Windows/Linux |
 | platform::net; live/http; sync; plugins/calls; kill_switches | Extract BayPlugins.fetch or supply general host HTTP with binary bodies and actual network cancellation | Text requests return errors when unavailable; binary requests explicitly fail; cancellation drops late replies but does not cancel host network work |
 | settings::ask_engine; platform::about | Extract engineInfo/systemInfo into native session | Version stamp or unavailable engine facts; components backend is already shared |
@@ -242,18 +254,18 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `engine.tabStrip` | `chrome_tabs.rs:17` | BayCEF.onTabStrip, wired event |
 | `engine.tabStripCommand` | `chrome_tabs.rs:33` | BayCEF.tabStripCommand, wired |
 | `engine.tabStrips` | `chrome_tabs.rs:22` | BayCEF.tabStrips, wired |
-| `import.begin` | `import/flow.rs:427` | BayImport job protocol adaptation still required; currently unsupported |
+| `import.begin` | `import/flow.rs:427` | adapted by import/backend.rs to the existing BayImport contract |
 | `import.diaStatus` | `import/flow/run.rs:448`, `import/flow/run.rs:481` | unsupported; see capability/UI policy above |
 | `import.diaTabs` | `import/flow/run.rs:494` | unsupported; see capability/UI policy above |
-| `import.extension` | `import/flow/run.rs:108` | BayImport job protocol adaptation still required; currently unsupported |
-| `import.forget` | `import/flow.rs:417`, `import/flow/run.rs:134`, `import/flow/run.rs:329`, `import/flow/run.rs:386`, `import/flow/run.rs:410`, `import/flow/run.rs:579` | BayImport job protocol adaptation still required; currently unsupported |
+| `import.extension` | `import/flow/run.rs:108` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.forget` | `import/flow.rs:417`, `import/flow/run.rs:134`, `import/flow/run.rs:329`, `import/flow/run.rs:386`, `import/flow/run.rs:410`, `import/flow/run.rs:579` | adapted by import/backend.rs to the existing BayImport contract |
 | `import.openDia` | `import/flow.rs:291` | unsupported; see capability/UI policy above |
-| `import.read` | `import/flow/run.rs:302`, `import/flow/run.rs:69` | BayImport job protocol adaptation still required; currently unsupported |
+| `import.read` | `import/flow/run.rs:302`, `import/flow/run.rs:69` | adapted by import/backend.rs to the existing BayImport contract |
 | `import.safari` | `import/flow/run.rs:367` | unsupported; see capability/UI policy above |
 | `import.safariAccess` | `import/flow.rs:136`, `import/flow.rs:255`, `import/flow/run.rs:350` | unsupported; see capability/UI policy above |
-| `import.settings` | `import/window.rs:1507` | BayImport job protocol adaptation still required; currently unsupported |
-| `import.unlock` | `import/flow.rs:215`, `import/flow/run.rs:292`, `import/flow/run.rs:63` | BayImport job protocol adaptation still required; currently unsupported |
-| `import.write` | `import/flow/run.rs:394`, `import/flow/run.rs:88` | BayImport job protocol adaptation still required; currently unsupported |
+| `import.settings` | `import/window.rs:1507` | unsupported; Safari/Dia privacy controls are capability-disabled |
+| `import.unlock` | `import/flow.rs:215`, `import/flow/run.rs:292`, `import/flow/run.rs:63` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.write` | `import/flow/run.rs:394`, `import/flow/run.rs:88` | adapted by import/backend.rs to the existing BayImport contract |
 | `integration.command` | `mac/integration.rs:24` | unsupported; see capability/UI policy above |
 | `integration.feedbackDraft` | `feedback.rs:18` | unsupported; see capability/UI policy above |
 | `integration.iconChanged` | `settings/panes/app_icon.rs:132` | unsupported; see capability/UI policy above |

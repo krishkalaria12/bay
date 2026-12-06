@@ -86,13 +86,18 @@ impl ImportFlow {
             locked: Vec::new(),
             dia: DiaTabs::default(),
         };
-        let places = super::places();
         cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_executor()
-                .spawn(async move { places.map(|p| p.list()).unwrap_or_default() })
-                .await;
+            let list = super::list_browsers(cx).await;
             let _ = this.update(cx, |flow, cx| {
+                let list = match list {
+                    Ok(list) => list,
+                    Err(error) => {
+                        flow.error = Some(error);
+                        flow.step = Step::Choose;
+                        cx.notify();
+                        return;
+                    }
+                };
                 flow.browsers = list
                     .into_iter()
                     .filter_map(|v| serde_json::from_value::<BrowserSource>(v).ok())
@@ -225,7 +230,10 @@ impl ImportFlow {
                     flow.ready_job = Some(job.clone());
                     flow.run(flow.kinds.clone(), cx);
                 } else {
-                    flow.error = Some(logic::unlock_failed(&source.name));
+                    let error = logic::unlock_failed(&source.name);
+                    #[cfg(any(target_os = "windows", target_os = "linux"))]
+                    let error = result["error"].as_str().map(str::to_owned).unwrap_or(error);
+                    flow.error = Some(error);
                     cx.notify();
                 }
             });
@@ -257,17 +265,22 @@ impl ImportFlow {
             cx.notify();
             return;
         }
-        let places = super::places();
         let choice = self.choice;
         cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_executor()
-                .spawn(async move { places.map(|p| p.list()).unwrap_or_default() })
-                .await;
+            let list = super::list_browsers(cx).await;
             let _ = this.update(cx, |flow, cx| {
                 if flow.choice != choice || flow.step != Step::Access {
                     return;
                 }
+                let list = match list {
+                    Ok(list) => list,
+                    Err(error) => {
+                        flow.error = Some(error);
+                        flow.step = Step::Choose;
+                        cx.notify();
+                        return;
+                    }
+                };
                 flow.browsers = list
                     .into_iter()
                     .filter_map(|v| serde_json::from_value(v).ok())
@@ -387,20 +400,36 @@ impl ImportFlow {
 
     /// Asks for a bookmarks HTML file, then imports it.
     pub fn choose_html(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |flow, cx| flow.import_html(&path, cx));
-            }
+            let picked = super::choose_file("bookmarksHTML").await;
+            let _ = this.update(cx, |flow, cx| match picked {
+                Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
+                Ok(None) => {}
+                Err(error) => {
+                    flow.error = Some(error);
+                    cx.notify();
+                }
+            });
         })
         .detach();
+        #[cfg(target_os = "macos")]
+        {
+            let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Import".into()),
+            });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(Some(paths))) = paths.await
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    let _ = this.update(cx, |flow, cx| flow.import_html(&path, cx));
+                }
+            })
+            .detach();
+        }
     }
 
     /// The active native job, for a background owner to stop retaining a completed or replaced run.

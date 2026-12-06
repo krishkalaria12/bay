@@ -50,6 +50,45 @@ pub fn places() -> Option<Places> {
     std::env::var_os("HOME").map(|home| Places::home(std::path::Path::new(&home)))
 }
 
+/// Discovery uses the platform's existing browser roots and profile identity.
+pub(crate) async fn list_browsers(
+    cx: &mut gpui::AsyncApp,
+) -> Result<Vec<serde_json::Value>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let places = places();
+        Ok(cx
+            .background_executor()
+            .spawn(async move { places.map(|p| p.list()).unwrap_or_default() })
+            .await)
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let _ = cx;
+        let answer = crate::platform::services::answer("import.list", serde_json::json!({})).await;
+        if let Some(error) = answer["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        serde_json::from_value(answer).map_err(|_| "Invalid native browser list".to_owned())
+    }
+}
+
+/// Picks one import file as a native filesystem path, with cancellation kept separate from failure.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) async fn choose_file(kind: &str) -> Result<Option<String>, String> {
+    let answer =
+        crate::platform::services::answer("import.chooseFile", serde_json::json!({"kind":kind}))
+            .await;
+    if let Some(error) = answer["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    match answer {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(path) => Ok(Some(path)),
+        _ => Err("Invalid native import file reply".to_owned()),
+    }
+}
+
 /// Whether windows may take the keyboard and come forward: never in the test mode.
 pub fn may_focus() -> bool {
     std::env::var_os("BAY_BACKGROUND").is_none()

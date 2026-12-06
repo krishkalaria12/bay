@@ -10,10 +10,16 @@ use serde_json::Value;
 
 use super::routes::{self, HostCall, HostEvent, Reply, Route};
 
+#[path = "../../import/backend.rs"]
+mod import_backend;
+
 type Subscriber = Rc<dyn Fn(&str, Value)>;
 type WatchDone = Box<dyn FnOnce(Value)>;
 
 thread_local! {
+    static IMPORT: Rc<import_backend::Backend> = import_backend::Backend::new(|method, args, done| {
+        host::call("BayImport", method, &args, done);
+    });
     static SUBSCRIBERS: RefCell<HashMap<&'static str, Subscriber>> = RefCell::default();
     static HOST_MODULES: RefCell<HashSet<&'static str>> = RefCell::default();
     static WATCHING: Cell<bool> = const { Cell::new(false) };
@@ -35,6 +41,7 @@ fn send(call: HostCall, done: impl FnOnce(Option<Value>) + 'static) {
 /// Asks `verb`; `done` hears the answer on the main thread, null when it failed or has no host service.
 pub(crate) fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
     match routes::route(verb, args) {
+        Route::Import => IMPORT.with(|backend| backend.call(verb, args, done)),
         Route::Unsupported => {
             eprintln!("bay: service {verb} is unavailable on this desktop");
             done(Value::Null);
@@ -98,6 +105,11 @@ fn watch_finished(next: Vec<String>, done: WatchDone, ok: bool) {
 /// Prefer [`call`] or `services::answer`: most Chromium services reply later.
 pub(crate) fn ask(verb: &str, args: &Value) -> Value {
     match routes::route(verb, args) {
+        Route::Import => IMPORT.with(|backend| match verb {
+            "import.begin" => backend.begin(args),
+            "import.debug" => backend.debug(),
+            _ => serde_json::json!({"error": "Import operation requires an asynchronous reply", "code": "async_only"}),
+        }),
         Route::Host {
             call,
             reply: reply @ (Reply::Answer | Reply::Fixed(_)),
