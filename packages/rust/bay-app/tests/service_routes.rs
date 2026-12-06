@@ -2,6 +2,27 @@
 mod routes;
 
 #[test]
+fn pinned_drags_preserve_relative_paths_and_unpinned_drags_have_no_grant() {
+    use routes::Route;
+    use serde_json::json;
+    for (pinned, relative, expected) in [
+        (true, "nested/child.txt", json!("nested/child.txt")),
+        (true, "", json!("")),
+        (false, "ignored", serde_json::Value::Null),
+    ] {
+        let Route::Host { call, .. } = routes::route(
+            "localFiles.drag",
+            &json!({"root":"grant-or-path", "relative":relative, "pinned":pinned}),
+        ) else {
+            panic!("drag must use a native host route")
+        };
+        assert_eq!(call.module, "BayLocalFiles");
+        assert_eq!(call.method, "startDrag");
+        assert_eq!(call.args, json!(["grant-or-path", expected]));
+    }
+}
+
+#[test]
 fn routed_calls_match_the_chromium_contract_and_argument_count() {
     use routes::{Reply, Route};
     use serde_json::json;

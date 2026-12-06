@@ -134,7 +134,14 @@ pub fn route(verb: &str, args: &Value) -> Route {
         "localFiles.drag" => host(
             "BayLocalFiles",
             "startDrag",
-            json!([text(args, "root"), args["pinned"] == true]),
+            json!([
+                text(args, "root"),
+                if args["pinned"] == true {
+                    text(args, "relative")
+                } else {
+                    Value::Null
+                }
+            ]),
         ),
         "localFiles.devDrop" => host(
             "BayLocalFiles",
@@ -466,7 +473,7 @@ mod tests {
         assert_eq!(call(route("localFiles.drag", &args)).method, "startDrag");
         assert_eq!(
             call(route("localFiles.drag", &args)).args,
-            json!(["/r", true])
+            json!(["/r", "a/b"])
         );
     }
 
