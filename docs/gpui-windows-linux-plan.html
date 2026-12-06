@@ -904,6 +904,18 @@
             <h3>Finish build, packaging and test tooling</h3>
             <p class="owner">Work area: build scripts, distribution and tooling · Depends on: complete app integration</p>
             <p>
+              <strong>Build integration in progress:</strong> runtime selection and the combined Rust archive are integrated in
+              <a href="https://github.com/krishkalaria12/bay/commit/b88719126"><code>b88719126</code></a
+              >, GPUI payload validation in <a href="https://github.com/krishkalaria12/bay/commit/745b3ee04"><code>745b3ee04</code></a
+              >, pinned-sysroot XKB linkage in <a href="https://github.com/krishkalaria12/bay/commit/e36c04e9f"><code>e36c04e9f</code></a
+              >, packaging dependencies in <a href="https://github.com/krishkalaria12/bay/commit/ebab384e0"><code>ebab384e0</code></a> and CI runtime selection
+              in <a href="https://github.com/krishkalaria12/bay/commit/96404ed13"><code>96404ed13</code></a
+              >. GPUI and WebUI have distinct artifact and cache identities; GPUI payloads require the CLI, locale resources and GPU fallbacks and reject a
+              mixed WebUI bundle. The combined branch's engine, staging, packaging and overlay fixture run passed 92 tests and skipped 17 on Mac. Native host
+              export verification, launch and measurement tooling, and actual Windows/Linux linking and execution remain pending. No native workflow was
+              started.
+            </p>
+            <p>
               Extend the existing Windows/Linux build/staging scripts and workflows to select the GPUI runtime and link/package the app library. Keep trusted
               engine hashes, fresh output directories and payload manifests. Make GPUI payload validation reflect its assets while retaining current WebUI
               validation for compatibility testing.
