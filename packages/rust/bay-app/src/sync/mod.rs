@@ -18,7 +18,7 @@ use std::time::Duration;
 use bay_core::sync::http::{
     DEFAULT_RELAY, HttpClient, HttpError, HttpRequest, HttpResponse, Relay,
 };
-use bay_state::{Browser, DataDir};
+use bay_state::Browser;
 use bay_sync_engine::{
     Folders, Host, PhraseOutcome, SavedLogin, Setup, StoreWork, SyncHandle, SyncUi,
 };
@@ -53,10 +53,6 @@ pub fn handle() -> Option<SyncHandle> {
 /// What sync shows now (sync off before it started).
 pub fn ui() -> SyncUi {
     handle().map(|h| h.ui()).unwrap_or_default()
-}
-
-fn data_dir() -> Option<PathBuf> {
-    crate::app::data_dir().map(|dir| dir.root().to_path_buf())
 }
 
 /// A test instance: its own data folder, or one kept in the background.
@@ -265,10 +261,7 @@ fn watched(b: &Browser) -> Watched {
 
 /// Starts sync: its thread, the main thread's side of it, and the watch on the store.
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    let Some(dir) = data_dir()
-        .map(DataDir::new)
-        .or_else(|| DataDir::for_app("in.krishkalaria.bay"))
-    else {
+    let Some(dir) = crate::app::data_dir() else {
         return;
     };
     let (main, mut work) = unbounded::<MainWork>();

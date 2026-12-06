@@ -147,12 +147,7 @@ pub static DATA_DIR_CHOSEN: std::sync::atomic::AtomicBool =
 
 /// Documents use the installed identity only in an explicitly built distribution binary.
 pub fn data_dir() -> Option<DataDir> {
-    let bundle_id = if option_env!("BAY_DISTRIBUTION") == Some("1") {
-        "in.krishkalaria.bay"
-    } else {
-        "in.krishkalaria.bay.gpui"
-    };
-    DataDir::for_app(bundle_id)
+    host::data_dir()
 }
 
 fn use_dev_data_dir() {

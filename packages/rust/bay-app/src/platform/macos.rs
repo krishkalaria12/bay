@@ -1,5 +1,6 @@
 //! Reference host adapter: Chromium owns AppKit windows and GPUI draws into their root views.
 
+mod paths;
 mod routes;
 
 use bay_engine::host::FileAction;
@@ -58,9 +59,16 @@ pub(crate) fn simulate_mouse(window: &Window, steps: &str) {
     }
 }
 
-pub(crate) fn development_data_dir() -> Option<std::path::PathBuf> {
-    Some(
-        std::path::PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/in.krishkalaria.bay.gpui/Spike"),
+pub(crate) fn data_dir() -> Option<bay_state::DataDir> {
+    bay_state::DataDir::from_host(
+        paths::document_root(
+            std::env::var_os("HOME").as_deref(),
+            option_env!("BAY_DISTRIBUTION") == Some("1"),
+        ),
+        std::env::var_os(bay_state::documents::DATA_DIR_ENV).map(Into::into),
     )
+}
+
+pub(crate) fn development_data_dir() -> Option<std::path::PathBuf> {
+    paths::development_data_dir(std::env::var_os("HOME").as_deref())
 }

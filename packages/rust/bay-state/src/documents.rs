@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The data folder of a scratch or test instance; its documents sit directly inside it.
+/// The host's scratch/test data override. macOS keeps documents directly in this folder.
 pub const DATA_DIR_ENV: &str = "BAY_DATA_DIR";
 
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +35,7 @@ impl DocumentError {
     }
 }
 
-/// Where the app's documents are: `$BAY_DATA_DIR`, else `~/Library/Application Support/<bundle id>`.
+/// The document folder named by the host, or its scratch/test override.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataDir {
     root: PathBuf,
@@ -46,17 +46,24 @@ impl DataDir {
         Self { root: root.into() }
     }
 
-    /// The folder the running app uses: `BAY_DATA_DIR` when set, else the bundle's folder in Application Support.
-    pub fn for_app(bundle_id: &str) -> Option<Self> {
-        if let Some(dir) = std::env::var_os(DATA_DIR_ENV).filter(|dir| !dir.is_empty()) {
-            return Some(Self::new(dir));
-        }
-        let home = std::env::var_os("HOME")?;
-        Some(Self::new(
-            Path::new(&home)
-                .join("Library/Application Support")
-                .join(bundle_id),
-        ))
+    /// Uses a nonempty scratch document root supplied by the host, otherwise its document root.
+    /// Both paths name the document folder itself; no profile, bundle or `BayDocuments` suffix is added.
+    /// Returns `None` if neither path is available. This does not read environment or OS settings.
+    ///
+    /// The macOS host supplies `BAY_DATA_DIR` directly as the scratch document root.
+    /// The Windows/Linux Chromium host must supply `bay::DocumentStore::DefaultDirectory()`
+    /// after Chromium resolves `chrome::DIR_USER_DATA`, including its existing `BAY_DATA_DIR`
+    /// override handling. That already includes `BayDocuments`; do not replace it with the raw
+    /// environment value, which names the Chromium user-data folder on those platforms.
+    /// Supply `None` if resolution fails, rather than guessing another profile directory.
+    pub fn from_host(
+        document_root: Option<PathBuf>,
+        override_root: Option<PathBuf>,
+    ) -> Option<Self> {
+        override_root
+            .filter(|root| !root.as_os_str().is_empty())
+            .or_else(|| document_root.filter(|root| !root.as_os_str().is_empty()))
+            .map(Self::new)
     }
 
     pub fn root(&self) -> &Path {

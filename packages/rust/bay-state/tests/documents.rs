@@ -146,6 +146,77 @@ fn a_saved_session_reads_back_the_same() {
 }
 
 #[test]
+fn a_host_root_is_used_verbatim_and_missing_roots_dont_choose_a_folder() {
+    let root = PathBuf::from("existing profile/BayDocuments");
+    let dir = DataDir::from_host(Some(root.clone()), None).unwrap();
+    assert_eq!(dir.path("session.json").unwrap(), root.join("session.json"));
+    assert_eq!(DataDir::from_host(None, None), None);
+    assert_eq!(DataDir::from_host(Some(PathBuf::new()), None), None);
+    assert_eq!(DataDir::from_host(None, Some(PathBuf::new())), None);
+}
+
+#[test]
+fn host_documents_and_scratch_overrides_keep_the_existing_formats_and_locations() {
+    for fixture in ["seed", "rich"] {
+        for isolated in [false, true] {
+            let scratch = tempfile::tempdir().unwrap();
+            let host = scratch.path().join("existing profile/BayDocuments");
+            let override_root = scratch.path().join("isolated documents");
+            let selected = if isolated { &override_root } else { &host };
+            let unselected = if isolated { &host } else { &override_root };
+            let source = fixtures(fixture);
+            let documents = ["session.json", "downloads.json"];
+            std::fs::create_dir_all(&host).unwrap();
+            std::fs::create_dir_all(&override_root).unwrap();
+            for name in documents {
+                std::fs::copy(source.path(name).unwrap(), selected.join(name)).unwrap();
+                std::fs::write(unselected.join(name), "leave this document alone").unwrap();
+            }
+            let dir =
+                DataDir::from_host(Some(host.clone()), isolated.then(|| override_root.clone()))
+                    .unwrap();
+            assert_eq!(dir.root(), selected);
+            let mut session = Session::load(&dir).unwrap().unwrap();
+            let mut downloads = Downloads::load(&dir).unwrap().unwrap();
+            assert_eq!(session, Session::load(&source).unwrap().unwrap());
+            assert_eq!(downloads, Downloads::load(&source).unwrap().unwrap());
+
+            // Replace the existing documents twice, checking the same atomic-write path as subsequent saves.
+            for revision in [1, 2] {
+                session
+                    .settings
+                    .insert("hostPathRevision".into(), json!(revision));
+                downloads
+                    .extra
+                    .insert("hostPathRevision".into(), json!(revision));
+                session.save(&dir).unwrap();
+                downloads.save(&dir).unwrap();
+                let mut expected_session = written(&source, "session.json");
+                expected_session["settings"]["hostPathRevision"] = json!(revision);
+                let mut expected_downloads = written(&source, "downloads.json");
+                expected_downloads["hostPathRevision"] = json!(revision);
+                assert_eq!(written(&dir, "session.json"), expected_session);
+                assert_eq!(written(&dir, "downloads.json"), expected_downloads);
+                assert_eq!(Session::load(&dir).unwrap(), Some(session.clone()));
+                assert_eq!(Downloads::load(&dir).unwrap(), Some(downloads.clone()));
+            }
+            for name in documents {
+                assert_eq!(
+                    std::fs::read_to_string(unselected.join(name)).unwrap(),
+                    "leave this document alone",
+                );
+            }
+            let mut saved: Vec<_> = std::fs::read_dir(selected)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            saved.sort();
+            assert_eq!(saved, ["downloads.json", "session.json"]);
+        }
+    }
+}
+
+#[test]
 fn no_session_or_another_version_starts_afresh() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = DataDir::new(scratch.path());
