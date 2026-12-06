@@ -1,0 +1,22 @@
+# Copyright 2026 Bay. Apache-2.0.
+import("//testing/test.gni")
+
+source_set("composition_frame") {
+  sources = [
+    "//bay/core/public/nncore_gpui_composition.h",
+    "composition_frame.cc",
+    "composition_frame.h",
+  ]
+}
+
+test("composition_frame_unittests") {
+  sources = [
+    "composition_abi_compile_test.c",
+    "composition_frame_unittest.cc",
+  ]
+  deps = [
+    ":composition_frame",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+  ]
+}
