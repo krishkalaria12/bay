@@ -537,8 +537,9 @@
       <section id="hosting" aria-labelledby="hosting-title">
         <h2 id="hosting-title"><span class="section-no">02</span>Implement the native host adapters</h2>
         <p>
-          The current macOS app attaches GPUI to Chromium-owned windows and runs inside Chromium's main loop. Prefer the same ownership on Windows and Linux.
-          Keep Chromium's executable entry, sandbox, profile manager and subprocess dispatch; call a Rust GPUI library from the browser process after startup.
+          Follow the macOS app's ownership model on all three platforms. Chromium owns the native windows and pages; GPUI draws the shared browser UI and runs
+          inside Chromium's main loop. Keep Chromium's executable entry, sandbox, profile manager and subprocess dispatch; call a Rust GPUI library from the
+          browser process after startup.
         </p>
         <p>
           Use a Rust app library inside the existing Chromium host as the implementation direction. Add linking, executor wakeups and native window attachment
@@ -561,14 +562,27 @@
             </div>
             <div class="target" data-platform="windows">
               <h3>Windows adapter</h3>
-              <p>Chromium browser host + attached GPUI backend + HWND/compositor integration. Reuse native Windows services and packaging.</p>
+              <p>
+                Chromium owns the top-level HWND and Aura page views. Attach GPUI dispatch and share page composition. Reuse Windows services and packaging.
+              </p>
             </div>
             <div class="target" data-platform="linux">
               <h3>Linux adapter</h3>
-              <p>Chromium/Ozone browser host + attached GPUI backend. Implement both X11 and native Wayland hosting. Reuse Linux services and packaging.</p>
+              <p>
+                Chromium/Ozone owns the top-level window, display connection and Aura page views. Share GPUI rendering and composition across X11 and Wayland.
+              </p>
             </div>
           </div>
         </div>
+        <p>
+          Render one transparent GPUI frame above the ordered native page views, matching the macOS implementation. Erase page openings at their GPUI draw order
+          and submit the complete page placements with the frame. Chromium applies clipping, transforms, opacity and stacking to its existing Aura views. Page
+          views are not separate HWNDs, X11 windows or Wayland subsurfaces owned by GPUI.
+        </p>
+        <p>
+          Keep coordinator and service state in a browser-owned host session. Replace the WebUI shell and its JavaScript coordinator for this path; GPUI must
+          not depend on a hidden <code>chrome://bay</code> document. Preserve Chromium's profile, tab and service implementations.
+        </p>
         <ul>
           <li>
             Extract a library entry from <code>bay-app/src/main.rs</code> and keep the macOS binary as a thin caller. Integrate its static library into the
@@ -611,7 +625,7 @@
             <tbody>
               <tr data-platform="windows">
                 <td>Windows</td>
-                <td>Attach GPUI to a Chromium-created window. Implement page hosting and compositor ordering through HWND/DirectComposition integration.</td>
+                <td>Attach GPUI dispatch to Chromium's loop. Submit transparent GPUI frames and Aura page placements to Chromium's existing compositor.</td>
                 <td>
                   Support GPUI overlays above the live page, clipping, page popups, drag capture, IME and per-monitor DPI. Include these cases in the later
                   Windows test pass.
@@ -619,13 +633,14 @@
               </tr>
               <tr data-platform="linux">
                 <td>Linux / X11</td>
-                <td>Attach to a Chromium/Ozone X11 window and embed its page with the native-view contract.</td>
+                <td>Let Ozone own the X11 connection and window. Use the shared frame/page compositor and host-driven GPUI executor.</td>
                 <td>Implement stacking, focus, selection clipboard, XIM input, scaling and multiple windows under the same event-loop owner.</td>
               </tr>
               <tr data-platform="linux">
                 <td>Linux / Wayland</td>
                 <td>
-                  Align GPUI and Ozone display-connection ownership. Implement subsurface/compositor integration with compatible parent and child resources.
+                  Let Ozone own the Wayland connection, surface roles and input queue. Use the same frame/page compositor without a second GPUI display
+                  connection.
                 </td>
                 <td>
                   Implement native Wayland page composition, popup parenting, input and scale changes. Keep X11 and native Wayland as separate cases in the
@@ -649,6 +664,11 @@
             Make a focused commit once a coherent, substantial piece is implemented and checked. Commit shared host contracts, widget portability, app
             extraction and later native adapters as separate changes where they can stand on their own. Keep required dependency or lockfile updates with the
             change that needs them.
+          </p>
+          <p>
+            Workers edit source files directly in isolated worktrees and commit their completed chunks. Integrate those commits through Git, then run combined
+            checks. Move reusable logic into shared files; keep platform modules limited to host and OS operations. Use established Rust libraries where they
+            remove duplication while preserving existing behavior and data locations.
           </p>
           <p>
             Run repository lint, type checking and anti-slop checks before every commit, plus the relevant Rust formatting, Clippy and shared tests. Use a
@@ -720,6 +740,13 @@
               clipping, focus and input routing to the Windows, X11 and Wayland backends. Record changes with the existing vendored GPUI patch documentation.
             </p>
             <p>
+              Extracted browser-owned <code>HostSession</code> in
+              <a href="https://github.com/krishkalaria12/bay/commit/14f387d4801e33567476d9f7dbfa000005addb92"><code>14f387d</code></a
+              >. Existing WebUI adapters now call the same session for shared services, engine replies and window operations. The registry accepts native
+              sessions without requiring a renderer document. Mac syntax checks cover the new session and twelve test cases; Chromium test binaries have not
+              run. Native coordinator startup, page ownership hooks and GPUI transport still need integration.
+            </p>
+            <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
               recovery and multiple/private windows. Preserve typed frame/input operations, queued callbacks and a single owner for profile and tab/session
               writes.
@@ -741,8 +768,16 @@
             </p>
             <p>
               Resolve document/profile paths through Chromium. Windows/Linux documents already live in <code>chrome::DIR_USER_DATA/BayDocuments</code>; supply
-              that directory through <code>DataDir::new</code>. Preserve file formats, profile layout, app identity, single-instance behavior and scratch
-              <code>BAY_DATA_DIR</code> support.
+              that resolved directory through <code>DataDir::from_host</code>. Chromium already applies <code>BAY_DATA_DIR</code> to its user-data root before
+              adding <code>BayDocuments</code>. The macOS adapter keeps its direct document-folder override. Preserve file formats, profile layout, app identity
+              and single-instance behavior.
+            </p>
+            <p>
+              Implemented the host-resolved document-root API and macOS adapter in
+              <a href="https://github.com/krishkalaria12/bay/commit/5401d5d130289cfed97e9eca93adb39d02d34d4c"><code>5401d5d13</code></a
+              >. Shared persistence no longer reads macOS settings. Thirteen document tests and three macOS path tests cover existing fixtures, atomic writes,
+              production/development identities and scratch overrides. Wiring Chromium's resolved root into the Windows/Linux adapter remains part of host
+              integration.
             </p>
             <p>
               Replace non-macOS <code>bay-secrets</code> stubs with adapters to existing credential and sync-key storage. Preserve names, encodings and unlock
