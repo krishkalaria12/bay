@@ -10,6 +10,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/path_service.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/app/buildflags.h"
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
@@ -21,12 +22,16 @@
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
-#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 #include "chrome/common/chrome_paths.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/browser/web_contents.h"
 
 #if BUILDFLAG(BAY_GPUI_RUNTIME)
@@ -34,274 +39,643 @@ extern "C" int nn_engine_abi_version(void);
 
 namespace bay::gpui {
 namespace {
-std::string Text(nncore_gpui_str value) { return value.data ? std::string(value.data, value.length) : std::string(); }
-nncore_gpui_str Borrow(const std::string& value) { return {value.data(), value.size()}; }
-Host& H(void* host) { return *static_cast<Host*>(host); }
-HostWindow* W(nncore_gpui_window* window) { return reinterpret_cast<HostWindow*>(window); }
-std::string Error(const char* message) {
-  return base::WriteJson(base::DictValue().Set("error", base::DictValue().Set("code", "cancelled").Set("message", message))).value();
+std::string Text(nncore_gpui_str value) {
+  return value.data ? std::string(value.data, value.length) : std::string();
 }
-// Dropped posted tasks still release their Rust callback context.
-struct Task {
-  nncore_gpui_task_fn callback;
-  void* context;
-  ~Task() { if (callback) callback(context, 0); }
-  void Run() { std::exchange(callback, nullptr)(context, 1); }
-};
-void Service(void* host, nncore_gpui_window* window, nncore_gpui_str module,
-             nncore_gpui_str method, nncore_gpui_str args,
-             nncore_gpui_reply_fn reply, void* context) {
+nncore_gpui_str Borrow(const std::string& value) {
+  return {value.data(), value.size()};
+}
+Host& H(void* host) {
+  return *static_cast<Host*>(host);
+}
+HostWindow* W(nncore_gpui_window* window) {
+  return reinterpret_cast<HostWindow*>(window);
+}
+std::string Error(const char* message) {
+  return base::WriteJson(
+             base::DictValue().Set("error", base::DictValue()
+                                                .Set("code", "cancelled")
+                                                .Set("message", message)))
+      .value();
+}
+void Service(void* host,
+             nncore_gpui_window* window,
+             nncore_gpui_str module,
+             nncore_gpui_str method,
+             nncore_gpui_str args,
+             nncore_gpui_reply_fn reply,
+             void* context) {
   auto& owner = H(host);
   auto* native = W(window);
   const auto token = owner.AddReply(native, 0, reply, context);
   auto* session = native ? native->session() : owner.coordinator();
-  if (!session) { owner.Complete(token, Error("The host session closed")); return; }
-  session->Invoke(Text(module), Text(method), Text(args), base::BindOnce(
-      [](base::WeakPtr<Host> host, uint64_t token, const std::string& json) {
-        if (host) host->Complete(token, json);
-      }, owner.GetWeakPtr(), token));
+  if (!session) {
+    owner.Complete(token, Error("The host session closed"));
+    return;
+  }
+  if (Text(module) == "BayCEF" && Text(method) == "prepareTransfer") {
+    auto values = base::JSONReader::ReadList(Text(args), base::JSON_PARSE_RFC);
+    if (values && values->size() == 1 && (*values)[0].is_string())
+      owner.DetachTransfer((*values)[0].GetString());
+  }
+  session->Invoke(Text(module), Text(method), Text(args),
+                  base::BindOnce(
+                      [](base::WeakPtr<Host> host, uint64_t token,
+                         const std::string& json) {
+                        if (host)
+                          host->Complete(token, json);
+                      },
+                      owner.GetWeakPtr(), token));
 }
-void Engine(void* host, nncore_gpui_str name, nncore_gpui_str profile,
-            nncore_gpui_str args, nncore_gpui_engine_reply_fn reply, void* context) {
-  const auto values = base::JSONReader::ReadDict(Text(args), base::JSON_PARSE_RFC);
-  if (!values) { reply(context, Borrow("{\"error\":\"invalid arguments\"}")); return; }
-  const auto arguments = base::WriteJson(base::ListValue().Append(Text(name)).Append(Text(profile)).Append(values->Clone())).value();
-  // HostSession checks ABI-1's allowlist and resolves profile ids to directories.
-  Service(host, nullptr, Borrow("BayCEF"), Borrow("engineCall"), Borrow(arguments),
-      reply, context);
+void Engine(void* host,
+            nncore_gpui_str name,
+            nncore_gpui_str profile,
+            nncore_gpui_str args,
+            nncore_gpui_engine_reply_fn reply,
+            void* context) {
+  const auto values =
+      base::JSONReader::ReadDict(Text(args), base::JSON_PARSE_RFC);
+  if (!values) {
+    reply(context, Borrow("{\"error\":\"invalid arguments\"}"));
+    return;
+  }
+  const auto arguments = base::WriteJson(base::ListValue()
+                                             .Append(Text(name))
+                                             .Append(Text(profile))
+                                             .Append(values->Clone()))
+                             .value();
+  // HostSession checks ABI-1's allowlist and resolves profile ids to
+  // directories.
+  struct ReplyContext {
+    nncore_gpui_engine_reply_fn reply;
+    void* context;
+  };
+  Service(
+      host, nullptr, Borrow("BayCEF"), Borrow("engineCall"), Borrow(arguments),
+      [](void* context, nncore_gpui_str envelope) {
+        std::unique_ptr<ReplyContext> pending(
+            static_cast<ReplyContext*>(context));
+        const auto parsed =
+            base::JSONReader::ReadDict(Text(envelope), base::JSON_PARSE_RFC);
+        std::string answer;
+        if (parsed && parsed->FindString("value")) {
+          answer = *parsed->FindString("value");
+        } else {
+          const auto* error = parsed ? parsed->FindDict("error") : nullptr;
+          const auto* message = error ? error->FindString("message") : nullptr;
+          answer =
+              base::WriteJson(
+                  base::DictValue().Set(
+                      "error", message ? *message : "Invalid engine reply"))
+                  .value();
+        }
+        pending->reply(pending->context, Borrow(answer));
+      },
+      new ReplyContext{reply, context});
 }
-void Mount(void* host, nncore_gpui_window* window, nncore_gpui_str json,
-           nncore_gpui_mount_fn reply, void* context) {
+void Mount(void* host,
+           nncore_gpui_window* window,
+           nncore_gpui_str json,
+           nncore_gpui_mount_fn reply,
+           void* context) {
+  auto& owner = H(host);
   auto* native = W(window);
-  const auto props = base::JSONReader::ReadDict(Text(json), base::JSON_PARSE_RFC);
+  struct MountReply {
+    nncore_gpui_mount_fn callback;
+    void* context;
+  };
+  const auto token = owner.AddReply(
+      native, 0,
+      [](void* context, nncore_gpui_str json) {
+        std::unique_ptr<MountReply> pending(static_cast<MountReply*>(context));
+        const auto result =
+            base::JSONReader::ReadDict(Text(json), base::JSON_PARSE_RFC);
+        const auto* value = result ? result->FindDict("value") : nullptr;
+        const auto* lease = value ? value->FindString("lease") : nullptr;
+        uint64_t id = 0;
+        if (lease && base::StringToUint64(*lease, &id) && id) {
+          pending->callback(pending->context, id,
+                            value->FindBool("reused").value_or(false),
+                            Borrow(""));
+        } else {
+          const auto* error = result ? result->FindDict("error") : nullptr;
+          const auto* message = error ? error->FindString("message") : nullptr;
+          pending->callback(pending->context, 0, 0,
+                            Borrow(message ? *message : "Page mount failed"));
+        }
+      },
+      new MountReply{reply, context});
+  auto props = base::JSONReader::ReadDict(Text(json), base::JSON_PARSE_RFC);
   if (!native || !native->session() || !props) {
-    reply(context, 0, 0, Borrow("Invalid mount or closed window")); return;
+    owner.Complete(token, Error("Invalid mount or closed window"));
+    return;
   }
-  const auto profile = props->FindString("profile");
+  if (const auto* key = props->FindString("transferKey"))
+    owner.DetachTransfer(*key);
+  const auto* profile = props->FindString("profile");
   const std::string profile_id = profile ? *profile : "";
-  scoped_refptr<HostWindow> retained(native);
-  // Private profiles are already owned by their window, never loaded as regular profiles.
-  if (profile_id.starts_with("incognito:")) {
-    const auto result = native->session()->MountPage(*props);
-    reply(context, result.lease, result.reused, Borrow(result.error)); return;
-  }
-  WindowRegistry::Get().LoadProfile(profile_id, base::BindOnce(
-      [](scoped_refptr<HostWindow> window, base::DictValue props,
-         nncore_gpui_mount_fn reply, void* context, Profile* profile) {
+  auto mount = base::BindOnce(
+      [](base::WeakPtr<Host> owner, scoped_refptr<HostWindow> window,
+         uint64_t token, base::DictValue props, Profile* profile) {
+        if (!owner)
+          return;
         if (!profile || !window->session()) {
-          reply(context, 0, 0, Borrow("The page profile or window closed")); return;
+          owner->Complete(token, Error("The page profile or window closed"));
+          return;
         }
         const auto result = window->session()->MountPage(props);
-        reply(context, result.lease, result.reused, Borrow(result.error));
-      }, std::move(retained), props->Clone(), reply, context));
+        const auto response =
+            result.lease
+                ? base::WriteJson(
+                      base::DictValue().Set(
+                          "value",
+                          base::DictValue()
+                              .Set("lease", base::NumberToString(result.lease))
+                              .Set("reused", result.reused)))
+                      .value()
+                : Error(result.error.c_str());
+        owner->Complete(token, response);
+      },
+      owner.GetWeakPtr(), scoped_refptr<HostWindow>(native), token,
+      std::move(*props));
+  // Private profiles were created with the window, never load them as regular
+  // profiles.
+  if (profile_id.starts_with("incognito:")) {
+    std::move(mount).Run(native->session()->context().profile());
+  } else {
+    WindowRegistry::Get().LoadProfile(profile_id, std::move(mount));
+  }
 }
-void PageCommand(void* host, nncore_gpui_window* window, uint64_t lease,
-                 nncore_gpui_str command, nncore_gpui_str args,
-                 nncore_gpui_reply_fn reply, void* context) {
-  auto& owner = H(host); auto* native = W(window);
+void PageCommand(void* host,
+                 nncore_gpui_window* window,
+                 uint64_t lease,
+                 nncore_gpui_str command,
+                 nncore_gpui_str args,
+                 nncore_gpui_reply_fn reply,
+                 void* context) {
+  auto& owner = H(host);
+  auto* native = W(window);
   const auto token = owner.AddReply(native, lease, reply, context);
-  auto* contents = native && native->session() ? native->session()->PageForLease(lease) : nullptr;
+  auto* contents = native && native->session()
+                       ? native->session()->PageForLease(lease)
+                       : nullptr;
   auto params = base::JSONReader::ReadList(Text(args), base::JSON_PARSE_RFC);
-  if (!contents || !params) { owner.Complete(token, Error("The page closed or arguments are invalid")); return; }
+  if (!contents || !params) {
+    owner.Complete(token, Error("The page closed or arguments are invalid"));
+    return;
+  }
   const auto name = Text(command);
-  PageResponse done = base::BindOnce([](base::WeakPtr<Host> host, uint64_t token, const std::string& json) {
-    if (host) host->Complete(token, json);
-  }, owner.GetWeakPtr(), token);
+  PageResponse done = base::BindOnce(
+      [](base::WeakPtr<Host> host, uint64_t token, const std::string& json) {
+        if (host)
+          host->Complete(token, json);
+      },
+      owner.GetWeakPtr(), token);
   if (name == "focus") {
     native->FocusPage(lease);
     std::move(done).Run("{\"value\":null}");
   } else if (!DispatchPageMethod(contents, name, *params, done)) {
-    std::move(done).Run("{\"error\":{\"code\":\"unsupported_method\",\"message\":\"Unknown page command\"}}");
+    std::move(done).Run(
+        "{\"error\":{\"code\":\"unsupported_method\","
+        "\"message\":\"Unknown page command\"}}");
   }
 }
+}  // namespace
+Host& Host::Get() {
+  static base::NoDestructor<Host> host;
+  return *host;
 }
-Host& Host::Get() { static base::NoDestructor<Host> host; return *host; }
 Host::Host() {
-  api_.abi_version = NNCORE_GPUI_HOST_ABI_VERSION; api_.struct_size = sizeof(api_); api_.host = this;
-  api_.post_task = [](void* host, nncore_gpui_task_fn callback, void* context) {
-    auto task = std::make_unique<Task>(); task->callback = callback; task->context = context;
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce([](base::WeakPtr<Host> host, std::unique_ptr<Task> task) {
-          if (host) task->Run();
-        }, H(host).GetWeakPtr(), std::move(task)));
+  api_.abi_version = NNCORE_GPUI_HOST_ABI_VERSION;
+  api_.struct_size = sizeof(api_);
+  api_.host = this;
+  api_.post_task = [](void* host, nncore_gpui_task_fn task, void* context) {
+    H(host).PostTask(task, context);
   };
   api_.reply_quit = [](void* h, int32_t quit) { H(h).ReplyQuit(quit); };
   api_.request_quit = [](void* h) { H(h).RequestQuit(); };
-  api_.set_dispatch_watch = [](void* h, int fd, int64_t delay) { H(h).DispatchWatch(fd, delay); };
+  api_.set_dispatch_watch = [](void* h, int fd, int64_t delay) {
+    H(h).DispatchWatch(fd, delay);
+  };
   api_.engine_abi_version = [](void*) { return nn_engine_abi_version(); };
   api_.engine_call = &Engine;
   api_.service_invoke = &Service;
-  api_.window_create = [](void* h, const nncore_gpui_window_params* p, const nncore_gpui_window_delegate* d) {
+  api_.window_create = [](void* h, const nncore_gpui_window_params* p,
+                          const nncore_gpui_window_delegate* d) {
     auto* window = p && d ? H(h).Create(*p, *d) : nullptr;
-    if (window) window->AddRef();
+    if (window)
+      window->AddRef();
     return reinterpret_cast<nncore_gpui_window*>(window);
   };
-  api_.window_retain = [](void*, nncore_gpui_window* w) { if (w) W(w)->AddRef(); };
-  api_.window_release = [](void*, nncore_gpui_window* w) { if (w) W(w)->Release(); };
-  api_.window_close = [](void*, nncore_gpui_window* w) { if (w) W(w)->Close(); };
-  api_.window_show = [](void*, nncore_gpui_window* w, uint32_t flags) { if (w) W(w)->Show(flags); };
-  api_.window_place = [](void*, nncore_gpui_window* w, const nncore_gpui_window_frame* f, double sw, double sh) { if (w) W(w)->Place(f, sw, sh); };
-  api_.window_get_state = [](void*, nncore_gpui_window* w, nncore_gpui_window_state* state) -> int32_t {
-    if (!w || !state || !W(w)->live()) return 0;
-    *state = W(w)->State(); return 1;
+  api_.window_retain = [](void*, nncore_gpui_window* w) {
+    if (w)
+      W(w)->AddRef();
   };
-  api_.window_command = [](void*, nncore_gpui_window* w, uint32_t cmd) -> int32_t { return w && W(w)->Command(cmd); };
-  api_.window_set_title = [](void*, nncore_gpui_window* w, nncore_gpui_str title) { if (w) W(w)->SetTitle(Text(title)); };
-  api_.window_set_opacity = [](void*, nncore_gpui_window* w, float opacity) { if (w) W(w)->SetOpacity(opacity); };
-  api_.window_set_text_input = [](void*, nncore_gpui_window* w, const nncore_gpui_text_input* input) { if (w && input && input->struct_size >= sizeof(*input)) W(w)->SetTextInput(*input); };
-  api_.window_request_frame = [](void*, nncore_gpui_window* w) { if (w) W(w)->RequestFrame(); };
-  api_.reply_key = [](void*, nncore_gpui_window* w, uint64_t token, int handled) -> int32_t { return w && W(w)->ReplyKey(token, handled); };
-  api_.frame_reserve = [](void*, nncore_gpui_window* w, const nncore_gpui_frame_params* p, uint64_t* token) -> int32_t { return w && p && token ? W(w)->Reserve(*p, token) : NNCORE_GPUI_RESERVE_UNAVAILABLE; };
-  api_.frame_submit = [](void*, nncore_gpui_window* w, uint64_t token, const nncore_gpui_frame* frame) -> int32_t { return w && frame ? W(w)->Submit(token, *frame) : NNCORE_GPUI_SUBMIT_TERMINAL; };
-  api_.frame_cancel = [](void*, nncore_gpui_window* w, uint64_t token) -> int32_t { return w && W(w)->Cancel(token); };
+  api_.window_release = [](void*, nncore_gpui_window* w) {
+    if (w)
+      W(w)->Release();
+  };
+  api_.window_close = [](void*, nncore_gpui_window* w) {
+    if (w)
+      W(w)->Close();
+  };
+  api_.window_show = [](void*, nncore_gpui_window* w, uint32_t flags) {
+    if (w)
+      W(w)->Show(flags);
+  };
+  api_.window_place = [](void*, nncore_gpui_window* w,
+                         const nncore_gpui_window_frame* f, double sw,
+                         double sh) {
+    if (w)
+      W(w)->Place(f, sw, sh);
+  };
+  api_.window_get_state = [](void*, nncore_gpui_window* w,
+                             nncore_gpui_window_state* state) -> int32_t {
+    if (!w || !state || !W(w)->live())
+      return 0;
+    *state = W(w)->State();
+    return 1;
+  };
+  api_.window_command = [](void*, nncore_gpui_window* w,
+                           uint32_t cmd) -> int32_t {
+    return w && W(w)->Command(cmd);
+  };
+  api_.window_set_title = [](void*, nncore_gpui_window* w,
+                             nncore_gpui_str title) {
+    if (w)
+      W(w)->SetTitle(Text(title));
+  };
+  api_.window_set_opacity = [](void*, nncore_gpui_window* w, float opacity) {
+    if (w)
+      W(w)->SetOpacity(opacity);
+  };
+  api_.window_set_text_input = [](void*, nncore_gpui_window* w,
+                                  const nncore_gpui_text_input* input) {
+    if (w && input && input->struct_size >= sizeof(*input))
+      W(w)->SetTextInput(*input);
+  };
+  api_.window_request_frame = [](void*, nncore_gpui_window* w) {
+    if (w)
+      W(w)->RequestFrame();
+  };
+  api_.reply_key = [](void*, nncore_gpui_window* w, uint64_t token,
+                      int handled) -> int32_t {
+    return w && W(w)->ReplyKey(token, handled);
+  };
+  api_.frame_reserve = [](void*, nncore_gpui_window* w,
+                          const nncore_gpui_frame_params* p,
+                          uint64_t* token) -> int32_t {
+    return w && p && token ? W(w)->Reserve(*p, token)
+                           : NNCORE_GPUI_RESERVE_UNAVAILABLE;
+  };
+  api_.frame_submit = [](void*, nncore_gpui_window* w, uint64_t token,
+                         const nncore_gpui_frame* frame) -> int32_t {
+    return w && frame ? W(w)->Submit(token, *frame)
+                      : NNCORE_GPUI_SUBMIT_TERMINAL;
+  };
+  api_.frame_cancel = [](void*, nncore_gpui_window* w,
+                         uint64_t token) -> int32_t {
+    return w && W(w)->Cancel(token);
+  };
   api_.page_mount = &Mount;
-  api_.page_attach = [](void*, nncore_gpui_window* w, uint64_t view, uint64_t lease) -> int32_t { return w && W(w)->AttachPage(view, lease); };
-  api_.page_detach = [](void*, nncore_gpui_window* w, uint64_t view) -> int32_t { return w && W(w)->DetachPage(view); };
-  api_.page_activate = [](void*, nncore_gpui_window* w, uint64_t lease) -> int32_t { return w && W(w)->session() && W(w)->session()->ActivatePage(lease); };
-  api_.page_focus = [](void*, nncore_gpui_window* w, uint64_t lease) -> int32_t { return w && W(w)->FocusPage(lease); };
-  api_.page_unmount = [](void*, nncore_gpui_window* w, uint64_t lease) -> int32_t { return w && W(w)->UnmountPage(lease); };
+  api_.page_attach = [](void*, nncore_gpui_window* w, uint64_t view,
+                        uint64_t lease) -> int32_t {
+    return w && W(w)->AttachPage(view, lease);
+  };
+  api_.page_detach = [](void*, nncore_gpui_window* w,
+                        uint64_t view) -> int32_t {
+    return w && W(w)->DetachPage(view);
+  };
+  api_.page_activate = [](void*, nncore_gpui_window* w,
+                          uint64_t lease) -> int32_t {
+    return w && W(w)->session() && W(w)->session()->ActivatePage(lease);
+  };
+  api_.page_focus = [](void*, nncore_gpui_window* w,
+                       uint64_t lease) -> int32_t {
+    return w && W(w)->FocusPage(lease);
+  };
+  api_.page_unmount = [](void*, nncore_gpui_window* w,
+                         uint64_t lease) -> int32_t {
+    return w && W(w)->UnmountPage(lease);
+  };
   api_.page_command = &PageCommand;
-  api_.window_detach = [](void*, nncore_gpui_window* w) { if (w) W(w)->Detach(); };
+  api_.window_detach = [](void*, nncore_gpui_window* w) {
+    if (w)
+      W(w)->Detach();
+  };
 }
 Host::~Host() = default;
-void Host::Start(Profile* profile) {
-  if (app_ || coordinator_ || !profile) return;
+void Host::Start(Profile*) {
+  if (app_ || coordinator_ || loading_profile_ || stopping_)
+    return;
+  // No shell document keeps the process/profile alive during async app startup.
+  // The coordinator always uses Default, independent of the first Chrome
+  // window.
+  keep_alive_ = std::make_unique<ScopedKeepAlive>(
+      KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
+  loading_profile_ = true;
+  WindowRegistry::Get().LoadProfile(
+      "", base::BindOnce(&Host::StartLoaded, GetWeakPtr()));
+}
+void Host::StartLoaded(Profile* profile) {
+  loading_profile_ = false;
+  if (stopping_)
+    return;
+  CHECK(profile && !profile->IsOffTheRecord());
+  profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
+      profile, ProfileKeepAliveOrigin::kAppWindow);
+  CHECK(profile_keep_alive_);
   CHECK_EQ(bay_gpui_app_abi_version(), NNCORE_GPUI_HOST_ABI_VERSION);
-  coordinator_ = std::make_unique<HostSession>(HostContext::ForCoordinator(*profile));
-  coordinator_->SetEventSink(base::BindRepeating([](base::WeakPtr<Host> self, const char* module, const char* event, base::Value payload) {
-    if (self) self->Emit(module, event, base::WriteJson(payload).value_or("null"));
-  }, GetWeakPtr()));
-  WindowRegistry::Get().SetCoordinatorSessionProvider(base::BindRepeating([](base::WeakPtr<Host> self) {
-    return self && self->coordinator_ ? self->coordinator_->GetWeakPtr() : base::WeakPtr<HostSession>();
-  }, GetWeakPtr()));
-  TabBroker::Get().SetPageRuntime({
-    base::BindRepeating([](base::WeakPtr<Host> self, const std::string& window, const std::string&, const std::string&) {
-      auto* browser = WindowRegistry::Get().Find(window);
-      return self && browser && std::ranges::any_of(self->windows_, [browser](const auto& w) { return w->Matches(browser) && w->live(); });
-    }, GetWeakPtr()),
-    base::BindRepeating([](base::WeakPtr<Host> self, const std::string& key, const char* event, base::DictValue payload) {
-      if (!self || !self->app_) return;
-      const auto json = base::WriteJson(payload).value_or("{}");
-      self->app_->page_event(self->app_->context, Borrow(key), Borrow(event), Borrow(json));
-    }, GetWeakPtr())});
+  coordinator_ =
+      std::make_unique<HostSession>(HostContext::ForCoordinator(*profile));
+  coordinator_->SetEventSink(base::BindRepeating(
+      [](base::WeakPtr<Host> self, const char* module, const char* event,
+         base::Value payload) {
+        if (self)
+          self->Emit(module, event, base::WriteJson(payload).value_or("null"));
+      },
+      GetWeakPtr()));
+  WindowRegistry::Get().SetCoordinatorSessionProvider(base::BindRepeating(
+      [](base::WeakPtr<Host> self) {
+        return self && self->coordinator_ ? self->coordinator_->GetWeakPtr()
+                                          : base::WeakPtr<HostSession>();
+      },
+      GetWeakPtr()));
+  TabBroker::Get().SetPageRuntime(
+      {base::BindRepeating(
+           [](base::WeakPtr<Host> self, const std::string& window,
+              const std::string&, const std::string&) {
+             auto* browser = WindowRegistry::Get().Find(window);
+             return self && browser &&
+                    std::ranges::any_of(
+                        self->windows_, [browser](const auto& w) {
+                          return w->Matches(browser) && w->live();
+                        });
+           },
+           GetWeakPtr()),
+       base::BindRepeating(
+           [](base::WeakPtr<Host> self, const std::string& key,
+              const char* event, base::DictValue payload) {
+             if (!self || !self->app_)
+               return;
+             const auto json = base::WriteJson(payload).value_or("{}");
+             self->app_->page_event(self->app_->context, Borrow(key),
+                                    Borrow(event), Borrow(json));
+           },
+           GetWeakPtr())});
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   BrowserCloseManager::SetBayClosePreflight(
-      [](base::OnceCallback<void(bool)> done) { Host::Get().PrepareQuit(std::move(done)); },
+      [](base::OnceCallback<void(bool)> done) {
+        Host::Get().PrepareQuit(std::move(done));
+      },
       [] { Host::Get().CancelQuit(); });
-  WebUIBrowserWindow::SetBayCloseRequestHandler([](BrowserWindowInterface* browser) {
-    for (const auto& w : Host::Get().windows_) if (w->Matches(browser)) return w->RequestClose();
-    return false;
-  });
+  WebUIBrowserWindow::SetBayCloseRequestHandler(
+      [](BrowserWindowInterface* browser) {
+        for (const auto& w : Host::Get().windows_)
+          if (w->Matches(browser))
+            return w->RequestClose();
+        return false;
+      });
 #endif
   const auto root = DocumentStore::DefaultDirectory().AsUTF8Unsafe();
   base::FilePath user_data;
   CHECK(base::PathService::Get(chrome::DIR_USER_DATA, &user_data));
   const auto user_path = user_data.AsUTF8Unsafe();
   std::vector<std::string> strings;
-  for (const auto& arg : base::CommandLine::ForCurrentProcess()->argv()) strings.push_back(base::FilePath(arg).AsUTF8Unsafe());
-  std::vector<nncore_gpui_str> args; for (const auto& s : strings) args.push_back(Borrow(s));
-  nncore_gpui_start_params params{sizeof(params), Borrow(root), args.data(), args.size(), Borrow(user_path)};
+  for (const auto& arg : base::CommandLine::ForCurrentProcess()->argv())
+    strings.push_back(base::FilePath(arg).AsUTF8Unsafe());
+  std::vector<nncore_gpui_str> args;
+  for (const auto& s : strings)
+    args.push_back(Borrow(s));
+  nncore_gpui_start_params params{sizeof(params), Borrow(root), args.data(),
+                                  args.size(), Borrow(user_path)};
   app_ = bay_gpui_app_start(&api_, &params);
-  CHECK(app_ && app_->abi_version == NNCORE_GPUI_HOST_ABI_VERSION && app_->struct_size >= sizeof(*app_));
+  CHECK(app_ && app_->abi_version == NNCORE_GPUI_HOST_ABI_VERSION &&
+        app_->struct_size >= sizeof(*app_));
+  auto launch_windows = std::move(launch_windows_);
+  for (const auto& window : launch_windows)
+    if (window)
+      HoldShow(window.get(), true);
 }
 void Host::Stop() {
-  if (stopping_ || !coordinator_) return;
+  if (stopping_)
+    return;
   stopping_ = true;
   DispatchWatch(-1, -1);
-  // Snapshot references: delegate teardown can release app-owned window handles.
+  // Snapshot references: delegate teardown can release app-owned window
+  // handles.
   const auto windows = windows_;
-  for (const auto& window : windows) window->Detach();
-  while (!replies_.empty()) Complete(replies_.begin()->first, Error("Host stopped"));
+  for (const auto& window : windows)
+    window->Detach();
+  while (!replies_.empty())
+    Complete(replies_.begin()->first, Error("Host stopped"));
+  while (!tasks_.empty())
+    RunTask(tasks_.begin()->first, false);
+  const bool started = !!app_;
   app_ = nullptr;
-  bay_gpui_app_stop();
-  windows_.clear(); coordinator_.reset();
+  if (started)
+    bay_gpui_app_stop();
+  while (!tasks_.empty())
+    RunTask(tasks_.begin()->first, false);
+  windows_.clear();
+  coordinator_.reset();
+  profile_keep_alive_.reset();
+  keep_alive_.reset();
   TabBroker::Get().SetPageRuntime({});
   WindowRegistry::Get().SetCoordinatorSessionProvider({});
   weak_factory_.InvalidateWeakPtrs();
-  if (quit_) std::move(quit_).Run(false);
+  if (quit_)
+    std::move(quit_).Run(false);
 }
-HostWindow* Host::Create(const nncore_gpui_window_params& params, const nncore_gpui_window_delegate& delegate) {
+HostWindow* Host::Create(const nncore_gpui_window_params& params,
+                         const nncore_gpui_window_delegate& delegate) {
   if (stopping_ || !coordinator_ || params.struct_size < sizeof(params) ||
-      delegate.abi_version != NNCORE_GPUI_HOST_ABI_VERSION || delegate.struct_size < sizeof(delegate) ||
-      !delegate.state || !delegate.frame || !delegate.frame_ready || !delegate.hit_test ||
-      !delegate.page_focused || !delegate.pointer || !delegate.wheel || !delegate.key ||
-      !delegate.key_before_page || !delegate.ime_composition || !delegate.ime_commit || !delegate.detached) return nullptr;
+      delegate.abi_version != NNCORE_GPUI_HOST_ABI_VERSION ||
+      delegate.struct_size < sizeof(delegate) || !delegate.state ||
+      !delegate.frame || !delegate.frame_ready || !delegate.hit_test ||
+      !delegate.page_focused || !delegate.pointer || !delegate.wheel ||
+      !delegate.key || !delegate.key_before_page || !delegate.ime_composition ||
+      !delegate.ime_commit || !delegate.detached || !delegate.ime_edit ||
+      !delegate.key_dispatch)
+    return nullptr;
   const auto id = Text(params.id);
-  if (WindowRegistry::Get().Find(id)) return nullptr;
+  if (WindowRegistry::Get().Find(id))
+    return nullptr;
   base::DictValue options;
-  options.Set("profile", Text(params.profile));
+  // A regular frame hosts pages from several profiles through BrowserFor.
+  // Mount loads each page's exact profile; frame creation never blocks on it.
+  options.Set("profile", params.incognito ? Text(params.profile) : "");
+  options.Set("kind", params.small ? "small" : "browser");
   options.Set("incognito", !!params.incognito);
   options.Set("focus", false);
   options.Set("title", Text(params.title));
-  auto result = WindowRegistry::Get().Open(coordinator_->context(), id, options);
-  if (!result.ok) return nullptr;
+  auto result =
+      WindowRegistry::Get().Open(coordinator_->context(), id, options);
+  if (!result.ok)
+    return nullptr;
   auto native = base::MakeRefCounted<HostWindow>(*this, id, delegate);
   windows_.push_back(native);
-  if (!native->Initialize(WindowRegistry::Get().Find(id))) { native->Close(); return nullptr; }
-  if (params.has_frame) native->Place(&params.frame, 0, 0);
+  if (!native->Initialize(WindowRegistry::Get().Find(id))) {
+    native->Close();
+    return nullptr;
+  }
+  if (params.has_frame)
+    native->Place(&params.frame, 0, 0);
   return native.get();
 }
-uint64_t Host::AddReply(HostWindow* window, uint64_t lease, nncore_gpui_reply_fn reply, void* context) {
-  const auto token = ++next_reply_; replies_.emplace(token, Reply{window, lease, reply, context}); return token;
+uint64_t Host::AddReply(HostWindow* window,
+                        uint64_t lease,
+                        nncore_gpui_reply_fn reply,
+                        void* context) {
+  const auto token = ++next_reply_;
+  replies_.emplace(token, Reply{window, lease, reply, context});
+  return token;
 }
 void Host::Complete(uint64_t token, const std::string& json) {
-  auto it = replies_.find(token); if (it == replies_.end()) return;
-  const auto reply = it->second; replies_.erase(it); reply.callback(reply.context, Borrow(json));
+  auto it = replies_.find(token);
+  if (it == replies_.end())
+    return;
+  const auto reply = it->second;
+  replies_.erase(it);
+  reply.callback(reply.context, Borrow(json));
 }
 void Host::WindowDetached(HostWindow* window) {
   std::vector<uint64_t> cancel;
-  for (const auto& [token, reply] : replies_) if (reply.window == window) cancel.push_back(token);
-  for (auto token : cancel) Complete(token, Error("Window closed"));
+  for (const auto& [token, reply] : replies_)
+    if (reply.window == window)
+      cancel.push_back(token);
+  for (auto token : cancel)
+    Complete(token, Error("Window closed"));
+}
+void Host::DetachTransfer(const std::string& key) {
+  if (key.empty())
+    return;
+  const auto windows = windows_;
+  for (const auto& window : windows)
+    window->DetachTransfer(key);
 }
 void Host::CancelPage(HostWindow* window, uint64_t lease) {
   std::vector<uint64_t> cancel;
-  for (const auto& [token, reply] : replies_) if (reply.window == window && reply.lease == lease) cancel.push_back(token);
-  for (auto token : cancel) Complete(token, Error("Page unmounted"));
+  for (const auto& [token, reply] : replies_)
+    if (reply.window == window && reply.lease == lease)
+      cancel.push_back(token);
+  for (auto token : cancel)
+    Complete(token, Error("Page unmounted"));
 }
-void Host::Emit(const char* module, const char* event, const std::string& json) {
-  if (app_) app_->service_event(app_->context, Borrow(module), Borrow(event), Borrow(json));
+void Host::Emit(const char* module,
+                const char* event,
+                const std::string& json) {
+  if (app_)
+    app_->service_event(app_->context, Borrow(module), Borrow(event),
+                        Borrow(json));
 }
 void Host::PrepareQuit(base::OnceCallback<void(bool)> done) {
-  if (quit_ || !app_) { std::move(done).Run(false); return; }
+  if (quit_ || !app_) {
+    std::move(done).Run(false);
+    return;
+  }
   quit_ = std::move(done);
-  nncore_gpui_app_event event{sizeof(event), NNCORE_GPUI_APP_QUIT, 0, {nullptr, 0}};
+  nncore_gpui_app_event event{
+      sizeof(event), NNCORE_GPUI_APP_QUIT, 0, {nullptr, 0}};
   app_->app_event(app_->context, &event);
 }
 void Host::ReplyQuit(bool proceed) {
-  if (!quit_) { if (proceed) RequestQuit(); return; }
-  std::move(quit_).Run(proceed && TabBroker::Get().PrepareForQuit());
+  if (!quit_) {
+    if (proceed)
+      RequestQuit();
+    return;
+  }
+  const bool prepared = proceed && TabBroker::Get().PrepareForQuit();
+  if (prepared)
+    keep_alive_.reset();
+  std::move(quit_).Run(prepared);
 }
-void Host::CancelQuit() { if (quit_) std::move(quit_).Run(false); }
-void Host::RequestQuit() { base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&chrome::AttemptExit)); }
+void Host::CancelQuit() {
+  if (!keep_alive_ && !stopping_)
+    keep_alive_ = std::make_unique<ScopedKeepAlive>(
+        KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
+  if (quit_)
+    std::move(quit_).Run(false);
+}
+void Host::RequestQuit() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&chrome::AttemptExit));
+}
 bool Host::HoldShow(BrowserWindowInterface* browser, bool) {
-  if (!WindowRegistry::Get().IdFor(browser).empty()) return true;
+  if (!WindowRegistry::Get().IdFor(browser).empty())
+    return true;
   const auto weak = browser->GetWeakPtr();
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<Host> self, base::WeakPtr<BrowserWindowInterface> browser) {
-    if (!self || !self->app_ || !browser) return;
-    base::ListValue urls;
-    auto* tabs = browser->GetTabStripModel();
-    for (int i = 0; i < tabs->count(); ++i) {
-      const auto& url = tabs->GetWebContentsAt(i)->GetVisibleURL();
-      if (url.is_valid() && !url.SchemeIs("chrome")) urls.Append(url.spec());
-    }
-    auto json = base::WriteJson(base::DictValue().Set("urls", std::move(urls)).Set("sourceApp", base::Value())).value();
-    nncore_gpui_app_event event{sizeof(event), NNCORE_GPUI_APP_OPEN_URLS, 0, Borrow(json)};
-    self->app_->app_event(self->app_->context, &event);
-    browser->GetWindow()->Close();
-  }, GetWeakPtr(), weak));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<Host> self,
+             base::WeakPtr<BrowserWindowInterface> browser) {
+            if (!self || !browser)
+              return;
+            if (!self->app_) {
+              self->launch_windows_.push_back(browser);
+              return;
+            }
+            base::ListValue urls;
+            auto* tabs = browser->GetTabStripModel();
+            for (int i = 0; i < tabs->count(); ++i) {
+              const auto& url = tabs->GetWebContentsAt(i)->GetVisibleURL();
+              if (url.is_valid() && !url.SchemeIs("chrome"))
+                urls.Append(url.spec());
+            }
+            const bool reopen = urls.empty();
+            auto json = base::WriteJson(base::DictValue()
+                                            .Set("urls", std::move(urls))
+                                            .Set("sourceApp", base::Value()))
+                            .value();
+            nncore_gpui_app_event event{
+                sizeof(event),
+                reopen ? NNCORE_GPUI_APP_REOPEN : NNCORE_GPUI_APP_OPEN_URLS, 0,
+                Borrow(json)};
+            self->app_->app_event(self->app_->context, &event);
+            browser->GetWindow()->Close();
+          },
+          GetWeakPtr(), weak));
   return true;
+}
+void Host::PostTask(nncore_gpui_task_fn task, void* context) {
+  const uint64_t token = ++next_task_;
+  tasks_.emplace(token, std::make_pair(task, context));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Host::RunTask, GetWeakPtr(), token, true));
+}
+void Host::RunTask(uint64_t token, bool run) {
+  auto found = tasks_.find(token);
+  if (found == tasks_.end())
+    return;
+  const auto task = found->second;
+  tasks_.erase(found);
+  task.first(task.second, run && !stopping_);
 }
 void Host::DispatchWatch(int fd, int64_t delay_us) {
   dispatch_timer_.Stop();
 #if BUILDFLAG(IS_LINUX)
   dispatch_watch_.reset();
-  if (fd >= 0) dispatch_watch_ = base::FileDescriptorWatcher::WatchReadable(fd, base::BindRepeating(&Host::Dispatch, GetWeakPtr()));
+  if (fd >= 0)
+    dispatch_watch_ = base::FileDescriptorWatcher::WatchReadable(
+        fd, base::BindRepeating(&Host::Dispatch, GetWeakPtr()));
 #endif
-  if (fd >= 0 && delay_us >= 0) dispatch_timer_.Start(FROM_HERE, base::Microseconds(delay_us), base::BindOnce(&Host::Dispatch, GetWeakPtr()));
+  if (fd >= 0 && delay_us >= 0)
+    dispatch_timer_.Start(FROM_HERE, base::Microseconds(delay_us),
+                          base::BindOnce(&Host::Dispatch, GetWeakPtr()));
 }
-void Host::Dispatch() { if (app_ && app_->dispatch) app_->dispatch(app_->context); }
-void Start(Profile* profile) { Host::Get().Start(profile); }
-void Stop() { Host::Get().Stop(); }
-bool HoldShow(BrowserWindowInterface* browser, bool focus) { return Host::Get().HoldShow(browser, focus); }
+void Host::Dispatch() {
+  if (app_ && app_->dispatch)
+    app_->dispatch(app_->context);
+}
+void Start(Profile* profile) {
+  Host::Get().Start(profile);
+}
+void Stop() {
+  Host::Get().Stop();
+}
+bool HoldShow(BrowserWindowInterface* browser, bool focus) {
+  return Host::Get().HoldShow(browser, focus);
+}
 }  // namespace bay::gpui
 #endif  // BUILDFLAG(BAY_GPUI_RUNTIME)

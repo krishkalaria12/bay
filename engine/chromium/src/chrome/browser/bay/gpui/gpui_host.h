@@ -20,7 +20,11 @@
 
 class BrowserWindowInterface;
 class Profile;
-namespace bay { class HostSession; }
+class ScopedKeepAlive;
+class ScopedProfileKeepAlive;
+namespace bay {
+class HostSession;
+}
 namespace bay::gpui {
 class HostWindow;
 
@@ -33,33 +37,50 @@ class Host final {
   void Emit(const char* module, const char* event, const std::string& json);
   void WindowDetached(HostWindow* window);
   void CancelPage(HostWindow* window, uint64_t lease);
+  void DetachTransfer(const std::string& key);
   void PrepareQuit(base::OnceCallback<void(bool)> done);
   void ReplyQuit(bool proceed);
   void CancelQuit();
   void RequestQuit();
   void DispatchWatch(int fd, int64_t delay_us);
   void Dispatch();
+  void PostTask(nncore_gpui_task_fn task, void* context);
+  void RunTask(uint64_t token, bool run);
   const nncore_gpui_host_api& api() const { return api_; }
   HostSession* coordinator() const { return coordinator_.get(); }
   HostWindow* Create(const nncore_gpui_window_params& params,
                      const nncore_gpui_window_delegate& delegate);
   // Pending responses survive session destruction and cancel exactly once.
-  uint64_t AddReply(HostWindow* window, uint64_t lease,
-                    nncore_gpui_reply_fn reply, void* context);
+  uint64_t AddReply(HostWindow* window,
+                    uint64_t lease,
+                    nncore_gpui_reply_fn reply,
+                    void* context);
   void Complete(uint64_t token, const std::string& json);
   base::WeakPtr<Host> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
 
  private:
   friend class base::NoDestructor<Host>;
   Host();
+  void StartLoaded(Profile* profile);
   ~Host();
   nncore_gpui_host_api api_{};
   const nncore_gpui_app_api* app_ = nullptr;
   std::unique_ptr<HostSession> coordinator_;
+  std::unique_ptr<ScopedKeepAlive> keep_alive_;
+  std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+  bool loading_profile_ = false;
   std::vector<scoped_refptr<HostWindow>> windows_;
-  struct Reply { HostWindow* window; uint64_t lease; nncore_gpui_reply_fn callback; void* context; };
+  std::vector<base::WeakPtr<BrowserWindowInterface>> launch_windows_;
+  struct Reply {
+    HostWindow* window;
+    uint64_t lease;
+    nncore_gpui_reply_fn callback;
+    void* context;
+  };
   std::map<uint64_t, Reply> replies_;
   uint64_t next_reply_ = 0;
+  std::map<uint64_t, std::pair<nncore_gpui_task_fn, void*>> tasks_;
+  uint64_t next_task_ = 0;
   base::OnceCallback<void(bool)> quit_;
   bool stopping_ = false;
   base::OneShotTimer dispatch_timer_;

@@ -34,6 +34,9 @@ TEST(GpuiInputTest, ModifiersMapAltGrAsTypingNotAlt) {
             U(NNCORE_GPUI_MOD_SHIFT | NNCORE_GPUI_MOD_CONTROL));
   EXPECT_EQ(ModifiersFromEventFlags(ui::EF_ALT_DOWN), U(NNCORE_GPUI_MOD_ALT));
   EXPECT_EQ(ModifiersFromEventFlags(ui::EF_ALT_DOWN | ui::EF_ALTGR_DOWN), 0u);
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_ALT_DOWN | ui::EF_CONTROL_DOWN |
+                                    ui::EF_ALTGR_DOWN),
+            0u);
   EXPECT_EQ(ModifiersFromEventFlags(ui::EF_COMMAND_DOWN),
             U(NNCORE_GPUI_MOD_PLATFORM));
   EXPECT_EQ(ModifiersFromEventFlags(ui::EF_CAPS_LOCK_ON),
@@ -83,9 +86,8 @@ TEST(GpuiInputTest, HeldKeysWaitForTheirOwnAnswerInOrder) {
   EXPECT_TRUE(keys.Answer(second, false));
   EXPECT_TRUE(Drain(keys).empty());
   EXPECT_TRUE(keys.Answer(first, false));
-  EXPECT_EQ(Drain(keys),
-            (std::vector<std::pair<std::string, bool>>{
-                {"a", true}, {"a-char", true}, {"b", true}}));
+  EXPECT_EQ(Drain(keys), (std::vector<std::pair<std::string, bool>>{
+                             {"a", true}, {"a-char", true}, {"b", true}}));
   EXPECT_TRUE(keys.empty());
 }
 
@@ -139,5 +141,45 @@ TEST(GpuiInputTest, FramePacerCoalescesAndShowsOnce) {
   EXPECT_EQ(pacer.TakeHeldShow(), std::optional<bool>(false));
 }
 
+}  // namespace
+}  // namespace bay::gpui
+
+namespace bay::gpui {
+namespace {
+TEST(GpuiInputTest, ImeSnapshotUsesAbsoluteUtf16Ranges) {
+  ImeSnapshot snapshot;
+  nncore_gpui_text_input input{};
+  input.has_text = 1;
+  input.text_start = 10;
+  input.focus_token = 4;
+  input.selection_start = 12;
+  input.selection_end = 14;
+  snapshot.Update(input, u"ab\U0001f642cd");
+  EXPECT_EQ(snapshot.Text(12, 14), u"\U0001f642");
+  EXPECT_FALSE(snapshot.Text(9, 12));
+  EXPECT_FALSE(snapshot.Text(10, 17));
+  EXPECT_TRUE(snapshot.Replace(12, 14, u"e\u0301"));
+  EXPECT_EQ(snapshot.Text(10, 16), u"abe\u0301cd");
+  EXPECT_EQ(snapshot.input.selection_start, 14);
+}
+TEST(GpuiInputTest, ImeSnapshotsDoNotUndoNewerEditsOrExposeSecureText) {
+  ImeSnapshot snapshot;
+  nncore_gpui_text_input input{};
+  input.has_text = 1;
+  input.focus_token = 7;
+  input.edit_serial = 3;
+  snapshot.Update(input, u"new");
+  input.edit_serial = 2;
+  snapshot.Update(input, u"old");
+  EXPECT_EQ(snapshot.Text(0, 3), u"new");
+  input.focus_token = 8;
+  input.edit_serial = 0;
+  input.has_text = 0;
+  snapshot.Update(input, u"");
+  EXPECT_FALSE(snapshot.Text(0, 0));
+  EXPECT_TRUE(snapshot.Replace(0, 0, u"secret"));
+  EXPECT_FALSE(snapshot.Text(0, 6));
+  EXPECT_EQ(snapshot.input.selection_end, 6);
+}
 }  // namespace
 }  // namespace bay::gpui

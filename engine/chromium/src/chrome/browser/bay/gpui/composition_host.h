@@ -47,7 +47,8 @@ class CompositionHost final : public views::ViewObserver {
   // Must describe the last accepted generation. Rejected submissions must
   // not replace the consumer's logical hit-test scene.
   using HitTest = base::RepeatingCallback<std::optional<uint64_t>(gfx::PointF)>;
-  // Queued and revalidated against the current mount, contents and native focus.
+  // Queued and revalidated against the current mount, contents and native
+  // focus.
   using Focused = base::RepeatingCallback<void(uint64_t)>;
 
   CompositionHost(views::View* parent,
@@ -82,6 +83,8 @@ class CompositionHost final : public views::ViewObserver {
   void SetFrameReadyCallback(base::RepeatingClosure callback);
 
   bool FocusPage(uint64_t id);
+  // Explicit ownership handoff, before another host mounts the WebContents.
+  bool DetachPage(uint64_t id);
   uint64_t generation() const { return generation_; }
 
   // Used by the installed Aura targeters. Chromium capture/touch locks are

@@ -3,21 +3,24 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
-#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/composition_host.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
 #include "chrome/browser/bay/webui/host_session.h"
+#include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_placement.h"
 #include "chrome/browser/bay/webui/window_registry.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 #include "components/input/native_web_keyboard_event.h"
@@ -25,10 +28,12 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
 #include "ui/base/ime/input_method.h"
 #include "ui/compositor/compositor.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
+#include "ui/events/event_source.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/controls/textfield/textfield.h"
@@ -40,12 +45,14 @@
 #if BUILDFLAG(BAY_GPUI_RUNTIME)
 namespace bay::gpui {
 namespace {
-nncore_gpui_str Borrow(const std::string& value) { return {value.data(), value.size()}; }
+nncore_gpui_str Borrow(const std::string& value) {
+  return {value.data(), value.size()};
+}
 double PrimaryHeight() {
   auto* screen = display::Screen::Get();
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
 }
-}
+}  // namespace
 
 // Textfield supplies the platform's TextInputClient registration and native IME
 // bookkeeping. GPUI owns the actual text and paints it. Composition/commit and
@@ -58,25 +65,39 @@ class InputView final : public views::Textfield {
     SetBorder(nullptr);
     SetBackground(nullptr);
     SetAccessibleName(u"Bay");
-    SetLayoutManager(std::make_unique<views::FillLayout>());
   }
   void OnPaint(gfx::Canvas*) override {}
+  void OnBoundsChanged(const gfx::Rect&) override {
+    owner_->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
+  }
   bool OnMousePressed(const ui::MouseEvent& event) override {
     RequestFocus();
     Pointer(event, NNCORE_GPUI_POINTER_DOWN);
     return true;
   }
-  void OnMouseReleased(const ui::MouseEvent& event) override { Pointer(event, NNCORE_GPUI_POINTER_UP); }
-  bool OnMouseDragged(const ui::MouseEvent& event) override { Pointer(event, NNCORE_GPUI_POINTER_MOVE); return true; }
-  void OnMouseMoved(const ui::MouseEvent& event) override { Pointer(event, NNCORE_GPUI_POINTER_MOVE); }
-  void OnMouseExited(const ui::MouseEvent& event) override { Pointer(event, NNCORE_GPUI_POINTER_EXIT); }
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    Pointer(event, NNCORE_GPUI_POINTER_UP);
+  }
+  bool OnMouseDragged(const ui::MouseEvent& event) override {
+    Pointer(event, NNCORE_GPUI_POINTER_MOVE);
+    return true;
+  }
+  void OnMouseMoved(const ui::MouseEvent& event) override {
+    Pointer(event, NNCORE_GPUI_POINTER_MOVE);
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    Pointer(event, NNCORE_GPUI_POINTER_EXIT);
+  }
   bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
     nncore_gpui_wheel_event value{};
     value.struct_size = sizeof(value);
     value.modifiers = ModifiersFromEventFlags(event.flags());
-    value.x = event.x(); value.y = event.y();
-    value.delta_x = static_cast<float>(event.x_offset()) / ui::MouseWheelEvent::kWheelDelta;
-    value.delta_y = static_cast<float>(event.y_offset()) / ui::MouseWheelEvent::kWheelDelta;
+    value.x = event.x();
+    value.y = event.y();
+    value.delta_x =
+        static_cast<float>(event.x_offset()) / ui::MouseWheelEvent::kWheelDelta;
+    value.delta_y =
+        static_cast<float>(event.y_offset()) / ui::MouseWheelEvent::kWheelDelta;
     value.unit = NNCORE_GPUI_WHEEL_LINES;
     owner_->delegate_.wheel(owner_->delegate_.context, &value);
     return true;
@@ -85,111 +106,333 @@ class InputView final : public views::Textfield {
     nncore_gpui_wheel_event value{};
     value.struct_size = sizeof(value);
     value.modifiers = ModifiersFromEventFlags(event->flags());
-    value.x = event->x(); value.y = event->y();
-    value.delta_x = event->x_offset(); value.delta_y = event->y_offset();
+    value.x = event->x();
+    value.y = event->y();
+    value.delta_x = event->x_offset();
+    value.delta_y = event->y_offset();
     value.unit = NNCORE_GPUI_WHEEL_PIXELS;
     value.phase = NNCORE_GPUI_PHASE_MOVED;
     owner_->delegate_.wheel(owner_->delegate_.context, &value);
     event->SetHandled();
   }
   void SetCompositionText(const ui::CompositionText& composition) override {
-    composition_ = composition.text;
-    const auto text = base::UTF16ToUTF8(composition.text);
-    owner_->delegate_.ime_composition(owner_->delegate_.context, Borrow(text),
-        composition.selection.start(), composition.selection.end());
+    const auto range = ReplacementRange();
+    SendEdit(NNCORE_GPUI_IME_MARK, range, composition.text,
+             composition.selection);
+    snapshot_.Replace(range.GetMin(), range.GetMax(), composition.text);
+    snapshot_.input.composition_start = range.GetMin();
+    snapshot_.input.composition_end = range.GetMin() + composition.text.size();
+    snapshot_.input.selection_start =
+        range.GetMin() + composition.selection.GetMin();
+    snapshot_.input.selection_end =
+        range.GetMin() + composition.selection.GetMax();
   }
   size_t ConfirmCompositionText(bool) override {
-    const auto count = composition_.size();
-    const auto text = base::UTF16ToUTF8(std::exchange(composition_, {}));
-    owner_->delegate_.ime_commit(owner_->delegate_.context, Borrow(text));
-    return count;
+    const auto length = HasCompositionText()
+                            ? snapshot_.input.composition_end -
+                                  snapshot_.input.composition_start
+                            : 0;
+    SendEdit(NNCORE_GPUI_IME_UNMARK, gfx::Range::InvalidRange(), u"",
+             gfx::Range::InvalidRange());
+    snapshot_.input.composition_start = snapshot_.input.composition_end = -1;
+    return length;
   }
   void ClearCompositionText() override {
-    composition_.clear();
-    owner_->delegate_.ime_composition(owner_->delegate_.context, {nullptr, 0}, -1, -1);
+    if (HasCompositionText())
+      Replace(gfx::Range(snapshot_.input.composition_start,
+                         snapshot_.input.composition_end),
+              u"");
   }
-  bool HasCompositionText() const override { return !composition_.empty(); }
-  void InsertText(const std::u16string& text, InsertTextCursorBehavior) override {
-    composition_.clear();
-    const auto utf8 = base::UTF16ToUTF8(text);
-    owner_->delegate_.ime_commit(owner_->delegate_.context, Borrow(utf8));
+  bool HasCompositionText() const override {
+    return snapshot_.input.composition_start >= 0 &&
+           snapshot_.input.composition_end > snapshot_.input.composition_start;
   }
-  void InsertChar(const ui::KeyEvent& event) override { owner_->DispatchKey(event, false); }
+  void InsertText(const std::u16string& text,
+                  InsertTextCursorBehavior) override {
+    Replace(ReplacementRange(), text);
+  }
+  // Bindings run before IME. Only declined keys can produce character commits.
+  // Windows sends UTF-16 surrogates as separate character messages.
+  void InsertChar(const ui::KeyEvent& event) override {
+    const char16_t character = event.GetCharacter();
+    if (character >= 0xd800 && character <= 0xdbff) {
+      pending_surrogate_ = character;
+      return;
+    }
+    std::u16string text;
+    if (pending_surrogate_) {
+      text.push_back(character >= 0xdc00 && character <= 0xdfff
+                         ? pending_surrogate_
+                         : u'\ufffd');
+      pending_surrogate_ = 0;
+    }
+    if (character >= u' ' || character == u'\r' || character == u'\n')
+      text.push_back(character);
+    if (!text.empty())
+      Replace(ReplacementRange(), text);
+  }
   gfx::Rect GetCaretBounds() const override {
-    gfx::Point origin(input_.caret.x, input_.caret.y);
+    gfx::Point origin(snapshot_.input.caret.x, snapshot_.input.caret.y);
     views::View::ConvertPointToScreen(this, &origin);
-    return {origin, gfx::Size(std::ceil(input_.caret.width), std::ceil(input_.caret.height))};
+    return {origin, gfx::Size(std::ceil(snapshot_.input.caret.width),
+                              std::ceil(snapshot_.input.caret.height))};
   }
+  gfx::Rect GetSelectionBoundingBox() const override {
+    return GetCaretBounds();
+  }
+  bool GetCompositionCharacterBounds(size_t index,
+                                     gfx::Rect* rect) const override {
+    if (!HasCompositionText() ||
+        index >= static_cast<size_t>(snapshot_.input.composition_end -
+                                     snapshot_.input.composition_start))
+      return false;
+    *rect = GetCaretBounds();
+    return true;
+  }
+  bool GetTextRange(gfx::Range* range) const override {
+    if (!snapshot_.input.has_text)
+      return false;
+    *range = gfx::Range(snapshot_.input.text_start,
+                        snapshot_.input.text_start + snapshot_.text.size());
+    return true;
+  }
+  bool GetCompositionTextRange(gfx::Range* range) const override {
+    if (!HasCompositionText())
+      return false;
+    *range = gfx::Range(snapshot_.input.composition_start,
+                        snapshot_.input.composition_end);
+    return true;
+  }
+  bool GetEditableSelectionRange(gfx::Range* range) const override {
+    if (snapshot_.input.type == NNCORE_GPUI_TEXT_INPUT_NONE)
+      return false;
+    *range = gfx::Range(snapshot_.input.selection_start,
+                        snapshot_.input.selection_end);
+    return true;
+  }
+  bool SetEditableSelectionRange(const gfx::Range& range) override {
+    if (!range.IsValid() || !snapshot_.Text(range.GetMin(), range.GetMax()))
+      return false;
+    SendEdit(NNCORE_GPUI_IME_SELECT, range, u"", gfx::Range::InvalidRange());
+    snapshot_.input.selection_start = range.start();
+    snapshot_.input.selection_end = range.end();
+    return true;
+  }
+  bool DeleteRange(const gfx::Range& range)
+#if BUILDFLAG(IS_MAC)
+      override
+#endif
+  {
+    return Replace(range, u"");
+  }
+  bool GetTextFromRange(const gfx::Range& range,
+                        std::u16string* text) const override {
+    if (!range.IsValid())
+      return false;
+    auto value = snapshot_.Text(range.GetMin(), range.GetMax());
+    if (!value)
+      return false;
+    *text = std::move(*value);
+    return true;
+  }
+  void ExtendSelectionAndDelete(size_t before, size_t after) override {
+    const auto range = ReplacementRange();
+    const auto start =
+        range.GetMin() - std::min<size_t>(before, range.GetMin());
+    const auto end =
+        std::min<uint64_t>(static_cast<uint64_t>(range.GetMax()) + after,
+                           std::numeric_limits<int32_t>::max());
+    Replace(gfx::Range(start, end), u"");
+  }
+  void OnInputMethodChanged() override {}
+  bool ChangeTextDirectionAndLayoutAlignment(
+      base::i18n::TextDirection) override {
+    return false;
+  }
+  bool IsTextEditCommandEnabled(ui::TextEditCommand) const override {
+    return false;
+  }
+  void SetTextEditCommandForNextKeyEvent(ui::TextEditCommand) override {}
+  bool ShouldDoLearning() override { return false; }
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  bool SetCompositionFromExistingText(
+      const gfx::Range& range,
+      const std::vector<ui::ImeTextSpan>&) override {
+    const auto text = snapshot_.Text(range.GetMin(), range.GetMax());
+    if (!text)
+      return false;
+    SendEdit(NNCORE_GPUI_IME_MARK, range, *text, gfx::Range(0, text->size()));
+    snapshot_.input.composition_start = range.GetMin();
+    snapshot_.input.composition_end = range.GetMax();
+    return true;
+  }
+#endif
+#if BUILDFLAG(IS_WIN)
+  std::optional<gfx::Rect> GetProximateCharacterBounds(
+      const gfx::Range&) const override {
+    return std::nullopt;
+  }
+  std::optional<size_t> GetProximateCharacterIndexFromPoint(
+      const gfx::Point&,
+      ui::IndexFromPointFlags) const override {
+    return std::nullopt;
+  }
+  void SetActiveCompositionForAccessibility(const gfx::Range&,
+                                            const std::u16string&,
+                                            bool) override {}
+#endif
   ui::TextInputType GetTextInputType() const override {
-    switch (input_.type) {
-      case NNCORE_GPUI_TEXT_INPUT_TEXT: return ui::TEXT_INPUT_TYPE_TEXT;
-      case NNCORE_GPUI_TEXT_INPUT_PASSWORD: return ui::TEXT_INPUT_TYPE_PASSWORD;
-      case NNCORE_GPUI_TEXT_INPUT_URL: return ui::TEXT_INPUT_TYPE_URL;
-      case NNCORE_GPUI_TEXT_INPUT_SEARCH: return ui::TEXT_INPUT_TYPE_SEARCH;
-      default: return ui::TEXT_INPUT_TYPE_NONE;
+    switch (snapshot_.input.type) {
+      case NNCORE_GPUI_TEXT_INPUT_TEXT:
+        return ui::TEXT_INPUT_TYPE_TEXT;
+      case NNCORE_GPUI_TEXT_INPUT_PASSWORD:
+        return ui::TEXT_INPUT_TYPE_PASSWORD;
+      case NNCORE_GPUI_TEXT_INPUT_URL:
+        return ui::TEXT_INPUT_TYPE_URL;
+      case NNCORE_GPUI_TEXT_INPUT_SEARCH:
+        return ui::TEXT_INPUT_TYPE_SEARCH;
+      default:
+        return ui::TEXT_INPUT_TYPE_NONE;
     }
   }
   void Configure(const nncore_gpui_text_input& input) {
-    input_ = input;
+    const auto previous_type = GetTextInputType();
+    const auto previous_focus = snapshot_.input.focus_token;
+    if (previous_focus != input.focus_token)
+      pending_surrogate_ = 0;
+    snapshot_.Update(
+        input,
+        base::UTF8ToUTF16(input.surrounding_text.data
+                              ? std::string_view(input.surrounding_text.data,
+                                                 input.surrounding_text.length)
+                              : std::string_view()));
     if (auto* ime = GetInputMethod()) {
-      ime->OnTextInputTypeChanged(this);
+      if (previous_type != GetTextInputType() ||
+          previous_focus != snapshot_.input.focus_token)
+        ime->OnTextInputTypeChanged(this);
       ime->OnCaretBoundsChanged(this);
     }
   }
+
  private:
+  gfx::Range ReplacementRange() const {
+    return HasCompositionText() ? gfx::Range(snapshot_.input.composition_start,
+                                             snapshot_.input.composition_end)
+                                : gfx::Range(snapshot_.input.selection_start,
+                                             snapshot_.input.selection_end);
+  }
+  void SendEdit(uint32_t kind,
+                const gfx::Range& range,
+                const std::u16string& text,
+                const gfx::Range& selection) {
+    const auto utf8 = base::UTF16ToUTF8(text);
+    nncore_gpui_ime_edit edit{
+        sizeof(edit),
+        kind,
+        snapshot_.input.focus_token,
+        range.IsValid() ? static_cast<int32_t>(range.GetMin()) : -1,
+        range.IsValid() ? static_cast<int32_t>(range.GetMax()) : -1,
+        selection.IsValid() ? static_cast<int32_t>(selection.GetMin()) : -1,
+        selection.IsValid() ? static_cast<int32_t>(selection.GetMax()) : -1,
+        Borrow(utf8),
+        ++snapshot_.input.edit_serial};
+    owner_->delegate_.ime_edit(owner_->delegate_.context, &edit);
+  }
+  bool Replace(const gfx::Range& range, const std::u16string& text) {
+    if (!range.IsValid() ||
+        !snapshot_.Replace(range.GetMin(), range.GetMax(), text))
+      return false;
+    SendEdit(NNCORE_GPUI_IME_REPLACE, range, text, gfx::Range::InvalidRange());
+    return true;
+  }
   void Pointer(const ui::MouseEvent& event, uint32_t kind) {
     nncore_gpui_pointer_event value{};
-    value.struct_size = sizeof(value); value.kind = kind;
-    value.button = ButtonFromEventFlags(kind == NNCORE_GPUI_POINTER_MOVE ? event.flags() : event.changed_button_flags());
+    value.struct_size = sizeof(value);
+    value.kind = kind;
+    value.button = ButtonFromEventFlags(kind == NNCORE_GPUI_POINTER_MOVE
+                                            ? event.flags()
+                                            : event.changed_button_flags());
     value.click_count = event.GetClickCount();
     value.modifiers = ModifiersFromEventFlags(event.flags());
-    value.x = event.x(); value.y = event.y();
+    value.x = event.x();
+    value.y = event.y();
     owner_->delegate_.pointer(owner_->delegate_.context, &value);
   }
   const raw_ref<HostWindow> owner_;
-  nncore_gpui_text_input input_{};
-  std::u16string composition_;
+  ImeSnapshot snapshot_;
+  char16_t pending_surrogate_ = 0;
 };
 
 BEGIN_METADATA(InputView)
 END_METADATA
 
-HostWindow::HostWindow(Host& host, std::string id, nncore_gpui_window_delegate delegate)
+HostWindow::HostWindow(Host& host,
+                       std::string id,
+                       nncore_gpui_window_delegate delegate)
     : host_(&host), id_(std::move(id)), delegate_(delegate) {}
-HostWindow::~HostWindow() { Detach(); }
+HostWindow::~HostWindow() {
+  Detach();
+}
 bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   auto* shell = WebUIBrowserWindow::FromBrowser(browser);
-  if (!shell || !shell->widget()) return false;
+  if (!shell || !shell->widget())
+    return false;
   browser_ = browser->GetWeakPtr();
   widget_ = shell->widget();
   widget_->AddObserver(this);
   widget_->GetNativeWindow()->AddPreTargetHandler(this);
+  event_source_ = widget_->GetNativeWindow()->GetHost()->GetEventSource();
+  event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
   parent->SetLayoutManager(std::make_unique<views::FillLayout>());
   root_ = parent->AddChildView(std::make_unique<InputView>(*this));
   root_->SetBoundsRect(parent->GetLocalBounds());
   session_ = std::make_unique<HostSession>(HostContext::ForWindow(*browser));
   session_->SetEventSink(base::BindRepeating(
-      [](base::WeakPtr<Host> host, const char* module, const char* event, base::Value value) {
-        if (host) host->Emit(module, event, base::WriteJson(value).value_or("null"));
-      }, host_->GetWeakPtr()));
-  composition_ = std::make_unique<CompositionHost>(root_,
-      base::BindRepeating([](base::WeakPtr<HostWindow> self, uint64_t view) -> content::WebContents* { return self ? self->Page(view) : nullptr; }, weak_factory_.GetWeakPtr()),
-      base::BindRepeating([](base::WeakPtr<HostWindow> self, gfx::PointF point) -> std::optional<uint64_t> {
-        return self ? self->HitTest(point.x(), point.y()) : std::nullopt;
-      }, weak_factory_.GetWeakPtr()),
-      base::BindRepeating([](base::WeakPtr<HostWindow> self, uint64_t view) {
+      [](base::WeakPtr<Host> host, const char* module, const char* event,
+         base::Value value) {
+        if (std::string_view(module) == "BayShell" &&
+            std::string_view(event) == "onAppEvent")
+          return;
+        if (std::string_view(module) == "BayCEF" &&
+            std::string_view(event) == "onSystemState")
+          return;
+        if (host)
+          host->Emit(module, event, base::WriteJson(value).value_or("null"));
+      },
+      host_->GetWeakPtr()));
+  composition_ = std::make_unique<CompositionHost>(
+      root_,
+      base::BindRepeating(
+          [](base::WeakPtr<HostWindow> self,
+             uint64_t view) -> content::WebContents* {
+            return self ? self->Page(view) : nullptr;
+          },
+          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(
+          [](base::WeakPtr<HostWindow> self,
+             gfx::PointF point) -> std::optional<uint64_t> {
+            return self ? self->HitTest(point.x(), point.y()) : std::nullopt;
+          },
+          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(
+          [](base::WeakPtr<HostWindow> self, uint64_t view) {
+            if (self && !self->detached_)
+              self->delegate_.page_focused(self->delegate_.context, view);
+          },
+          weak_factory_.GetWeakPtr()));
+  composition_->SetFrameReadyCallback(base::BindRepeating(
+      [](base::WeakPtr<HostWindow> self) {
         if (self && !self->detached_)
-          self->delegate_.page_focused(self->delegate_.context, view);
-      }, weak_factory_.GetWeakPtr()));
-  composition_->SetFrameReadyCallback(base::BindRepeating([](base::WeakPtr<HostWindow> self) {
-    if (self && !self->detached_) self->delegate_.frame_ready(self->delegate_.context);
-  }, weak_factory_.GetWeakPtr()));
+          self->delegate_.frame_ready(self->delegate_.context);
+      },
+      weak_factory_.GetWeakPtr()));
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
   return true;
 }
 void HostWindow::Detach() {
-  if (detached_) return;
+  if (detached_)
+    return;
   detached_ = true;
   weak_factory_.InvalidateWeakPtrs();
   StopFrameObservation();
@@ -197,202 +440,373 @@ void HostWindow::Detach() {
     widget_->GetNativeWindow()->RemovePreTargetHandler(this);
     widget_->RemoveObserver(this);
   }
+  if (event_source_)
+    event_source_->RemoveEventRewriter(this);
+  event_source_ = nullptr;
   composition_.reset();
   keys_.Clear();
   pages_.clear();
   session_.reset();
-  if (root_ && root_->parent()) root_->parent()->RemoveChildViewT(root_.get());
-  root_ = nullptr; widget_ = nullptr; browser_ = {};
+  if (root_ && root_->parent())
+    root_->parent()->RemoveChildViewT(root_.get());
+  root_ = nullptr;
+  widget_ = nullptr;
+  browser_ = {};
   host_->WindowDetached(this);
   delegate_.detached(delegate_.context);
 }
 void HostWindow::Close() {
-  if (detached_) return;
+  if (detached_)
+    return;
   closing_ = true;
   auto browser = browser_;
   Detach();
-  if (browser) WindowRegistry::Get().Close(id_);
+  if (browser)
+    WindowRegistry::Get().Close(id_);
 }
-bool HostWindow::Matches(BrowserWindowInterface* browser) const { return browser_.get() == browser; }
+bool HostWindow::Matches(BrowserWindowInterface* browser) const {
+  return browser_.get() == browser;
+}
 bool HostWindow::RequestClose() {
-  if (closing_ || detached_) return false;
+  if (closing_ || detached_)
+    return false;
   Notify(NNCORE_GPUI_WINDOW_EVENT_CLOSE_REQUEST);
   return true;
 }
 void HostWindow::Show(uint32_t flags) {
-  if (!widget_) return;
+  if (!widget_)
+    return;
   const bool focus = flags & NNCORE_GPUI_SHOW_FOCUS;
   if ((flags & NNCORE_GPUI_SHOW_AFTER_FIRST_FRAME) && !first_frame_) {
     pacer_.HoldShow(focus);
     RequestFrame();
     return;
   }
-  if (focus) widget_->Show(); else widget_->ShowInactive();
+  if (focus)
+    widget_->Show();
+  else
+    widget_->ShowInactive();
 }
-void HostWindow::Place(const nncore_gpui_window_frame* frame, double width, double height) {
-  if (!widget_) return;
+void HostWindow::Place(const nncore_gpui_window_frame* frame,
+                       double width,
+                       double height) {
+  if (!widget_)
+    return;
   if (frame) {
-    auto rect = FlipFrame({frame->x, frame->y, frame->width, frame->height}, PrimaryHeight());
+    auto rect = FlipFrame({frame->x, frame->y, frame->width, frame->height},
+                          PrimaryHeight());
     if (GlobalWindowCoordinates() && frame->has_origin)
       widget_->SetBounds(gfx::Rect(rect.x, rect.y, rect.width, rect.height));
-    else widget_->SetSize(gfx::Size(rect.width, rect.height));
-  } else if (width > 0 && height > 0) widget_->CenterWindow(gfx::Size(width, height));
+    else
+      widget_->SetSize(gfx::Size(rect.width, rect.height));
+  } else if (width > 0 && height > 0)
+    widget_->CenterWindow(gfx::Size(width, height));
 }
 nncore_gpui_window_state HostWindow::State() const {
   nncore_gpui_window_state state{};
   state.struct_size = sizeof(state);
-  if (!widget_) return state;
+  state.modifiers = modifiers_;
+  if (!widget_)
+    return state;
   auto bounds = widget_->GetWindowBoundsInScreen();
-  auto frame = FlipFrame({double(bounds.x()), double(bounds.y()), double(bounds.width()), double(bounds.height())}, PrimaryHeight());
+  auto frame = FlipFrame({double(bounds.x()), double(bounds.y()),
+                          double(bounds.width()), double(bounds.height())},
+                         PrimaryHeight());
   const bool global = GlobalWindowCoordinates();
-  state.frame = {global ? frame.x : 0, global ? frame.y : 0, frame.width, frame.height, global};
-  state.content_width = root_->width(); state.content_height = root_->height();
+  state.frame = {global ? frame.x : 0, global ? frame.y : 0, frame.width,
+                 frame.height, global};
+  state.content_width = root_->width();
+  state.content_height = root_->height();
   state.scale_factor = widget_->GetCompositor()->device_scale_factor();
   state.flags = (widget_->IsActive() ? NNCORE_GPUI_WINDOW_ACTIVE : 0) |
-      (widget_->IsVisible() ? NNCORE_GPUI_WINDOW_VISIBLE : 0) |
-      (widget_->IsMaximized() ? NNCORE_GPUI_WINDOW_MAXIMIZED : 0) |
-      (widget_->IsMinimized() ? NNCORE_GPUI_WINDOW_MINIMIZED : 0) |
-      (widget_->IsFullscreen() ? NNCORE_GPUI_WINDOW_FULLSCREEN : 0) |
-      (widget_->GetNativeTheme()->preferred_color_scheme() == ui::NativeTheme::PreferredColorScheme::kDark ? NNCORE_GPUI_WINDOW_DARK : 0) |
-      (widget_->GetZOrderLevel() != ui::ZOrderLevel::kNormal ? NNCORE_GPUI_WINDOW_ON_TOP : 0);
+                (widget_->IsVisible() ? NNCORE_GPUI_WINDOW_VISIBLE : 0) |
+                (widget_->IsMaximized() ? NNCORE_GPUI_WINDOW_MAXIMIZED : 0) |
+                (widget_->IsMinimized() ? NNCORE_GPUI_WINDOW_MINIMIZED : 0) |
+                (widget_->IsFullscreen() ? NNCORE_GPUI_WINDOW_FULLSCREEN : 0) |
+                (widget_->GetNativeTheme()->preferred_color_scheme() ==
+                         ui::NativeTheme::PreferredColorScheme::kDark
+                     ? NNCORE_GPUI_WINDOW_DARK
+                     : 0) |
+                (widget_->GetZOrderLevel() != ui::ZOrderLevel::kNormal
+                     ? NNCORE_GPUI_WINDOW_ON_TOP
+                     : 0);
   if (auto* screen = display::Screen::Get()) {
     auto cursor = screen->GetCursorScreenPoint();
     views::View::ConvertPointFromScreen(root_, &cursor);
-    state.mouse_x = cursor.x(); state.mouse_y = cursor.y();
-    if (root_->GetLocalBounds().Contains(cursor)) state.flags |= NNCORE_GPUI_WINDOW_HOVERED;
+    state.mouse_x = cursor.x();
+    state.mouse_y = cursor.y();
+    if (root_->GetLocalBounds().Contains(cursor))
+      state.flags |= NNCORE_GPUI_WINDOW_HOVERED;
   }
   return state;
 }
 bool HostWindow::Command(uint32_t command) {
-  if (!widget_) return false;
+  if (!widget_)
+    return false;
   switch (command) {
-    case NNCORE_GPUI_COMMAND_ACTIVATE: widget_->Activate(); break;
-    case NNCORE_GPUI_COMMAND_MINIMIZE: widget_->Minimize(); break;
-    case NNCORE_GPUI_COMMAND_TOGGLE_MAXIMIZE: if (widget_->IsMaximized()) widget_->Restore(); else widget_->Maximize(); break;
-    case NNCORE_GPUI_COMMAND_TOGGLE_FULLSCREEN: widget_->SetFullscreen(!widget_->IsFullscreen()); break;
-    case NNCORE_GPUI_COMMAND_RESTORE: widget_->Restore(); break;
-    case NNCORE_GPUI_COMMAND_TOGGLE_ON_TOP: widget_->SetZOrderLevel(widget_->GetZOrderLevel() == ui::ZOrderLevel::kNormal ? ui::ZOrderLevel::kFloatingWindow : ui::ZOrderLevel::kNormal); break;
-    case NNCORE_GPUI_COMMAND_FOCUS_CONTENT: root_->RequestFocus(); break;
-    default: return false;
+    case NNCORE_GPUI_COMMAND_ACTIVATE:
+      widget_->Activate();
+      break;
+    case NNCORE_GPUI_COMMAND_MINIMIZE:
+      widget_->Minimize();
+      break;
+    case NNCORE_GPUI_COMMAND_TOGGLE_MAXIMIZE:
+      if (widget_->IsMaximized())
+        widget_->Restore();
+      else
+        widget_->Maximize();
+      break;
+    case NNCORE_GPUI_COMMAND_TOGGLE_FULLSCREEN:
+      widget_->SetFullscreen(!widget_->IsFullscreen());
+      break;
+    case NNCORE_GPUI_COMMAND_RESTORE:
+      widget_->Restore();
+      break;
+    case NNCORE_GPUI_COMMAND_TOGGLE_ON_TOP:
+      widget_->SetZOrderLevel(widget_->GetZOrderLevel() ==
+                                      ui::ZOrderLevel::kNormal
+                                  ? ui::ZOrderLevel::kFloatingWindow
+                                  : ui::ZOrderLevel::kNormal);
+      break;
+    case NNCORE_GPUI_COMMAND_FOCUS_CONTENT:
+      root_->RequestFocus();
+      break;
+    default:
+      return false;
   }
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
   return true;
 }
-void HostWindow::SetTitle(const std::string& title) { if (widget_) WindowRegistry::Get().SetTitle(id_, title); }
-void HostWindow::SetOpacity(float opacity) { if (widget_) widget_->SetOpacity(std::clamp(opacity, 0.f, 1.f)); }
-void HostWindow::SetTextInput(const nncore_gpui_text_input& input) { if (root_) root_->Configure(input); }
+void HostWindow::SetTitle(const std::string& title) {
+  if (widget_)
+    WindowRegistry::Get().SetTitle(id_, title);
+}
+void HostWindow::SetOpacity(float opacity) {
+  if (widget_)
+    widget_->SetOpacity(std::clamp(opacity, 0.f, 1.f));
+}
+void HostWindow::SetTextInput(const nncore_gpui_text_input& input) {
+  if (root_)
+    root_->Configure(input);
+}
 void HostWindow::RequestFrame() {
-  if (!widget_ || !pacer_.Request()) return;
+  if (!widget_ || !pacer_.Request())
+    return;
+  if (!widget_->IsVisible()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&HostWindow::OnAnimationStep, weak_factory_.GetWeakPtr(),
+                       base::TimeTicks()));
+    return;
+  }
   observing_compositor_ = widget_->GetCompositor();
   observing_compositor_->AddAnimationObserver(this);
 }
 void HostWindow::StopFrameObservation() {
-  if (observing_compositor_) observing_compositor_->RemoveAnimationObserver(this);
+  if (observing_compositor_)
+    observing_compositor_->RemoveAnimationObserver(this);
   observing_compositor_ = nullptr;
 }
 void HostWindow::OnAnimationStep(base::TimeTicks) {
   StopFrameObservation();
-  if (!detached_ && pacer_.Step()) delegate_.frame(delegate_.context);
+  if (!detached_ && pacer_.Step()) {
+    Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
+    delegate_.frame(delegate_.context);
+  }
 }
-void HostWindow::OnCompositingShuttingDown(ui::Compositor*) { StopFrameObservation(); Detach(); }
+void HostWindow::OnCompositingShuttingDown(ui::Compositor*) {
+  StopFrameObservation();
+  Detach();
+}
 void HostWindow::Notify(uint32_t events) {
-  if (detached_) return;
-  auto state = State(); delegate_.state(delegate_.context, events, &state);
+  if (detached_)
+    return;
+  auto state = State();
+  const bool fullscreen = state.flags & NNCORE_GPUI_WINDOW_FULLSCREEN;
+  if (fullscreen != fullscreen_) {
+    events |= fullscreen ? NNCORE_GPUI_WINDOW_EVENT_FULLSCREEN_ENTERED
+                         : NNCORE_GPUI_WINDOW_EVENT_FULLSCREEN_EXITED;
+    fullscreen_ = fullscreen;
+  }
+  delegate_.state(delegate_.context, events, &state);
 }
 void HostWindow::OnWidgetDestroying(views::Widget*) {
   Notify(NNCORE_GPUI_WINDOW_EVENT_CLOSED);
   Detach();
 }
-void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) { Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | NNCORE_GPUI_WINDOW_EVENT_FRAME); }
-void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) { Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | (active ? NNCORE_GPUI_WINDOW_EVENT_FOCUS : 0)); }
-void HostWindow::OnWidgetVisibilityChanged(views::Widget*, bool) { Notify(NNCORE_GPUI_WINDOW_EVENT_STATE); }
+void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | NNCORE_GPUI_WINDOW_EVENT_FRAME);
+}
+void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) {
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE |
+         (active ? NNCORE_GPUI_WINDOW_EVENT_FOCUS : 0));
+}
+void HostWindow::OnWidgetVisibilityChanged(views::Widget*, bool) {
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
+}
+void HostWindow::OnWidgetThemeChanged(views::Widget*) {
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
+}
 std::optional<uint64_t> HostWindow::HitTest(float x, float y) const {
   uint64_t id = 0;
-  if (!detached_ && delegate_.hit_test(delegate_.context, x, y, &id)) return id;
+  if (!detached_ && delegate_.hit_test(delegate_.context, x, y, &id))
+    return id;
   return std::nullopt;
 }
 content::WebContents* HostWindow::Page(uint64_t view) const {
   const auto it = pages_.find(view);
-  return session_ && it != pages_.end() ? session_->PageForLease(it->second) : nullptr;
+  return session_ && it != pages_.end() ? session_->PageForLease(it->second)
+                                        : nullptr;
 }
 bool HostWindow::AttachPage(uint64_t view, uint64_t lease) {
-  if (!session_ || !session_->PageForLease(lease)) return false;
-  for (const auto& [id, current] : pages_) if (id != view && current == lease) return false;
-  pages_[view] = lease; return true;
+  if (!session_ || !session_->PageForLease(lease))
+    return false;
+  for (const auto& [id, current] : pages_)
+    if (id != view && current == lease)
+      return false;
+  pages_[view] = lease;
+  return true;
 }
-bool HostWindow::DetachPage(uint64_t view) { return pages_.erase(view) != 0; }
+bool HostWindow::DetachPage(uint64_t view) {
+  if (composition_)
+    composition_->DetachPage(view);
+  return pages_.erase(view) != 0;
+}
+void HostWindow::DetachTransfer(const std::string& key) {
+  std::vector<uint64_t> detach;
+  for (const auto& [view, lease] : pages_) {
+    auto* contents = session_ ? session_->PageForLease(lease) : nullptr;
+    if (contents && TabBroker::Get().KeyFor(contents) == key) {
+      host_->CancelPage(this, lease);
+      detach.push_back(view);
+    }
+  }
+  for (auto view : detach)
+    DetachPage(view);
+  if (!detach.empty())
+    keys_.Clear();
+}
 bool HostWindow::FocusPage(uint64_t lease) {
-  for (const auto& [view, current] : pages_) if (current == lease) return composition_ && composition_->FocusPage(view);
+  if (!session_ || !session_->ActivatePage(lease))
+    return false;
+  for (const auto& [view, current] : pages_)
+    if (current == lease)
+      return composition_ && composition_->FocusPage(view);
   return false;
 }
 bool HostWindow::UnmountPage(uint64_t lease) {
-  if (!session_) return false;
+  if (!session_)
+    return false;
   host_->CancelPage(this, lease);
-  std::erase_if(pages_, [lease](const auto& page) { return page.second == lease; });
+  std::vector<uint64_t> detach;
+  for (const auto& [view, current] : pages_)
+    if (current == lease)
+      detach.push_back(view);
+  for (auto view : detach)
+    DetachPage(view);
   keys_.Clear();
   return session_->UnmountPage(lease);
 }
-int HostWindow::Reserve(const nncore_gpui_frame_params& params, uint64_t* token) {
-  if (!composition_) return NNCORE_GPUI_RESERVE_UNAVAILABLE;
-  const auto result = composition_->ReserveFrame({params.generation, params.pixel_width, params.pixel_height, params.scale_factor});
+int HostWindow::Reserve(const nncore_gpui_frame_params& params,
+                        uint64_t* token) {
+  if (!composition_)
+    return NNCORE_GPUI_RESERVE_UNAVAILABLE;
+  const auto result =
+      composition_->ReserveFrame({params.generation, params.pixel_width,
+                                  params.pixel_height, params.scale_factor});
   *token = result.token;
   switch (result.status) {
-    case ReserveStatus::kReady: return NNCORE_GPUI_RESERVE_READY;
-    case ReserveStatus::kDeferred: return NNCORE_GPUI_RESERVE_DEFERRED;
-    case ReserveStatus::kUnavailable: return NNCORE_GPUI_RESERVE_UNAVAILABLE;
+    case ReserveStatus::kReady:
+      return NNCORE_GPUI_RESERVE_READY;
+    case ReserveStatus::kDeferred:
+      return NNCORE_GPUI_RESERVE_DEFERRED;
+    case ReserveStatus::kUnavailable:
+      return NNCORE_GPUI_RESERVE_UNAVAILABLE;
   }
 }
 int HostWindow::Submit(uint64_t token, const nncore_gpui_frame& frame) {
-  if (!composition_ || composition_->SubmitReservedFrame(token, frame) != ReservedSubmitResult::kAccepted) return NNCORE_GPUI_SUBMIT_TERMINAL;
+  if (!composition_ || composition_->SubmitReservedFrame(token, frame) !=
+                           ReservedSubmitResult::kAccepted)
+    return NNCORE_GPUI_SUBMIT_TERMINAL;
   first_frame_ = true;
-  if (auto focus = pacer_.TakeHeldShow()) Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
+  if (auto focus = pacer_.TakeHeldShow())
+    Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
   return NNCORE_GPUI_SUBMIT_ACCEPTED;
 }
-bool HostWindow::Cancel(uint64_t token) { return composition_ && composition_->CancelReservation(token); }
-void HostWindow::DispatchKey(const ui::KeyEvent& event, bool before_page) {
+bool HostWindow::Cancel(uint64_t token) {
+  return composition_ && composition_->CancelReservation(token);
+}
+void HostWindow::DispatchKey(const ui::KeyEvent& event,
+                             bool before_page,
+                             uint64_t token) {
+  modifiers_ = ModifiersFromEventFlags(event.flags());
   const auto key = KeyName(event.key_code());
-  const auto text = event.GetText() ? base::UTF16ToUTF8(std::u16string(1, event.GetText())) : std::string();
   nncore_gpui_key_event value{};
   value.struct_size = sizeof(value);
-  value.kind = IsModifierKey(event.key_code()) ? NNCORE_GPUI_KEY_MODIFIERS : event.type() == ui::EventType::kKeyReleased ? NNCORE_GPUI_KEY_UP : NNCORE_GPUI_KEY_DOWN;
-  value.modifiers = ModifiersFromEventFlags(event.flags());
-  value.is_repeat = event.is_repeat(); value.key = Borrow(key); value.key_char = Borrow(text);
-  if (!before_page) { delegate_.key(delegate_.context, &value); return; }
-  auto* page = browser_ ? browser_->GetTabStripModel()->GetActiveWebContents() : nullptr;
-  // The focused Aura child may belong to another profile held by this frame.
-  for (const auto& [view, lease] : pages_) {
-    auto* candidate = session_->PageForLease(lease);
-    auto* native = candidate ? candidate->GetRenderWidgetHostView() : nullptr;
-    if (native && native->HasFocus()) { page = candidate; break; }
-  }
-  if (!page) return;
-  const auto token = keys_.Offer({std::make_unique<ui::KeyEvent>(event), page->GetWeakPtr()});
-  delegate_.key_before_page(delegate_.context, &value, token);
+  value.kind = IsModifierKey(event.key_code()) ? NNCORE_GPUI_KEY_MODIFIERS
+               : event.type() == ui::EventType::kKeyReleased
+                   ? NNCORE_GPUI_KEY_UP
+                   : NNCORE_GPUI_KEY_DOWN;
+  value.modifiers = modifiers_;
+  value.is_repeat = event.is_repeat();
+  value.key = Borrow(key);
+  value.key_char = Borrow("");
+  if (before_page)
+    delegate_.key_before_page(delegate_.context, &value, token);
+  else
+    delegate_.key_dispatch(delegate_.context, &value, token);
 }
-void HostWindow::OnKeyEvent(ui::KeyEvent* event) {
-  if (detached_ || !session_) return;
+ui::EventDispatchDetails HostWindow::RewriteEvent(
+    const ui::Event& event,
+    const Continuation continuation) {
+  if (detached_ || !widget_ || !widget_->IsActive() || !event.IsKeyEvent())
+    return SendEvent(continuation, &event);
+  const auto& key = *event.AsKeyEvent();
+  if (key.is_char()) {
+    if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation}))
+      return DiscardEvent(continuation);
+    return SendEvent(continuation, &event);
+  }
+  bool page_focused = false;
   for (const auto& [view, lease] : pages_) {
     auto* page = session_->PageForLease(lease);
     auto* native = page ? page->GetRenderWidgetHostView() : nullptr;
     if (native && native->HasFocus()) {
-      // Hold before native delivery. A reply dispatches directly to the renderer,
-      // bypassing this pre-target hook; Chrome's accelerators are disabled here.
-      DispatchKey(*event, true); event->StopPropagation(); return;
+      page_focused = true;
+      break;
     }
   }
-  DispatchKey(*event, false);
-  event->StopPropagation();
+  const auto token =
+      keys_.Offer({std::make_unique<ui::KeyEvent>(key), continuation});
+  DispatchKey(key, page_focused, token);
+  return DiscardEvent(continuation);
+}
+void HostWindow::OnKeyEvent(ui::KeyEvent* event) {
+  if (detached_ || !session_)
+    return;
+  if (!root_->HasFocus())
+    return;
+  // This is after native IME. Bindings were already offered before IME by
+  // RewriteEvent. Prevent Textfield default editing without resetting IME or
+  // suppressing its pending InsertChar/InsertText, unlike StopPropagation.
+  event->SetHandled();
 }
 bool HostWindow::ReplyKey(uint64_t token, bool handled) {
-  if (!keys_.Answer(token, handled)) return false;
-  while (auto next = keys_.Pop([](const HeldKey& key) { return key.event->type() == ui::EventType::kKeyReleased; })) {
-    if (next->second && next->first.page) {
-      auto* view = next->first.page->GetRenderWidgetHostView();
-      if (view && view->HasFocus()) view->GetRenderWidgetHost()->ForwardKeyboardEvent(input::NativeWebKeyboardEvent(*next->first.event));
+  if (!keys_.Answer(token, handled))
+    return false;
+  while (auto next = keys_.Pop([](const HeldKey& key) {
+    return key.event->type() == ui::EventType::kKeyReleased;
+  })) {
+    if (next->second) {
+      const auto details =
+          SendEvent(next->first.continuation, next->first.event.get());
+      if (details.dispatcher_destroyed || detached_)
+        break;
     }
   }
   return true;
 }
+
 }  // namespace bay::gpui
 
 #endif

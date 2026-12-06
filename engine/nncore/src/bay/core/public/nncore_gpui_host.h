@@ -200,7 +200,39 @@ typedef struct nncore_gpui_text_input {
   uint32_t type;  // NNCORE_GPUI_TEXT_INPUT_*
   // Caret or marked-text rectangle in content DIP, for the candidate window.
   nncore_gpui_rect caret;
+  // Cached GPUI input state. Text is a bounded UTF-8 window; all indices are
+  // absolute UTF-16 offsets. No surrounding text is exposed for secure fields.
+  uint64_t focus_token;
+  nncore_gpui_str surrounding_text;
+  uint32_t text_start;
+  int32_t has_text;
+  int32_t selection_start;
+  int32_t selection_end;
+  int32_t composition_start;  // -1 when not composing
+  int32_t composition_end;
+  // Last applied native edit, so an older queued snapshot cannot undo newer edits.
+  uint64_t edit_serial;
 } nncore_gpui_text_input;
+
+enum {
+  NNCORE_GPUI_IME_SELECT = 1,
+  NNCORE_GPUI_IME_REPLACE = 2,
+  NNCORE_GPUI_IME_MARK = 3,
+  NNCORE_GPUI_IME_UNMARK = 4,
+};
+typedef struct nncore_gpui_ime_edit {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint64_t focus_token;
+  // Absolute UTF-16 replacement/selection range. -1 selects the current range.
+  int32_t range_start;
+  int32_t range_end;
+  // Selection inside new marked text, relative UTF-16 offsets; -1 if absent.
+  int32_t selection_start;
+  int32_t selection_end;
+  nncore_gpui_str text;
+  uint64_t serial;
+} nncore_gpui_ime_edit;
 
 // ---------------------------------------------------------------------------
 // App events (host -> app)
@@ -257,7 +289,8 @@ typedef struct nncore_gpui_window_delegate {
   void (*state)(void* context,
                 uint32_t events,
                 const nncore_gpui_window_state* state);
-  // The coalesced frame callback window_request_frame asked for (vsync paced).
+  // Coalesced frame callback, vsync paced while visible; hidden initialization
+  // is posted because hidden widgets receive no compositor begin frames.
   void (*frame)(void* context);
   // Capacity after a DEFERRED reservation became available (coalesced).
   void (*frame_ready)(void* context);
@@ -269,7 +302,7 @@ typedef struct nncore_gpui_window_delegate {
   nncore_gpui_focused_fn page_focused;
   void (*pointer)(void* context, const nncore_gpui_pointer_event* event);
   void (*wheel)(void* context, const nncore_gpui_wheel_event* event);
-  // A key for GPUI's own focused content. The host has consumed it.
+  // Legacy injected-key notification. Physical keys use key_dispatch below.
   void (*key)(void* context, const nncore_gpui_key_event* event);
   // A key headed for a focused page, offered to GPUI first. The host holds it
   // until reply_key(token, handled); handled 0 delivers it to the page once.
@@ -287,6 +320,12 @@ typedef struct nncore_gpui_window_delegate {
   // Last call for this delegate: the window closed or was released. No
   // callback follows; pending replies for it are cancelled.
   void (*detached)(void* context);
+  // Queued native edits against the last cached text-input focus token.
+  void (*ime_edit)(void* context, const nncore_gpui_ime_edit* edit);
+  // Physical key headed to GPUI, before native IME. Reply as for key_before_page.
+  // GPUI dispatches bindings only; declined keys continue once through IME,
+  // which delivers text using ime_edit. No raw-key text insertion occurs here.
+  void (*key_dispatch)(void* context, const nncore_gpui_key_event* event, uint64_t token);
 } nncore_gpui_window_delegate;
 
 typedef struct nncore_gpui_window_params {
@@ -385,6 +424,8 @@ typedef struct nncore_gpui_host_api {
       void* host,
       const nncore_gpui_window_params* params,
       const nncore_gpui_window_delegate* delegate);
+  // Retain/release remain callable for detached handles until all references
+  // are released, including cleanup of cancelled tasks after app_stop.
   void (*window_retain)(void* host, nncore_gpui_window* window);
   void (*window_release)(void* host, nncore_gpui_window* window);
   // Closes without a CLOSE_REQUEST; pages should already be handed off.

@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include "bay/core/public/nncore_gpui_host.h"
 
 // Pure input translation and bookkeeping for the GPUI host: no Views, Aura or
 // base dependencies, so it runs in plain unit tests on any machine.
@@ -102,6 +103,19 @@ class HeldKeys {
   std::deque<Entry> queue_;
   uint64_t next_token_ = 0;
   bool dropping_ = false;
+};
+
+// The bounded GPUI surrounding-text snapshot used for synchronous native IME
+// queries. Offsets count UTF-16 code units, including surrogate pairs. Native
+// edits update this shadow until the queued GPUI edit publishes a fresh
+// snapshot.
+class ImeSnapshot {
+ public:
+  void Update(const nncore_gpui_text_input& input, std::u16string text);
+  bool Replace(int32_t start, int32_t end, const std::u16string& text);
+  std::optional<std::u16string> Text(int32_t start, int32_t end) const;
+  nncore_gpui_text_input input{};
+  std::u16string text;
 };
 
 // Bottom-left-origin window frames (bay_engine::host::WindowFrame) from

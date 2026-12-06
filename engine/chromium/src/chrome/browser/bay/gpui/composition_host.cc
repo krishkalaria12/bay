@@ -368,9 +368,9 @@ SubmitResult CompositionHost::SubmitWithLease(
                 if (host && mount && host->focused_ && source->web_contents()) {
                   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
                       FROM_HERE,
-                      base::BindOnce(
-                          &CompositionHost::OnPageFocused, host, id, mount,
-                          source->web_contents()->GetWeakPtr()));
+                      base::BindOnce(&CompositionHost::OnPageFocused, host, id,
+                                     mount,
+                                     source->web_contents()->GetWeakPtr()));
                 }
               },
               weak_factory_.GetWeakPtr(), page->weak_factory.GetWeakPtr(),
@@ -457,6 +457,23 @@ bool CompositionHost::TargetPage(uint64_t id,
   return ShouldTargetPage(id, point);
 }
 
+bool CompositionHost::DetachPage(uint64_t id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto it = pages_.find(id);
+  if (it == pages_.end())
+    return false;
+  reservations_.CancelAll();
+  reserved_provider_.reset();
+  auto& page = it->second;
+  page->focused = {};
+  page->view->SetWebContents(nullptr);
+  if (parent_)
+    parent_->RemoveChildViewT(page->view.get());
+  page->view = nullptr;
+  pages_.erase(it);
+  return true;
+}
+
 bool CompositionHost::FocusPage(uint64_t id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto it = pages_.find(id);
@@ -476,8 +493,7 @@ void CompositionHost::OnPageFocused(
   auto page = pages_.find(id);
   if (HostAvailable() && !submitting_generation_ &&
       !reservations_.has_pending() && mount && contents &&
-      !contents->IsBeingDestroyed() &&
-      page != pages_.end() &&
+      !contents->IsBeingDestroyed() && page != pages_.end() &&
       page->second.get() == mount.get() && page->second->view->HasFocus() &&
       page->second->view->web_contents() == contents.get() &&
       page_lookup_.Run(id) == contents.get() && focused_) {

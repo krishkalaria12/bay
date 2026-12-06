@@ -3,6 +3,7 @@
 #include "chrome/browser/bay/webui/form_prompts.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
+#include "chrome/browser/bay/webui/display_media_picker.h"
 
 #include "base/strings/utf_string_conversions.h"
 
@@ -71,6 +72,9 @@ std::string Failure(const std::string& message) {
                                           .Set("code", "page_command_failed")
                                           .Set("message", message)))
       .value_or("{}");
+}
+std::string Failure(const char* code, const std::string& message) {
+  return base::WriteJson(base::DictValue().Set("error", base::DictValue().Set("code", code).Set("message", message))).value_or("{}");
 }
 std::string Text(const base::ListValue& params, size_t index) {
   return index < params.size() && params[index].is_string()
@@ -299,7 +303,7 @@ bool DispatchNavigation(content::WebContents* contents, const std::string& comma
     const GURL url(Text(params, 0));
     if (!url.is_valid() || url.SchemeIs("javascript") || url.SchemeIs("bay")) {
       std::move(callback).Run(
-          Failure("navigation URL is not allowed"));
+          Failure("invalid_url", "navigation URL is not allowed"));
       return true;
     }
     contents->GetController().LoadURL(url, content::Referrer(),
@@ -368,12 +372,12 @@ bool DispatchNavigation(content::WebContents* contents, const std::string& comma
                std::optional<std::string> error) {
               if (error || !result) {
                 std::move(callback).Run(
-                    Failure(error.value_or("no result")));
+                    Failure("evaluation_failed", error.value_or("no result")));
                 return;
               }
               if (result->contains("exceptionDetails")) {
                 std::move(callback).Run(
-                    Failure("evaluation threw"));
+                    Failure("javascript_error", "evaluation threw"));
                 return;
               }
               const auto* remote = result->FindDict("result");
@@ -404,6 +408,22 @@ bool DispatchPageMethod(content::WebContents* contents,
                         const std::string& command,
                         const base::ListValue& params,
                         PageResponse& callback) {
+  if (command == "mediaCaptureSourceId") {
+    std::move(callback).Run(Success(base::Value(DisplayMediaPicker::CaptureId(contents))));
+    return true;
+  }
+  if (command == "resolveDisplayMedia") {
+    if (params.size() != 2 || !params[0].is_string() || (!params[1].is_none() && !params[1].is_string()) ||
+        !DisplayMediaPicker::Resolve(contents, params[0].GetString(), params[1].is_none() ? std::nullopt : std::make_optional(params[1].GetString()))) {
+      std::move(callback).Run(Failure("Unknown capture request or unavailable source"));
+    } else { std::move(callback).Run(Success()); }
+    return true;
+  }
+  if (command == "setPeekLinks") {
+    PageInteractionEvents::SetPeekLinks(contents, Boolean(params, 0));
+    std::move(callback).Run(Success());
+    return true;
+  }
   if (DispatchNavigation(contents, command, params, callback))
     return true;
   if (PageMessageEvents::Dispatch(contents, command, params, callback))

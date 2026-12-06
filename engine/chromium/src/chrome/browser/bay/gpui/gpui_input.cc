@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/gpui/gpui_input.h"
 
+#include <limits>
 #include "bay/core/public/nncore_gpui_host.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -11,7 +12,7 @@ uint32_t ModifiersFromEventFlags(int flags) {
   uint32_t modifiers = 0;
   if (flags & ui::EF_SHIFT_DOWN)
     modifiers |= NNCORE_GPUI_MOD_SHIFT;
-  if (flags & ui::EF_CONTROL_DOWN)
+  if ((flags & ui::EF_CONTROL_DOWN) && !(flags & ui::EF_ALTGR_DOWN))
     modifiers |= NNCORE_GPUI_MOD_CONTROL;
   // AltGr types characters; GPUI must not read it as an Alt shortcut.
   if ((flags & ui::EF_ALT_DOWN) && !(flags & ui::EF_ALTGR_DOWN))
@@ -135,6 +136,43 @@ std::string KeyName(int code) {
     default:
       return std::string();
   }
+}
+
+void ImeSnapshot::Update(const nncore_gpui_text_input& value,
+                         std::u16string surrounding) {
+  if (value.focus_token == input.focus_token &&
+      value.edit_serial < input.edit_serial) {
+    input.caret = value.caret;
+    input.type = value.type;
+    return;
+  }
+  input = value;
+  input.surrounding_text = {nullptr, 0};
+  text = std::move(surrounding);
+}
+std::optional<std::u16string> ImeSnapshot::Text(int32_t start,
+                                                int32_t end) const {
+  if (!input.has_text || start < 0 || end < start ||
+      static_cast<uint32_t>(start) < input.text_start ||
+      static_cast<uint64_t>(end) > input.text_start + text.size())
+    return std::nullopt;
+  return text.substr(start - input.text_start, end - start);
+}
+bool ImeSnapshot::Replace(int32_t start,
+                          int32_t end,
+                          const std::u16string& replacement) {
+  if (start < 0 || end < start ||
+      replacement.size() >
+          static_cast<size_t>(std::numeric_limits<int32_t>::max() - start))
+    return false;
+  if (Text(start, end))
+    text.replace(start - input.text_start, end - start, replacement);
+  else
+    input.has_text = 0;
+  input.selection_start = input.selection_end =
+      start + static_cast<int32_t>(replacement.size());
+  input.composition_start = input.composition_end = -1;
+  return true;
 }
 
 TopLeftRect FlipFrame(const TopLeftRect& rect, double primary_height) {

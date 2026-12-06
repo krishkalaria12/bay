@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "base/memory/raw_ptr.h"
@@ -13,13 +14,23 @@
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "ui/compositor/compositor_animation_observer.h"
 #include "ui/events/event_handler.h"
+#include "ui/events/event_rewriter.h"
 #include "ui/views/widget/widget_observer.h"
 
 class BrowserWindowInterface;
-namespace content { class WebContents; }
-namespace ui { class KeyEvent; }
-namespace views { class Widget; }
-namespace bay { class HostSession; }
+namespace content {
+class WebContents;
+}
+namespace ui {
+class KeyEvent;
+class EventSource;
+}  // namespace ui
+namespace views {
+class Widget;
+}
+namespace bay {
+class HostSession;
+}
 
 namespace bay::gpui {
 class CompositionHost;
@@ -31,6 +42,7 @@ class InputView;
 class HostWindow final : public base::RefCounted<HostWindow>,
                          public views::WidgetObserver,
                          public ui::EventHandler,
+                         public ui::EventRewriter,
                          public ui::CompositorAnimationObserver {
  public:
   HostWindow(Host& host, std::string id, nncore_gpui_window_delegate delegate);
@@ -39,7 +51,9 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void Close();
   bool RequestClose();
   void Show(uint32_t flags);
-  void Place(const nncore_gpui_window_frame* frame, double width, double height);
+  void Place(const nncore_gpui_window_frame* frame,
+             double width,
+             double height);
   nncore_gpui_window_state State() const;
   bool Command(uint32_t command);
   void SetTitle(const std::string& title);
@@ -47,12 +61,13 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void SetTextInput(const nncore_gpui_text_input& input);
   void RequestFrame();
   bool ReplyKey(uint64_t token, bool handled);
-  void DispatchKey(const ui::KeyEvent& event, bool before_page);
+  void DispatchKey(const ui::KeyEvent& event, bool before_page, uint64_t token);
   int Reserve(const nncore_gpui_frame_params& params, uint64_t* token);
   int Submit(uint64_t token, const nncore_gpui_frame& frame);
   bool Cancel(uint64_t token);
   bool AttachPage(uint64_t view, uint64_t lease);
   bool DetachPage(uint64_t view);
+  void DetachTransfer(const std::string& key);
   bool FocusPage(uint64_t lease);
   bool UnmountPage(uint64_t lease);
   bool live() const { return !!widget_; }
@@ -69,16 +84,21 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   content::WebContents* Page(uint64_t view) const;
   std::optional<uint64_t> HitTest(float x, float y) const;
   void OnKeyEvent(ui::KeyEvent* event) override;
+  ui::EventDispatchDetails RewriteEvent(
+      const ui::Event& event,
+      const Continuation continuation) override;
   void OnWidgetDestroying(views::Widget* widget) override;
-  void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& bounds) override;
+  void OnWidgetBoundsChanged(views::Widget* widget,
+                             const gfx::Rect& bounds) override;
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
   void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override;
+  void OnWidgetThemeChanged(views::Widget* widget) override;
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
   struct HeldKey {
     std::unique_ptr<ui::KeyEvent> event;
-    base::WeakPtr<content::WebContents> page;
+    Continuation continuation;
   };
 
   raw_ptr<Host> host_;
@@ -87,13 +107,16 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   base::WeakPtr<BrowserWindowInterface> browser_;
   raw_ptr<views::Widget> widget_ = nullptr;
   raw_ptr<InputView> root_ = nullptr;
+  raw_ptr<ui::EventSource> event_source_ = nullptr;
   raw_ptr<ui::Compositor> observing_compositor_ = nullptr;
   std::unique_ptr<HostSession> session_;
   std::unique_ptr<CompositionHost> composition_;
   std::map<uint64_t, uint64_t> pages_;
   HeldKeys<HeldKey> keys_;
   FramePacer pacer_;
+  uint32_t modifiers_ = 0;
   bool closing_ = false;
+  bool fullscreen_ = false;
   bool first_frame_ = false;
   bool detached_ = false;
   base::WeakPtrFactory<HostWindow> weak_factory_{this};
