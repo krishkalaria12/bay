@@ -794,6 +794,15 @@
               window. Different harness polling intervals and GPUI submission/RN animation-frame timing proxies still limit comparisons. Earlier hidden runs
               remain diagnostic. Full 500-live-page, display-presentation and production energy checks remain open; no performance gate passed.
             </li>
+            <li id="gap-perf-pass">
+              The 6 Dec performance pass made idle timers sleep until work is due, builds only visible sidebar rows, caches layouts and suggestions per store
+              revision, redraws only the pane for page reports, drains report bursts in one update, rebuilds menus only when their shape changes and saves the
+              session off the main thread. Hidden runs at 500 tabs: sidebar keystroke 20 → 14 ms, top-tab keystroke 232 → 25 ms, switch 27 → 14 ms; idle with
+              the Metal frame source 0.2–0.6% CPU. Still open: the top strip builds all chips every frame (drop positions must be computed before off-screen
+              chips can be skipped); the sidebar and strip aren't cached views (handlers only notify the window); <code>developer::follow</code>
+              maps every live tab per store change; bookmarks are compared whole twice per change (no reliable bookmarks revision); telemetry start stays before
+              the first frame for consent order; warm neighbouring pages and the shared-folder 2 s retry are unchanged. The foreground bench hasn't been rerun.
+            </li>
             <li id="gap-p5-accessibility">
               Two strict in-process AccessKit runs passed across the browser, eight Settings panes, sidebar arrow/Tab/Shift-Tab states and display overrides.
               Shared fields, switches, buttons and focus handling now expose semantics. Actual VoiceOver speech, foreground focus rings and scrolling, native

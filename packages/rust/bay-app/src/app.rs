@@ -113,6 +113,9 @@ pub enum Inbound {
     Media(crate::media::Reply),
 }
 
+/// The most page reports taken in one update, so a flood can't hold the app's other work back.
+const BURST: usize = 256;
+
 thread_local! {
     /// GPUI lives inside Chromium's loop: its handle stays for the app's life.
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
@@ -210,8 +213,27 @@ fn launch() {
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
-                while let Some(event) = inbound.next().await {
-                    shell.update(cx, |shell, cx| shell.inbound(event, cx));
+                let mut next = None;
+                loop {
+                    let event = match next.take() {
+                        Some(event) => event,
+                        None => match inbound.next().await {
+                            Some(event) => event,
+                            None => break,
+                        },
+                    };
+                    // The page reports queued behind it join it: the windows and pages follow once for the burst.
+                    next = shell.update(cx, |shell, cx| {
+                        shell.inbound(event, cx);
+                        for _ in 0..BURST {
+                            match inbound.try_recv() {
+                                Ok(page @ Inbound::Page { .. }) => shell.inbound(page, cx),
+                                Ok(other) => return Some(other),
+                                Err(_) => return None,
+                            }
+                        }
+                        None
+                    });
                 }
             }
         })
@@ -293,6 +315,11 @@ impl Live {
     pub fn page(&self) -> &PageView {
         &self.page
     }
+
+    /// The engine's token for the page's reports.
+    pub fn token(&self) -> u64 {
+        self.token
+    }
 }
 
 pub struct Shell {
@@ -366,7 +393,9 @@ impl Shell {
             store,
             windows: Windows::default(),
             pages: Pages::default(),
-            saver: data.as_ref().map(|dir| Saver::new(DataDir::new(dir))),
+            saver: data
+                .as_ref()
+                .map(|dir| Saver::in_background(DataDir::new(dir))),
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),
@@ -1409,6 +1438,7 @@ impl Shell {
                 };
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
+                let pane = pane_report(&event);
                 // A new page can drop the mute it was made with before its first load.
                 if matches!(
                     event,
@@ -1443,6 +1473,7 @@ impl Shell {
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
+                let swipe = matches!(event, PageEvent::Swipe { .. });
                 if let PageEvent::Swipe {
                     phase,
                     back,
@@ -1452,8 +1483,22 @@ impl Shell {
                 {
                     self.nav_swipe(&tab_id, phase, *back, *distance, *dy, cx);
                 }
-                self.pages
+                let change = self
+                    .pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                // What only the tab's pane draws redraws its window; the store and its followers stay as they are.
+                if pane {
+                    match change {
+                        bay_runtime::Change::Store => self.changed(cx),
+                        bay_runtime::Change::Nothing if !swipe => {}
+                        bay_runtime::Change::Progress => {
+                            self.revision += 1;
+                            self.redraw_pane(&tab_id, cx);
+                        }
+                        _ => self.redraw_pane(&tab_id, cx),
+                    }
+                    return;
+                }
                 if name == "navigation"
                     && payload
                         .get("isLoading")
@@ -1551,6 +1596,17 @@ impl Shell {
             }
         }
         self.changed(cx);
+    }
+
+    /// The window showing the tab draws again: what changed is drawn only by the tab's pane.
+    fn redraw_pane(&self, tab_id: &str, cx: &mut Context<Self>) {
+        let window = self
+            .pages
+            .window_of(tab_id)
+            .or_else(|| self.store.tabs.get(tab_id).map(|t| t.window_id.as_str()));
+        if let Some(open) = window.and_then(|id| self.open.get(id)) {
+            let _ = open.handle.update(cx, |_, _, cx| cx.notify());
+        }
     }
 
     /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
@@ -1727,6 +1783,10 @@ impl Shell {
                         Some(Ok(crate::bench::dev(&shell, command, cx)))
                     }
                     "a11y" => Some(Ok(crate::a11y::dev(command, cx))),
+                    "changes" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::change_probe::dev(&shell, command, cx)))
+                    }
                     "overlays" => {
                         let shell = cx.entity();
                         Some(Ok(crate::overlay_probe::dev(&shell, command, cx)))
@@ -2245,6 +2305,20 @@ impl Shell {
         if changed {
             self.changed(cx);
         }
+    }
+}
+
+/// A page's report only its pane draws: its load's progress, the link under the pointer, its blocked requests, its
+/// full screen, whether it answers, and a swipe's capsule as it moves. No other part of the app acts on these.
+fn pane_report(event: &PageEvent) -> bool {
+    match event {
+        PageEvent::Progress(_)
+        | PageEvent::Status(_)
+        | PageEvent::ContentBlocked { .. }
+        | PageEvent::Fullscreen(_)
+        | PageEvent::Unresponsive(_) => true,
+        PageEvent::Swipe { phase, .. } => phase == "began" || phase == "changed",
+        _ => false,
     }
 }
 

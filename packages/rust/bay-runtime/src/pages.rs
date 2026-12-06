@@ -5,7 +5,7 @@
 //!
 //! Addresses cross here: the store names the app's pages `bay://`, the engine `chrome://` (bay-core's app URLs).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bay_core::input::app_urls::{to_app_url, to_engine_url};
 use bay_state::Browser;
@@ -98,6 +98,19 @@ impl PageFacts {
     }
 }
 
+/// How far a page's report reached, least to most: the app redraws the tab's pane, or follows the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Change {
+    /// Nothing: the report said what was known.
+    Nothing,
+    /// The page's facts, which only its pane draws.
+    Facts,
+    /// The load's progress: in the store, drawn only by the tab's pane.
+    Progress,
+    /// The store, and whatever follows it.
+    Store,
+}
+
 struct Mounted {
     window_id: String,
     space_id: String,
@@ -150,22 +163,43 @@ impl Pages {
     /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
     fn wanted(b: &Browser, ready: &dyn Fn(&str) -> bool) -> HashMap<String, Wanted> {
         let mut wanted = HashMap::new();
-        for window_id in b.windows.keys().filter(|id| ready(id)) {
-            let peek = b.shown_peek(window_id).map(|p| p.tab_id.clone());
-            for tab_id in b.window_tab_ids(window_id).into_iter().chain(peek) {
-                let Some(t) = b.tabs.get(&tab_id).filter(|t| t.wants_page()) else {
-                    continue;
-                };
-                wanted.insert(
-                    tab_id,
-                    Wanted {
-                        window_id: window_id.clone(),
-                        space_id: t.space_id.clone(),
-                        profile: b.engine_profile(&t.space_id),
-                        warm: false,
-                    },
-                );
+        // Each space's profile, worked out once.
+        let mut profiles: HashMap<String, String> = HashMap::new();
+        let mut profile_of = |space: &str| -> String {
+            if let Some(profile) = profiles.get(space) {
+                return profile.clone();
             }
+            let profile = b.engine_profile(space);
+            profiles.insert(space.to_owned(), profile.clone());
+            profile
+        };
+        let on_screen: HashSet<&str> = b
+            .windows
+            .keys()
+            .map(String::as_str)
+            .filter(|id| ready(id))
+            .collect();
+        // Every list once: a tab's window is its own, and only its window's tabs are in its lists.
+        let peeks = on_screen
+            .iter()
+            .filter_map(|id| Some((b.shown_peek(id)?.tab_id.as_str(), *id)));
+        let listed = b.tab_lists.values().flatten().filter_map(|id| {
+            let window = b.tabs.get(id)?.window_id.as_str();
+            on_screen.contains(window).then_some((id.as_str(), window))
+        });
+        for (tab_id, window_id) in listed.chain(peeks) {
+            let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
+                continue;
+            };
+            wanted.insert(
+                tab_id.to_owned(),
+                Wanted {
+                    window_id: window_id.to_owned(),
+                    space_id: t.space_id.clone(),
+                    profile: profile_of(&t.space_id),
+                    warm: false,
+                },
+            );
         }
         // The spaces either side of each main window's: their shown tabs paint, hidden, for a swipe (ContentCard's
         // warm pages). A tab another window shows stays its.
@@ -203,7 +237,7 @@ impl Pages {
                     Wanted {
                         window_id: window_id.clone(),
                         space_id: t.space_id.clone(),
-                        profile: b.engine_profile(&t.space_id),
+                        profile: profile_of(&t.space_id),
                         warm: true,
                     },
                 );
@@ -361,21 +395,38 @@ impl Pages {
         ops
     }
 
-    /// What the page's report changes in the store (TabPageCard's handlers). `quitting`: the engine closes pages as the
-    /// app quits, and the session keeps their tabs.
-    pub fn apply(&mut self, b: &mut Browser, tab_id: &str, event: PageEvent, quitting: bool) {
+    /// What the page's report changes in the store (TabPageCard's handlers), and how far the change reaches.
+    /// `quitting`: the engine closes pages as the app quits, and the session keeps their tabs.
+    pub fn apply(
+        &mut self,
+        b: &mut Browser,
+        tab_id: &str,
+        event: PageEvent,
+        quitting: bool,
+    ) -> Change {
         if !b.tabs.contains_key(tab_id) {
-            return;
+            return Change::Nothing;
         }
         match event {
             PageEvent::Navigation(n) => self.navigated(b, tab_id, n),
-            PageEvent::Progress(progress) => b.update_live(
-                tab_id,
-                LivePatch {
-                    progress: Some(progress),
-                    ..Default::default()
-                },
-            ),
+            // The reports a page sends most say only what its pane draws, and often what was known.
+            PageEvent::Progress(progress) => {
+                let Some(live) = b.live.get_mut(tab_id).filter(|l| l.progress != progress) else {
+                    return Change::Nothing;
+                };
+                live.progress = progress;
+                return Change::Progress;
+            }
+            PageEvent::Status(text) => return self.set_fact(tab_id, |f| &mut f.status, text),
+            PageEvent::ContentBlocked { count } => {
+                return self.set_fact(tab_id, |f| &mut f.blocked_count, count);
+            }
+            PageEvent::Unresponsive(unresponsive) => {
+                return self.set_fact(tab_id, |f| &mut f.unresponsive, unresponsive);
+            }
+            PageEvent::Fullscreen(fullscreen) => {
+                return self.set_fact(tab_id, |f| &mut f.fullscreen, fullscreen);
+            }
             PageEvent::Favicon(url) => {
                 if !url.is_empty() {
                     b.favicon_changed(tab_id, &url);
@@ -414,12 +465,6 @@ impl Pages {
                     self.facts_mut(tab_id).blocked_page = Some(url);
                 }
             }
-            PageEvent::Unresponsive(unresponsive) => {
-                self.facts_mut(tab_id).unresponsive = unresponsive
-            }
-            PageEvent::ContentBlocked { count } => self.facts_mut(tab_id).blocked_count = count,
-            // The app's own keys pressed in the page (Esc): the app runs them (crate users, bay-app's commands).
-            PageEvent::Command { .. } | PageEvent::Swipe { .. } => {}
             PageEvent::DownloadNavigation {
                 committed_url,
                 skipped,
@@ -453,8 +498,6 @@ impl Pages {
                 facts.browser_id = browser_id;
                 facts.chrome_tab = chrome_tab;
             }
-            PageEvent::Status(text) => self.facts_mut(tab_id).status = text,
-            PageEvent::Fullscreen(fullscreen) => self.facts_mut(tab_id).fullscreen = fullscreen,
             PageEvent::Crashed => {
                 if !quitting {
                     let facts = self.facts_mut(tab_id);
@@ -481,7 +524,7 @@ impl Pages {
             }
             PageEvent::PeekLink { url, point } => {
                 if !url.starts_with("http:") && !url.starts_with("https:") {
-                    return;
+                    return Change::Nothing;
                 }
                 if b.peeks_links(tab_id) {
                     b.open_peek(tab_id, &url, None, point);
@@ -489,8 +532,28 @@ impl Pages {
                     b.navigate(tab_id, &url, false);
                 }
             }
-            PageEvent::Other => {}
+            // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
+            // commands).
+            PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
+                return Change::Nothing;
+            }
         }
+        Change::Store
+    }
+
+    /// One of the page's facts is set: a change only if it was something else.
+    fn set_fact<T: PartialEq>(
+        &mut self,
+        tab_id: &str,
+        field: impl FnOnce(&mut PageFacts) -> &mut T,
+        to: T,
+    ) -> Change {
+        let slot = field(self.facts_mut(tab_id));
+        if *slot == to {
+            return Change::Nothing;
+        }
+        *slot = to;
+        Change::Facts
     }
 
     fn clear_pending(&mut self, tab_id: &str) {

@@ -160,7 +160,7 @@ impl Browser {
 
     /// Changes the tab, and its live state in the same update.
     pub fn update_tab(&mut self, id: &str, patch: TabPatch, live: Option<LivePatch>) {
-        let Some(tab) = self.tabs.get(id).cloned() else {
+        let Some(tab) = self.tabs.get(id) else {
             return;
         };
         let url_changes = patch.url.as_ref().is_some_and(|u| *u != tab.url);
@@ -179,7 +179,7 @@ impl Browser {
         if supersedes {
             next.wake_adopt_id = None;
         }
-        if next != tab {
+        if next != *tab {
             self.tabs.insert(id.to_owned(), next);
         }
         if let Some(live) = live {

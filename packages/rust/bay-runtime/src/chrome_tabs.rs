@@ -3,11 +3,12 @@
 
 use bay_state::{
     Browser,
+    model::TabGroup,
     store::{GroupPatch, TabPlacement},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -422,29 +423,34 @@ fn next_command(
         .key
         .as_ref()?;
     let tab = b.tabs.get(lead)?;
-    let list = b.list_of_tab(lead)?;
-    let in_strip: BTreeSet<&String> = known.iter().filter_map(|t| t.key.as_ref()).collect();
-    let all: Vec<String> = list
-        .tab_ids
+    let in_strip: HashSet<&String> = known.iter().filter_map(|t| t.key.as_ref()).collect();
+    // The lead's list, then the window's other tabs, each once: borrowed, and only the strip's.
+    let mut listed = HashSet::new();
+    let window_tabs = b.tab_lists.values().flatten().filter(|id| {
+        b.tabs
+            .get(*id)
+            .is_some_and(|t| t.window_id == tab.window_id)
+    });
+    let all: Vec<&String> = b
+        .list_ids(&b.tab_list_key(tab))
         .iter()
-        .chain(b.window_tab_ids(&tab.window_id).iter())
-        .filter(|id| in_strip.contains(*id))
-        .fold(Vec::new(), |mut ids, id| {
-            if !ids.contains(id) {
-                ids.push(id.clone());
-            }
-            ids
-        });
-    let pinned: Vec<&String> = all.iter().filter(|id| b.tabs[*id].pinned).collect();
+        .chain(window_tabs)
+        .filter(|id| in_strip.contains(*id) && listed.insert(*id))
+        .collect();
+    let pinned: Vec<&String> = all
+        .iter()
+        .copied()
+        .filter(|id| b.tabs[*id].pinned)
+        .collect();
     let keys: Vec<&String> = pinned
         .iter()
         .copied()
-        .chain(all.iter().filter(|id| !b.tabs[*id].pinned))
+        .chain(all.iter().copied().filter(|id| !b.tabs[*id].pinned))
         .collect();
     // stripActual compares only planned tabs; temporary Peek pages stay in Chrome's strip untouched.
     let planned: Vec<_> = known
         .iter()
-        .filter(|t| t.key.as_ref().is_some_and(|id| keys.contains(&id)))
+        .filter(|t| t.key.as_ref().is_some_and(|id| listed.contains(id)))
         .collect();
     let actual: Vec<&String> = planned.iter().filter_map(|t| t.key.as_ref()).collect();
     if keys != actual || pinned.len() != planned.iter().filter(|t| t.pinned).count() {
@@ -454,6 +460,13 @@ fn next_command(
         ));
     }
     if let Some(looks) = &strip.groups {
+        // Each tab's group (the first holding it, as Browser::group_of), found once.
+        let mut group_of: HashMap<&str, &TabGroup> = HashMap::new();
+        for g in b.groups.values() {
+            for id in &g.tab_ids {
+                group_of.entry(id.as_str()).or_insert(g);
+            }
+        }
         for key in &keys {
             if b.tabs[*key].pinned {
                 continue;
@@ -462,7 +475,7 @@ fn next_command(
                 .iter()
                 .find(|t| t.key.as_ref() == Some(key))
                 .and_then(|t| t.group.as_ref());
-            let own = b.group_of(key);
+            let own = group_of.get(key.as_str()).copied();
             match own {
                 Some(g) => {
                     let bound = groups
