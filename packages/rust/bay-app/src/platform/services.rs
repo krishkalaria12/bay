@@ -6,10 +6,26 @@
 #[cfg(target_os = "macos")]
 pub(crate) use bay_engine::macos::swift::{ask, call, subscribe};
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
 pub(crate) mod routes;
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
 mod chromium;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use chromium::{ask, call, subscribe};
