@@ -25,6 +25,10 @@
 #include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 #include "chrome/browser/bay/webui/window_registry.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_paths.h"
 #include "content/public/browser/web_contents.h"
 
@@ -173,6 +177,57 @@ HostSession::~HostSession() {
 }
 std::string HostSession::window_id() const {
   return browser() ? WindowRegistry::Get().IdFor(browser()) : std::string();
+}
+TabBroker::Result HostSession::MountPage(const base::DictValue& props) {
+  if (!context_.profile() || !browser())
+    return {.error = "A live window session is required to mount a page"};
+  return TabBroker::Get().Mount(browser(), props, GetWeakPtr());
+}
+content::WebContents* HostSession::PageForLease(uint64_t lease) const {
+  return TabBroker::Get().ContentsForSessionLease(*this, lease);
+}
+bool HostSession::ActivatePage(uint64_t lease) {
+  TabStripMirror::AppChange app_change;
+  auto* contents = PageForLease(lease);
+  if (!contents)
+    return false;
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  auto* strip = browser ? browser->GetTabStripModel() : nullptr;
+  const int index = strip ? strip->GetIndexOfWebContents(contents) : -1;
+  if (index < 0)
+    return false;
+  strip->ActivateTabAt(index);
+  return true;
+}
+bool HostSession::FocusPage(uint64_t lease) {
+  auto session = GetWeakPtr();
+  if (!ActivatePage(lease) || !session)
+    return false;
+  auto* contents = session->PageForLease(lease);
+  if (!contents)
+    return false;
+  contents->Focus();
+  return true;
+}
+bool HostSession::UnmountPage(uint64_t lease) {
+  return TabBroker::Get().UnmountForSession(*this, lease);
+}
+HostSession::PageLookup HostSession::GetPageLookup() {
+  return base::BindRepeating(
+      [](base::WeakPtr<HostSession> session,
+         uint64_t lease) -> content::WebContents* {
+        return session ? session->PageForLease(lease) : nullptr;
+      },
+      GetWeakPtr());
+}
+HostSession::PageFocus HostSession::GetPageFocusCallback() {
+  return base::BindRepeating(
+      [](base::WeakPtr<HostSession> session, uint64_t lease) {
+        if (session)
+          session->FocusPage(lease);
+      },
+      GetWeakPtr());
 }
 void HostSession::SetEventSink(EventSink events) {
   events_ = std::move(events);

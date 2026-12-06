@@ -1,6 +1,8 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -9,6 +11,7 @@
 #include "base/test/bind.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/host_context.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/ui/browser.h"
@@ -237,5 +240,126 @@ TEST_F(TabStripMirrorTest, MissingStripCommandsStillAcknowledgeOnce) {
                          .Append(spec.Clone()))
                   .FindDict("error"));
   EXPECT_EQ(before + 1, transactions_.size());
+}
+
+class HostSessionPageTest : public TabStripMirrorTest {
+ protected:
+  void SetUp() override {
+    TabStripMirrorTest::SetUp();
+    session_ =
+        std::make_unique<HostSession>(HostContext::ForWindow(*browser()));
+  }
+  void TearDown() override {
+    session_.reset();
+    TabStripMirrorTest::TearDown();
+  }
+  base::DictValue Props(const char* key) {
+    return base::DictValue()
+        .Set("transferKey", key)
+        .Set("url", "about:blank")
+        .Set("visible", false);
+  }
+  std::unique_ptr<HostSession> session_;
+};
+
+TEST_F(HostSessionPageTest, ResolvesOnlyItsMountedLeaseAndFocusesItsTab) {
+  const auto a = session_->MountPage(Props("a"));
+  const auto b = session_->MountPage(Props("b"));
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  ASSERT_TRUE(b.error.empty()) << b.error;
+  ASSERT_NE(a.lease, b.lease);
+  EXPECT_EQ(session_->PageForLease(a.lease), a.contents.get());
+  EXPECT_EQ(session_->GetPageLookup().Run(b.lease), b.contents.get());
+  EXPECT_FALSE(session_->PageForLease(0));
+  EXPECT_FALSE(session_->PageForLease(UINT64_MAX));
+  EXPECT_FALSE(session_->FocusPage(UINT64_MAX));
+  EXPECT_TRUE(session_->ActivatePage(a.lease));
+  EXPECT_EQ(browser()->tab_strip_model()->GetActiveWebContents(),
+            a.contents.get());
+  EXPECT_TRUE(session_->FocusPage(b.lease));
+  EXPECT_EQ(browser()->tab_strip_model()->GetActiveWebContents(),
+            b.contents.get());
+  session_->GetPageFocusCallback().Run(a.lease);
+  EXPECT_EQ(browser()->tab_strip_model()->GetActiveWebContents(),
+            a.contents.get());
+
+  HostSession same_window(HostContext::ForWindow(*browser()));
+  EXPECT_FALSE(same_window.PageForLease(a.lease));
+  EXPECT_FALSE(same_window.FocusPage(a.lease));
+  EXPECT_FALSE(same_window.UnmountPage(a.lease));
+  EXPECT_EQ(session_->PageForLease(a.lease), a.contents.get());
+}
+
+TEST_F(HostSessionPageTest,
+       RemountRevokesOldLeaseWithoutClosingTheDestination) {
+  auto a = session_->MountPage(Props("a"));
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  HostSession replacement(HostContext::ForWindow(*browser()));
+  auto next = replacement.MountPage(Props("a"));
+  ASSERT_TRUE(next.error.empty()) << next.error;
+  EXPECT_EQ(next.contents, a.contents);
+  EXPECT_NE(next.lease, a.lease);
+  EXPECT_FALSE(session_->PageForLease(a.lease));
+  EXPECT_FALSE(session_->FocusPage(a.lease));
+  EXPECT_FALSE(session_->UnmountPage(a.lease));
+  EXPECT_EQ(replacement.PageForLease(next.lease), next.contents.get());
+  const auto lease = next.lease;
+  a.contents = nullptr;
+  next.contents = nullptr;
+  EXPECT_TRUE(replacement.UnmountPage(lease));
+  EXPECT_FALSE(replacement.PageForLease(lease));
+  EXPECT_FALSE(replacement.UnmountPage(lease));
+}
+
+TEST_F(HostSessionPageTest, ParkedLeaseCannotBePresentedButCanBeReleased) {
+  auto a = session_->MountPage(Props("a"));
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  EXPECT_FALSE(TabBroker::Get().PrepareTransfer("a"));
+  EXPECT_FALSE(session_->PageForLease(a.lease));
+  EXPECT_FALSE(session_->ActivatePage(a.lease));
+  EXPECT_FALSE(session_->FocusPage(a.lease));
+  EXPECT_TRUE(session_->UnmountPage(a.lease));
+  a.contents = nullptr;
+  TabBroker::Get().ReleaseTransfer("a");
+}
+
+TEST_F(HostSessionPageTest, DestroyedSessionCallbacksCannotPresentOldPages) {
+  const auto a = session_->MountPage(Props("a"));
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  auto lookup = session_->GetPageLookup();
+  auto focus = session_->GetPageFocusCallback();
+  session_.reset();
+  EXPECT_FALSE(lookup.Run(a.lease));
+  focus.Run(a.lease);
+  session_ = std::make_unique<HostSession>(HostContext::ForWindow(*browser()));
+  EXPECT_FALSE(session_->PageForLease(a.lease));
+  const auto next = session_->MountPage(Props("a"));
+  ASSERT_TRUE(next.error.empty()) << next.error;
+  EXPECT_EQ(next.contents, a.contents);
+  EXPECT_NE(next.lease, a.lease);
+  EXPECT_EQ(session_->PageForLease(next.lease), next.contents.get());
+}
+
+TEST_F(HostSessionPageTest,
+       OtherWindowsProfilesAndUnacceptedKeysStayForbidden) {
+  const auto a = session_->MountPage(Props("a"));
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  auto other_browser = CreateBrowser(profile(), Browser::TYPE_NORMAL, false);
+  HostSession other(HostContext::ForWindow(*other_browser));
+  EXPECT_FALSE(other.PageForLease(a.lease));
+  EXPECT_FALSE(other.FocusPage(a.lease));
+  EXPECT_FALSE(other.UnmountPage(a.lease));
+  EXPECT_FALSE(other.MountPage(Props("a")).error.empty());
+  EXPECT_FALSE(
+      TabBroker::Get()
+          .Mount(other_browser.get(), Props("a"), session_->GetWeakPtr())
+          .error.empty());
+  EXPECT_FALSE(session_->MountPage(Props("unaccepted")).error.empty());
+  EXPECT_FALSE(
+      session_->MountPage(Props("a").Set("profile", "incognito:strip-test"))
+          .error.empty());
+  EXPECT_FALSE(session_->MountPage(Props("a").Set("profile", "other-profile"))
+                   .error.empty());
+  EXPECT_EQ(session_->PageForLease(a.lease), a.contents.get());
 }
 }  // namespace bay

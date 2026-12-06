@@ -16,6 +16,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/display_media_picker.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/page_observer.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 #include "chrome/browser/bay/webui/window_registry.h"
@@ -38,8 +39,8 @@
 #include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
-#include "ui/base/window_open_disposition.h"
 #include "ui/base/base_window.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
 namespace bay {
@@ -150,6 +151,7 @@ class TabBroker::Entry final : public content::WebContentsObserver {
   std::string offer;
   std::string adopted_from;
   uint64_t lease = 0;
+  base::WeakPtr<HostSession> session;
   bool prepared = false;
   BrowserWindowInterface::Type source_type =
       BrowserWindowInterface::Type::TYPE_NORMAL;
@@ -290,11 +292,15 @@ void TabBroker::Attach(Entry& entry, BrowserWindowInterface* browser) {
   entry.process_keep_alive.reset();
 }
 TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
-                                   const base::DictValue& props) {
+                                   const base::DictValue& props,
+                                   base::WeakPtr<HostSession> session) {
   TabStripMirror::AppChange strip_change;
   PruneDestroyed();
   if (!window || shutting_down_ || g_browser_process->IsShuttingDown())
     return {.error = "The browser is shutting down"};
+  if (session && (session->browser() != window ||
+                  session->context().profile() != window->GetProfile()))
+    return {.error = "The mount session does not own this window and profile"};
   // The Browser of the page's profile in this window: the window's own, or
   // the one it keeps for another space's profile (WindowRegistry::BrowserFor).
   BrowserWindowInterface* browser = window;
@@ -408,6 +414,7 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
     entry->adopted_from = adopt_id;
   entry->offer.clear();
   entry->prepared = false;
+  entry->session = std::move(session);
   entry->lease = ++next_lease_;
   CHECK_NE(entry->lease, 0u);
   entry->ObserveFacts(native_profile);
@@ -480,8 +487,43 @@ void TabBroker::Unmount(content::WebContents* contents, uint64_t lease) {
     return;
   DisplayMediaPicker::CancelForContents(contents);
   it->second->lease = 0;
+  it->second->session.reset();
   if (!it->second->prepared)
     Close(*it->second);
+}
+content::WebContents* TabBroker::ContentsForSessionLease(
+    const HostSession& session,
+    uint64_t lease) const {
+  auto* frame = session.browser();
+  if (!lease || !session.context().profile() || !frame ||
+      frame->GetProfile() != session.context().profile())
+    return nullptr;
+  for (const auto& [contents, owned] : entries_) {
+    const auto& entry = *owned;
+    if (entry.session.get() != &session || entry.lease != lease ||
+        !entry.contents || entry.parked || !entry.profile ||
+        Profile::FromBrowserContext(entry.contents->GetBrowserContext()) !=
+            entry.profile.get())
+      continue;
+    auto* browser = BrowserFor(entry.contents);
+    if (browser && browser->GetProfile() == entry.profile.get() &&
+        WindowRegistry::Get().FrameOf(browser) == frame)
+      return entry.contents.get();
+  }
+  return nullptr;
+}
+bool TabBroker::UnmountForSession(const HostSession& session, uint64_t lease) {
+  if (!lease)
+    return false;
+  for (const auto& [contents, entry] : entries_) {
+    if (entry->session.get() == &session && entry->lease == lease) {
+      // Unmount also handles a prepared/parked transfer. The exact lease and
+      // weak owner still gate cleanup; presentation lookup rejects that page.
+      Unmount(contents, lease);
+      return true;
+    }
+  }
+  return false;
 }
 bool TabBroker::IsCurrent(content::WebContents* contents,
                           uint64_t lease) const {

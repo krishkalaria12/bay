@@ -18,6 +18,7 @@ source_set("webui") {
     "bay_webui.h",
     "host_context.h",
     "host_session.h",
+    "tab_broker.h",
     "native_host.h",
   ]
   if (is_win || is_linux) {
@@ -114,7 +115,6 @@ source_set("impl") {
     "system_state.cc",
     "system_state.h",
     "tab_broker.cc",
-    "tab_broker.h",
     "tab_strip_mirror.cc",
     "tab_strip_mirror.h",
     "tracing_session.cc",

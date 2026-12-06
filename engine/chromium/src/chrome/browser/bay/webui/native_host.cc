@@ -1428,7 +1428,7 @@ void NativeHost::ViewEvent(int tag,
 content::WebContents* NativeHost::ContentsForTag(int tag) const {
   const auto found = tabs_.find(tag);
   return found != tabs_.end() && found->second->current()
-             ? found->second->contents()
+             ? session_->PageForLease(found->second->lease())
              : nullptr;
 }
 #if BUILDFLAG(IS_LINUX)
@@ -1920,20 +1920,6 @@ void NativeHost::Invoke(const std::string& module,
   std::move(callback).Run(Failure(
       "unsupported_method", module + "." + method + " is not implemented"));
 }
-namespace {
-// Makes a page its Browser's active tab: the window's own, or the one the
-// window keeps for the page's profile (WindowRegistry::BrowserFor).
-void ActivateInBrowser(content::WebContents* contents) {
-  auto* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-  if (!browser)
-    return;
-  auto* model = browser->GetTabStripModel();
-  const int index = model->GetIndexOfWebContents(contents);
-  if (index != TabStripModel::kNoTab)
-    model->ActivateTabAt(index);
-}
-}  // namespace
 void NativeHost::InvokeView(const std::string& method,
                             const base::ListValue& args,
                             InvokeCallback callback) {
@@ -1952,11 +1938,9 @@ void NativeHost::InvokeView(const std::string& method,
     loading_mounts_.erase(tag);
     const auto found = tabs_.find(tag);
     if (found != tabs_.end()) {
-      auto* contents = found->second->contents();
       const auto lease = found->second->lease();
       tabs_.erase(found);
-      if (contents)
-        TabBroker::Get().Unmount(contents, lease);
+      session_->UnmountPage(lease);
     }
     std::move(callback).Run(Success());
     return;
@@ -1999,7 +1983,7 @@ void NativeHost::InvokeView(const std::string& method,
               GetWeakPtr(), method, args.Clone(), tag, std::move(callback)));
       return;
     }
-    auto mounted = TabBroker::Get().Mount(context_.window(), props);
+    auto mounted = session_->MountPage(props);
     if (!mounted.contents) {
       std::move(callback).Run(Failure("mount_failed", mounted.error));
       return;
@@ -2061,7 +2045,7 @@ void NativeHost::InvokeView(const std::string& method,
     if (auto frozen = props.FindBool("frozen"))
       contents->SetPageFrozen(*frozen);
     if (props.FindBool("visible").value_or(false))
-      ActivateInBrowser(contents);
+      session_->ActivatePage(observer.lease());
     std::move(callback).Run(Success());
     return;
   }
@@ -2133,8 +2117,7 @@ void NativeHost::InvokeView(const std::string& method,
   else if (command == "stop" || command == "stopLoading")
     contents->Stop();
   else if (command == "focus") {
-    ActivateInBrowser(contents);
-    contents->Focus();
+    session_->FocusPage(tabs_.at(tag)->lease());
   } else if (command == "showDevTools")
     DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
                                        DevToolsOpenedByAction::kUnknown);

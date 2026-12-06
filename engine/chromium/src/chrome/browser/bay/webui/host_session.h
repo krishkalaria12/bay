@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/bay/webui/host_context.h"
+#include "chrome/browser/bay/webui/tab_broker.h"
 
 namespace content {
 class WebContents;
@@ -47,6 +48,20 @@ class HostSession final {
   BrowserWindowInterface* browser() const { return context_.window(); }
   std::string window_id() const;
   base::WeakPtr<HostSession> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+
+  // Browser-assigned presentation ids are TabBroker mount leases, never a
+  // renderer-selected tag, Chrome tab id or workspace tab id. Mount reuses the
+  // broker's accepted window/profile checks and requires a loaded profile.
+  TabBroker::Result MountPage(const base::DictValue& props);
+  content::WebContents* PageForLease(uint64_t lease) const;
+  bool ActivatePage(uint64_t lease);
+  bool FocusPage(uint64_t lease);
+  bool UnmountPage(uint64_t lease);
+  using PageLookup = base::RepeatingCallback<content::WebContents*(uint64_t)>;
+  using PageFocus = base::RepeatingCallback<void(uint64_t)>;
+  // Both callbacks cancel weakly when this session is destroyed.
+  PageLookup GetPageLookup();
+  PageFocus GetPageFocusCallback();
 
   void SetEventSink(EventSink events);
   bool can_receive_events() const { return !events_.is_null(); }

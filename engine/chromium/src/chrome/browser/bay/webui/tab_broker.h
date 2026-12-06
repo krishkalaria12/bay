@@ -20,6 +20,7 @@ namespace content {
 class WebContents;
 }
 namespace bay {
+class HostSession;
 
 // Owns the actual Chrome TabModel while a page moves between SurfaceEmbeds.
 // A mount lease prevents a late source unmount from closing the destination.
@@ -37,7 +38,15 @@ class TabBroker final {
   };
   static TabBroker& Get();
   // Mounts a page of the profile `props` names in Bay window `window`.
-  Result Mount(BrowserWindowInterface* window, const base::DictValue& props);
+  Result Mount(BrowserWindowInterface* window,
+               const base::DictValue& props,
+               base::WeakPtr<HostSession> session = {});
+  // A session can present only a current lease it mounted, in its exact frame
+  // and Chrome profile. Parked, superseded and other-session leases return
+  // null.
+  content::WebContents* ContentsForSessionLease(const HostSession& session,
+                                                uint64_t lease) const;
+  bool UnmountForSession(const HostSession& session, uint64_t lease);
   std::optional<std::string> PrepareTransfer(const std::string& key);
   void ReleaseTransfer(const std::string& key);
   // Parks every page whose accepted window changes, so neither window's

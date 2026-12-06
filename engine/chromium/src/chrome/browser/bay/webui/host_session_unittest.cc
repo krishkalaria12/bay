@@ -109,6 +109,19 @@ TEST_F(HostSessionTest, RegistersWithoutDocumentAndPreservesCoordinatorRole) {
   EXPECT_TRUE(WindowRegistry::Get().Sessions().empty());
 }
 
+TEST_F(HostSessionTest, CoordinatorCannotAcquirePagesAndCallbacksExpireWeakly) {
+  EXPECT_FALSE(session_->MountPage({}).error.empty());
+  EXPECT_FALSE(session_->PageForLease(1));
+  EXPECT_FALSE(session_->ActivatePage(1));
+  EXPECT_FALSE(session_->FocusPage(1));
+  EXPECT_FALSE(session_->UnmountPage(1));
+  auto lookup = session_->GetPageLookup();
+  auto focus = session_->GetPageFocusCallback();
+  session_.reset();
+  EXPECT_FALSE(lookup.Run(1));
+  focus.Run(1);
+}
+
 TEST_F(HostSessionTest, ValidatesContractsAndLogicalProfilesBeforeDispatch) {
   ExpectError(Invoke("BayCEF", "engineCall", "{}"), "invalid_args");
   ExpectError(Invoke("BayCEF", "engineCall", "[]"), "invalid_args");
