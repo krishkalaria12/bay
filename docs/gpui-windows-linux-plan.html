@@ -858,10 +858,10 @@
               symbol verification, actual Views/Viz scheduling and Windows/Linux IME execution remain Phase 5 work.
             </p>
             <p>
-              Phase 1 remains in progress. Separate implementation worktrees are finishing browser-owned desktop services, portable import jobs, popup and
-              external-launch adoption, exact private-session transfers and passive page-pointer notifications. Menus, remaining service/page operations,
-              renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state; unexpected post-paint failure must
-              detach the window. Compositor submission does not establish display presentation.
+              Phase 1 remains in progress. Separate implementation worktrees are finishing portable import jobs, popup and external-launch adoption, exact
+              private-session transfers and passive page-pointer notifications. Browser-owned desktop services are integrated in Phase 2 below. Menus, remaining
+              service/page operations, renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state;
+              unexpected post-paint failure must detach the window. Compositor submission does not establish display presentation.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
@@ -893,8 +893,8 @@
               Implemented the host-resolved document-root API and macOS adapter in
               <a href="https://github.com/krishkalaria12/bay/commit/5401d5d130289cfed97e9eca93adb39d02d34d4c"><code>5401d5d13</code></a
               >. Shared persistence no longer reads macOS settings. Thirteen document tests and three macOS path tests cover existing fixtures, atomic writes,
-              production/development identities and scratch overrides. Wiring Chromium's resolved root into the Windows/Linux adapter remains part of host
-              integration.
+              production/development identities and scratch overrides. The integrated Chromium host now supplies its resolved document root directly to the
+              Windows/Linux adapter, separately from the user-data root used for Linux sync-key namespacing.
             </p>
             <p>
               Replace non-macOS <code>bay-secrets</code> stubs with adapters to existing credential and sync-key storage. Preserve names, encodings and unlock
@@ -910,9 +910,23 @@
               Clippy pass for the crate; neither store has run natively.
             </p>
             <p>
-              Remaining secrets work: the host must call <code>set_sync_key_namespace</code> with Chromium's user-data directory before Linux sync keys resolve.
-              Keep Linux unlock prompts off the UI thread. Move the sync engine's unlock to <code>try_sync_key</code> so a locked keyring is not reported as a
-              missing key. Decide whether Linux without a Secret Service keeps the sync key in memory for the session, as the engine does.
+              The integrated host calls <code>set_sync_key_namespace</code> with Chromium's user-data directory before Linux sync keys resolve. Remaining
+              secrets work: keep Linux unlock prompts off the UI thread. Move the sync engine's unlock to <code>try_sync_key</code> so a locked keyring is not
+              reported as a missing key. Decide whether Linux without a Secret Service keeps the sync key in memory for the session, as the engine does.
+            </p>
+            <p>
+              <strong>Native desktop services integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/9145d3f15"><code>9145d3f15</code></a> moves desktop-service ownership and dispatch into
+              <code>HostSession</code>, shared with the existing WebUI host. It reuses shell dialogs/files, clipboard, appearance, platform snapshots,
+              credential storage, import/sync dispatch, notifications, updater and engine information. The review correction in
+              <a href="https://github.com/krishkalaria12/bay/commit/b9fbcaefd"><code>b9fbcaefd</code></a> waits for backend readiness before app startup and
+              connects notification delivery after the Rust app table is installed. Repository checks and pinned Chromium parser checks pass. Five native
+              regression tests were added; the native test binaries have not run on Windows/Linux.
+            </p>
+            <p>
+              Remaining native-service work includes HTTP, local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
+              recording, Little Bay/tray and document-dependent view/prompt adapters. Portable import jobs are being implemented in a separate worktree. Native
+              execution of the integrated services remains scheduled after implementation.
             </p>
             <p>
               Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and
