@@ -361,6 +361,99 @@ impl Drop for Attachment {
     }
 }
 
+fn open_test_window(cx: &mut TestAppContext, platform_window: HostedWindow) -> WindowHandle<View> {
+    cx.update(|app| {
+        app.mode = crate::app::GpuiMode::Production;
+        app.open_platform_window(
+            WindowOptions::default(),
+            Box::new(platform_window),
+            |_, app| {
+                app.new(|cx| View {
+                    focus: cx.focus_handle(),
+                    revision: 1,
+                    rendered: Rc::default(),
+                    presses: Rc::default(),
+                    native_view: None,
+                })
+            },
+        )
+        .unwrap()
+    })
+}
+
+#[gpui::test]
+fn callback_only_frames_release_capacity_and_keep_native_hits_available(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (platform_window, handle, draws) = backend(&host);
+    let window = open_test_window(cx, platform_window);
+    let callbacks = Rc::new(Cell::new(0));
+    let count = callbacks.clone();
+    window
+        .update(cx, |_, window, _| {
+            assert!(!window.invalidator.is_dirty());
+            window.on_next_frame(move |_, _| count.set(count.get() + 1));
+        })
+        .unwrap();
+    let cancellations = host.0.cancellations.get();
+    handle.request_frame(RequestFrameOptions::default());
+    host.drain();
+
+    assert_eq!(callbacks.get(), 1);
+    assert_eq!(draws.get(), 1, "the callback did not request a draw");
+    assert_eq!(host.0.cancellations.get(), cancellations + 1);
+    assert_eq!(handle.accepted_generation(), Some(1));
+    assert_eq!(
+        handle
+            .hit_test_native_view_now(1, Point::default())
+            .unwrap(),
+        None,
+        "a no-draw frame must not leave native input blocked by a reservation"
+    );
+}
+
+#[gpui::test]
+fn presentation_only_demand_survives_capacity_deferral_and_a_default_retry(
+    cx: &mut TestAppContext,
+) {
+    let host = Host::new();
+    let (platform_window, handle, draws) = backend(&host);
+    let window = open_test_window(cx, platform_window);
+    window
+        .update(cx, |_, window, _| {
+            assert!(!window.invalidator.is_dirty());
+            assert!(window.next_frame_callbacks.borrow().is_empty());
+        })
+        .unwrap();
+
+    host.0.ready.set(false);
+    handle.request_frame(RequestFrameOptions {
+        require_presentation: true,
+        ..Default::default()
+    });
+    host.drain();
+    assert_eq!(draws.get(), 1);
+
+    host.0.ready.set(true);
+    handle.resource_ready();
+    host.drain();
+    handle.request_frame(RequestFrameOptions::default());
+    host.drain();
+
+    assert_eq!(
+        draws.get(),
+        2,
+        "the cached presentation request must survive"
+    );
+    assert_eq!(host.0.submissions.borrow().last().unwrap().generation, 2);
+    handle.request_frame(RequestFrameOptions::default());
+    host.drain();
+    assert_eq!(
+        draws.get(),
+        2,
+        "successful presentation clears retry demand"
+    );
+}
+
 #[gpui::test]
 fn next_frame_callbacks_wait_for_capacity_and_cached_scenes_can_present(cx: &mut TestAppContext) {
     let host = Host::new();
@@ -405,10 +498,7 @@ fn next_frame_callbacks_wait_for_capacity_and_cached_scenes_can_present(cx: &mut
     host.0.ready.set(true);
     handle.resource_ready();
     host.drain();
-    handle.request_frame(RequestFrameOptions {
-        require_presentation: true,
-        ..Default::default()
-    });
+    handle.request_frame(RequestFrameOptions::default());
     host.drain();
     assert_eq!(callbacks.get(), 1);
     assert_eq!(

@@ -2104,8 +2104,11 @@ impl Window {
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
+            let mut deferred_require_presentation = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
+                deferred_require_presentation |= request_frame_options.require_presentation;
+                let require_presentation = deferred_require_presentation;
                 #[cfg(feature = "profiler")]
                 let (_foreground_turn, window_id) = {
                     let foreground_turn = profiler::journal::foreground_turn();
@@ -2163,13 +2166,13 @@ impl Window {
                 let has_demand_besides_animation = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
-                    || request_frame_options.require_presentation
+                    || require_presentation
                     || needs_present.get()
                     || high_rate_input;
                 let has_frame_demand =
                     has_demand_besides_animation || scene_animation_interval.get().is_some();
 
-                let should_throttle = !request_frame_options.require_presentation;
+                let should_throttle = !require_presentation;
                 let inactive_without_high_rate_input =
                     should_throttle && !active.get() && !high_rate_input;
                 let (thermal_state, power_mode) =
@@ -2270,7 +2273,7 @@ impl Window {
                 }
 
                 let should_draw = invalidator.is_dirty() || force_render;
-                let needs_present = request_frame_options.require_presentation
+                let needs_present = require_presentation
                     || needs_present.get()
                     || scene_animation_interval.get().is_some()
                     || high_rate_input;
@@ -2294,6 +2297,7 @@ impl Window {
                                 let presented = window.present(window.presented_in_draw);
                                 arena_clear_needed.clear(cx);
                                 if presented {
+                                    deferred_require_presentation = false;
                                     window.report_presented_frame(
                                         request_frame_options.target_presented_at,
                                         cx,
@@ -2313,6 +2317,7 @@ impl Window {
                         .update(&mut cx, |_, window, cx| {
                             window.advance_scene_animations(cx);
                             if window.present(false) {
+                                deferred_require_presentation = false;
                                 window.report_presented_frame(
                                     request_frame_options.target_presented_at,
                                     cx,
@@ -2327,6 +2332,7 @@ impl Window {
 
                 handle
                     .update(&mut cx, |_, window, _| {
+                        window.platform_window.cancel_frame_reservation();
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()

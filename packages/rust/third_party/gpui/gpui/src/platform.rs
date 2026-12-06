@@ -1487,6 +1487,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn reserve_frame(&self) -> Option<bool> {
         None
     }
+    /// Releases unused capacity after frame callbacks produce no submission.
+    /// Cancelling must leave the accepted scene and its input state intact.
+    fn cancel_frame_reservation(&self) {}
     /// Hosted backends may present synchronously before GPUI publishes the new frame.
     /// `Some(true)` commits it and suppresses the later `draw`; `Some(false)` is a
     /// terminal failure after reservation, and must disable host input and queue closure.

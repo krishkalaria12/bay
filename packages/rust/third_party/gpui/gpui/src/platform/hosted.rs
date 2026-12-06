@@ -780,6 +780,10 @@ impl PlatformWindow for HostedWindow {
     fn reserve_frame(&self) -> Option<bool> {
         Some(self.0.reserve())
     }
+    fn cancel_frame_reservation(&self) {
+        let unused = self.0.reservation.borrow_mut().take();
+        drop(unused);
+    }
     fn draw_before_commit(&self, scene: &Scene) -> Option<bool> {
         Some(self.0.submit(scene, false))
     }
