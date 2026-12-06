@@ -731,8 +731,9 @@
               build. Windows checking stopped in SQLite before reaching the app because the Windows SDK headers were unavailable; Linux cross-checking was not
               run without its C toolchain. The build-script relocation fix in
               <a href="https://github.com/krishkalaria12/bay/commit/1a92d760c"><code>1a92d760c</code></a> reads Cargo's runtime checkout path; its regression
-              passed again in the integration worktree. Phase 0 and Phase 2 remain in progress pending the Chromium host companion, native service/menu
-              extraction and page-operation wiring. Shared module enablement alone does not establish a Windows/Linux UI build or native run.
+              passed again in the integration worktree. The Chromium host companion is now integrated below. Phase 0 and Phase 2 remain in progress pending
+              native service/menu extraction and page-operation wiring. Shared module enablement alone does not establish a Windows/Linux UI build or native
+              run.
             </p>
             <p>
               <strong>Facade review corrections:</strong>
@@ -831,10 +832,36 @@
               tests and C ABI checks. Native Windows/Linux builds and execution remain scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
             </p>
             <p>
-              Phase 1 remains in progress. Wire the shared hosted <code>PlatformWindow</code> into the browser mount, C ABI callbacks, input/IME, coordinator
-              startup and service transport. Capacity deferral must leave the accepted input state and pending frame callbacks untouched. Once painting moves
-              cached callbacks, a render or submission failure must detach the hosted window. Acceptance means compositor submission, not display presentation.
-              The complete app still needs these connections before native testing.
+              <strong>Native host companion integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/8fbff7054"><code>8fbff7054</code></a> defines the C host contract;
+              <a href="https://github.com/krishkalaria12/bay/commit/acc172d6a"><code>acc172d6a</code></a> adds browser-owned windows and page leases;
+              <a href="https://github.com/krishkalaria12/bay/commit/52436fe7e"><code>52436fe7e</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/946b49a26"><code>946b49a26</code></a> handle pre-IME key continuations, UTF-16 text
+              snapshots, caret coordinates and teardown. Rust transport and the shared hosted-window adapter are in
+              <a href="https://github.com/krishkalaria12/bay/commit/d8837df46"><code>d8837df46</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/1e5b1095b"><code>1e5b1095b</code></a
+              >. Chromium owns the loop, profiles and native pages; GPUI supplies the shared UI and transparent frames.
+            </p>
+            <p>
+              <strong>Host review corrections:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/9cc880849"><code>9cc880849</code></a> preserves native engine-call arguments;
+              <a href="https://github.com/krishkalaria12/bay/commit/94f7052e8"><code>94f7052e8</code></a> decodes the nested engine-event JSON before delivery;
+              <a href="https://github.com/krishkalaria12/bay/commit/063772aa3"><code>063772aa3</code></a> rejects deferred keys after their original focus
+              changes; <a href="https://github.com/krishkalaria12/bay/commit/303d82f8a"><code>303d82f8a</code></a> checks actual focus before IME edits or
+              snapshot reads; <a href="https://github.com/krishkalaria12/bay/commit/2d4357ea1"><code>2d4357ea1</code></a> resumes saving, sync and lifecycle
+              work after cancelled quit. Sync pauses through beforeunload and closes only after committed host shutdown.
+            </p>
+            <p>
+              The integrated host baseline passed 1,227 Mac workspace tests with one ignored and strict Clippy with the Chromium test feature. The event
+              correction passes 14 focused engine tests; native input bookkeeping passes 11 tests under ASan/UBSan. C ABI and pinned Chromium parser checks
+              pass. Mac checks use the missing-NNCore configuration; the parser uses the documented temporary Aura guard overlay. Native linking, exported
+              symbol verification, actual Views/Viz scheduling and Windows/Linux IME execution remain Phase 5 work.
+            </p>
+            <p>
+              Phase 1 remains in progress. Separate implementation worktrees are finishing browser-owned desktop services, portable import jobs, popup and
+              external-launch adoption, exact private-session transfers and passive page-pointer notifications. Menus, remaining service/page operations,
+              renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state; unexpected post-paint failure must
+              detach the window. Compositor submission does not establish display presentation.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
