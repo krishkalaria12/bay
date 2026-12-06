@@ -128,6 +128,9 @@ impl Adapter {
         let reply = weak.clone();
         handle.with_input_handler(
             move |handler| {
+                if !handler.query_accepts_focused_text_input() {
+                    return InputSnapshot::default();
+                }
                 let focus = handler.focus_id();
                 let selection = handler.selected_text_range(true).map(|s| s.range);
                 let marked = handler.marked_text_range();
@@ -553,6 +556,9 @@ impl shell::WindowListener for Adapter {
         if let Some(h) = self.handle() {
             h.with_input_handler(
                 move |handler| {
+                    if !handler.query_accepts_focused_text_input() {
+                        return;
+                    }
                     if text.is_empty() && selection.is_none() {
                         handler.unmark_text();
                     } else {
@@ -566,7 +572,11 @@ impl shell::WindowListener for Adapter {
     fn commit(&self, text: String) {
         if let Some(h) = self.handle() {
             h.with_input_handler(
-                move |handler| handler.replace_text_in_range(None, &text),
+                move |handler| {
+                    if handler.query_accepts_focused_text_input() {
+                        handler.replace_text_in_range(None, &text);
+                    }
+                },
                 |_| {},
             );
         }
@@ -585,7 +595,7 @@ impl shell::WindowListener for Adapter {
         let answer = weak.clone();
         handle.with_input_handler(
             move |handler| {
-                if handler.focus_id() != focus {
+                if handler.focus_id() != focus || !handler.query_accepts_focused_text_input() {
                     return;
                 }
                 match edit.kind {
