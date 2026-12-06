@@ -144,6 +144,8 @@ pub fn icon_button(
                 .active(move |d| d.bg(pressed))
         })
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(tip.to_owned()))
+        .aria_disabled(disabled)
         .tooltip(bay_widgets::tooltip(tip.to_owned()))
         .child(Icon::new(icon).size(11.).color(color(if disabled {
             &theme.icon_disabled

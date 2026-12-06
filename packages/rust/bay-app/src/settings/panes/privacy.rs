@@ -289,6 +289,7 @@ pub(super) fn pane(
             let on = state.as_ref().is_some_and(|s| s.category_on(c.id));
             let id = c.id;
             let switch = toggle(SharedString::from(format!("block-{id}")), on, !ready, theme)
+                .aria_label(title)
                 .when(ready, |t| {
                     t.on_click(
                         cx.listener(move |this, _, _, cx| toggle_category(this, id, !on, cx)),
@@ -388,6 +389,7 @@ fn own_filters(
         let check = {
             let id = id.clone();
             crate::settings::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
+                .aria_label(SharedString::from(l.title.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)))
         };
         let remove = {
@@ -804,6 +806,7 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                             false,
                             theme,
                         )
+                        .aria_label(SHARING_TOGGLE)
                         .on_click(|_, _, cx| {
                             crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx)
                         })
@@ -820,6 +823,7 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                         None,
                     ),
                 )
+                .aria_label(WHATS_SENT)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.data.sheet = Some(Sheet::WhatsSent);
                     cx.notify();
@@ -1140,6 +1144,13 @@ fn filter_lists_sheet(
                     let (id, on) = (l.id.clone(), l.enabled);
                     let check = div()
                         .id(SharedString::from(format!("list-{id}")))
+                        .role(gpui::Role::CheckBox)
+                        .aria_label(SharedString::from(l.title.clone()))
+                        .aria_toggled(if on {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
                         .focusable()
                         .tab_stop(true)
                         .keyboard_click_on_key_down()
@@ -1147,7 +1158,7 @@ fn filter_lists_sheet(
                         .flex()
                         .items_center()
                         .gap(px(7.))
-                        .child(crate::pages::checkbox(
+                        .child(crate::pages::checkbox_mark(
                             SharedString::from(format!("list-box-{id}")),
                             on,
                             theme,

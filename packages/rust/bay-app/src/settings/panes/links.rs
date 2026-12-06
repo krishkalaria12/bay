@@ -514,6 +514,7 @@ fn little_bay(
         controls.push(super::shortcuts::shortcut_field(
             view,
             "littleBay",
+            "Open Little Bay from any app",
             combo,
             true,
             recording,
@@ -526,6 +527,7 @@ fn little_bay(
     let on = shortcut.is_some();
     controls.push(
         toggle("setting-littleBayShortcut", on, false, theme)
+            .aria_label("Open Little Bay from any app")
             .on_click({
                 let shell = shell.clone();
                 move |_, _, cx| {

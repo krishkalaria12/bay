@@ -31,6 +31,7 @@ pub(super) fn websites(
         move |_, cx| crate::library::open_library_page(&shell, None, Some("boosts"), cx),
     );
     let switch = toggle("setting-boosts", on, false, theme)
+        .aria_label("Boosts")
         .on_click(move |_, _, cx| {
             crate::library::change_boosts(cx, |d| {
                 d.set_on(!on);

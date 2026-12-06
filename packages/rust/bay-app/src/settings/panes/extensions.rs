@@ -81,6 +81,7 @@ fn enabled_switch(
         false,
         theme,
     )
+    .aria_label("Enable extension")
     .on_click(cx.listener(move |this, _, _, cx| {
         cx.stop_propagation();
         change(
@@ -390,6 +391,11 @@ fn details(
                 !enabled,
                 theme,
             )
+            .aria_label(if key == "pinned" {
+                "Pin to toolbar"
+            } else {
+                "Allow in Private Windows"
+            })
             .when(enabled, |t| {
                 t.on_click(cx.listener(move |this, _, _, cx| {
                     let mut args = json!({ "id": id });

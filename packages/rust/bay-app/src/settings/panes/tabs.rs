@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::checkbox;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
@@ -83,6 +82,7 @@ pub(super) fn tabs(
                     None,
                     Some(
                         toggle("setting-newTabPosition", new_tabs_on_top, false, theme)
+                            .aria_label(new_tab_title)
                             .on_click({
                                 let shell = shell.clone();
                                 move |_, _, cx| {
@@ -275,7 +275,12 @@ pub(super) fn tabs(
                         set_setting(&shell, "cleanUpInactiveTabsAfterHours", next, cx);
                     }
                 })
-                .child(checkbox("cleanup-box", on, theme))
+                .role(gpui::Role::CheckBox)
+                .aria_label("Clean up tabs I haven't used in:")
+                .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                .focusable().tab_stop(true).keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -363,6 +368,17 @@ fn layout_choice(
     };
     div()
         .id(SharedString::from(format!("layout-{layout}")))
+        .role(gpui::Role::RadioButton)
+        .aria_label(SharedString::from(title.to_owned()))
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .flex_1()
         .flex()
         .flex_col()

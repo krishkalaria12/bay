@@ -1380,6 +1380,12 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Reports an unavailable control to assistive technology.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
     /// Set the accessible label for this element.
     fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.interactivity().aria.label = Some(label.into());
@@ -2236,6 +2242,7 @@ impl Element for Div {
 pub(crate) struct AriaProperties {
     pub(crate) author_id: Option<SharedString>,
     pub(crate) label: Option<SharedString>,
+    pub(crate) disabled: bool,
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
@@ -2719,6 +2726,17 @@ impl Interactivity {
                 if style.visibility == Visibility::Hidden {
                     window.pointer_events_enabled = pointer_events;
                     return ((), element_state);
+                }
+
+                if window.a11y.is_active() && !self.click_listeners.is_empty()
+                    && (global_id.is_none() || self.override_role.is_none())
+                {
+                    window.a11y.unexposed_controls.push(serde_json::json!({
+                        "element_id": self.element_id.as_ref().map(ToString::to_string),
+                        "source_location": self.source_location().map(ToString::to_string),
+                        "reason": if global_id.is_none() { "missing id" } else { "missing role" },
+                        "bounds": { "x":bounds.origin.x.0,"y":bounds.origin.y.0,"width":bounds.size.width.0,"height":bounds.size.height.0 },
+                    }));
                 }
 
                 let mut tab_group = None;
@@ -3825,6 +3843,9 @@ impl Interactivity {
     }
 
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        if self.aria.disabled {
+            node.set_disabled();
+        }
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
         }
@@ -3888,10 +3909,10 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        if !self.aria.disabled && !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
         }
-        if self.tracked_focus_handle.is_some() || self.focusable {
+        if !self.aria.disabled && (self.tracked_focus_handle.is_some() || self.focusable) {
             node.add_action(accesskit::Action::Focus);
         }
         for (action, _) in &self.a11y_action_listeners {

@@ -222,7 +222,7 @@ impl BrowserWindow {
             pointer_in_peek: false,
             peek_hide: None,
             sidebar: sidebar::SidebarState::default(),
-            sidebar_focus: cx.focus_handle(),
+            sidebar_focus: cx.focus_handle().tab_stop(true),
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
@@ -816,6 +816,7 @@ impl BrowserWindow {
             ),
         };
         let look = LookInputs {
+            contrast: crate::a11y::increase_contrast(),
             app_dark: dark,
             ..Default::default()
         };
@@ -1327,6 +1328,7 @@ impl Render for BrowserWindow {
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
             )
+            .on_key_down(crate::a11y::tab_navigation)
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))

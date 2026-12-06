@@ -560,6 +560,7 @@ fn this_site(
     let blocker_toggle = site.blocker.filter(|b| b.enabled).map(|b| {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         toggle("site-blocker", !b.allowed, theme)
+            .aria_label("Block ads and trackers")
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 super::set_blocking(&shell, &tab, b.allowed, cx);
@@ -584,6 +585,7 @@ fn this_site(
                 .icon("chevron.left.forwardslash.chevron.right")
                 .accessory(Some(
                     toggle("site-developer-toggle", developer, theme)
+                        .aria_label("Developer Mode")
                         .on_click(move |_, _, cx| {
                             super::developer::toggle(&developer_shell, &developer_tab, cx)
                         })
@@ -646,6 +648,7 @@ fn boosts(
                         lit,
                         theme,
                     )
+                    .aria_label(SharedString::from(b.name.clone()))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         set_boost(&shell, &id, !lit, cx);
@@ -910,12 +913,17 @@ fn details(
     }
     let full_url = {
         let shell = shell.clone();
-        toggle("site-full-url", show_full_url, theme).on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            update_store(&shell, cx, |b| {
-                b.update_settings([("showFullUrl".to_owned(), serde_json::json!(!show_full_url))])
-            });
-        })
+        toggle("site-full-url", show_full_url, theme)
+            .aria_label("Show Full URL")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                update_store(&shell, cx, |b| {
+                    b.update_settings([(
+                        "showFullUrl".to_owned(),
+                        serde_json::json!(!show_full_url),
+                    )])
+                });
+            })
     };
     col.child(
         row("site-show-full-url", "Show Full URL")
@@ -969,10 +977,12 @@ fn media_rows(
     }
     if video && web && everywhere {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
-        let switch = toggle("site-auto-pip", auto, theme).on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            run_media(&shell, &tab, "autoPip", cx);
-        });
+        let switch = toggle("site-auto-pip", auto, theme)
+            .aria_label("Automatic Picture in Picture")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                run_media(&shell, &tab, "autoPip", cx);
+            });
         out.push(
             row("site-auto-pip-row", "Automatic Picture in Picture")
                 .icon("pip")

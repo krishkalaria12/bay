@@ -619,6 +619,7 @@ fn on(
                 }),
                 Some(
                     toggle("sync-relay", relay_on, relay_off, theme)
+                        .aria_label("Sync Through Bay’s Relay")
                         .when(!relay_off, |t| {
                             t.on_click(move |_, _, _| {
                                 if let Some(handle) = crate::sync::handle() {
@@ -676,6 +677,7 @@ fn on(
                     link.is_none(),
                     theme,
                 )
+                .aria_label(SharedString::from(name.to_owned()))
                 .when(link.is_some(), |t| {
                     t.on_click(move |_, _, _| {
                         if let Some(handle) = crate::sync::handle() {
@@ -730,6 +732,8 @@ fn on(
                             false,
                             theme,
                         )
+                        .aria_label(*title)
+                        .aria_description(*description)
                         .on_click(move |_, _, _| {
                             if let Some(handle) = crate::sync::handle() {
                                 handle.set_type(kind, !on);

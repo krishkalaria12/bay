@@ -130,6 +130,11 @@ fn switch(
         on.is_none(),
         theme,
     )
+    .aria_label(if cards {
+        "Save and fill payment methods"
+    } else {
+        "Save and fill addresses"
+    })
     .when(on.is_some(), |t| {
         t.on_click(cx.listener(move |this, _, _, cx| {
             let key = key.clone();

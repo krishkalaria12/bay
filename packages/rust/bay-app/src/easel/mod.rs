@@ -167,6 +167,7 @@ impl EaselPage {
         .detach();
         let field = cx.new(|cx| {
             let mut field = TextInput::new("", cx);
+            field.set_accessibility_label("Easel text", cx);
             field.set_multiline(4, cx);
             field
         });

@@ -4582,6 +4582,13 @@ impl Window {
                 viewport_size: self.viewport_size,
                 scale_factor: self.scale_factor,
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+                unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
+                keyboard_tab_stops: self
+                    .a11y
+                    .focus_ids
+                    .iter()
+                    .map(|(node, focus)| (*node, self.next_frame.tab_stops.is_tab_stop(focus)))
+                    .collect(),
             };
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);
@@ -8449,6 +8456,12 @@ impl Window {
     /// See the [accessibility guide](crate::_accessibility) for an overview.
     pub fn is_a11y_active(&self) -> bool {
         self.a11y.is_active()
+    }
+
+    /// Builds the real accessibility tree for in-process inspection without connecting assistive technology.
+    pub fn set_a11y_inspection_enabled(&mut self, enabled: bool) {
+        self.a11y.set_inspection_enabled(enabled);
+        self.refresh();
     }
 
     /// Debug representation of the last frame's accessibility information.

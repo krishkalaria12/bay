@@ -15,6 +15,8 @@ pub(crate) struct FrameDebugInfo {
     pub viewport_size: Size<Pixels>,
     pub scale_factor: f32,
     pub tab_stop_count: usize,
+    pub keyboard_tab_stops: FxHashMap<NodeId, bool>,
+    pub unexposed_controls: Vec<serde_json::Value>,
 }
 
 struct CapturedFrame {
@@ -23,6 +25,8 @@ struct CapturedFrame {
     window_title: Option<SharedString>,
     node_count: usize,
     tab_stop_count: usize,
+    keyboard_tab_stops: FxHashMap<NodeId, bool>,
+    unexposed_controls: Vec<serde_json::Value>,
     viewport_size: Size<Pixels>,
     scale_factor: f32,
 }
@@ -86,6 +90,8 @@ impl A11yDebug {
             window_title: window_title.cloned(),
             node_count: update.nodes.len(),
             tab_stop_count: frame.tab_stop_count,
+            keyboard_tab_stops: frame.keyboard_tab_stops,
+            unexposed_controls: frame.unexposed_controls,
             viewport_size: frame.viewport_size,
             scale_factor: frame.scale_factor,
         });
@@ -127,7 +133,19 @@ impl A11yDebug {
                 .unwrap_or_default();
             #[cfg(not(debug_assertions))]
             let provenance = NodeProvenance::default();
-            let value = node_to_json(*id, node, &ephemeral, &provenance);
+            let mut value = node_to_json(*id, node, &ephemeral, &provenance);
+            if let Some(map) = value.as_object_mut() {
+                map.insert(
+                    "tab_stop".into(),
+                    serde_json::json!(
+                        self.last_frame
+                            .as_ref()
+                            .and_then(|frame| frame.keyboard_tab_stops.get(id))
+                            .copied()
+                            .unwrap_or(false)
+                    ),
+                );
+            }
             nodes.insert(key, value);
         }
 
@@ -158,6 +176,7 @@ impl A11yDebug {
             "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
             "frame": frame,
             "nodes": nodes,
+            "unexposed_controls": self.last_frame.as_ref().map(|frame| &frame.unexposed_controls),
         });
         Some(serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string()))
     }
@@ -309,6 +328,17 @@ fn node_to_json(
         aria.insert("column_count".into(), json!(v));
     }
 
+    aria.insert("disabled".into(), json!(node.is_disabled()));
+    aria.insert(
+        "protected".into(),
+        json!(node.role() == accesskit::Role::PasswordInput),
+    );
+    if let Some(bounds) = node.bounds() {
+        map.insert(
+            "bounds".into(),
+            json!({"x":bounds.x0,"y":bounds.y0,"width":bounds.width(),"height":bounds.height()}),
+        );
+    }
     map.insert("aria".into(), serde_json::Value::Object(aria));
 
     serde_json::Value::Object(map)

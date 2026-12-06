@@ -364,6 +364,7 @@ pub fn toggle(
                 .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         })
         .role(gpui::Role::Switch)
+        .aria_disabled(disabled)
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {
@@ -405,6 +406,10 @@ pub fn setting_toggle(
         false,
         theme,
     )
+    .aria_label(SharedString::from(title.to_owned()))
+    .when_some(description, |d, hint| {
+        d.aria_description(SharedString::from(hint.to_owned()))
+    })
     .on_click(move |_, _, cx| set_setting(&shell, key, Value::Bool(!on), cx))
     .into_any_element();
     row(theme, title, description, Some(switch))
@@ -454,6 +459,11 @@ pub fn pop_up_row(
         min_width,
         theme,
     )
+    .aria_label(SharedString::from(title.to_owned()))
+    .aria_value(shown)
+    .when_some(description, |d, hint| {
+        d.aria_description(SharedString::from(hint.to_owned()))
+    })
     .on_click(move |_, _, cx| {
         let items: Vec<MenuItem> = options
             .iter()
@@ -497,7 +507,8 @@ pub fn pop_up_enabled(
                 .keyboard_click_on_key_down()
                 .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         })
-        .when(!enabled, |d| d.active(|style| style))
+        .aria_disabled(!enabled)
+        .when(!enabled, |d| d.tab_stop(false).active(|style| style))
 }
 
 /// The earlier panes' push button, with the same keyboard access as Button.
@@ -566,6 +577,8 @@ pub fn button(
         .text_size(px(13.))
         .text_color(ink)
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(title.to_owned()))
+        .aria_disabled(!enabled)
         .when(!enabled, |d| d.opacity(0.45))
         .when(enabled, |d| {
             d.focusable()

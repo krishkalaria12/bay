@@ -57,6 +57,7 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                             !ready,
                             theme,
                         )
+                        .aria_label("Check for updates automatically")
                         .when(ready, |d| {
                             d.on_click(move |_, _, cx| {
                                 updates::action(Action::AutomaticChecks(!checks), cx)
@@ -78,6 +79,7 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                             !state.downloads_enabled(),
                             theme,
                         )
+                        .aria_label("Automatically update Bay")
                         .when(state.downloads_enabled(), |d| {
                             d.on_click(move |_, _, cx| {
                                 updates::action(Action::AutomaticDownloads(!downloads), cx)
@@ -164,6 +166,7 @@ pub(super) fn spelling(
         return Vec::new();
     };
     let switch = toggle("setting-spellCheck", on, false, theme)
+        .aria_label("Check spelling as you type")
         .on_click(cx.listener(move |view, _, _, cx| {
             view.pane_state.spell_check = Some(!on);
             for profile in profiles(view, cx) {

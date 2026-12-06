@@ -620,8 +620,20 @@ fn toolbar_button(
         .justify_center()
         .rounded(px(7.))
         .role(Role::Button)
+        .aria_label(match symbol {
+            "chevron.left" => "Go Back",
+            "chevron.right" => "Go Forward",
+            "xmark" => "Stop",
+            "arrow.clockwise" => "Reload",
+            _ => "Auto-Hide Tabs",
+        })
+        .aria_disabled(!enabled)
         .when(enabled, |b| {
-            b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+            b.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
         .child(Icon::new(symbol).size(14.).color(color(if enabled {
@@ -1034,6 +1046,11 @@ fn prompt_button(
         .rounded(px(7.))
         .text_size(px(13.))
         .role(Role::Button)
+        .aria_label(SharedString::from(title.to_owned()))
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .when(primary, |b| {
             b.bg(color(&theme.go_button))
                 .text_color(color(&theme.go_button_text))
@@ -1247,6 +1264,10 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .gap(px(20.))
                 .role(Role::Button)
                 .aria_label("Open search")
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .child(
                     div()
                         .size(px(48.))
@@ -1667,13 +1688,19 @@ fn text_button(
         .text_size(px(12.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .role(Role::Button)
+        .aria_label(title)
+        .aria_disabled(!enabled)
         .text_color(color(if enabled {
             &theme.text_primary
         } else {
             &theme.icon_disabled
         }))
         .when(enabled, |b| {
-            b.hover(|b| b.bg(color(&theme.toolbar_hover)))
+            b.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
         .child(title)

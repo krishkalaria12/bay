@@ -82,6 +82,13 @@ pub(super) fn appearance(
                 color(form.group_border)
             })
             .role(gpui::Role::RadioButton)
+            .aria_label(title)
+            .aria_description(detail)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
             .focusable()
             .tab_stop(true)
             .keyboard_click_on_key_down()

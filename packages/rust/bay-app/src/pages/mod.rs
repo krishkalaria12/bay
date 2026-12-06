@@ -87,6 +87,7 @@ impl Pages {
 /// The window's colours, as its chrome has them.
 pub fn page_theme(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &App) -> Theme {
     let look = bay_theme::LookInputs {
+        contrast: crate::a11y::increase_contrast(),
         app_dark: matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -267,7 +268,9 @@ pub fn button(
     primary: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    button_frame(id, primary, theme).child(SharedString::from(title.to_owned()))
+    button_frame(id, primary, theme)
+        .aria_label(SharedString::from(title.to_owned()))
+        .child(SharedString::from(title.to_owned()))
 }
 
 /// A push button's box, fills and type, without its title.
@@ -307,6 +310,10 @@ fn button_frame(id: impl Into<gpui::ElementId>, primary: bool, theme: &Theme) ->
         .text_size(px(13.))
         .text_color(text)
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
 }
 
 /// A push button with a symbol before its title (Button's `icon`).
@@ -352,6 +359,10 @@ pub fn icon_button(
         .hover(move |d| d.bg(hover))
         .active(move |d| d.bg(pressed))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .aria_label(tooltip)
         .child(Icon::new(icon).size(size).color(color(&theme.icon)))
 }
@@ -381,6 +392,19 @@ pub fn pop_up(
         .border(px(1.))
         .border_color(color(form.control_border))
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(
+            if title.is_empty() {
+                "Choose an option"
+            } else {
+                title
+            }
+            .to_owned(),
+        ))
+        .aria_value(SharedString::from(title.to_owned()))
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .child(
             div()
                 .flex_1()
@@ -408,6 +432,21 @@ pub fn pop_up(
 
 /// A checkbox (settings/controls.tsx Checkbox).
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    checkbox_mark(id, on, theme)
+        .role(gpui::Role::CheckBox)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+}
+
+/// The check's drawing when a labelled parent row owns its accessibility and input.
+pub fn checkbox_mark(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
     let form = form_colors(theme.dark);
     div()
         .id(id.into())
@@ -421,12 +460,6 @@ pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stat
             d.border(px(1.))
                 .border_color(color(form.control_border))
                 .bg(color(form.control))
-        })
-        .role(gpui::Role::CheckBox)
-        .aria_toggled(if on {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
         })
         .when(on, |d| {
             d.child(

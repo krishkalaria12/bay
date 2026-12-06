@@ -1635,6 +1635,7 @@ impl Render for CommandBar {
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
             );
             let look = bay_theme::LookInputs {
+                contrast: crate::a11y::increase_contrast(),
                 app_dark: dark,
                 ..Default::default()
             };

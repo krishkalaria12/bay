@@ -264,8 +264,16 @@ impl SettingsWindow {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| TextInput::new("Search", cx));
-        let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
+        let search = cx.new(|cx| {
+            let mut field = TextInput::new("Search", cx);
+            field.set_accessibility_label("Search Settings", cx);
+            field
+        });
+        let awake_field = cx.new(|cx| {
+            let mut field = TextInput::new("example.com", cx);
+            field.set_accessibility_label("Always keep these sites awake", cx);
+            field
+        });
         controls::remember_field(&awake_field);
         for field in [&search, &awake_field] {
             cx.subscribe_in(
@@ -762,6 +770,7 @@ impl SettingsWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
+            contrast: crate::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark

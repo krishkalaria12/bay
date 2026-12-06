@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::flow::ImportFlow;
-use crate::pages::{checkbox, pop_up};
+use crate::pages::pop_up;
 
 pub struct ImportWindow {
     pub flow: Entity<ImportFlow>,
@@ -78,6 +78,7 @@ impl ImportWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
+            contrast: crate::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -1209,7 +1210,21 @@ fn labelled_checkbox(
         .items_center()
         .gap(px(6.))
         .role(gpui::Role::CheckBox)
-        .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .aria_label(SharedString::from(label.to_owned()))
+        .child(crate::pages::checkbox_mark(
+            SharedString::from(format!("{id}-box")),
+            on,
+            theme,
+        ))
         .child(
             div()
                 .text_size(px(13.))
@@ -1238,7 +1253,21 @@ fn select_row(
         .border(px(1.))
         .border_color(color(form.group_border))
         .role(gpui::Role::CheckBox)
-        .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .aria_label(SharedString::from(title.to_owned()))
+        .child(crate::pages::checkbox_mark(
+            SharedString::from(format!("{id}-box")),
+            on,
+            theme,
+        ))
         .child(icon)
         .child(
             div()

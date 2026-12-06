@@ -98,6 +98,7 @@ pub(super) fn general(
             .then_some("Allow it in System Settings › General › Login Items."),
         Some(
             toggle("setting-launchAtLogin", on, false, theme)
+                .aria_label("Open Bay at login")
                 .on_click(cx.listener(move |_, _, _, cx| {
                     set_login_item(!on);
                     cx.notify();

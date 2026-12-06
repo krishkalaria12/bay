@@ -545,6 +545,8 @@ impl RowContext {
                     .h(px(self.metrics.tile as f32))
                     .rounded(px(10.))
                     .role(Role::Tab)
+                    .aria_selected(selected)
+                    .when(self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str()), |tile| tile.aria_active_descendant())
                     .aria_label(SharedString::from(title.clone()))
                     .map(|t| {
                         if glass {
@@ -634,6 +636,8 @@ impl RowContext {
                                 .items_center()
                                 .justify_center()
                                 .role(Role::Button)
+        .focusable().tab_stop(true).keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                                 .aria_label("Back to Pinned URL")
                                 .tooltip(bay_widgets::tooltip("Back to Pinned URL (⌘↩)"))
                                 .child(
@@ -739,6 +743,10 @@ impl RowContext {
             .rounded(px(10.))
             .hover(|d| d.bg(color(&theme.tab_hover)))
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{} {name}",
                 if folded { "Expand" } else { "Fold" }
@@ -808,6 +816,10 @@ impl RowContext {
                     })
                     .active(|d| d.bg(color(&theme.tab_pressed)))
                     .role(Role::Button)
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                     .aria_label(SharedString::from(format!("{name} menu")))
                     .tooltip(bay_widgets::tooltip("Space menu"))
                     .child(
@@ -896,7 +908,11 @@ impl RowContext {
                     .active(|row| row.bg(color(&theme.tab_pressed)))
             })
             .when(into, |row| row.bg(color(&theme.tab_pressed)));
-        keyboard_ring(frame, keyboard, theme)
+        keyboard_ring(
+            frame.when(keyboard, |row| row.aria_active_descendant()),
+            keyboard,
+            theme,
+        )
     }
 
     fn tab(&self, r: &Row, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
@@ -945,6 +961,7 @@ impl RowContext {
         let frame = self
             .row_frame(&r.key, selected)
             .role(Role::Tab)
+            .aria_selected(selected)
             .aria_label(SharedString::from(title.clone()))
             .when(multi, |row| {
                 row.bg(tokens.multi_selected)
@@ -958,6 +975,16 @@ impl RowContext {
                 row.child(
                     div()
                         .id(SharedString::from(format!("mute:{tab_id}")))
+                        .role(Role::Button)
+                        .aria_label(if tab.muted {
+                            "Unmute Site"
+                        } else {
+                            "Mute Site"
+                        })
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                         .ml(px(6.))
                         .w(px(18.))
                         .h(px(16.))
@@ -1072,6 +1099,13 @@ impl RowContext {
                 (self.shell.clone(), self.window_id.clone(), tab.clone());
             let pane = div()
                 .id(SharedString::from(format!("split-pane:{tab}")))
+                .role(Role::Tab)
+                .aria_label(name.clone())
+                .aria_selected(pane_active)
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .flex_1()
                 .min_w_0()
                 .h(px(self.metrics.row as f32 - 6.))
@@ -1186,6 +1220,10 @@ impl RowContext {
         };
         self.row_frame(&r.key, false)
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{name}, {}",
                 if collapsed { "collapsed" } else { "expanded" }
@@ -1325,6 +1363,10 @@ impl RowContext {
         };
         self.row_frame(&r.key, false)
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{name}, {}",
                 if collapsed { "collapsed" } else { "expanded" }
@@ -1389,6 +1431,7 @@ impl RowContext {
         let keyboard = self.keyboard_row.as_deref() == Some("new-tab");
         let row = div()
             .id("new-tab")
+            .when(keyboard, |row| row.aria_active_descendant())
             .group("new-tab")
             .relative()
             .h(px(self.metrics.row as f32))
@@ -1406,6 +1449,10 @@ impl RowContext {
             })
             .active(|row| row.bg(tokens.new_tab_pressed))
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label("New Tab")
             .child(
                 div()
@@ -1449,6 +1496,10 @@ impl RowContext {
                     .hover(|b| b.bg(color(&theme.toolbar_hover)))
                     .active(|b| b.bg(color(&theme.toolbar_pressed)))
                     .role(Role::Button)
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                     .aria_label("Open and recently closed tabs")
                     .tooltip(bay_widgets::tooltip("Open and recently closed tabs"))
                     .child(
@@ -1590,6 +1641,10 @@ fn icon_button(
         .active(|b| b.bg(color(&theme.toolbar_pressed)))
         .role(Role::Button)
         .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .tooltip(bay_widgets::tooltip(label))
         .child(
             Icon::new(symbol)

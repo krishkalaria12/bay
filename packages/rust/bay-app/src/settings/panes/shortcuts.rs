@@ -70,6 +70,7 @@ pub(super) fn start_recording(
 pub(super) fn shortcut_field(
     view: &SettingsWindow,
     field_id: &str,
+    label: &str,
     combo: &Combo,
     remappable: bool,
     recording: bool,
@@ -131,6 +132,9 @@ pub(super) fn shortcut_field(
             form.control_border
         }))
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(format!("Shortcut for {label}")))
+        .aria_value(SharedString::from(text.clone()))
+        .aria_description("Press to record a shortcut")
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
@@ -243,6 +247,7 @@ fn action_row(
     controls.push(shortcut_field(
         view,
         &item.id,
+        &item.title,
         &effective(item, overrides),
         item.remappable,
         recording,

@@ -111,6 +111,12 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .items_center()
             .gap(px(5.))
             .role(gpui::Role::RadioButton)
+            .aria_label(*name)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
             .focusable()
             .tab_stop(true)
             .keyboard_click_on_key_down()

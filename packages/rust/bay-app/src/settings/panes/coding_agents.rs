@@ -11,7 +11,6 @@ use gpui::{
 };
 
 use super::parts::{self, push_button};
-use crate::pages::checkbox;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, row};
@@ -105,6 +104,14 @@ fn check(
 ) -> AnyElement {
     div()
         .id(SharedString::from(id.clone()))
+        .role(gpui::Role::CheckBox)
+        .aria_label(SharedString::from(label.to_owned()))
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .aria_disabled(disabled)
         .flex()
         .items_center()
         .gap(px(7.))
@@ -117,7 +124,11 @@ fn check(
                 .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
                 .on_click(move |_, _, cx| pressed(cx))
         })
-        .child(checkbox(SharedString::from(format!("{id}-box")), on, theme))
+        .child(crate::pages::checkbox_mark(
+            SharedString::from(format!("{id}-box")),
+            on,
+            theme,
+        ))
         .child(SharedString::from(label.to_owned()))
         .into_any_element()
 }

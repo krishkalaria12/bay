@@ -471,6 +471,7 @@ fn history_row(
                         selected,
                         theme,
                     )
+                    .aria_label(SharedString::from(format!("Select {}", entry.title)))
                     .on_click({
                         let toggle = toggle.clone();
                         move |_, _, cx| {

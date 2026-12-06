@@ -222,6 +222,7 @@ impl CaptureLayer {
             tab.map(|t| t.window_id.as_str()),
             None,
             &bay_theme::LookInputs {
+                contrast: crate::a11y::increase_contrast(),
                 app_dark: dark,
                 ..Default::default()
             },

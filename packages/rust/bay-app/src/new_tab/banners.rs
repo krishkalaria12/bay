@@ -119,6 +119,10 @@ fn close(view: &BrowserWindow, theme: &Theme, check_in: bool) -> AnyElement {
         .justify_center()
         .tooltip(bay_widgets::tooltip("Dismiss"))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .aria_label("Dismiss")
         .on_click(move |_, _, cx| {
             leave(&shell, &view_id, check_in, false, None, cx);
@@ -159,6 +163,10 @@ fn action(view: &BrowserWindow, theme: &Theme, share: bool) -> AnyElement {
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(color(if theme.dark { "#FFFFFFD9" } else { "#000000CC" }))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .aria_label(title)
         .on_click(move |_, _, cx| {
             leave(&shell, &window, false, false, Some(share), cx);
@@ -259,6 +267,10 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
                     .items_center()
                     .gap(px(10.))
                     .role(gpui::Role::Button)
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                     .aria_label("How are you liking Bay? Leave us feedback")
                     .on_click(move |_, _, cx| {
                         leave(&shell, &w, true, true, None, cx);

@@ -1,6 +1,8 @@
 //! The desktop app's building blocks in GPUI (docs/gpui-desktop-plan.html, Phase 1 "Primitives"): symbols, a text
 //! field with IME, and the theme's colours (bay-theme) as GPUI's.
 
+pub mod a11y;
+
 #[cfg(target_os = "macos")]
 mod backdrop;
 #[cfg(target_os = "macos")]

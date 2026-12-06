@@ -12,7 +12,8 @@ use bay_widgets::text_input::TextInput;
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
@@ -148,6 +149,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
         false,
         theme,
     )
+    .aria_label(SharedString::from(manifest.name.clone()))
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
     let icon = div()
@@ -223,6 +225,10 @@ fn setting_row(
                 false,
                 theme,
             )
+            .aria_label(SharedString::from(setting.title.clone()))
+            .when_some(about, |d, hint| {
+                d.aria_description(SharedString::from(hint.to_owned()))
+            })
             .on_click(move |_, _, cx| set(&pid, &key, json!(!on), cx))
             .into_any_element()
         }

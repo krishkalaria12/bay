@@ -145,9 +145,11 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    inspection_enabled: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    pub(crate) unexposed_controls: Vec<serde_json::Value>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -173,9 +175,11 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            inspection_enabled: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
+            unexposed_controls: Vec::new(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -210,7 +214,12 @@ impl A11y {
     /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
     /// for more commentary.
     pub(crate) fn sync_active_flag(&mut self) {
-        self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+        self.active_this_frame = self.is_enabled()
+            && (self.inspection_enabled || self.active_flag.load(Ordering::SeqCst));
+    }
+
+    pub(crate) fn set_inspection_enabled(&mut self, enabled: bool) {
+        self.inspection_enabled = enabled;
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
@@ -275,6 +284,7 @@ impl A11y {
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.node_bounds.clear();
+        self.unexposed_controls.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }
@@ -656,6 +666,19 @@ mod tests {
         let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
         a11y.begin_frame();
         a11y
+    }
+
+    #[test]
+    fn inspection_does_not_activate_the_platform_adapter() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut a11y = A11y::new(flag.clone(), false, None);
+        a11y.set_inspection_enabled(true);
+        a11y.sync_active_flag();
+        assert!(a11y.is_active());
+        assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));
+        a11y.set_inspection_enabled(false);
+        a11y.sync_active_flag();
+        assert!(!a11y.is_active());
     }
 
     #[test]

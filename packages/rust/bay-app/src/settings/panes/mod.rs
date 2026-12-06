@@ -100,6 +100,7 @@ pub(super) fn choice_card(
         .items_center()
         .gap(px(7.))
         .role(gpui::Role::RadioButton)
+        .aria_label(SharedString::from(title.to_owned()))
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()

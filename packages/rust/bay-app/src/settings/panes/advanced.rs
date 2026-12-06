@@ -82,6 +82,7 @@ pub(super) fn advanced(
                     Some("On an empty bookmarks bar."),
                     Some(
                         toggle("setting-showBookmarksImport", show_import, false, theme)
+                            .aria_label("Show the Import bookmarks button")
                             .on_click({
                                 let shell = shell.clone();
                                 move |_, _, cx| {

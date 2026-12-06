@@ -553,6 +553,7 @@ impl Render for Editor {
             Some(&self.window),
             None,
             &bay_theme::LookInputs {
+                contrast: crate::a11y::increase_contrast(),
                 app_dark: matches!(
                     window.appearance(),
                     gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark

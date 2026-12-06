@@ -39,6 +39,11 @@ fn update(patch: Value, cx: &mut App) {
 
 fn switch(id: &'static str, on: bool, key: &'static str, theme: &Theme) -> AnyElement {
     toggle(id, on, false, theme)
+        .aria_label(match id {
+            "setting-calendarPreviewTabs" => "Calendar",
+            "setting-calendarTimeToNext" => "Show time to next meeting",
+            _ => "Show calendar preview",
+        })
         .on_click(move |_, _, cx| update(json!({ key: !on }), cx))
         .into_any_element()
 }
@@ -148,6 +153,13 @@ fn calendar_list(
         let shown = !settings.hidden_calendar_ids.contains(&id);
         let check = div()
             .id(SharedString::from(format!("calendar-{id}")))
+            .role(gpui::Role::CheckBox)
+            .aria_label(SharedString::from(name.clone()))
+            .aria_toggled(if shown {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
             .focusable()
             .tab_stop(true)
             .keyboard_click_on_key_down()
@@ -166,7 +178,7 @@ fn calendar_list(
                     cx.refresh_windows();
                 }
             })
-            .child(crate::pages::checkbox(
+            .child(crate::pages::checkbox_mark(
                 SharedString::from(format!("calendar-box-{id}")),
                 shown,
                 theme,

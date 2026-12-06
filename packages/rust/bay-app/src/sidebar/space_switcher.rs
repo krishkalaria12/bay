@@ -67,6 +67,10 @@ pub fn render(
                 .scale(if lifted { 1.15 } else { 1. })
                 .group("space-cell")
                 .role(Role::Button)
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .aria_label(SharedString::from(name.clone()))
                 .when(!lifted, |d| d.tooltip(bay_widgets::tooltip(name.clone())))
                 .on_mouse_down(

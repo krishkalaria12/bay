@@ -679,6 +679,7 @@ fn theme_of(shell: &Shell, tab_id: &str, cx: &App) -> bay_theme::Theme {
         tab.map(|t| t.window_id.as_str()),
         tab.map(|t| t.space_id.as_str()),
         &bay_theme::LookInputs {
+            contrast: crate::a11y::increase_contrast(),
             app_dark: dark,
             ..Default::default()
         },

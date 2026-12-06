@@ -168,6 +168,7 @@ fn launch() {
     }
     let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
+        crate::a11y::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
@@ -1651,6 +1652,7 @@ impl Shell {
             // its key bindings and text fields, as the keyboard does (and never into another app).
             changed = harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
+                    "a11y" => Some(Ok(crate::a11y::dev(command, cx))),
                     "overlays" => {
                         let shell = cx.entity();
                         Some(Ok(crate::overlay_probe::dev(&shell, command, cx)))

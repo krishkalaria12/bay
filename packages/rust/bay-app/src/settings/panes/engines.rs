@@ -206,6 +206,7 @@ pub(super) fn pane(
         vec![add],
     ));
     let stream_switch = toggle("setting-streamingInWebKit", streaming, !automatic, theme)
+        .aria_label("Streaming sites")
         .when(automatic, |d| {
             d.on_click({
                 let shell = shell.clone();
@@ -296,6 +297,7 @@ pub(super) fn pane(
             theme,
             row(theme, "How engines differ", None, None),
         )
+        .aria_label("How engines differ")
         .on_click(cx.listener(|view, _, _, cx| {
             view.pane_state.engine_differences = true;
             cx.notify();

@@ -2,6 +2,8 @@
 //! in them, and the store (bay-state) is the React Native app's, read and written in place.
 
 #[cfg(target_os = "macos")]
+mod a11y;
+#[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
 mod ask;

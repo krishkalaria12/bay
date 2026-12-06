@@ -66,6 +66,7 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    accessibility_label: Option<SharedString>,
     placeholder_color: Option<gpui::Hsla>,
     placeholder_offset_y: f32,
     selection_color: Option<gpui::Hsla>,
@@ -102,6 +103,7 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
+            accessibility_label: None,
             placeholder_color: None,
             placeholder_offset_y: 0.,
             selection_color: None,
@@ -263,6 +265,19 @@ impl TextInput {
     pub fn set_placeholder_offset(&mut self, offset_y: f32, cx: &mut Context<Self>) {
         if self.placeholder_offset_y != offset_y {
             self.placeholder_offset_y = offset_y;
+            cx.notify();
+        }
+    }
+
+    /// Names a field independently of its editable contents and placeholder.
+    pub fn set_accessibility_label(
+        &mut self,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let label = label.into();
+        if self.accessibility_label.as_ref() != Some(&label) {
+            self.accessibility_label = Some(label);
             cx.notify();
         }
     }
@@ -962,6 +977,36 @@ impl Render for TextInput {
         let line = f32::from(self.line_height());
         let padding = self.metrics.map_or(4., |m| m.1);
         div()
+            .id("text-input")
+            .role(if self.masked {
+                gpui::Role::PasswordInput
+            } else if self.rows > 1 {
+                gpui::Role::MultilineTextInput
+            } else {
+                gpui::Role::TextInput
+            })
+            .aria_label(
+                self.accessibility_label
+                    .clone()
+                    .unwrap_or_else(|| self.placeholder.clone()),
+            )
+            .aria_placeholder(self.placeholder.clone())
+            .aria_value(if self.masked {
+                display::text(&self.content, true)
+            } else {
+                self.content.to_string()
+            })
+            .on_a11y_action(gpui::AccessibleAction::SetValue, {
+                let input = cx.entity();
+                move |data, window, cx| {
+                    if let Some(gpui::accesskit::ActionData::Value(value)) = data {
+                        input.update(cx, |this, cx| {
+                            let end = this.content.encode_utf16().count();
+                            this.replace_text_in_range(Some(0..end), value, window, cx);
+                        });
+                    }
+                }
+            })
             .flex()
             .key_context(if self.rows > 1 {
                 "TextInput MultilineTextInput"

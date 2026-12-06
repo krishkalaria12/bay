@@ -407,8 +407,17 @@ fn pin_dialog(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindo
                         .gap(px(10.))
                         .py(px(6.))
                         .role(Role::CheckBox)
+                        .aria_toggled(if pinned {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                         .aria_label(SharedString::from(ext.name.clone()))
-                        .child(crate::pages::checkbox(
+                        .child(crate::pages::checkbox_mark(
                             SharedString::from(format!("pin-check:{}", ext.id)),
                             pinned,
                             theme,
