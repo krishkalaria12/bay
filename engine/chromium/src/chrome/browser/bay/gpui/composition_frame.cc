@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -98,13 +99,20 @@ std::optional<PageGeometry> ComputePageGeometry(const nncore_gpui_placement& p,
   return geometry;
 }
 
+bool IsValidFrameParams(const FrameParams& params) {
+  return params.generation && params.pixel_width && params.pixel_height &&
+         params.pixel_width <= 16384 && params.pixel_height <= 16384 &&
+         Positive(params.scale_factor) && params.scale_factor >= 0.25f &&
+         params.scale_factor <= 16 &&
+         static_cast<size_t>(params.pixel_width) * 4 <=
+             kMaxFrameBytes / params.pixel_height;
+}
+
 bool IsValidFrame(const nncore_gpui_frame& frame) {
   if (frame.abi_version != NNCORE_GPUI_COMPOSITION_ABI_VERSION ||
-      !frame.generation || !frame.pixel_width || !frame.pixel_height ||
-      frame.pixel_width > 16384 || frame.pixel_height > 16384 ||
-      !Positive(frame.scale_factor) || frame.scale_factor < 0.25f ||
-      frame.scale_factor > 16 || !frame.rgba ||
-      frame.placement_count > kMaxPlacements ||
+      !IsValidFrameParams({frame.generation, frame.pixel_width,
+                           frame.pixel_height, frame.scale_factor}) ||
+      !frame.rgba || frame.placement_count > kMaxPlacements ||
       (frame.placement_count && !frame.placements)) {
     return false;
   }
@@ -159,27 +167,96 @@ OwnedFrame CopyFrame(const nncore_gpui_frame& frame) {
   return owned;
 }
 
-FrameBudget::Lease::Lease(std::shared_ptr<std::atomic_size_t> count)
-    : count_(std::move(count)) {}
+struct FrameBudget::State {
+  explicit State(std::function<void()> post)
+      : post_resource_ready(std::move(post)) {}
+  std::atomic_size_t count{0};
+  std::atomic_bool notification_pending{false};
+  std::function<void()> post_resource_ready;
+};
+
+FrameBudget::Lease::Lease(std::shared_ptr<State> state)
+    : state_(std::move(state)) {}
 
 FrameBudget::Lease::~Lease() {
-  count_->fetch_sub(1);
+  state_->count.fetch_sub(1);
+  if (state_->post_resource_ready &&
+      !state_->notification_pending.exchange(true)) {
+    state_->post_resource_ready();
+  }
 }
 
-FrameBudget::FrameBudget() : count_(std::make_shared<std::atomic_size_t>(0)) {}
+FrameBudget::FrameBudget(std::function<void()> post_resource_ready)
+    : state_(std::make_shared<State>(std::move(post_resource_ready))) {}
+
+void FrameBudget::SetResourceReadyPoster(
+    std::function<void()> post_resource_ready) {
+  state_->post_resource_ready = std::move(post_resource_ready);
+}
 
 std::shared_ptr<FrameBudget::Lease> FrameBudget::TryAcquire() {
-  size_t count = count_->load();
+  size_t count = state_->count.load();
   while (count < kMaxFramesInFlight) {
-    if (count_->compare_exchange_weak(count, count + 1)) {
-      return std::make_shared<Lease>(count_);
+    if (state_->count.compare_exchange_weak(count, count + 1)) {
+      return std::shared_ptr<Lease>(new Lease(state_));
     }
   }
   return nullptr;
 }
 
 size_t FrameBudget::in_flight() const {
-  return count_->load();
+  return state_->count.load();
+}
+
+void FrameBudget::AcknowledgeRelease() {
+  state_->notification_pending.store(false);
+}
+
+FrameReservations::FrameReservations(FrameBudget& budget) : budget_(budget) {}
+
+ReserveResult FrameReservations::Reserve(const FrameParams& params,
+                                         uint64_t last_generation) {
+  if (pending_ || !IsValidFrameParams(params) ||
+      params.generation <= last_generation) {
+    return {};
+  }
+  auto lease = budget_.TryAcquire();
+  if (!lease) {
+    return {ReserveStatus::kDeferred, 0};
+  }
+  static std::atomic_uint64_t next_token{1};
+  uint64_t token = next_token.load();
+  do {
+    // Refuse further reservations rather than wrapping to a reusable token.
+    if (token == std::numeric_limits<uint64_t>::max()) {
+      return {};
+    }
+  } while (!next_token.compare_exchange_weak(token, token + 1));
+  pending_ = Pending{token, params, std::move(lease)};
+  return {ReserveStatus::kReady, token};
+}
+
+std::shared_ptr<FrameBudget::Lease> FrameReservations::Consume(
+    uint64_t token,
+    const FrameParams& params) {
+  if (!pending_ || token != pending_->token) {
+    return nullptr;
+  }
+  auto pending = std::move(*pending_);
+  pending_.reset();
+  return params == pending.params ? std::move(pending.lease) : nullptr;
+}
+
+bool FrameReservations::Cancel(uint64_t token) {
+  if (!pending_ || token != pending_->token) {
+    return false;
+  }
+  CancelAll();
+  return true;
+}
+
+void FrameReservations::CancelAll() {
+  pending_.reset();
 }
 
 }  // namespace bay::gpui

@@ -1,7 +1,9 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/gpui/composition_frame.h"
 
+#include <functional>
 #include <limits>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -240,6 +242,198 @@ TEST(CompositionBudgetTest, LeaseCanOutliveDestroyedHostBudget) {
     EXPECT_EQ(1u, budget.in_flight());
   }
   retained.reset();
+}
+
+TEST(CompositionReservationTest, ValidatesParamsBeforeTakingCapacity) {
+  const FrameParams valid{1, 2, 3, 2};
+  EXPECT_TRUE(IsValidFrameParams(valid));
+  for (auto invalid : {FrameParams{0, 2, 3, 2},
+                       {1, 0, 3, 2},
+                       {1, 2, 0, 2},
+                       {1, 16385, 1, 2},
+                       {1, 16384, 16384, 2},
+                       {1, 2, 3, 0.125f},
+                       {1, 2, 3, 17},
+                       {1, 2, 3, std::numeric_limits<float>::quiet_NaN()}}) {
+    FrameBudget budget;
+    FrameReservations reservations(budget);
+    EXPECT_FALSE(IsValidFrameParams(invalid));
+    auto result = reservations.Reserve(invalid, 0);
+    EXPECT_EQ(ReserveStatus::kUnavailable, result.status);
+    EXPECT_EQ(0u, result.token);
+    EXPECT_EQ(0u, budget.in_flight());
+  }
+}
+
+TEST(CompositionReservationTest, ConsumesReservedLeaseWithoutAcquiringAgain) {
+  FrameBudget budget;
+  FrameReservations reservations(budget);
+  auto first = budget.TryAcquire();
+  auto second = budget.TryAcquire();
+  const FrameParams params{2, 2, 3, 2};
+  const auto reserved = reservations.Reserve(params, 1);
+  ASSERT_EQ(ReserveStatus::kReady, reserved.status);
+  EXPECT_NE(0u, reserved.token);
+  EXPECT_EQ(kMaxFramesInFlight, budget.in_flight());
+  EXPECT_FALSE(budget.TryAcquire());
+  auto submitted = reservations.Consume(reserved.token, params);
+  ASSERT_TRUE(submitted);
+  EXPECT_FALSE(reservations.has_pending());
+  EXPECT_EQ(kMaxFramesInFlight, budget.in_flight());
+  EXPECT_FALSE(reservations.Consume(reserved.token, params));
+  EXPECT_FALSE(reservations.Cancel(reserved.token));
+  auto sync_completion = submitted;
+  submitted.reset();
+  EXPECT_EQ(kMaxFramesInFlight, budget.in_flight());
+  sync_completion.reset();
+  EXPECT_EQ(2u, budget.in_flight());
+}
+
+TEST(CompositionReservationTest, RejectsStaleGenerationAndExclusiveReserve) {
+  FrameBudget budget;
+  FrameReservations reservations(budget);
+  const FrameParams params{5, 2, 3, 2};
+  EXPECT_EQ(ReserveStatus::kUnavailable,
+            reservations.Reserve(params, 5).status);
+  EXPECT_EQ(ReserveStatus::kUnavailable,
+            reservations.Reserve(params, 6).status);
+  EXPECT_EQ(0u, budget.in_flight());
+  auto reserved = reservations.Reserve(params, 4);
+  ASSERT_EQ(ReserveStatus::kReady, reserved.status);
+  EXPECT_EQ(ReserveStatus::kUnavailable,
+            reservations.Reserve(params, 4).status);
+  EXPECT_EQ(1u, budget.in_flight());
+  EXPECT_TRUE(reservations.Consume(reserved.token, params));
+}
+
+TEST(CompositionReservationTest, MatchingTokenRequiresExactParams) {
+  FrameBudget budget;
+  FrameReservations reservations(budget);
+  const FrameParams params{2, 2, 3, 2};
+  for (const auto mismatch :
+       {FrameParams{3, 2, 3, 2}, {2, 3, 3, 2}, {2, 2, 4, 2}, {2, 2, 3, 1}}) {
+    auto reserved = reservations.Reserve(params, 1);
+    ASSERT_EQ(ReserveStatus::kReady, reserved.status);
+    EXPECT_FALSE(reservations.Consume(reserved.token, mismatch));
+    EXPECT_FALSE(reservations.has_pending());
+    EXPECT_EQ(0u, budget.in_flight());
+    EXPECT_FALSE(reservations.Consume(reserved.token, params));
+  }
+}
+
+TEST(CompositionReservationTest, CancellationRejectsStaleAndForeignTokens) {
+  FrameBudget budget;
+  FrameReservations reservations(budget);
+  FrameReservations other_host(budget);
+  const FrameParams params{1, 2, 3, 2};
+  auto first = reservations.Reserve(params, 0);
+  auto other = other_host.Reserve(params, 0);
+  ASSERT_EQ(ReserveStatus::kReady, first.status);
+  ASSERT_EQ(ReserveStatus::kReady, other.status);
+  EXPECT_NE(first.token, other.token);
+  EXPECT_FALSE(reservations.Cancel(0));
+  EXPECT_FALSE(reservations.Cancel(other.token));
+  EXPECT_FALSE(reservations.Consume(other.token, params));
+  EXPECT_TRUE(reservations.has_pending());
+  EXPECT_TRUE(reservations.Cancel(first.token));
+  EXPECT_FALSE(reservations.Cancel(first.token));
+  auto second = reservations.Reserve(params, 0);
+  EXPECT_NE(first.token, second.token);
+  EXPECT_FALSE(reservations.Consume(first.token, params));
+  EXPECT_EQ(2u, budget.in_flight());
+  reservations.CancelAll();  // Resize/shutdown invalidates every token.
+  EXPECT_FALSE(reservations.Consume(second.token, params));
+  EXPECT_EQ(1u, budget.in_flight());
+}
+
+TEST(CompositionBudgetTest, FullPoolReleaseQueuesOneWakeAndRearms) {
+  std::vector<std::function<void()>> tasks;
+  size_t callbacks = 0;
+  FrameBudget budget;
+  budget.SetResourceReadyPoster([&] {
+    tasks.push_back([&] {
+      budget.AcknowledgeRelease();
+      ++callbacks;
+    });
+  });
+  FrameReservations reservations(budget);
+  auto first = budget.TryAcquire();
+  auto second = budget.TryAcquire();
+  auto third = budget.TryAcquire();
+  const FrameParams params{1, 2, 3, 2};
+  const auto deferred = reservations.Reserve(params, 0);
+  EXPECT_EQ(ReserveStatus::kDeferred, deferred.status);
+  EXPECT_EQ(0u, deferred.token);
+  first.reset();
+  second.reset();
+  EXPECT_EQ(0u, callbacks);
+  ASSERT_EQ(1u, tasks.size());
+  auto wake = std::move(tasks.back());
+  tasks.clear();
+  wake();
+  EXPECT_EQ(1u, callbacks);
+  const auto reserved = reservations.Reserve(params, 0);
+  EXPECT_EQ(ReserveStatus::kReady, reserved.status);
+  EXPECT_TRUE(reservations.Cancel(reserved.token));
+  third.reset();
+  EXPECT_EQ(1u, callbacks);
+  ASSERT_EQ(1u, tasks.size());
+  tasks.back()();
+  EXPECT_EQ(2u, callbacks);
+}
+
+TEST(CompositionBudgetTest, AbandonedReservationPostsWakeWithoutCallingHost) {
+  size_t posted = 0;
+  FrameBudget budget([&] { ++posted; });
+  {
+    FrameReservations reservations(budget);
+    ASSERT_EQ(ReserveStatus::kReady,
+              reservations.Reserve({1, 2, 3, 2}, 0).status);
+    EXPECT_EQ(1u, budget.in_flight());
+    EXPECT_EQ(0u, posted);
+  }
+  EXPECT_EQ(0u, budget.in_flight());
+  EXPECT_EQ(1u, posted);
+}
+
+TEST(CompositionBudgetTest, QueuedAndLateReleaseCallbacksRespectWeakLifetime) {
+  std::vector<std::function<void()>> tasks;
+  size_t calls = 0;
+  auto host = std::make_shared<int>(0);
+  std::weak_ptr<int> weak_host = host;
+  std::shared_ptr<FrameBudget::Lease> retained;
+  {
+    FrameBudget budget([&tasks, weak_host, &calls] {
+      tasks.push_back([weak_host, &calls] {
+        if (weak_host.lock()) {
+          ++calls;
+        }
+      });
+    });
+    retained = budget.TryAcquire();
+    auto earlier = budget.TryAcquire();
+    earlier.reset();
+    ASSERT_EQ(1u, tasks.size());
+    host.reset();
+    tasks.back()();
+    tasks.clear();
+    EXPECT_EQ(0u, calls);
+    budget.AcknowledgeRelease();
+  }
+  retained.reset();  // Viz/sync completion after host and budget destruction.
+  ASSERT_EQ(1u, tasks.size());
+  tasks.back()();
+  EXPECT_EQ(0u, calls);
+}
+
+TEST(CompositionBudgetTest, FinalReferenceCanPostFromAnotherSequence) {
+  std::atomic_size_t posted{0};
+  FrameBudget budget([&] { posted.fetch_add(1); });
+  auto lease = budget.TryAcquire();
+  std::thread releasing([held = std::move(lease)]() mutable { held.reset(); });
+  releasing.join();
+  EXPECT_EQ(0u, budget.in_flight());
+  EXPECT_EQ(1u, posted.load());
 }
 
 }  // namespace
