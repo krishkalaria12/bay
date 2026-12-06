@@ -59,6 +59,10 @@ enum LoopOwner {
     Host,
 }
 
+// This HWND belongs only to GPUI. WM_TIMER lets the host process input and paint
+// before continuing a sustained foreground backlog.
+const FOREGROUND_CONTINUATION_TIMER: usize = 1;
+
 /// Balances only this platform's OLE initialization, including constructor errors.
 struct OleApartment;
 
@@ -140,6 +144,7 @@ pub struct WindowsPlatform {
 
 struct WindowsPlatformInner {
     loop_owner: LoopOwner,
+    foreground_timer_pending: Cell<bool>,
     message_window_handle: Rc<Cell<Option<HWND>>>,
     state: WindowsPlatformState,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
@@ -1297,6 +1302,7 @@ impl WindowsPlatformInner {
         let state = WindowsPlatformState::new(context.directx_devices.take());
         Ok(Rc::new(Self {
             loop_owner: context.loop_owner,
+            foreground_timer_pending: Cell::new(false),
             message_window_handle: context.message_window_handle.clone(),
             state,
             raw_window_handles: context.raw_window_handles.clone(),
@@ -1359,6 +1365,17 @@ impl WindowsPlatformInner {
             | WM_GPUI_DISPLAYS_CHANGED
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(msg, wparam, lparam),
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
+            WM_TIMER
+                if self.loop_owner == LoopOwner::Host
+                    && wparam.0 == FOREGROUND_CONTINUATION_TIMER =>
+            {
+                if self.foreground_timer_pending.replace(false) {
+                    unsafe { KillTimer(Some(handle), FOREGROUND_CONTINUATION_TIMER) }.log_err();
+                    self.run_foreground_task()
+                } else {
+                    Some(0)
+                }
+            }
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
             WM_QUERYENDSESSION => Some(1),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
@@ -1487,7 +1504,11 @@ impl WindowsPlatformInner {
                         }
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
-                    self.dispatcher.repost_main_thread_wake();
+                    if self.loop_owner == LoopOwner::Host {
+                        self.schedule_foreground_continuation();
+                    } else {
+                        self.dispatcher.repost_main_thread_wake();
+                    }
                     break 'tasks;
                 }
                 let mut main_receiver = self.main_receiver.clone();
@@ -1512,6 +1533,35 @@ impl WindowsPlatformInner {
         }
 
         Some(0)
+    }
+
+    fn schedule_foreground_continuation(&self) {
+        if self.dispatcher.is_shutdown() || self.foreground_timer_pending.get() {
+            return;
+        }
+        let Some(handle) = self.message_window_handle.get() else {
+            return;
+        };
+        let timer = unsafe {
+            SetTimer(
+                Some(handle),
+                FOREGROUND_CONTINUATION_TIMER,
+                USER_TIMER_MINIMUM,
+                None,
+            )
+        };
+        if timer != 0 {
+            // Keep wake_posted set while waiting so producers coalesce behind
+            // the timer instead of posting higher-priority wake messages.
+            self.foreground_timer_pending.set(true);
+        } else {
+            log::error!(
+                "Failed to schedule GPUI continuation: {}",
+                Error::from_thread()
+            );
+            // Preserve progress if Windows cannot allocate a timer.
+            self.dispatcher.repost_main_thread_wake();
+        }
     }
 
     fn handle_dock_action_event(&self, action_idx: usize) -> Option<isize> {
@@ -2007,6 +2057,7 @@ unsafe extern "system" fn window_procedure(
     let result = if let Some(inner) = inner.upgrade() {
         if msg == WM_NCDESTROY {
             inner.message_window_handle.set(None);
+            inner.foreground_timer_pending.set(false);
             inner.dispatcher.shutdown();
         }
         if cfg!(debug_assertions) {
@@ -2228,8 +2279,68 @@ mod tests {
         assert!(quit_preserved);
         assert_eq!(msg.wParam.0, 123);
         assert!(!resumed.get());
+        // The attached continuation is a one-shot timer, not another posted wake.
+        std::thread::sleep(std::time::Duration::from_millis(20));
         dispatch_private_messages(&platform);
         assert!(resumed.get());
+    }
+
+    #[test]
+    fn attached_backlog_allows_the_host_timer_to_run() {
+        use std::{
+            future::poll_fn,
+            task::Poll,
+            time::{Duration, Instant},
+        };
+        use windows::Win32::Foundation::HWND;
+
+        thread_local! {
+            static HOST_TIMER_FIRED: Cell<bool> = const { Cell::new(false) };
+        }
+        unsafe extern "system" fn host_timer(hwnd: HWND, _message: u32, id: usize, _time: u32) {
+            unsafe { KillTimer(Some(hwnd), id) }.unwrap();
+            HOST_TIMER_FIRED.set(true);
+        }
+
+        HOST_TIMER_FIRED.set(false);
+        let platform = WindowsPlatform::new_attached().unwrap();
+        let task = platform.foreground_executor.spawn(poll_fn(|cx| {
+            if HOST_TIMER_FIRED.get() {
+                return Poll::Ready(());
+            }
+            // Every poll exceeds a batch budget and schedules another poll.
+            std::thread::sleep(Duration::from_millis(12));
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }));
+        let host_timer_id = super::FOREGROUND_CONTINUATION_TIMER + 1;
+        assert_ne!(
+            unsafe {
+                SetTimer(
+                    Some(platform.handle),
+                    host_timer_id,
+                    USER_TIMER_MINIMUM,
+                    Some(host_timer),
+                )
+            },
+            0
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !HOST_TIMER_FIRED.get() && Instant::now() < deadline {
+            let mut message = MSG::default();
+            if unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() } {
+                unsafe { DispatchMessageW(&message) };
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let fired = HOST_TIMER_FIRED.get();
+        if !fired {
+            unsafe { KillTimer(Some(platform.handle), host_timer_id) }.unwrap();
+        }
+        drop(task);
+        assert!(fired, "GPUI's sustained backlog starved the host timer");
     }
 
     #[test]
