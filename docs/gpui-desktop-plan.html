@@ -681,11 +681,18 @@
                 </tr>
                 <tr>
                   <td>4 · Hardening</td>
-                  <td>Not started.</td>
+                  <td>
+                    In progress. Two foreground benchmark rounds compared RN Release and GPUI's optimized app profile across 1, 30 and 500 saved tabs. Two
+                    accessibility runs covered 13 states each, with no unnamed controls or click targets missing roles in those states. Foreground input,
+                    VoiceOver and real-profile acceptance remain open.
+                  </td>
                 </tr>
                 <tr>
                   <td>5 · Ship on macOS</td>
-                  <td>Not started.</td>
+                  <td>
+                    Prepared: shipping identity, an opt-in nightly pipeline and a scratch RN → GPUI → RN data round trip. The ad-hoc distribution candidate
+                    passed signature, UUID and DWARF checks. Signed Sparkle installation and release acceptance remain open. No GPUI release has shipped.
+                  </td>
                 </tr>
                 <tr>
                   <td>6 · Windows and Linux</td>
@@ -777,7 +784,27 @@
             <li id="gap-updates">
               The native updater bridge, General controls, sidebar update row and New menu action are implemented. Builds can link the existing Sparkle
               framework optionally; background fixtures replace all updater calls with local state and action logs. Real feed checks, download/install, channel
-              changes and a signed Sparkle candidate still need distribution acceptance. Phase 5 has not started.
+              changes and a signed Sparkle candidate still need distribution acceptance. Phase 5 release preparation is implemented; the nightly remains on
+              React Native.
+            </li>
+            <li id="gap-p5-performance">
+              The 6 Dec foreground bench completed two interleaved rounds. With 500 saved tabs and 30 live pages, median browser footprint was 537 MiB for RN
+              and 227 MiB for GPUI; idle CPU was 0.69% and 1.57%, and package wakeups were 2.66/s and 6.24/s respectively. The run used 300-paragraph local
+              pages, 10-second settling and 15-second idle intervals. Each phase verified the measured PID was active with a key, visibly unoccluded normal
+              window. Different harness polling intervals and GPUI submission/RN animation-frame timing proxies still limit comparisons. Earlier hidden runs
+              remain diagnostic. Full 500-live-page, display-presentation and production energy checks remain open; no performance gate passed.
+            </li>
+            <li id="gap-p5-accessibility">
+              Two strict in-process AccessKit runs passed across the browser, eight Settings panes, sidebar arrow/Tab/Shift-Tab states and display overrides.
+              Shared fields, switches, buttons and focus handling now expose semantics. Actual VoiceOver speech, foreground focus rings and scrolling, native
+              menus, top tabs, remaining pages, onboarding, import and capture still need acceptance. Tree inspection does not establish the complete
+              accessibility gate.
+            </li>
+            <li id="gap-p5-distribution">
+              GPUI distribution bundles preserve the existing app identity, update feed/key, handlers and entitlements, and retain matching symbols. Scratch
+              document round trips pass. A signed Sparkle installation, real sign-ins/passkeys and execution on macOS 14 remain unverified. An initial
+              Desktop-based reference launch coincided with UserNotificationCenter becoming frontmost, consistent with a possible file-access prompt; it was not
+              inspected or answered. Subsequent checks used temporary-directory fixtures and injection libraries.
             </li>
             <li id="gap-telemetry">
               Usage telemetry now has shared consent, cancellation, persistence errors and durable opt-out handling. Crash reports, error logs and performance
@@ -836,9 +863,9 @@
             </li>
             <li id="gap-foreground-acceptance">
               Resize tearing, marked text in page fields, VoiceOver navigation, a measured 500-row frame budget and retained real sign-ins remain Phase 0
-              acceptance checks. Test windows are held below the desktop and stationary, so their sampled paint cadence does not establish foreground timing,
-              native key-window focus, Spaces or normal stacking. Visible frame timing and real gesture routing need foreground validation. Space paging
-              intentionally stops at the last space, matching the current React Native pager.
+              acceptance checks. UI parity test windows are held below the desktop and stationary, so their sampled paint cadence does not establish foreground
+              timing, native key-window focus, Spaces or normal stacking. The benchmark now measures active, visible windows, but display presentation and real
+              gesture routing still need foreground validation. Space paging intentionally stops at the last space, matching the current React Native pager.
             </li>
             <li id="gap-cli-acceptance">
               The bay command reads its saved install path and distinguishes release builds from scratch instances. Development bundles without
@@ -1584,6 +1611,16 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
           </ul>
 
           <div class="phase-head" id="p5"><h3>Phase 5 · Ship on macOS</h3></div>
+          <p class="prose">
+            Preparation checked 6 Dec 2026. The release workflow accepts <code>runtime=gpui</code> for nightly only; React Native remains the default.
+            <code>scripts/gpui/build-app.sh --distribution</code> builds <code>Bay.app</code> with executable <code>Bay</code> and bundle ID
+            <code>in.krishkalaria.bay</code>. Its plist derives from the RN app's, including version/build, URL/document handlers, Sparkle feed/key and macOS
+            14.0 minimum. The existing Developer ID export applies the same entitlements and keychain groups. Document paths resolve to the existing Bay data
+            directory; Chromium profile paths and keychain services stay with the shared engine. Development builds retain their separate identity. The local
+            optimized, ad-hoc candidate passed strict signature and matching executable/dSYM UUID checks. The scratch RN → GPUI → RN check retained incoming tab
+            IDs and preference changes; the rich fixture also survived Rust serialization and RN reload. See <code>docs/releasing.md</code> and
+            <a href="#gap-p5-distribution">remaining distribution gates</a> before changing the channel.
+          </p>
           <ol class="order">
             <li>The nightly feed ships the GPUI build (D13).</li>
             <li>Stable switches once every gate holds for a nightly cycle with no data-loss reports.</li>
@@ -1792,6 +1829,24 @@ scripts/gpui/             build-app.sh (bundle, NNCore framework, helpers, signi
         <section id="accept" aria-labelledby="accept-h">
           <h2 id="accept-h">7. Gates</h2>
           <p class="prose">Measured against the current Mac release on the same machine, interleaved, before stable switches.</p>
+          <p class="prose">
+            Run <code>pnpm gpui:bench --gpui "packages/rust/target/p5-nightly-release/Bay.app" --runs 3</code> after building a candidate. The default matrix
+            uses 1, 30 and 500 saved tabs with up to 30 live pages, alternating RN Release and GPUI in the foreground. Each measured app takes focus and must
+            retain a key, visibly unoccluded normal window; switching apps invalidates the sample. Neither foreground path sets <code>BAY_BACKGROUND</code>,
+            forces hidden rendering or injects the offscreen shim. <code>--background</code> explicitly selects the older diagnostic mode.
+            <code>--live-tabs 500</code> requests the full live-page load subject to memory guards. Results and caveats are written to
+            <code>packages/rust/target/bench/&lt;timestamp&gt;/results.json</code> and <code>summary.md</code>. Two foreground rounds in
+            <code>target/bench/p5-foreground-500-tabs-final</code> passed all 12 samples, with 10-second settling, 15-second idle intervals, 300-paragraph local
+            pages and verified foreground/window state. Both builds used Chromium 154.0.8037.58. Earlier hidden measurements remain in
+            <code>target/bench/p5-500-tabs</code> as diagnostics; <a href="#gap-p5-performance">all performance gates remain open</a>.
+          </p>
+          <p class="prose">
+            Run
+            <code>pnpm gpui:a11y --data-dir &lt;scratch&gt; --panes general,tabs,appearance,search,advanced,shortcuts,engines,privacy --strict --keyboard</code>
+            against a hidden scratch instance. Two 13-state runs in <code>target/p5-a11y/pass-1</code> and <code>pass-2</code> found zero unnamed controls and
+            zero click targets missing roles/IDs, with sidebar arrow, Tab, Shift-Tab and Reduce Motion/Increase Contrast assertions.
+            <a href="#gap-p5-accessibility">Foreground VoiceOver and the remaining screens still need acceptance</a>.
+          </p>
           <div class="table-wrap">
             <table>
               <thead>
