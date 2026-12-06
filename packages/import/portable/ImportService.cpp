@@ -589,12 +589,14 @@ std::string Invoke(const std::string &, const std::string &method,
   } else if (method == "writeImported") {
     SensitiveImport data;
     ImportWriter writer;
+    const auto token = args.at(0).get<std::string>();
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
     std::uint64_t generation;
     std::chrono::steady_clock::time_point time;
     {
       std::lock_guard<std::mutex> lock(stateMutex);
       purge();
-      auto it = vault.find(args.at(0).get<std::string>());
+      auto it = vault.find(token);
       if (it == vault.end())
         throw Failure("notFound",
                       "The imported secrets expired. Run the import again");
@@ -603,13 +605,27 @@ std::string Invoke(const std::string &, const std::string &method,
       data = std::move(it->second.data);
       vault.erase(it);
       writer = importWriter;
+      jobs[token] = cancelled;
+      if (cancelledJobs.erase(token))
+        cancelled->store(true);
     }
+    struct Cleanup {
+      std::string token;
+      ~Cleanup() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        jobs.erase(token);
+        cancelledJobs.erase(token);
+      }
+    } cleanup{token};
+    checkCancelled(*cancelled);
     if (!writer)
       throw Failure(
           "unavailable",
           "The browser engine is not ready to accept imported secrets");
-    auto written = writer(args.at(1).get<std::string>(),
-                          args.at(2).get<std::vector<std::string>>(), data);
+    auto written =
+        writer(args.at(1).get<std::string>(),
+               args.at(2).get<std::vector<std::string>>(), data, *cancelled);
+    checkCancelled(*cancelled);
     if (!written.is_object())
       throw Failure("invalid_result", "Invalid engine import reply");
     // The old token remains single-use. A successor carries the same staged

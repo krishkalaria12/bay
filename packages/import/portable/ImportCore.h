@@ -149,7 +149,7 @@ void SetEventSink(EventSink sink);
 // values to JS.
 using ImportWriter =
     std::function<Json(const std::string &, const std::vector<std::string> &,
-                       const SensitiveImport &)>;
+                       const SensitiveImport &, const std::atomic_bool &)>;
 void SetImportWriter(ImportWriter writer);
 using ExtensionWriter = std::function<Json(const std::string &, const Json &)>;
 void SetExtensionWriter(ExtensionWriter writer);

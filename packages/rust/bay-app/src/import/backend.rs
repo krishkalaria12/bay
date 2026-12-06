@@ -26,13 +26,13 @@ struct Request {
 }
 
 /// Main-thread job ownership. Native calls are serialized, while cancellation
-/// bypasses the queue to interrupt an in-flight reader.
+/// bypasses the queue to interrupt an in-flight reader or staged write.
 pub struct Backend {
     transport: Rc<Transport>,
     jobs: RefCell<HashMap<String, Rc<Job>>>,
     queue: RefCell<VecDeque<Request>>,
     running: Cell<bool>,
-    reading: RefCell<Option<(Rc<Job>, String)>>,
+    in_flight: RefCell<Option<(Rc<Job>, String)>>,
     next_read: Cell<u64>,
 }
 
@@ -74,7 +74,7 @@ impl Backend {
             jobs: RefCell::default(),
             queue: RefCell::default(),
             running: Cell::new(false),
-            reading: RefCell::default(),
+            in_flight: RefCell::default(),
             next_read: Cell::new(0),
         })
     }
@@ -255,10 +255,10 @@ impl Backend {
             done(Value::Bool(true));
             return self.pump();
         }
-        if method == "importData"
+        if matches!(method, "importData" | "writeImported")
             && let Some(job) = &job
         {
-            *self.reading.borrow_mut() =
+            *self.in_flight.borrow_mut() =
                 Some((job.clone(), args[0].as_str().unwrap_or_default().to_owned()));
         }
         let backend = self.clone();
@@ -266,8 +266,8 @@ impl Backend {
             method,
             args,
             Box::new(move |answer| {
-                if method == "importData" {
-                    backend.reading.borrow_mut().take();
+                if matches!(method, "importData" | "writeImported") {
+                    backend.in_flight.borrow_mut().take();
                 }
                 let mut reply = decode(method, answer);
                 if let Some(job) = job {
@@ -312,13 +312,13 @@ impl Backend {
         }
         if let Some(job) = &job {
             job.ended.set(true);
-            let read = self
-                .reading
+            let operation = self
+                .in_flight
                 .borrow()
                 .as_ref()
                 .and_then(|(owner, id)| Rc::ptr_eq(owner, job).then(|| id.clone()));
-            if let Some(read) = read {
-                (self.transport)("cancelImport", json!([read]), Box::new(|_| {}));
+            if let Some(operation) = operation {
+                (self.transport)("cancelImport", json!([operation]), Box::new(|_| {}));
             }
             for token in job.tokens.borrow_mut().drain() {
                 self.discard_next(job.clone(), json!(token));
@@ -500,6 +500,27 @@ mod tests {
         f.reply("forgetUnlockedKeys", Ok(Value::Null));
         assert_eq!(f.result(), true);
         assert!(f.answers.borrow().is_empty());
+        assert!(f.pending.borrow().is_empty());
+    }
+
+    #[test]
+    fn cancellation_of_an_active_write_uses_its_owned_native_token() {
+        let f = Fixture::new();
+        f.begin("a");
+        f.call("import.read", json!({"job":"a", "kinds":["cookies"]}));
+        f.reply("importData", Ok(json!(r#"{"vaultToken":"writing"}"#)));
+        f.result();
+        f.call(
+            "import.write",
+            json!({"job":"a", "token":"writing", "kinds":["cookies"]}),
+        );
+        f.call("import.forget", json!({"job":"a"}));
+        assert_eq!(f.pending.borrow()[1].0, "cancelImport");
+        f.reply("writeImported", Err("The import was cancelled".to_owned()));
+        assert_eq!(f.result()["code"], "cancelled");
+        assert_eq!(f.reply("cancelImport", Ok(Value::Null)), json!(["writing"]));
+        f.reply("forgetUnlockedKeys", Ok(Value::Null));
+        assert_eq!(f.result(), true);
         assert!(f.pending.borrow().is_empty());
     }
 

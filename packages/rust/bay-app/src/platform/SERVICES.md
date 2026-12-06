@@ -71,8 +71,8 @@ routed verbs use `call`/`services::answer`.
 
 The portable import adapter preserves discovered browser and source-profile IDs, including sandbox roots, and parses
 BayImport's JSON-string results. Reads get unique native job IDs. Job cancellation immediately cancels the active
-reader, rejects queued operations and disposes any late vault token. Writes consume an owned token and retain its
-native successor for the next destination. Successors keep the original ten-minute expiry. Job cleanup discards
+reader or staged write, rejects queued operations and disposes any late vault token. Native writes check cancellation
+before each engine batch. Writes consume an owned token and retain its native successor for the next destination. Successors keep the original ten-minute expiry. Job cleanup discards
 unconsumed tokens; unlocked keys are forgotten after the last job ends. The native backend never sends cookies or
 card values through the GPUI service bus. Extensions offered by the existing portable reader are enabled Chrome Web
 Store extensions; writing them uses the verified engine import operation and its storage hydration. Firefox/local

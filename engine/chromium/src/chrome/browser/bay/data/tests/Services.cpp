@@ -204,6 +204,7 @@ void ImportProtocol(const std::filesystem::path &root) {
   };
   int writes = 0;
   bool refuse = false, endDuringWrite = false;
+  std::string cancelWriteToken;
   bay::data::SetEngineCall([&](const std::string &name,
                                const std::string &profile,
                                const std::string &encoded) {
@@ -221,12 +222,14 @@ void ImportProtocol(const std::filesystem::path &root) {
                   {"updateMode", "store"}}
           .dump();
     }
-    Require(name == "nn_cookies_import" && args["cookies"].size() == 1 &&
+    Require(name == "nn_cookies_import" && !args["cookies"].empty() &&
                 args["cookies"][0]["value"] == "private-value",
             "Cookie staging did not reach the engine");
     ++writes;
     if (endDuringWrite)
       call("forgetUnlockedKeys");
+    if (!cancelWriteToken.empty())
+      call("cancelImport", {cancelWriteToken});
     return refuse ? Json{{"error", "fixture refusal"}}.dump()
                   : Json{{"imported", 1}}.dump();
   });
@@ -284,6 +287,35 @@ void ImportProtocol(const std::filesystem::path &root) {
                               Json::object()})
                      .dump())["error"]["code"] == "cancelled",
           "Cancelled read succeeded");
+  endDuringWrite = false;
+  auto beforeWrite = read();
+  call("cancelImport", {beforeWrite["vaultToken"]});
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({beforeWrite["vaultToken"], "loaded", {"cookies"}})
+                     .dump())["error"]["code"] == "cancelled",
+          "A write cancelled before dispatch reached the engine");
+  Require(writes == 3, "A cancelled staged write reached the engine");
+  Require(sqlite3_open((source / "cookies.sqlite").c_str(), &cookies) ==
+              SQLITE_OK,
+          "Cookie fixture reopen failed");
+  Require(sqlite3_exec(cookies,
+                       "WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT "
+                       "n+1 FROM rows WHERE n<500) INSERT INTO moz_cookies "
+                       "SELECT '.example.test','session-' || "
+                       "n,'private-value','/',4000000000,1,1,0 FROM rows",
+                       nullptr, nullptr, nullptr) == SQLITE_OK,
+          "Cookie batch fixture setup failed");
+  sqlite3_close(cookies);
+  auto duringWrite = read();
+  cancelWriteToken = duringWrite["vaultToken"].get<std::string>();
+  Require(Invoke("BayImport", "writeImported",
+                 Json::array({cancelWriteToken, "loaded", {"cookies"}})
+                     .dump())["error"]["code"] == "cancelled",
+          "Active staged write did not report cancellation");
+  Require(
+      writes == 4,
+      "Native import continued with another engine batch after cancellation");
+  cancelWriteToken.clear();
   auto sources = Json::parse(call("listBrowsers").get<std::string>());
   bool offered = false;
   for (const auto &browser : sources)

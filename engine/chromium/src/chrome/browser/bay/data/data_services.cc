@@ -44,7 +44,9 @@ struct PrivateString {
 Json WriteImported(const EngineCall& call,
                    const std::string& profile,
                    const std::vector<std::string>& kinds,
-                   const importer::SensitiveImport& data) {
+                   const importer::SensitiveImport& data,
+                   const std::atomic_bool& cancelled) {
+  importer::checkCancelled(cancelled);
   // A stale identifier must never fall back to Chrome's default profile.
   ResolveProfile(profile);
   Json totals = {{"cookies", 0},
@@ -57,6 +59,7 @@ Json WriteImported(const EngineCall& call,
   };
   auto invoke = [&](const char* service, Json& arguments,
                     const char* failure_field) -> Json {
+    importer::checkCancelled(cancelled);
     try {
       auto encoded = arguments.dump();
       PrivateString clean{encoded};
@@ -152,8 +155,9 @@ void SetEngineCall(EngineCall engine_call) {
   importer::SetImportWriter(
       [call = std::move(engine_call)](const std::string& profile,
                                       const std::vector<std::string>& kinds,
-                                      const importer::SensitiveImport& data) {
-        return WriteImported(call, profile, kinds, data);
+                                      const importer::SensitiveImport& data,
+                                      const std::atomic_bool& cancelled) {
+        return WriteImported(call, profile, kinds, data, cancelled);
       });
 }
 const std::vector<std::string>& ModuleNames() {
