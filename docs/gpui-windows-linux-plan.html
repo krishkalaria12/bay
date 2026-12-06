@@ -668,7 +668,8 @@
           <p>
             Workers edit source files directly in isolated worktrees and commit their completed chunks. Integrate those commits through Git, then run combined
             checks. Move reusable logic into shared files; keep platform modules limited to host and OS operations. Use established Rust libraries where they
-            remove duplication while preserving existing behavior and data locations.
+            remove duplication while preserving existing behavior and data locations. Remove completed worktrees after integrating their changes, and keep
+            reusable build caches outside those checkouts.
           </p>
           <p>
             Run repository lint, type checking and anti-slop checks before every commit, plus the relevant Rust formatting, Clippy and shared tests. Use a
@@ -744,7 +745,50 @@
               <a href="https://github.com/krishkalaria12/bay/commit/14f387d4801e33567476d9f7dbfa000005addb92"><code>14f387d</code></a
               >. Existing WebUI adapters now call the same session for shared services, engine replies and window operations. The registry accepts native
               sessions without requiring a renderer document. Mac syntax checks cover the new session and twelve test cases; Chromium test binaries have not
-              run. Native coordinator startup, page ownership hooks and GPUI transport still need integration.
+              run. Native coordinator startup and GPUI transport still need integration.
+            </p>
+            <h4>Completed host and rendering chunks</h4>
+            <ul>
+              <li>
+                Session-owned page leases, validated lookup, focus and transfer cleanup reuse the existing tab broker.
+                <a href="https://github.com/krishkalaria12/bay/commit/df50e1e03e0fdee081e076883aa5517d50d485f6"><code>df50e1e</code></a>
+              </li>
+              <li>
+                Windows attached dispatch uses Chromium's message pump, preserves HWND/OLE ownership and yields continued foreground work through a one-shot
+                timer. Rendering remains separate.
+                <a href="https://github.com/krishkalaria12/bay/commit/fcd97c8b077e48cab977310f1a81b1055126d279"><code>fcd97c8</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/243ed1354c21415827ec374b322aba44b0a87573"><code>243ed13</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/0ef5db143820527f6ec0cfc79c88c1805334a848"><code>0ef5db1</code></a>
+              </li>
+              <li>
+                Linux attached dispatch exposes readiness and exact deadlines, bounds work per turn and leaves Ozone's display connections untouched. Eight
+                portable scheduling/lifecycle tests pass.
+                <a href="https://github.com/krishkalaria12/bay/commit/81d8c367132f9626204af3539e72d03e7f998619"><code>81d8c36</code></a>
+              </li>
+              <li>
+                The shared frame ABI validates complete page placements and resource limits. Chromium composes its Aura page views beneath one transparent
+                texture and repaints every accepted frame, including consecutive frames of the same size with no pages.
+                <a href="https://github.com/krishkalaria12/bay/commit/148178bcdb44cef92a598a7d92a6e21e5b60ec3d"><code>148178bcd</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/49ccc2d7c952ee3e6c09171179a717ee6cd4b25a"><code>49ccc2d7c</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/359fe15a308bb084db047a1328803c1b3d6fd54a"><code>359fe15a3</code></a>
+              </li>
+              <li>
+                A vendored renderer from the existing pinned GPUI revision supplies transparent offscreen RGBA frames and native-page cutouts. All 55 renderer
+                tests pass on Mac Metal. Readback and Chromium upload are a blocking baseline; shared GPU resources remain later optimization work.
+                <a href="https://github.com/krishkalaria12/bay/commit/9b93496d82e11590d2b27d556ba2dd40cfaa7191"><code>9b93496d8</code></a>
+              </li>
+            </ul>
+            <p>
+              Combined Mac validation passes with 1,196 workspace tests and one ignored, workspace Clippy with warnings denied, and Windows cross-target Clippy
+              for dispatch and the platform facade. Composition has twelve sanitized tests and C ABI checks. Native Windows/Linux builds and execution remain
+              scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
+            </p>
+            <p>
+              Phase 1 remains in progress. Next connect a shared hosted <code>PlatformWindow</code>, accepted-frame hit testing, browser mount and C ABI
+              callbacks, input/IME, coordinator startup and service transport. Rejected or backpressured frames must retain the previously accepted hit-test
+              scene. The complete app still needs these connections before native testing.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
