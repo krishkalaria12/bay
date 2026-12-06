@@ -20,6 +20,9 @@
 #include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/shell_appearance.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/profile.h"
 #endif
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/bay/webui/platform_services_win.h"
@@ -431,19 +434,53 @@ bool DesktopServices::DispatchImpl(const std::string& module,
     }
 #endif
     const std::string json = base::WriteJson(args).value_or("[]");
-    if (data::RequiresUIThread(module, method)) {
-      std::move(response).Run(data::Invoke(module, method, json));
+    if (module == "BayImport" &&
+        (method == "writeImported" || method == "writeExtension")) {
+      const size_t destination = method == "writeImported" ? 1 : 3;
+      const auto* profile =
+          destination < args.size() ? args[destination].GetIfString() : nullptr;
+      if (!profile) {
+        std::move(response).Run(
+            Failure("invalid_args", "Invalid import destination"));
+        return true;
+      }
+      // A new Space has no native window yet. Load through the same validated
+      // profile path as window creation before the data service consumes its
+      // single-use token, then keep that profile alive through the write.
+      WindowRegistry::Get().LoadProfile(
+          *profile,
+          base::BindOnce(
+              [](base::WeakPtr<DesktopServices> owner, std::string module,
+                 std::string method, std::string json, Response response,
+                 Profile* profile) {
+                if (!owner)
+                  return;
+                auto keep =
+                    profile && !profile->IsOffTheRecord()
+                        ? ScopedProfileKeepAlive::TryAcquire(
+                              profile, ProfileKeepAliveOrigin::kAppWindow)
+                        : nullptr;
+                if (!keep) {
+                  std::move(response).Run(
+                      Failure("profile_unavailable",
+                              "The import destination could not be loaded"));
+                  return;
+                }
+                RegisterDataProfile(profile);
+                owner->DispatchData(
+                    module, method, json,
+                    base::BindOnce(
+                        [](std::unique_ptr<ScopedProfileKeepAlive> keep,
+                           Response response, const std::string& result) {
+                          std::move(response).Run(result);
+                        },
+                        std::move(keep), std::move(response)));
+              },
+              weak_factory_.GetWeakPtr(), module, method, json,
+              std::move(response)));
       return true;
     }
-    auto callbacks = base::SplitOnceCallback(std::move(response));
-    if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE,
-            {base::MayBlock(), base::WithBaseSyncPrimitives(),
-             base::TaskPriority::USER_VISIBLE},
-            base::BindOnce(&data::Invoke, module, method, json),
-            std::move(callbacks.first)))
-      std::move(callbacks.second)
-          .Run(Failure("unavailable", "The data worker is unavailable"));
+    DispatchData(module, method, json, std::move(response));
     return true;
   }
 #endif
@@ -454,6 +491,26 @@ bool DesktopServices::DispatchImpl(const std::string& module,
 #endif
   return false;
 }
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+void DesktopServices::DispatchData(const std::string& module,
+                                   const std::string& method,
+                                   const std::string& json,
+                                   Response response) {
+  if (data::RequiresUIThread(module, method)) {
+    std::move(response).Run(data::Invoke(module, method, json));
+    return;
+  }
+  auto callbacks = base::SplitOnceCallback(std::move(response));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&data::Invoke, module, method, json),
+          std::move(callbacks.first)))
+    std::move(callbacks.second)
+        .Run(Failure("unavailable", "The data worker is unavailable"));
+}
+#endif
 void DesktopServices::Complete(uint64_t request, const std::string& response) {
   const auto found = pending_.find(request);
   if (found == pending_.end())

@@ -71,6 +71,12 @@ class DesktopServices final {
                     Response& response);
   void Prepared();
   void Complete(uint64_t request, const std::string& response);
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  void DispatchData(const std::string& module,
+                    const std::string& method,
+                    const std::string& json,
+                    Response response);
+#endif
 #if BUILDFLAG(IS_LINUX)
   void ChooseImportFile(const base::ListValue& args, Response response);
 #endif
