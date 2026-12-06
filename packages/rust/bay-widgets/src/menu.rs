@@ -1,7 +1,60 @@
-//! Native context menus: the Mac app's (ShellModule.swift contextMenu), from the same item description, shown at the
-//! pointer. Showing one returns the chosen item's id once it closes.
+//! Native menus from one item description. AppKit presents them on macOS; other desktop hosts install a synchronous
+//! backend before creating windows. GPUI's Windows/Linux `set_menus` currently stores descriptions without presenting
+//! them, so it cannot implement this blocking API. An absent backend is a host configuration error, not dismissal.
 
 use serde::Serialize;
+
+/// Native menu presentation for Windows/Linux hosts. Calls and callbacks run on the UI thread.
+///
+/// `show` must run the host's modal menu tracking until selection or dismissal, including submenus, enabled state,
+/// icons and checkmarks. The backend owns menu-bar state, accelerators and dispatch of standard selectors through
+/// its host's responder/command handling. Descriptions must report the menu actually built by the backend.
+pub trait MenuBackend {
+    fn show(&self, items: &[MenuItem]) -> Option<String>;
+    fn describe(&self, items: &[MenuItem]) -> serde_json::Value;
+    fn set_bar(&self, items: &[MenuItem], chosen: Box<dyn Fn(&str)>);
+    fn update_bar(&self, states: &std::collections::BTreeMap<String, MenuState>);
+    fn describe_bar(&self) -> serde_json::Value;
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+mod host {
+    use super::MenuBackend;
+    use std::{cell::RefCell, rc::Rc};
+
+    thread_local! {
+        static BACKEND: RefCell<Option<Rc<dyn MenuBackend>>> = const { RefCell::new(None) };
+    }
+
+    pub fn install(backend: impl MenuBackend + 'static) {
+        BACKEND.set(Some(Rc::new(backend)));
+    }
+
+    pub fn installed() -> bool {
+        BACKEND.with_borrow(|backend| backend.is_some())
+    }
+
+    pub fn backend() -> Rc<dyn MenuBackend> {
+        // Release the slot's borrow before invoking a host that can reenter through its native event loop.
+        BACKEND.with_borrow(Clone::clone).expect(
+            "Windows/Linux host must install a bay_widgets::MenuBackend before presenting menus",
+        )
+    }
+}
+
+/// Installs the desktop host's native menu adapter on its UI thread before any menu calls.
+#[cfg(not(target_os = "macos"))]
+pub fn install_menu_backend(backend: impl MenuBackend + 'static) {
+    host::install(backend);
+}
+
+/// Whether this UI thread can present native menus. macOS always uses the built-in AppKit adapter.
+pub fn menu_backend_installed() -> bool {
+    #[cfg(target_os = "macos")]
+    return true;
+    #[cfg(not(target_os = "macos"))]
+    host::installed()
+}
 
 /// A menu item: an action (`id`), a submenu (`children`), or a separator.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -244,8 +297,9 @@ fn offers(items: &[MenuItem], id: &str) -> bool {
 }
 
 /// Shows the menu at the pointer; the chosen item's id, or None when it's dismissed. Main thread only: it returns once
-/// the menu closes. A background instance (`BAY_BACKGROUND`) never shows one, as nobody could answer it: it notes the
-/// menu in its log and takes the harness's choice.
+/// the menu closes. Windows/Linux hosts must install a backend first, otherwise this panics. A background instance
+/// (`BAY_BACKGROUND`) never shows one, as nobody could answer it: it notes the menu in its log and takes the harness's
+/// choice.
 pub fn show_menu(items: &[MenuItem]) -> Option<String> {
     let json = serde_json::to_string(items).ok()?;
     if std::env::var_os("BAY_BACKGROUND").is_some() {
@@ -257,20 +311,21 @@ pub fn show_menu(items: &[MenuItem]) -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = json;
-        None
+        host::backend().show(items).filter(|id| offers(items, id))
     }
 }
 
-/// The menu as AppKit built it, without showing it: each item's title, key, modifier mask, state and children.
+/// The menu as the native backend built it, without showing it: each item's title, key, modifiers, state and children.
 pub fn describe_menu(items: &[MenuItem]) -> serde_json::Value {
     let json = serde_json::to_string(items).unwrap_or_default();
     #[cfg(target_os = "macos")]
     let described = native::describe(&json);
     #[cfg(not(target_os = "macos"))]
-    let described: Option<String> = {
+    {
         let _ = json;
-        None
-    };
+        host::backend().describe(items)
+    }
+    #[cfg(target_os = "macos")]
     described
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or(serde_json::Value::Null)
@@ -283,7 +338,10 @@ pub fn set_menu_bar(items: &[MenuItem], chosen: impl Fn(&str) + 'static) {
     #[cfg(target_os = "macos")]
     native::set_bar(&json, Box::new(chosen));
     #[cfg(not(target_os = "macos"))]
-    let _ = (json, chosen);
+    {
+        let _ = json;
+        host::backend().set_bar(items, Box::new(chosen));
+    }
 }
 
 /// Changes the bar's commands, by id, without rebuilding it.
@@ -292,16 +350,65 @@ pub fn update_menu_bar(states: &std::collections::BTreeMap<String, MenuState>) {
     #[cfg(target_os = "macos")]
     native::update_bar(&json);
     #[cfg(not(target_os = "macos"))]
-    let _ = json;
+    {
+        let _ = json;
+        host::backend().update_bar(states);
+    }
 }
 
-/// The bar as AppKit has it (as `describe_menu`).
+/// The bar as the native backend has it (as `describe_menu`).
 pub fn describe_menu_bar() -> serde_json::Value {
     #[cfg(target_os = "macos")]
     let described = native::describe_bar();
     #[cfg(not(target_os = "macos"))]
-    let described: Option<String> = None;
+    {
+        host::backend().describe_bar()
+    }
+    #[cfg(target_os = "macos")]
     described
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or(serde_json::Value::Null)
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    struct TestBackend;
+
+    impl MenuBackend for TestBackend {
+        fn show(&self, _: &[MenuItem]) -> Option<String> {
+            assert!(
+                host::installed(),
+                "native tracking can reenter the menu module"
+            );
+            Some("selected".to_owned())
+        }
+
+        fn describe(&self, items: &[MenuItem]) -> serde_json::Value {
+            serde_json::to_value(items).unwrap()
+        }
+
+        fn set_bar(&self, _: &[MenuItem], chosen: Box<dyn Fn(&str)>) {
+            chosen("selected");
+        }
+
+        fn update_bar(&self, _: &std::collections::BTreeMap<String, MenuState>) {}
+
+        fn describe_bar(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+    }
+
+    #[test]
+    fn missing_backend_is_not_a_menu_dismissal() {
+        assert!(!host::installed());
+        assert!(std::panic::catch_unwind(host::backend).is_err());
+    }
+
+    #[test]
+    fn native_backend_can_reenter_without_borrowing_its_registration() {
+        host::install(TestBackend);
+        assert_eq!(host::backend().show(&[]).as_deref(), Some("selected"));
+    }
 }

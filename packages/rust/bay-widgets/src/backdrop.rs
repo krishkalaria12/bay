@@ -8,10 +8,12 @@ use std::sync::Arc;
 
 use bay_theme::Theme;
 use gpui::{
-    App, ColorSpace, IntoElement, ParentElement, RenderImage, RenderOnce, Styled,
-    VisualEffectBlending, VisualEffectMaterial, VisualEffectState, Window, div, img,
-    linear_color_stop, linear_gradient, px, visual_effect,
+    App, ColorSpace, IntoElement, ParentElement, RenderImage, RenderOnce, Styled, Window, div, img,
+    linear_color_stop, linear_gradient, px,
 };
+
+#[cfg(target_os = "macos")]
+use gpui::{VisualEffectBlending, VisualEffectMaterial, VisualEffectState, visual_effect};
 
 use crate::color;
 
@@ -66,6 +68,7 @@ fn tile_image(points: f32, backing: f32) -> Option<Arc<RenderImage>> {
 }
 
 /// A layer filling its parent.
+#[cfg(target_os = "macos")]
 fn cover() -> gpui::Div {
     div().absolute().top_0().left_0().size_full()
 }
@@ -130,48 +133,52 @@ impl RenderOnce for WindowBackdrop {
             .left_0()
             .size_full()
             .overflow_hidden();
-        if !t.glass {
-            let gradient = linear_gradient(
+        #[cfg(target_os = "macos")]
+        if t.glass {
+            // Glass: the desktop through the material, a base wash for the appearance, then the space's tint as a gradient
+            // from its lighter top, at the tint's alpha.
+            let tint = &t.backdrop;
+            let lighter = bay_theme::lighten_hex(&tint.tint_color, tint.tint_lightness);
+            let alpha = tint.tint_alpha as f32 * if t.dark { 0.5 } else { 0.75 };
+            let at = |hex: &str| {
+                let mut c = color(hex);
+                c.a = alpha;
+                c
+            };
+            let base = if t.dark {
+                gpui::rgba(0x00000066)
+            } else {
+                gpui::rgba(0xffffffcc)
+            };
+            let material = visual_effect(VisualEffectMaterial::HudWindow)
+                .blending(VisualEffectBlending::BehindWindow)
+                .state(VisualEffectState::FollowsWindowActiveState)
+                .emphasized(true)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full();
+            let wash = cover().bg(base);
+            let tinted = cover().bg(linear_gradient(
                 180.,
-                linear_color_stop(color(&t.window_tint[0]), 0.),
-                linear_color_stop(color(&t.window_tint[1]), 1.),
-            )
-            .color_space(ColorSpace::Oklab);
-            return fill.bg(gradient).children(grain).into_any_element();
+                linear_color_stop(at(&lighter), 0.),
+                linear_color_stop(at(&tint.tint_color), 1.),
+            ));
+            return fill
+                .child(material)
+                .child(wash)
+                .child(tinted)
+                .children(grain)
+                .into_any_element();
         }
-        // Glass: the desktop through the material, a base wash for the appearance, then the space's tint as a gradient
-        // from its lighter top, at the tint's alpha.
-        let tint = &t.backdrop;
-        let lighter = bay_theme::lighten_hex(&tint.tint_color, tint.tint_lightness);
-        let alpha = tint.tint_alpha as f32 * if t.dark { 0.5 } else { 0.75 };
-        let at = |hex: &str| {
-            let mut c = color(hex);
-            c.a = alpha;
-            c
-        };
-        let base = if t.dark {
-            gpui::rgba(0x00000066)
-        } else {
-            gpui::rgba(0xffffffcc)
-        };
-        let material = visual_effect(VisualEffectMaterial::HudWindow)
-            .blending(VisualEffectBlending::BehindWindow)
-            .state(VisualEffectState::FollowsWindowActiveState)
-            .emphasized(true)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full();
-        let wash = cover().bg(base);
-        let tinted = cover().bg(linear_gradient(
+        // GPUI's native materials currently have no Windows/Linux implementation. Use the theme's opaque
+        // inactive-window colours there so text remains readable even when the saved theme requests glass.
+        let gradient = linear_gradient(
             180.,
-            linear_color_stop(at(&lighter), 0.),
-            linear_color_stop(at(&tint.tint_color), 1.),
-        ));
-        fill.child(material)
-            .child(wash)
-            .child(tinted)
-            .children(grain)
-            .into_any_element()
+            linear_color_stop(color(&t.window_tint[0]), 0.),
+            linear_color_stop(color(&t.window_tint[1]), 1.),
+        )
+        .color_space(ColorSpace::Oklab);
+        fill.bg(gradient).children(grain).into_any_element()
     }
 }

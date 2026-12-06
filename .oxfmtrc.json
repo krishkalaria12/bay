@@ -9,6 +9,7 @@
     "tools/oxlint/anti-slop/**",
     "packages/mobile-pagescripts/resources/**",
     "packages/platform/src/nativeContracts.ts",
-    "packages/desktop/src/lucideSymbols.web.ts"
+    "packages/desktop/src/lucideSymbols.web.ts",
+    "packages/rust/bay-widgets/assets/lucide-symbols.json"
   ]
 }

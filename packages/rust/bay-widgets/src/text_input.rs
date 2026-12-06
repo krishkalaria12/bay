@@ -1089,11 +1089,14 @@ impl Focusable for TextInput {
 
 /// The field's keys. Call once at launch.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+    cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
+}
+
+fn key_bindings(macos: bool) -> Vec<KeyBinding> {
+    let mut keys = vec![
         KeyBinding::new("enter", Newline, Some("MultilineTextInput")),
         KeyBinding::new("shift-enter", Newline, Some("MultilineTextInput")),
         KeyBinding::new("alt-enter", Newline, Some("MultilineTextInput")),
-        KeyBinding::new("cmd-enter", Submit, Some("MultilineTextInput")),
         KeyBinding::new("up", Up, Some("MultilineTextInput")),
         KeyBinding::new("down", Down, Some("MultilineTextInput")),
         KeyBinding::new("shift-up", SelectUp, Some("MultilineTextInput")),
@@ -1104,22 +1107,78 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, Some("TextInput")),
         KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
         KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-        KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
-        KeyBinding::new("cmd-v", Paste, Some("TextInput")),
-        KeyBinding::new("cmd-c", Copy, Some("TextInput")),
-        KeyBinding::new("cmd-x", Cut, Some("TextInput")),
         KeyBinding::new("home", Home, Some("TextInput")),
-        KeyBinding::new("cmd-left", Home, Some("TextInput")),
-        KeyBinding::new("cmd-right", End, Some("TextInput")),
-        KeyBinding::new("shift-cmd-left", SelectHome, Some("TextInput")),
-        KeyBinding::new("shift-cmd-right", SelectEnd, Some("TextInput")),
-        KeyBinding::new("alt-left", WordLeft, Some("TextInput")),
-        KeyBinding::new("alt-right", WordRight, Some("TextInput")),
-        KeyBinding::new("shift-alt-left", SelectWordLeft, Some("TextInput")),
-        KeyBinding::new("shift-alt-right", SelectWordRight, Some("TextInput")),
-        KeyBinding::new("alt-backspace", DeleteWordBack, Some("TextInput")),
-        KeyBinding::new("cmd-backspace", DeleteToStart, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
-        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
-    ]);
+    ];
+    if macos {
+        keys.extend([
+            KeyBinding::new("cmd-enter", Submit, Some("MultilineTextInput")),
+            KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+            KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+            KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            KeyBinding::new("cmd-left", Home, Some("TextInput")),
+            KeyBinding::new("cmd-right", End, Some("TextInput")),
+            KeyBinding::new("shift-cmd-left", SelectHome, Some("TextInput")),
+            KeyBinding::new("shift-cmd-right", SelectEnd, Some("TextInput")),
+            KeyBinding::new("alt-left", WordLeft, Some("TextInput")),
+            KeyBinding::new("alt-right", WordRight, Some("TextInput")),
+            KeyBinding::new("shift-alt-left", SelectWordLeft, Some("TextInput")),
+            KeyBinding::new("shift-alt-right", SelectWordRight, Some("TextInput")),
+            KeyBinding::new("alt-backspace", DeleteWordBack, Some("TextInput")),
+            KeyBinding::new("cmd-backspace", DeleteToStart, Some("TextInput")),
+            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
+        ]);
+    } else {
+        keys.extend([
+            KeyBinding::new("ctrl-enter", Submit, Some("MultilineTextInput")),
+            KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
+            KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
+            KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+            KeyBinding::new("shift-home", SelectHome, Some("TextInput")),
+            KeyBinding::new("shift-end", SelectEnd, Some("TextInput")),
+            KeyBinding::new("ctrl-left", WordLeft, Some("TextInput")),
+            KeyBinding::new("ctrl-right", WordRight, Some("TextInput")),
+            KeyBinding::new("shift-ctrl-left", SelectWordLeft, Some("TextInput")),
+            KeyBinding::new("shift-ctrl-right", SelectWordRight, Some("TextInput")),
+            KeyBinding::new("ctrl-backspace", DeleteWordBack, Some("TextInput")),
+        ]);
+    }
+    keys
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos).iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
+    }
+
+    #[test]
+    fn desktop_clipboard_and_word_editing_use_control() {
+        assert!(has::<Copy>(false, "ctrl-c"));
+        assert!(has::<Paste>(false, "ctrl-v"));
+        assert!(has::<Cut>(false, "ctrl-x"));
+        assert!(has::<SelectAll>(false, "ctrl-a"));
+        assert!(has::<WordLeft>(false, "ctrl-left"));
+        assert!(has::<DeleteWordBack>(false, "ctrl-backspace"));
+        assert!(has::<SelectEnd>(false, "shift-end"));
+        assert!(has::<Submit>(false, "ctrl-enter"));
+    }
+
+    #[test]
+    fn macos_keeps_command_option_and_character_palette_bindings() {
+        assert!(has::<Copy>(true, "cmd-c"));
+        assert!(has::<WordLeft>(true, "alt-left"));
+        assert!(has::<DeleteToStart>(true, "cmd-backspace"));
+        assert!(has::<ShowCharacterPalette>(true, "ctrl-cmd-space"));
+        assert!(!has::<Copy>(true, "ctrl-c"));
+        assert!(!has::<ShowCharacterPalette>(false, "ctrl-cmd-space"));
+    }
 }

@@ -6,13 +6,10 @@ publish.workspace = true
 license.workspace = true
 description = "The desktop app's building blocks in GPUI: icons, text input, and the theme's colours as GPUI's."
 
-# GPUI on Windows and Linux is Phase 6: until then the widgets are macOS's, and the other hosts' checks build an empty
-# crate.
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
 bay-theme = { path = "../bay-theme" }
 gpui.workspace = true
 image = { version = "0.25", default-features = false }

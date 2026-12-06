@@ -2,9 +2,10 @@
 //! glass, tinted toward its space's colour; a solid window's panels stay solid, in the theme's panel colour.
 
 use bay_theme::{Theme, parse_color};
-use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled, Window, div, liquid_glass, px,
-};
+use gpui::{AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled, Window, div, px};
+
+#[cfg(target_os = "macos")]
+use gpui::liquid_glass;
 
 use crate::color;
 
@@ -72,9 +73,10 @@ impl ParentElement for GlassPanel {
 }
 
 impl RenderOnce for GlassPanel {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &self.theme;
-        if t.glass && window.liquid_glass_available() {
+        #[cfg(target_os = "macos")]
+        if t.glass && _window.liquid_glass_available() {
             let tint = color(&glass_tint(t, &t.panel, true, t.dark));
             return liquid_glass()
                 .tint(tint)

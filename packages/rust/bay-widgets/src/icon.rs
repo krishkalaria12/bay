@@ -1,6 +1,6 @@
 //! `Icon`: a symbol by the name the app uses today (SF Symbols' names; decision D16). On macOS the system draws it, at
-//! the size, weight and colour asked, cached as an image; elsewhere it draws nothing until the Lucide set is generated
-//! (Phase 6).
+//! the size, weight and colour asked, cached as an image; Windows and Linux rasterize the bundled Lucide vectors.
+//! Unmapped saved names use Lucide's warning icon without changing the identifier.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,6 +9,9 @@ use std::sync::Arc;
 use gpui::{
     App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, img, px,
 };
+
+#[cfg(any(not(target_os = "macos"), test))]
+mod lucide;
 
 /// A symbol drawn: its BGRA pixels and size, `pixel_scale` pixels to a point.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +93,8 @@ mod system {
     }
 }
 
-/// The symbol drawn by the system, or None when there's no symbol of that name (or no system symbols here).
+/// A symbol drawn by AppKit on macOS or bundled Lucide vectors elsewhere. Unknown names use a visible fallback
+/// outside macOS; invalid raster dimensions return None.
 pub fn draw_symbol(
     name: &str,
     points: f32,
@@ -101,10 +105,7 @@ pub fn draw_symbol(
     #[cfg(target_os = "macos")]
     return system::draw(name, points, weight, pixel_scale, color);
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (name, points, weight, pixel_scale, color);
-        None
-    }
+    lucide::draw(name, points, weight, pixel_scale, color)
 }
 
 type Key = (String, u32, u16, [u8; 4]);
