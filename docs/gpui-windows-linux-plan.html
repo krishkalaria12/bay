@@ -926,6 +926,17 @@
               wakeup, energy and native accessibility behavior. Windows/Linux scenarios have not been executed.
             </p>
             <p>
+              <strong>Build/tooling review fixes:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/3d35e9d65"><code>3d35e9d65</code></a> includes shared <code>bay-core</code> source and
+              workspace configuration in engine cache identities;
+              <a href="https://github.com/krishkalaria12/bay/commit/846159345"><code>846159345</code></a> measures WebUI controls in the rendered browser
+              window, retaining coordinator reads for authoritative state;
+              <a href="https://github.com/krishkalaria12/bay/commit/a29ad5d17"><code>a29ad5d17</code></a> identifies signed Windows GPUI payloads using retained
+              engine provenance or an explicit runtime, without expecting the removed unsigned-input manifest. The updated Mac run passed 93 build fixtures, 16
+              JavaScript tests and five GPUI tooling tests. Eighteen build fixtures were skipped, including the PowerShell packaged-smoke regression, which
+              still requires PowerShell execution. Native linking, packaging and runtime acceptance remain Phase 5 work.
+            </p>
+            <p>
               Extend the existing Windows/Linux build/staging scripts and workflows to select the GPUI runtime and link/package the app library. Keep trusted
               engine hashes, fresh output directories and payload manifests. Make GPUI payload validation reflect its assets while retaining current WebUI
               validation for compatibility testing.
