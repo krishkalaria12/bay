@@ -10,6 +10,7 @@
 #include "gpu/command_buffer/client/client_shared_image.h"
 #include "gpu/command_buffer/client/context_support.h"
 #include "gpu/command_buffer/client/shared_image_interface.h"
+#include "gpu/command_buffer/common/capabilities.h"
 #include "gpu/command_buffer/common/shared_image_info.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "ui/gfx/color_space.h"
@@ -40,12 +41,24 @@ void ReleaseFrame(scoped_refptr<viz::RasterContextProvider> provider,
 
 }  // namespace
 
+bool CanUploadFrame(const FrameParams& params,
+                    viz::RasterContextProvider* provider) {
+  if (!IsValidFrameParams(params) || !provider || provider->IsLost() ||
+      !provider->SharedImageInterface() || !provider->ContextSupport()) {
+    return false;
+  }
+  const int maximum = provider->ContextCapabilities().max_texture_size;
+  return maximum > 0 && params.pixel_width <= static_cast<uint32_t>(maximum) &&
+         params.pixel_height <= static_cast<uint32_t>(maximum);
+}
+
 std::optional<UploadedFrame> UploadFrame(
     const OwnedFrame& frame,
     scoped_refptr<viz::RasterContextProvider> provider,
     std::shared_ptr<FrameBudget::Lease> lease) {
-  if (!provider || !provider->SharedImageInterface() ||
-      !provider->ContextSupport()) {
+  if (!CanUploadFrame({frame.generation, frame.pixel_width, frame.pixel_height,
+                       frame.scale_factor},
+                      provider.get())) {
     return std::nullopt;
   }
   auto* sii = provider->SharedImageInterface();

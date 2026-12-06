@@ -21,6 +21,11 @@ struct UploadedFrame {
   viz::ReleaseCallback release;
 };
 
+// Cheap context/size preflight. Allocation or context loss can still fail at
+// upload, which is terminal for a caller that has already painted GPUI.
+bool CanUploadFrame(const FrameParams& params,
+                    viz::RasterContextProvider* provider);
+
 // Functional baseline: GPU render/readback in GPUI, then CPU RGBA upload here.
 // Shared GPU resource delivery is still required for performance parity.
 std::optional<UploadedFrame> UploadFrame(

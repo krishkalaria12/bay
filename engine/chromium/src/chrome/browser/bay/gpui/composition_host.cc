@@ -5,10 +5,14 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/bay/gpui/composition_mask.h"
 #include "chrome/browser/bay/gpui/composition_resource.h"
+#include "components/viz/common/gpu/raster_context_provider.h"
 #include "content/public/browser/context_factory.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/aura/window.h"
@@ -100,6 +104,12 @@ CompositionHost::CompositionHost(views::View* parent,
   CHECK(parent_->GetWidget());
   CHECK(parent_->GetWidget()->GetNativeView());
   parent_->AddObserver(this);
+  auto ready = base::BindRepeating(&CompositionHost::OnFrameReady,
+                                   weak_factory_.GetWeakPtr());
+  budget_.SetResourceReadyPoster(
+      [runner = base::SequencedTaskRunner::GetCurrentDefault(), ready] {
+        runner->PostTask(FROM_HERE, ready);
+      });
   texture_->SetFillsBoundsOpaquely(false);
   parent_->GetWidget()->GetNativeView()->layer()->Add(texture_.get());
   texture_->SetVisible(false);
@@ -112,6 +122,9 @@ CompositionHost::~CompositionHost() {
 
 void CompositionHost::Detach() {
   weak_factory_.InvalidateWeakPtrs();
+  frame_ready_.Reset();
+  reservations_.CancelAll();
+  reserved_provider_.reset();
   texture_->ClearTexture();
   texture_->SetVisible(false);
   if (texture_->parent()) {
@@ -145,6 +158,14 @@ void CompositionHost::OnViewRemovedFromWidget(views::View* observed_view) {
   }
 }
 
+void CompositionHost::OnViewBoundsChanged(views::View* observed_view) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (observed_view == parent_) {
+    reservations_.CancelAll();
+    reserved_provider_.reset();
+  }
+}
+
 void CompositionHost::SyncTextureVisibility() {
   bool visible = parent_ && generation_;
   // Widget visibility is inherited from the native layer parent. Only mirror
@@ -161,10 +182,80 @@ void CompositionHost::OnViewVisibilityChanged(views::View* observed_view,
   SyncTextureVisibility();
 }
 
+bool CompositionHost::HostAvailable() const {
+  return parent_ && parent_->GetWidget() && !parent_->GetWidget()->IsClosed() &&
+         parent_->GetWidget()->GetNativeView() &&
+         parent_->GetWidget()->GetCompositor();
+}
+
+ReserveResult CompositionHost::ReserveFrame(const FrameParams& params) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (submitting_generation_ || !frame_ready_ || !HostAvailable() ||
+      !IsValidFrameParams(params)) {
+    return {};
+  }
+  auto* factory = content::GetContextFactory();
+  auto provider =
+      factory ? factory->SharedMainThreadRasterContextProvider() : nullptr;
+  if (!CanUploadFrame(params, provider.get())) {
+    return {};
+  }
+  auto result = reservations_.Reserve(params, generation_);
+  if (result.status == ReserveStatus::kReady) {
+    reserved_provider_ = std::move(provider);
+  }
+  return result;
+}
+
+bool CompositionHost::CancelReservation(uint64_t token) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!reservations_.Cancel(token)) {
+    return false;
+  }
+  reserved_provider_.reset();
+  return true;
+}
+
+void CompositionHost::SetFrameReadyCallback(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (parent_) {
+    frame_ready_ = std::move(callback);
+  }
+}
+
+void CompositionHost::OnFrameReady() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  budget_.AcknowledgeRelease();
+  if (parent_ && frame_ready_) {
+    // Copy first: the callback may destroy this host.
+    auto callback = frame_ready_;
+    callback.Run();
+  }
+}
+
+ReservedSubmitResult CompositionHost::SubmitReservedFrame(
+    uint64_t token,
+    const nncore_gpui_frame& frame) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto lease =
+      reservations_.Consume(token, {frame.generation, frame.pixel_width,
+                                    frame.pixel_height, frame.scale_factor});
+  auto provider = std::move(reserved_provider_);
+  if (!submitting_generation_ && lease && HostAvailable() &&
+      IsValidFrame(frame) && frame.generation > generation_ &&
+      SubmitWithLease(frame, std::move(provider), std::move(lease)) ==
+          SubmitResult::kAccepted) {
+    return ReservedSubmitResult::kAccepted;
+  }
+  // GPUI already moved cache/input state during paint. Continuing with its
+  // previous frame is unsafe. The adapter must stop input and close/detach.
+  Detach();
+  return ReservedSubmitResult::kTerminalFailure;
+}
+
 SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!parent_ || !parent_->GetWidget() ||
-      !parent_->GetWidget()->GetNativeView()) {
+  if (!HostAvailable()) {
     return SubmitResult::kHostUnavailable;
   }
   if (!IsValidFrame(frame)) {
@@ -173,10 +264,26 @@ SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
   if (frame.generation <= generation_) {
     return SubmitResult::kStaleGeneration;
   }
+  if (submitting_generation_ || reservations_.has_pending()) {
+    return SubmitResult::kBackpressure;
+  }
   auto lease = budget_.TryAcquire();
   if (!lease) {
     return SubmitResult::kBackpressure;
   }
+  auto* factory = content::GetContextFactory();
+  return SubmitWithLease(
+      frame,
+      factory ? factory->SharedMainThreadRasterContextProvider() : nullptr,
+      std::move(lease));
+}
+
+SubmitResult CompositionHost::SubmitWithLease(
+    const nncore_gpui_frame& frame,
+    scoped_refptr<viz::RasterContextProvider> provider,
+    std::shared_ptr<FrameBudget::Lease> lease) {
+  base::AutoReset<uint64_t> submitting(&submitting_generation_,
+                                       frame.generation);
   OwnedFrame owned = CopyFrame(frame);
   struct PlannedPage {
     uint64_t id;
@@ -201,11 +308,7 @@ SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
     }
     planned.push_back({placement.id, contents, *geometry});
   }
-  auto* factory = content::GetContextFactory();
-  auto uploaded = UploadFrame(
-      owned,
-      factory ? factory->SharedMainThreadRasterContextProvider() : nullptr,
-      std::move(lease));
+  auto uploaded = UploadFrame(owned, std::move(provider), std::move(lease));
   if (!uploaded) {
     return SubmitResult::kContextUnavailable;
   }
@@ -260,9 +363,15 @@ SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
       page->focused =
           page->view->AddWebContentsFocusedCallback(base::BindRepeating(
               [](base::WeakPtr<CompositionHost> host, uint64_t id,
-                 views::WebView*) {
-                if (host && host->focused_) {
-                  host->focused_.Run(id);
+                 views::WebView* source) {
+                if (host && host->focused_ && source->web_contents()) {
+                  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                      FROM_HERE,
+                      base::BindOnce(&CompositionHost::OnPageFocused, host, id,
+                                     host->submitting_generation_
+                                         ? host->submitting_generation_
+                                         : host->generation_,
+                                     source->web_contents()->GetWeakPtr()));
                 }
               },
               weak_factory_.GetWeakPtr(), plan.id));
@@ -323,7 +432,8 @@ bool CompositionHost::ShouldTargetPage(uint64_t id,
                                        gfx::PointF point_in_parent_dip) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto it = pages_.find(id);
-  if (!parent_ || it == pages_.end() || !it->second->view->GetVisible() ||
+  if (!parent_ || submitting_generation_ || reservations_.has_pending() ||
+      it == pages_.end() || !it->second->view->GetVisible() ||
       !it->second->view->web_contents()) {
     return false;
   }
@@ -350,11 +460,29 @@ bool CompositionHost::TargetPage(uint64_t id,
 bool CompositionHost::FocusPage(uint64_t id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto it = pages_.find(id);
-  if (!parent_ || it == pages_.end() || !it->second->view->web_contents()) {
+  if (!parent_ || submitting_generation_ || reservations_.has_pending() ||
+      it == pages_.end() || !it->second->view->web_contents()) {
     return false;
   }
   it->second->view->RequestFocus();
   return true;
+}
+
+void CompositionHost::OnPageFocused(
+    uint64_t id,
+    uint64_t generation,
+    base::WeakPtr<content::WebContents> contents) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto page = pages_.find(id);
+  if (HostAvailable() && !submitting_generation_ &&
+      !reservations_.has_pending() && generation == generation_ && contents &&
+      !contents->IsBeingDestroyed() &&
+      page != pages_.end() &&
+      page->second->view->web_contents() == contents.get() &&
+      page_lookup_.Run(id) == contents.get() && focused_) {
+    auto callback = focused_;
+    callback.Run(id);
+  }
 }
 
 }  // namespace bay::gpui

@@ -8,6 +8,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "chrome/browser/bay/gpui/composition_frame.h"
@@ -27,6 +28,9 @@ class LocatedEvent;
 namespace views {
 class View;
 }
+namespace viz {
+class RasterContextProvider;
+}
 
 namespace bay::gpui {
 
@@ -37,11 +41,13 @@ namespace bay::gpui {
 class CompositionHost final : public views::ViewObserver {
  public:
   // The browser remains authoritative and must detach a returned page from
-  // any previous host before this host first mounts it.
+  // any previous host before this host first mounts it. Lookup stays in native
+  // browser code; it must not call GPUI or destroy/reenter this host.
   using PageLookup = base::RepeatingCallback<content::WebContents*(uint64_t)>;
   // Must describe the last accepted generation. Rejected submissions must
   // not replace the consumer's logical hit-test scene.
   using HitTest = base::RepeatingCallback<std::optional<uint64_t>(gfx::PointF)>;
+  // Queued and revalidated against the accepted generation/page identity.
   using Focused = base::RepeatingCallback<void(uint64_t)>;
 
   CompositionHost(views::View* parent,
@@ -53,10 +59,28 @@ class CompositionHost final : public views::ViewObserver {
   CompositionHost& operator=(const CompositionHost&) = delete;
 
   // Synchronous copy and upload. Complete placements and GPUI texture commit
-  // together in one UI task. Callbacks must not destroy/reenter this host.
+  // together in one UI task.
   // Backpressure leaves the last accepted scene intact. Retry with a fresh
   // complete frame once Chromium has released an older resource.
+  // Accepted means the compositor layer accepted the resource, not that the
+  // frame was presented or acknowledged by vsync. This also applies to the
+  // reserved submission below.
   SubmitResult SubmitFrame(const nncore_gpui_frame& frame);
+
+  // Reserve BEFORE any GPUI paint/cache replay. Ready grants exactly one
+  // matching submit; Deferred means capacity will produce a queued wakeup.
+  // Unavailable requires adapter teardown, not a resource-ready retry loop.
+  // No input or nested run loop may reenter GPUI between reserve and submit.
+  // Cancel an abandoned paint. Bounds changes also cancel the token.
+  // Install a frame-ready callback first; an unwired host is Unavailable.
+  ReserveResult ReserveFrame(const FrameParams& params);
+  ReservedSubmitResult SubmitReservedFrame(uint64_t token,
+                                           const nncore_gpui_frame& frame);
+  bool CancelReservation(uint64_t token);
+  // UI-sequence, coalesced, never synchronous from release/submit/cancel.
+  // Adapter schedules pending dirty/next-frame work without consuming it here.
+  void SetFrameReadyCallback(base::RepeatingClosure callback);
+
   bool FocusPage(uint64_t id);
   uint64_t generation() const { return generation_; }
 
@@ -66,6 +90,15 @@ class CompositionHost final : public views::ViewObserver {
 
  private:
   struct Page;
+  bool HostAvailable() const;
+  void OnFrameReady();
+  void OnPageFocused(uint64_t id,
+                     uint64_t generation,
+                     base::WeakPtr<content::WebContents> contents);
+  SubmitResult SubmitWithLease(
+      const nncore_gpui_frame& frame,
+      scoped_refptr<viz::RasterContextProvider> provider,
+      std::shared_ptr<FrameBudget::Lease> lease);
   void Detach();
   void SyncTextureVisibility();
   bool TargetPage(uint64_t id,
@@ -73,6 +106,7 @@ class CompositionHost final : public views::ViewObserver {
                   const ui::LocatedEvent& event) const;
   void OnViewHierarchyWillBeDeleted(views::View* observed_view) override;
   void OnViewRemovedFromWidget(views::View* observed_view) override;
+  void OnViewBoundsChanged(views::View* observed_view) override;
   void OnViewVisibilityChanged(views::View* observed_view,
                                views::View* starting_view,
                                bool visible) override;
@@ -84,6 +118,10 @@ class CompositionHost final : public views::ViewObserver {
   std::map<uint64_t, std::unique_ptr<Page>> pages_;
   std::unique_ptr<ui::LayerWithExternalTexture> texture_;
   FrameBudget budget_;
+  FrameReservations reservations_{budget_};
+  scoped_refptr<viz::RasterContextProvider> reserved_provider_;
+  base::RepeatingClosure frame_ready_;
+  uint64_t submitting_generation_ = 0;
   uint64_t generation_ = 0;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<CompositionHost> weak_factory_{this};
