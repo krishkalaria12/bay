@@ -11,10 +11,13 @@
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/process/process_handle.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/nn_dispatch.h"
 #include "chrome/browser/bay/webui/browser_services.h"
+#include "chrome/browser/bay/webui/desktop_services.h"
 #include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/engine_services.h"
 #include "chrome/browser/bay/webui/library_files.h"
@@ -30,6 +33,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_paths.h"
+#include "components/version_info/version_info.h"
 #include "content/public/browser/web_contents.h"
 
 extern "C" void nn_engine_set_event_sink(nn_engine_event_t sink, void* context);
@@ -169,6 +173,10 @@ HostSession::HostSession(HostContext context,
 }
 HostSession::~HostSession() {
   weak_factory_.InvalidateWeakPtrs();
+  events_.Reset();
+  if (desktop_services_)
+    desktop_services_->SetConnected(false);
+  desktop_services_.reset();
   for (const auto& [token, reply] : pending_)
     PendingOwners().erase(token);
   WindowRegistry::Get().UnregisterSession(this);
@@ -181,7 +189,15 @@ std::string HostSession::window_id() const {
 TabBroker::Result HostSession::MountPage(const base::DictValue& props) {
   if (!context_.profile() || !browser())
     return {.error = "A live window session is required to mount a page"};
-  return TabBroker::Get().Mount(browser(), props, GetWeakPtr());
+  auto session = GetWeakPtr();
+  auto result = TabBroker::Get().Mount(browser(), props, session);
+  if (session && result.error.empty() && result.lease) {
+    std::erase_if(session->page_leases_, [session](uint64_t lease) {
+      return !session->PageForLease(lease);
+    });
+    session->page_leases_.insert(result.lease);
+  }
+  return result;
 }
 content::WebContents* HostSession::PageForLease(uint64_t lease) const {
   return TabBroker::Get().ContentsForSessionLease(*this, lease);
@@ -211,7 +227,12 @@ bool HostSession::FocusPage(uint64_t lease) {
   return true;
 }
 bool HostSession::UnmountPage(uint64_t lease) {
-  return TabBroker::Get().UnmountForSession(*this, lease);
+  auto session = GetWeakPtr();
+  if (!TabBroker::Get().UnmountForSession(*this, lease))
+    return false;
+  if (session)
+    session->page_leases_.erase(lease);
+  return true;
 }
 HostSession::PageLookup HostSession::GetPageLookup() {
   return base::BindRepeating(
@@ -231,6 +252,8 @@ HostSession::PageFocus HostSession::GetPageFocusCallback() {
 }
 void HostSession::SetEventSink(EventSink events) {
   events_ = std::move(events);
+  if (desktop_services_)
+    desktop_services_->SetConnected(can_receive_events());
 }
 void HostSession::Emit(const char* module,
                        const char* event,
@@ -307,7 +330,15 @@ void HostSession::Invoke(const std::string& module,
   auto args = ParseArguments(module, method, args_json, response);
   if (!args)
     return;
-  if (LibraryFiles::Dispatch(module, method, *args, response) ||
+  if (module == "BayCEF" && method == "engineInfo") {
+    size_t live_browsers = 0;
+    for (const auto lease : page_leases_)
+      live_browsers += PageForLease(lease) != nullptr;
+    EngineInfo(live_browsers, std::move(response));
+    return;
+  }
+  if (DispatchDesktopModule(module, method, *args, response) ||
+      LibraryFiles::Dispatch(module, method, *args, response) ||
       browser_services_->DispatchBrowserModule(module, method, *args,
                                                response) ||
       engine_services_->DispatchEngineModule(module, method, *args, response))
@@ -334,6 +365,59 @@ void HostSession::Invoke(const std::string& module,
     return;
   std::move(response).Run(Failure(
       "unsupported_method", module + "." + method + " is not implemented"));
+}
+DesktopServices& HostSession::desktop_services() {
+  if (!desktop_services_) {
+    desktop_services_ = std::make_unique<DesktopServices>(
+        context_, base::BindRepeating(&HostSession::Emit, GetWeakPtr()),
+        base::BindRepeating(&HostSession::PublishHostInfo, GetWeakPtr()));
+    desktop_services_->Prepare({});
+    // Connecting notifications can synchronously drain a response through a
+    // sink that destroys this session. Do it after returning the new owner.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<HostSession> session) {
+                         if (session && session->desktop_services_)
+                           session->desktop_services_->SetConnected(
+                               session->can_receive_events());
+                       },
+                       GetWeakPtr()));
+  }
+  return *desktop_services_;
+}
+void HostSession::PrepareDesktopServices(base::OnceClosure ready) {
+  desktop_services().Prepare(std::move(ready));
+}
+bool HostSession::DispatchDesktopModule(const std::string& module,
+                                        const std::string& method,
+                                        const base::ListValue& args,
+                                        Response& response) {
+  return DesktopServices::SupportsMethod(module, method) &&
+         desktop_services().Dispatch(module, method, args, response);
+}
+void HostSession::EngineInfo(size_t live_browsers, Response response) const {
+  int windows = 0;
+  int popups = 0;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&](BrowserWindowInterface* browser) {
+        ++windows;
+        if (browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP)
+          ++popups;
+        return true;
+      });
+  base::FilePath directory;
+  std::move(response).Run(Success(base::Value(
+      base::DictValue()
+          .Set("pid", static_cast<int>(base::GetCurrentProcId()))
+          .Set("dataDirectory",
+               base::PathService::Get(chrome::DIR_USER_DATA, &directory)
+                   ? directory.AsUTF8Unsafe()
+                   : std::string())
+          .Set("engine", "NNCore")
+          .Set("chromiumVersion", version_info::GetVersionNumber())
+          .Set("liveBrowsers", static_cast<int>(live_browsers))
+          .Set("popupWindows", popups)
+          .Set("chromeWindows", windows))));
 }
 void HostSession::InvokeWebEngine(const base::ListValue& args,
                                   Response callback) {

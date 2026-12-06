@@ -8,24 +8,24 @@
 #include <utility>
 #include <vector>
 
+#include "base/base64.h"
 #include "base/check.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
-#include "base/base64.h"
-#include "base/environment.h"
 #include "base/immediate_crash.h"
-#include "base/task/sequenced_task_runner.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/process/process_handle.h"
-#include "base/strings/string_util.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/system/sys_info.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -34,43 +34,41 @@
 #include "bay/core/nn_devtools_call.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
-#include "chrome/browser/bay/webui/cast_dialogs.h"
-#include "chrome/browser/bay/webui/clear_specks.h"
-#include "chrome/browser/bay/webui/context_search.h"
-#include "chrome/browser/bay/webui/dev_window.h"
-#include "chrome/browser/bay/webui/drag_preview.h"
-#include "chrome/browser/bay/webui/device_choosers.h"
-#include "chrome/browser/bay/webui/external_app_prompts.h"
-#include "chrome/browser/bay/webui/page_menu.h"
-#include "chrome/browser/bay/webui/permission_prompts.h"
-#include "chrome/browser/bay/webui/profiling_watch.h"
-#include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/bay_webui.h"
 #include "chrome/browser/bay/webui/browser_services.h"
-#include "chrome/browser/bay/webui/download_controls.h"
-#include "chrome/browser/bay/webui/display_media_picker.h"
-#include "chrome/browser/bay/webui/engine_services.h"
-#include "chrome/browser/bay/webui/install_prompts.h"
-#include "chrome/browser/bay/webui/form_prompts.h"
-#include "chrome/browser/bay/webui/library_files.h"
-#include "chrome/browser/bay/webui/user_scripts.h"
-#include "chrome/browser/bay/webui/easel_sharing.h"
+#include "chrome/browser/bay/webui/cast_dialogs.h"
+#include "chrome/browser/bay/webui/clear_specks.h"
 #include "chrome/browser/bay/webui/cli_installer.h"
-#include "chrome/browser/bay/webui/page_observer.h"
+#include "chrome/browser/bay/webui/context_search.h"
+#include "chrome/browser/bay/webui/desktop_services.h"
+#include "chrome/browser/bay/webui/dev_window.h"
+#include "chrome/browser/bay/webui/device_choosers.h"
+#include "chrome/browser/bay/webui/display_media_picker.h"
+#include "chrome/browser/bay/webui/download_controls.h"
+#include "chrome/browser/bay/webui/drag_preview.h"
+#include "chrome/browser/bay/webui/easel_sharing.h"
+#include "chrome/browser/bay/webui/engine_services.h"
+#include "chrome/browser/bay/webui/external_app_prompts.h"
+#include "chrome/browser/bay/webui/form_prompts.h"
+#include "chrome/browser/bay/webui/install_prompts.h"
+#include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
+#include "chrome/browser/bay/webui/page_menu.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
+#include "chrome/browser/bay/webui/page_observer.h"
 #include "chrome/browser/bay/webui/page_services.h"
+#include "chrome/browser/bay/webui/permission_prompts.h"
+#include "chrome/browser/bay/webui/profiling_watch.h"
 #include "chrome/browser/bay/webui/shortcut_recorder.h"
+#include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
+#include "chrome/browser/bay/webui/user_scripts.h"
 #include "chrome/browser/bay/webui/window_placement.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/bay/data/data_services.h"
-#include "chrome/browser/bay/webui/data_bridge.h"
-#include "chrome/browser/bay/webui/keychain.h"
-#include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/crash_reports.h"
 #include "chrome/browser/bay/webui/little_bay_access.h"
 #include "chrome/browser/bay/webui/local_files.h"
@@ -87,24 +85,12 @@
 // chromium-bay-document-file-drop.patch.
 extern void (*g_bay_document_drag_enter)(content::WebContents* source,
                                          const content::DropData& data);
-#include "chrome/browser/bay/webui/shell_appearance.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
-#include <unistd.h>
-#include "chrome/browser/bay/webui/app_services_linux.h"
-#include "chrome/browser/bay/webui/autostart_linux.h"
-#include "chrome/browser/bay/webui/default_browser.h"
-#include "chrome/browser/bay/webui/document_store.h"
-#include "chrome/browser/bay/webui/secret_storage_linux.h"
-#include "chrome/browser/bay/webui/shell_clipboard.h"
-#include "chrome/browser/bay/webui/shell_files.h"
 #include "chrome/browser/bay/webui/shell_ui.h"
-#include "chrome/browser/bay/webui/sync_ui_linux.h"
-#include "chrome/browser/bay/webui/window_button_layout_linux.h"
 #endif
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/bay/webui/frame_win.h"
-#include "chrome/browser/bay/webui/platform_services_win.h"
 #include "chrome/browser/bay/webui/updater_service_win.h"
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -139,7 +125,6 @@ extern void (*g_bay_document_drag_enter)(content::WebContents* source,
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/page_zoom.h"
 #if BUILDFLAG(IS_LINUX)
-#include "net/base/filename_util.h"
 #include "url/gurl.h"
 #endif
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -154,30 +139,6 @@ std::map<NativeHost*, base::WeakPtr<NativeHost>>& Hosts() {
       hosts;
   return *hosts;
 }
-#if BUILDFLAG(IS_WIN)
-UpdaterService& AppUpdater() {
-  static base::NoDestructor<UpdaterService> updater(
-      base::BindRepeating([](base::DictValue state) {
-        // Updater preferences and operation state are shared by every window.
-        // A host-info update also refreshes the synchronous systemInfo
-        // snapshot.
-        for (const auto& [owner, host] : Hosts()) {
-          if (host) {
-            host->PublishHostInfo();
-            if (host->is_coordinator()) {
-              const auto* pending = state.Find("pending");
-              host->Emit("BayApp", "onUpdatePending",
-                         base::Value(base::DictValue().Set(
-                             "pending", pending ? pending->Clone()
-                                                : base::Value())));
-            }
-          }
-        }
-      }),
-      base::BindRepeating(&chrome::AttemptExit));
-  return *updater;
-}
-#endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 bool g_quit_requested = false;
 bool g_quit_prepared = false;
@@ -293,23 +254,6 @@ base::WeakPtr<NativeHost> PromptWindow(content::WebContents* parent,
 int TabId(content::WebContents* contents) {
   return sessions::SessionTabHelper::IdForTab(contents).id();
 }
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-void HostEvent(const std::string& module,
-               const std::string& event,
-               const base::Value& payload) {
-  HostSession::EmitToCoordinators(module.c_str(), event.c_str(), payload);
-}
-#endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-void DataEvent(const std::string& module,
-               const std::string& event,
-               const std::string& json) {
-  auto payload = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
-  if (!payload)
-    return;
-  HostEvent(module, event, *payload);
-}
-#endif
 }  // namespace
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -363,7 +307,7 @@ void NativeHost::PrepareForQuit(base::OnceCallback<void(bool)> completion) {
             },
             std::move(completion));
 #if BUILDFLAG(IS_WIN)
-        AppUpdater().PrepareForQuit(std::move(prepare_tabs));
+        DesktopServices::AppUpdater().PrepareForQuit(std::move(prepare_tabs));
 #else
         std::move(prepare_tabs).Run(true);
 #endif
@@ -375,7 +319,7 @@ void NativeHost::CancelQuit() {
   g_quit_prepared = false;
   CompleteQuitPreparation(false);
 #if BUILDFLAG(IS_WIN)
-  AppUpdater().CancelQuit();
+  DesktopServices::AppUpdater().CancelQuit();
 #endif
   for (const auto& [owner, host] : Hosts()) {
     if (host)
@@ -938,47 +882,9 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
   cli_installer_->Prepare(
       base::BindOnce(&NativeHost::PlatformReady, GetWeakPtr()));
 #endif
-#if BUILDFLAG(IS_WIN)
-  AppUpdater().Prepare(
-      base::BindOnce(&NativeHost::PublishHostInfo, GetWeakPtr()));
-#endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  keychain_ = std::make_unique<Keychain>(context_);
-  RegisterDataProfile(context_.profile());
-  InitializeDataBridge(base::BindRepeating(&DataEvent));
-#endif
-#if BUILDFLAG(IS_WIN)
-  platform_services_ = std::make_unique<PlatformServices>(
-      context_,
-      base::BindRepeating(&NativeHost::PublishHostInfo, GetWeakPtr()));
-  platform_services_->Prepare(
+  session_->desktop_services().Prepare(
       base::BindOnce(&NativeHost::PlatformReady, GetWeakPtr()));
-#endif
-#if BUILDFLAG(IS_LINUX)
-  button_layout_ = std::make_unique<WindowButtonLayoutLinux>(
-      base::BindRepeating(&NativeHost::PublishHostInfo, GetWeakPtr()));
-  default_browser_ = std::make_unique<DefaultBrowser>(context_);
-  autostart_ = std::make_unique<Autostart>(context_);
-  app_services_ = std::make_unique<AppServicesLinux>(
-      context_, g_browser_process->GetApplicationLocale());
-  files_ = std::make_unique<ShellFiles>(context_);
-  shell_ui_ = std::make_unique<ShellUI>();
-  sync_ui_ = std::make_unique<SyncUI>();
-  secret_storage_ = std::make_unique<SecretStorage>();
-  documents_ = std::make_unique<DocumentStore>(
-      DocumentStore::DefaultDirectory(),
-      base::BindRepeating(&NativeHost::PublishHostInfo, GetWeakPtr()));
-  app_services_->Prepare(
-      base::BindOnce(&NativeHost::PlatformReady, GetWeakPtr()));
-  files_->Prepare(base::BindOnce(&NativeHost::PlatformReady, GetWeakPtr()));
-  documents_->Prepare(base::BindOnce(
-      [](base::WeakPtr<NativeHost> host) {
-        if (!host)
-          return;
-        host->documents_ready_ = true;
-        host->PlatformReady();
-      },
-      GetWeakPtr()));
 #endif
 }
 content::WebContents* NativeHost::document_contents() const {
@@ -992,28 +898,16 @@ NativeHost::~NativeHost() {
 #endif
   InstallPrompts::Get().HostGone(this);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  appearance_.reset();
-#endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (PendingQuit().owner.get() == this)
     CompleteQuitPreparation(false);
 #endif
   weak_factory_.InvalidateWeakPtrs();
   session_.reset();
   Hosts().erase(this);
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  bool notification_client = false;
-  for (const auto& [owner, host] : Hosts()) {
-    if (host && host->client_ && host->is_coordinator()) {
-      notification_client = true;
-      break;
-    }
-  }
-  if (!notification_client)
-    Notifications::Get().SetEventSink({});
-#endif
 }
 base::DictValue NativeHost::Info() const {
+  const auto& desktop = session_->desktop_services();
+  const auto desktop_snapshots = desktop.Snapshots();
   base::ListValue modules;
   for (const char* name :
        {"BayApp", "BayCEF", "BayEasel", "BayShell", "BayWebView"})
@@ -1021,33 +915,23 @@ base::DictValue NativeHost::Info() const {
   for (const auto& module : session_->browser_services().Modules())
     modules.Append(module.Clone());
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  modules.Append("BayKeychain");
   modules.Append("BayLocalFiles");
   modules.Append("BayUserScripts");
   modules.Append("BaySharedFolders");
   modules.Append("BayPlugins");
   modules.Append("BayCli");
-  for (const auto& module : data::ModuleNames())
-    modules.Append(module);
 #endif
-#if BUILDFLAG(IS_WIN)
-  for (const auto& module : platform_services_->Modules()) {
+  for (const auto& module : desktop.Modules()) {
     bool found = false;
     for (const auto& existing : modules)
       found |= existing == module;
     if (!found)
       modules.Append(module.Clone());
   }
-#endif
-#if BUILDFLAG(IS_LINUX)
-  // Post/remove capability only. Desktop permission and settings APIs are not
-  // available, and bridge readiness is checked when each operation runs.
-  modules.Append("BayNotifications");
-  modules.Append("BaySystem");
-#endif
   base::DictValue app;
 #if BUILDFLAG(IS_LINUX)
-  app = app_services_->snapshots();
+  if (const auto* value = desktop_snapshots.FindDict("BayApp"))
+    app = value->Clone();
 #else
   base::DictValue system;
   system.Set("platform",
@@ -1089,10 +973,10 @@ base::DictValue NativeHost::Info() const {
     shell.Set("windowOptions", WindowRegistry::Get().OptionsFor(window));
   }
 #if BUILDFLAG(IS_WIN)
-  shell.Set("initializationError", platform_services_->initialization_error());
+  shell.Set("initializationError", desktop.initialization_error());
 #elif BUILDFLAG(IS_LINUX)
-  if (!documents_->error().empty())
-    shell.Set("initializationError", documents_->error());
+  if (!desktop.initialization_error().empty())
+    shell.Set("initializationError", desktop.initialization_error());
 #endif
   if (context_.window() && WindowRegistry::Get().IsAbsorbed(context_.window()))
     shell.Set("initializationError",
@@ -1101,49 +985,21 @@ base::DictValue NativeHost::Info() const {
   shell.Set("backdrop", FrameWin::BackdropEnabled() ? "mica" : "solid");
 #endif
   auto engine_methods = session_->browser_services().SupportedMethods();
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  for (auto& method : Keychain::SupportedMethods())
-    engine_methods.Append(std::move(method));
-#endif
   for (const auto& method : session_->engine_services().SupportedMethods())
     engine_methods.Append(method.Clone());
+  for (auto& method : DesktopServices::SupportedMethods(context_.is_window()))
+    engine_methods.Append(std::move(method));
 #if BUILDFLAG(IS_LINUX)
-  for (auto& method : Notifications::SupportedMethods())
-    engine_methods.Append(std::move(method));
   for (const char* method :
-       {"BayShell.windowButtonLayout", "BayShell.minimizeWindow",
-        "BayShell.toggleMaximizeWindow", "BayShell.windowState"})
+       {"BayShell.minimizeWindow", "BayShell.toggleMaximizeWindow",
+        "BayShell.windowState"})
     engine_methods.Append(method);
-  engine_methods.Append("BayShell.prompt");
-  engine_methods.Append("BayShell.confirm");
-  if (context_.is_window()) {
-    engine_methods.Append("BayShell.pickFiles");
-    engine_methods.Append("BayShell.saveTextFile");
-    engine_methods.Append("BayShell.openTextFile");
-    engine_methods.Append("BayShell.showMenu");
-  }
-  engine_methods.Append("BayShell.fontFamilies");
-  engine_methods.Append("BaySystem.fileIcon");
-  for (auto& method : SecretStorage::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : DocumentStore::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : ShellAppearance::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : ShellClipboard::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : ShellFiles::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : DefaultBrowser::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : Autostart::SupportedMethods())
-    engine_methods.Append(std::move(method));
-  for (auto& method : AppServicesLinux::SupportedMethods())
-    engine_methods.Append(std::move(method));
 #endif
   base::DictValue documents;
 #if BUILDFLAG(IS_LINUX)
-  documents = documents_->documents();
+  if (const auto* value =
+          desktop_snapshots.FindDictByDottedPath("BayShell.documents"))
+    documents = value->Clone();
 #endif
   auto info =
       base::DictValue()
@@ -1176,63 +1032,32 @@ base::DictValue NativeHost::Info() const {
                         base::DictValue()
                             .Set("files", base::DictValue())
                             .Set("downloadsFolder", base::Value())));
-#if BUILDFLAG(IS_LINUX)
-  char device_name[256]{};
-  const bool named =
-      gethostname(device_name, sizeof(device_name) - 1) == 0 && device_name[0];
-  info.FindDict("snapshots")
-      ->Set("BaySync",
-            base::DictValue().Set("deviceName",
-                                  named ? device_name : "This Linux device"));
-#endif
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  auto snapshots = desktop.Snapshots();
 #if BUILDFLAG(IS_WIN)
-  auto snapshots = platform_services_->Snapshots();
-  if (auto* app = snapshots.FindDict("BayApp")) {
-    if (auto* system_info = app->FindDict("systemInfo"))
-      system_info->Set(
-          "updates",
-          AppUpdater().State().FindBool("available").value_or(false));
-    app->Set("updaterState", AppUpdater().State());
-  }
   if (auto result = base::JSONReader::ReadDict(
           data::Invoke("BaySync", "deviceName", "[]"), base::JSON_PARSE_RFC)) {
     if (const auto* name = result->Find("value"); name && name->is_string())
       snapshots.Set("BaySync",
                     base::DictValue().Set("deviceName", name->Clone()));
   }
-  info.Set("snapshots", std::move(snapshots));
-  auto methods = platform_services_->SupportedMethods();
-  for (auto& method : Keychain::SupportedMethods())
-    methods.Append(std::move(method));
-  for (const auto& method : session_->browser_services().SupportedMethods())
-    methods.Append(method.Clone());
-  for (const auto& method : session_->engine_services().SupportedMethods())
-    methods.Append(method.Clone());
-  methods.Append("BayShell.windowFrame");
-  for (const auto* method :
-       {"BayShell.minimizeWindow", "BayShell.toggleMaximizeWindow",
-        "BayShell.windowState", "BayShell.setWindowCaption"})
-    methods.Append(method);
-  methods.Append("BayShell.replyToTerminate");
-  for (const auto* method :
-       {"BayApp.checkForUpdates", "BayApp.installPendingUpdate",
-        "BayApp.setAutomaticUpdateChecks",
-        "BayApp.setAutomaticUpdateDownloads"})
-    methods.Append(method);
-  info.Set("optionalMethods", std::move(methods));
 #endif
 #if BUILDFLAG(IS_LINUX)
-  info.SetByDottedPath("snapshots.BayShell.windowButtonLayout",
-                       button_layout_->Snapshot());
-  info.SetByDottedPath("snapshots.BaySystem.downloadsFolder",
-                       files_->downloads_folder());
+  snapshots.SetByDottedPath("BayShell.profiling",
+                            ProfilingWatch::Get().active());
 #endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  for (const auto& module : data::ModuleNames())
-    for (const auto& method : data::MethodNames(module))
-      info.FindList("optionalMethods")->Append(module + "." + method);
+  info.Set("snapshots", std::move(snapshots));
 #endif
-  // Set last: a platform's services replace the snapshots above.
+#if BUILDFLAG(IS_WIN)
+  auto* methods = info.FindList("optionalMethods");
+  methods->Append("BayShell.windowFrame");
+  for (const char* method :
+       {"BayShell.minimizeWindow", "BayShell.toggleMaximizeWindow",
+        "BayShell.windowState", "BayShell.setWindowCaption",
+        "BayShell.replyToTerminate"})
+    methods->Append(method);
+#endif
+  // Set last: the desktop snapshots replace the defaults above.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   info.FindDict("snapshots")->Set("BayEasel", easel_sharing_->snapshots());
   info.FindDict("snapshots")->Set("BayCli", cli_installer_->Snapshot());
@@ -1295,14 +1120,8 @@ void NativeHost::PlatformReady() {
     return;
   if (!cli_installer_ || !cli_installer_->ready())
     return;
-#if BUILDFLAG(IS_WIN)
-  if (!platform_services_ || !platform_services_->ready())
+  if (!session_->desktop_services().ready())
     return;
-#endif
-#if BUILDFLAG(IS_LINUX)
-  if (!documents_ready_ || !files_->ready() || !app_services_->ready())
-    return;
-#endif
   platform_ready_ = true;
   const std::string json = JSON(Info());
   auto callbacks = std::move(host_info_callbacks_);
@@ -1316,54 +1135,15 @@ void NativeHost::SetClient(
     mojo::PendingRemote<mojom::NativeHostClient> client) {
   client_.reset();
   client_.Bind(std::move(client));
-  session_->SetEventSink(
-      base::BindRepeating(&NativeHost::SendEvent, GetWeakPtr()));
   client_.set_disconnect_handler(base::BindOnce(
       [](base::WeakPtr<NativeHost> host) {
         if (!host)
           return;
         host->session_->SetEventSink({});
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-        host->appearance_->SetEventSink({});
-#if BUILDFLAG(IS_LINUX)
-        host->button_layout_->SetEventSink({});
-#endif
-#endif
       }, GetWeakPtr()));
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  if (!appearance_)
-    appearance_ = std::make_unique<ShellAppearance>(context_);
-  appearance_->SetEventSink(base::BindRepeating(
-      [](base::WeakPtr<NativeHost> host, bool dark) {
-        if (host)
-          host->Emit("BayShell", "onAppEvent",
-                     base::Value(base::DictValue()
-                                     .Set("type", "appearance")
-                                     .Set("dark", dark)));
-      },
-      GetWeakPtr()));
-#if BUILDFLAG(IS_LINUX)
-  button_layout_->SetEventSink(base::BindRepeating(
-      [](base::WeakPtr<NativeHost> host, base::DictValue layout) {
-        if (host)
-          host->Emit("BayShell", "onAppEvent",
-                     base::Value(base::DictValue()
-                                     .Set("type", "windowButtonLayout")
-                                     .Set("layout", std::move(layout))));
-      },
-      GetWeakPtr()));
-#endif
-  if (is_coordinator()) {
-    // Activation can arrive before the trusted document connects. Drain only
-    // after its Mojo client is bound; the renderer retains startup responses
-    // until app integration subscribes.
-    Notifications::Get().SetEventSink(base::BindRepeating(
-        [](base::DictValue response) {
-          HostEvent("BayApp", "onNotificationResponse",
-                    base::Value(std::move(response)));
-        }));
-  }
-#endif
+  // Connecting can drain a notification through a sink that closes the host.
+  session_->SetEventSink(
+      base::BindRepeating(&NativeHost::SendEvent, GetWeakPtr()));
 }
 void NativeHost::Emit(const char* module,
                       const char* event,
@@ -1431,52 +1211,6 @@ content::WebContents* NativeHost::ContentsForTag(int tag) const {
              ? session_->PageForLease(found->second->lease())
              : nullptr;
 }
-#if BUILDFLAG(IS_LINUX)
-void NativeHost::ChooseImportFile(const base::ListValue& args,
-                                  InvokeCallback callback) {
-  const auto kind = Text(args, 0);
-  if (kind != "passwordsCSV" && kind != "bookmarksHTML") {
-    std::move(callback).Run(Failure(
-        "unsupported", "This import file kind is unavailable on Linux"));
-    return;
-  }
-  // ShellUI owns window authority, the busy slot and exact-once teardown.
-  auto completion = base::BindOnce(
-      [](InvokeCallback callback, const std::string& response) {
-        auto reply = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
-        if (reply && reply->contains("error")) {
-          std::move(callback).Run(response);
-          return;
-        }
-        const auto* files = reply ? reply->FindList("value") : nullptr;
-        if (!files || files->size() > 1) {
-          std::move(callback).Run(
-              Failure("invalid_result", "Choose one local import file"));
-          return;
-        }
-        if (files->empty()) {
-          std::move(callback).Run(Success());
-          return;
-        }
-        base::FilePath path;
-        const auto* url = (*files)[0].GetIfString();
-        if (!url || !net::FileURLToFilePath(GURL(*url), &path) ||
-            !path.IsAbsolute() || !base::IsStringUTF8(path.value())) {
-          std::move(callback).Run(Failure(
-              "invalid_result", "Selected file has no UTF-8 local path"));
-          return;
-        }
-        // Match InvokeEnvelope: the value is a native path string, never a URL.
-        std::move(callback).Run(Success(base::Value(path.value())));
-      },
-      std::move(callback));
-  shell_ui_->PickImportFile(context_,
-                            kind == "passwordsCSV"
-                                ? ShellUI::ImportFileKind::kPasswordsCSV
-                                : ShellUI::ImportFileKind::kBookmarksHTML,
-                            std::move(completion));
-}
-#endif
 void NativeHost::Invoke(const std::string& module,
                         const std::string& method,
                         const std::string& args_json,
@@ -1527,48 +1261,14 @@ void NativeHost::Invoke(const std::string& module,
   }
   if (LibraryFiles::Dispatch(module, method, args, callback))
     return;
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  if (keychain_->Dispatch(module, method, args, callback))
+  if (session_->DispatchDesktopModule(module, method, args, callback))
     return;
-#endif
   if (session_->browser_services().DispatchBrowserModule(module, method, args,
                                                         callback))
     return;
-#if BUILDFLAG(IS_LINUX)
-  // Ahead of the engine facade, which answers every other BayCEF method.
-  if (secret_storage_->Dispatch(module, method, args, callback))
-    return;
-#endif
   if (session_->engine_services().DispatchEngineModule(module, method, args,
                                                       callback))
     return;
-#if BUILDFLAG(IS_LINUX)
-  // These services do not depend on Windows platform initialization. The
-  // common profile check above and browser-assigned context own authority.
-  if (module == "BayShell" && method == "windowButtonLayout") {
-    std::move(callback).Run(Success(base::Value(button_layout_->Snapshot())));
-    return;
-  }
-  if (default_browser_->Dispatch(module, method, args, callback))
-    return;
-  if (autostart_->Dispatch(module, method, args, callback))
-    return;
-  if (app_services_->Dispatch(module, method, args, callback))
-    return;
-  if (shell_ui_->Dispatch(context_, module, method, args, callback))
-    return;
-  if (ShellAppearance::Dispatch(context_, module, method, args, callback))
-    return;
-  if (ShellClipboard::Dispatch(module, method, args, callback))
-    return;
-  if (files_->Dispatch(module, method, args, callback))
-    return;
-  if (documents_->Dispatch(module, method, args, callback))
-    return;
-  if (module == "BayApp" &&
-      Notifications::Get().Dispatch(context_, method, args, callback))
-    return;
-#endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (module == "BayShell" && method == "replyToTerminate") {
     if (!args[0].is_bool()) {
@@ -1586,96 +1286,12 @@ void NativeHost::Invoke(const std::string& module,
     return;
   }
 #endif
-#if BUILDFLAG(IS_WIN)
-  if (module == "BayApp") {
-    if ((method == "checkForUpdates" || method == "installPendingUpdate") &&
-        !context_.window()) {
-      std::move(callback).Run(Failure(
-          "window_required", "A manual update check requires a window"));
-      return;
-    }
-    if (AppUpdater().Dispatch(context_.window(), method, args, callback))
-      return;
-    if (method == "systemInfo") {
-      auto info = Info();
-      const auto* system = info.FindByDottedPath("snapshots.BayApp.systemInfo");
-      std::move(callback).Run(
-          Success(system ? system->Clone() : base::Value()));
-      return;
-    }
-  }
-#endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  if (module == "BaySync" && !is_coordinator()) {
-    bool local = false;
-    for (const char* name : {"chooseFolder", "folderInfo", "revealFolder", "deviceName", "newDeviceId",
-                             "recoveryKitPreview", "saveRecoveryKit", "copyRecoveryKit", "shareRecoveryKit",
-                             "qrCode", "recoveryWords", "copyRecoveryPhrase"})
-      local |= method == name;
-    if (!local) {
-      std::move(callback).Run(Failure("forbidden", "The application coordinator owns sync operations"));
-      return;
-    }
-  }
-  if (module == "BayImport" || module == "BaySync") {
-#if BUILDFLAG(IS_LINUX)
-    // Native pickers retain this document's UI owner. Intercept before the
-    // synchronous data facade or worker dispatch can handle them.
-    if (sync_ui_->Dispatch(context_, module, method, args, callback))
-      return;
-    if (module == "BayImport" && method == "chooseImportFile") {
-      ChooseImportFile(args, std::move(callback));
-      return;
-    }
-#endif
-    if (data::RequiresUIThread(module, method)) {
-      std::move(callback).Run(data::Invoke(module, method, args_json));
-    } else {
-      base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE,
-          {base::MayBlock(), base::WithBaseSyncPrimitives(),
-           base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&data::Invoke, module, method, args_json),
-          std::move(callback));
-    }
-    return;
-  }
-#endif
-#if BUILDFLAG(IS_WIN)
-  if (platform_services_->DispatchPlatformModule(module, method, args,
-                                                 callback))
-    return;
-#endif
   if (module == "BayCEF" && method == "engineCall") {
     session_->InvokeWebEngine(args, std::move(callback));
     return;
   }
   if (module == "BayCEF" && method == "engineInfo") {
-    int windows = 0;
-    int popups = 0;
-    GlobalBrowserCollection::GetInstance()->ForEach(
-        [&](BrowserWindowInterface* browser) {
-          ++windows;
-          if (browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP)
-            ++popups;
-          return true;
-        });
-    std::move(callback).Run(Success(base::Value(
-        base::DictValue()
-            .Set("pid", static_cast<int>(base::GetCurrentProcId()))
-            .Set("dataDirectory",
-                 [] {
-                   base::FilePath directory;
-                   return base::PathService::Get(chrome::DIR_USER_DATA,
-                                                 &directory)
-                              ? directory.AsUTF8Unsafe()
-                              : std::string();
-                 }())
-            .Set("engine", "NNCore")
-            .Set("chromiumVersion", version_info::GetVersionNumber())
-            .Set("liveBrowsers", static_cast<int>(tabs_.size()))
-            .Set("popupWindows", popups)
-            .Set("chromeWindows", windows))));
+    session_->EngineInfo(tabs_.size(), std::move(callback));
     return;
   }
   if (module == "BayCEF" && method == "prepareTransfer") {

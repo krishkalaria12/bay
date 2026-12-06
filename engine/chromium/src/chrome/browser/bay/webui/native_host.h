@@ -30,20 +30,9 @@ struct NativeWebKeyboardEvent;
 
 namespace bay {
 class TabObserver;
-class PlatformServices;
-class Keychain;
 class BrowserServices;
 class EngineServices;
-class DocumentStore;
-class SecretStorage;
 class ShellUI;
-class SyncUI;
-class ShellAppearance;
-class ShellFiles;
-class DefaultBrowser;
-class Autostart;
-class AppServicesLinux;
-class WindowButtonLayoutLinux;
 class SharedFolders;
 class UserScripts;
 class EaselSharing;
@@ -120,30 +109,11 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   // Host info waits for saved documents and the platform snapshots.
   void PlatformReady();
-  std::unique_ptr<ShellAppearance> appearance_;
-  std::unique_ptr<Keychain> keychain_;
   bool platform_ready_ = false;
   std::vector<GetHostInfoCallback> host_info_callbacks_;
 #endif
-#if BUILDFLAG(IS_WIN)
-  std::unique_ptr<PlatformServices> platform_services_;
-#endif
 
   const HostContext context_;
-#if BUILDFLAG(IS_LINUX)
-  void ChooseImportFile(const base::ListValue& args, InvokeCallback callback);
-  std::unique_ptr<WindowButtonLayoutLinux> button_layout_;
-  // Document-scoped ownership dismisses prompts and settles pending icons.
-  std::unique_ptr<ShellFiles> files_;
-  std::unique_ptr<DefaultBrowser> default_browser_;
-  std::unique_ptr<Autostart> autostart_;
-  std::unique_ptr<AppServicesLinux> app_services_;
-  bool documents_ready_ = false;
-  std::unique_ptr<ShellUI> shell_ui_;
-  std::unique_ptr<SyncUI> sync_ui_;
-  std::unique_ptr<SecretStorage> secret_storage_;
-  std::unique_ptr<DocumentStore> documents_;
-#endif
   std::unique_ptr<HostSession> session_;
   mojo::Remote<mojom::NativeHostClient> client_;
   std::map<int, std::unique_ptr<TabObserver>> tabs_;

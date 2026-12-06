@@ -15,6 +15,8 @@
 #include "base/test/bind.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
+#include "chrome/browser/bay/webui/desktop_services.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/common/chrome_paths.h"
@@ -155,6 +157,75 @@ TEST_F(HostSessionTest, SerializedEngineArgumentsReachTheDispatcherUnchanged) {
   EXPECT_EQ(arguments->FindInt("limit"), 3);
   EXPECT_EQ(arguments->FindBoolByDottedPath("options.exact"), true);
 }
+
+TEST_F(HostSessionTest, EngineInfoDoesNotRequireADocument) {
+  const auto reply = base::JSONReader::ReadDict(
+      Invoke("BayCEF", "engineInfo", "[]"), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(reply->FindIntByDottedPath("value.liveBrowsers"), 0);
+  EXPECT_EQ(*reply->FindStringByDottedPath("value.engine"), "NNCore");
+  EXPECT_EQ(
+      *reply->FindStringByDottedPath("value.dataDirectory"),
+      base::PathService::CheckedGet(chrome::DIR_USER_DATA).AsUTF8Unsafe());
+  EXPECT_FALSE(session_->document_contents());
+  EXPECT_TRUE(calls_.empty());
+}
+
+TEST_F(HostSessionTest, UnhandledDesktopDispatchLeavesTheResponseUntouched) {
+  base::test::TestFuture<const std::string&> result;
+  HostSession::Response response = result.GetCallback();
+  EXPECT_FALSE(
+      session_->DispatchDesktopModule("BayCEF", "engineCall", {}, response));
+  ASSERT_TRUE(response);
+  std::move(response).Run("untouched");
+  EXPECT_EQ(result.Get(), "untouched");
+}
+
+#if BUILDFLAG(IS_LINUX)
+TEST_F(HostSessionTest, NativeAuthorityAndValidationWorkWithoutADocument) {
+  ExpectError(Invoke("BayShell", "pickFiles", "[]"), "window_required");
+  ExpectError(Invoke("BayKeychain", "get", "[7]"), "invalid_args");
+  ExpectError(Invoke("BayShell", "copyText", "[7]"), "invalid_args");
+  EXPECT_FALSE(session_->document_contents());
+  EXPECT_TRUE(calls_.empty());
+}
+
+TEST_F(HostSessionTest, DesktopPreparationPublishesTheExistingSystemSnapshot) {
+  base::test::TestFuture<void> prepared;
+  session_->PrepareDesktopServices(prepared.GetCallback());
+  EXPECT_TRUE(prepared.Wait());
+  ASSERT_TRUE(session_->desktop_services().ready());
+  const auto snapshots = session_->desktop_services().Snapshots();
+  const auto* system = snapshots.FindByDottedPath("BayApp.systemInfo");
+  ASSERT_TRUE(system);
+  EXPECT_EQ(
+      Invoke("BayApp", "systemInfo", "[]"),
+      base::WriteJson(base::DictValue().Set("value", system->Clone())).value());
+  EXPECT_FALSE(session_->document_contents());
+}
+
+TEST_F(HostSessionTest, DesktopTeardownSettlesPendingRepliesOnce) {
+  base::test::TestFuture<void> prepared;
+  session_->PrepareDesktopServices(prepared.GetCallback());
+  ASSERT_TRUE(prepared.Wait());
+  const auto args = base::WriteJson(base::ListValue().Append(
+      base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+          .AppendASCII("missing-file")
+          .AsUTF8Unsafe()));
+  ASSERT_TRUE(args);
+  int replies = 0;
+  session_->Invoke("BaySystem", "fileExists", *args,
+                   base::BindLambdaForTesting([&](const std::string& response) {
+                     ++replies;
+                     ExpectError(response, "host_closed");
+                   }));
+  EXPECT_EQ(replies, 0);
+  session_.reset();
+  EXPECT_EQ(replies, 1);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(replies, 1);
+}
+#endif
 
 TEST_F(HostSessionTest, EngineRepliesStayWithTheirSessionAndCompleteOnce) {
   base::test::TestFuture<const std::string&> first;

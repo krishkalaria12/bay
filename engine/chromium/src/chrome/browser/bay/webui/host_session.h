@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +23,7 @@ class WebContents;
 
 namespace bay {
 class BrowserServices;
+class DesktopServices;
 class EngineServices;
 
 // Browser-owned, UI-sequence session shared by WebUI and native hosts. No
@@ -79,7 +81,7 @@ class HostSession final {
 
   // Same contracts, errors and wire envelopes as NativeHost. Handles the shared
   // browser/engine facades, generic engineCall and window operations. Document
-  // and platform adapter methods return unsupported_method here.
+  // methods without a browser-owned backend return unsupported_method here.
   void Invoke(const std::string& module,
               const std::string& method,
               const std::string& args_json,
@@ -95,6 +97,17 @@ class HostSession final {
                             const std::string& method,
                             const base::ListValue& args,
                             Response& response);
+  // Shared native service dispatch. A false return leaves the response alone.
+  bool DispatchDesktopModule(const std::string& module,
+                             const std::string& method,
+                             const base::ListValue& args,
+                             Response& response);
+  DesktopServices& desktop_services();
+  // Starts native snapshot reads without a document. Callers can wait before
+  // publishing startup state; pending readiness callbacks cancel on teardown.
+  void PrepareDesktopServices(base::OnceClosure ready = {});
+  // Existing engineInfo envelope. WebUI supplies its current view count.
+  void EngineInfo(size_t live_browsers, Response response) const;
   BrowserServices& browser_services() { return *browser_services_; }
   EngineServices& engine_services() { return *engine_services_; }
 
@@ -117,6 +130,8 @@ class HostSession final {
   EventSink events_;
   base::RepeatingClosure host_info_changed_;
   base::WeakPtr<content::WebContents> document_;
+  std::unique_ptr<DesktopServices> desktop_services_;
+  std::set<uint64_t> page_leases_;
   std::unique_ptr<BrowserServices> browser_services_;
   std::unique_ptr<EngineServices> engine_services_;
   std::map<uintptr_t, std::pair<bool, Response>> pending_;

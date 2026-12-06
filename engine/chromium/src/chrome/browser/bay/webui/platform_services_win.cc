@@ -227,7 +227,7 @@ base::ListValue PlatformServices::Modules() const {
       // Capability marker: notification methods live on BayApp's contract.
       .Append("BayNotifications");
 }
-base::ListValue PlatformServices::SupportedMethods() const {
+base::ListValue PlatformServices::SupportedMethods() {
   base::ListValue methods;
   for (auto* name : {"BayShell.showMenu",
                      "BayShell.pickFiles",

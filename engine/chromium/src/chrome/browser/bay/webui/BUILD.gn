@@ -55,6 +55,8 @@ source_set("impl") {
     "cli_installer.h",
     "context_search.cc",
     "context_search.h",
+    "desktop_services.cc",
+    "desktop_services.h",
     "dev_window.cc",
     "dev_window.h",
     "dev_window_input.cc",

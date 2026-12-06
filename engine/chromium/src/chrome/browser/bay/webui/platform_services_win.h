@@ -41,7 +41,7 @@ class PlatformServices {
                               Response& callback);
   base::DictValue Snapshots() const;
   base::ListValue Modules() const;
-  base::ListValue SupportedMethods() const;
+  static base::ListValue SupportedMethods();
   const std::string& initialization_error() const {
     return initialization_error_;
   }
