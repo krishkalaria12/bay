@@ -63,6 +63,8 @@ jobs:
         run: |
           cargo fmt --check --manifest-path packages/adblock/Cargo.toml
           cargo test --locked --manifest-path packages/adblock/Cargo.toml
+      - name: Install GPUI Rust build dependencies
+        run: bash scripts/linux/install-gpui-rust-deps.sh
       - name: Desktop Rust library
         run: |
           cargo fmt --check --all --manifest-path packages/rust/Cargo.toml

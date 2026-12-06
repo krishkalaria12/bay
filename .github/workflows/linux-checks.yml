@@ -27,6 +27,8 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: pnpm install --frozen-lockfile
+      - name: Install GPUI Rust build dependencies
+        run: bash scripts/linux/install-gpui-rust-deps.sh
       # packages/rust pins its Rust (rust-toolchain.toml); cargo run inside it, as the native tests' build is, needs it.
       - name: Rust toolchain for packages/rust
         working-directory: packages/rust
