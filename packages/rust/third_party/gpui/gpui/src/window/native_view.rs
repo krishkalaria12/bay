@@ -134,7 +134,7 @@ impl NativeViewHitSnapshot {
         }
     }
 
-    fn hit_test(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+    pub(super) fn hit_test(&self, position: Point<Pixels>) -> Option<NativeViewId> {
         let mut see_through = None;
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);

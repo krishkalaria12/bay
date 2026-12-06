@@ -137,6 +137,50 @@ fn backend(host: &Rc<Host>) -> (HostedWindow, HostedWindowHandle, Rc<Cell<usize>
 }
 
 #[test]
+fn synchronous_hit_queries_are_published_per_generation_and_reject_reservations() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+    assert!(handle.accepted_generation().is_none());
+    assert!(
+        handle
+            .hit_test_native_view_now(1, Point::default())
+            .is_err()
+    );
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert_eq!(window.draw_before_commit(&Scene::default()), Some(true));
+    window.publish_native_view_hit_test(Rc::new(|_| Some(NativeViewId::for_test(0))));
+    assert_eq!(handle.accepted_generation(), Some(1));
+    assert_eq!(
+        handle
+            .hit_test_native_view_now(1, Point::default())
+            .unwrap(),
+        Some(NativeViewId::for_test(0))
+    );
+    assert!(
+        handle
+            .hit_test_native_view_now(2, Point::default())
+            .is_err()
+    );
+    assert!(window.present_scene(&Scene::default()));
+    assert_eq!(handle.accepted_generation(), Some(2));
+    assert_eq!(
+        handle
+            .hit_test_native_view_now(2, Point::default())
+            .unwrap(),
+        Some(NativeViewId::for_test(0))
+    );
+
+    assert_eq!(window.reserve_frame(), Some(true));
+    assert!(
+        handle
+            .hit_test_native_view_now(1, Point::default())
+            .is_err()
+    );
+    drop(window);
+    assert!(handle.accepted_generation().is_none());
+}
+
+#[test]
 fn native_commands_wait_for_submission_and_expire_after_drop() {
     let host = Host::new();
     let (mut window, _, _) = backend(&host);
@@ -436,6 +480,16 @@ fn core_keeps_callbacks_hits_and_leases_until_an_accepted_successor(cx: &mut Tes
                 .id
         })
         .unwrap();
+    let synchronous_hit = cx.update(|_| {
+        handle
+            .hit_test_native_view_now(1, point(px(101.), px(1.)))
+            .unwrap()
+    });
+    assert_eq!(
+        synchronous_hit,
+        Some(accepted),
+        "native hit queries must not reborrow App"
+    );
     let query = Rc::new(RefCell::new(None));
     let reply = query.clone();
     handle.hit_test_native_view(1, point(px(101.), px(1.)), move |result| {

@@ -1494,6 +1494,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn draw_before_commit(&self, _scene: &Scene) -> Option<bool> {
         None
     }
+    /// Publishes immutable native hit geometry immediately after compositor acceptance.
+    /// This query never borrows App/Window and is safe for synchronous native hit tests.
+    /// The backend must associate it with the generation just accepted by draw_before_commit.
+    fn publish_native_view_hit_test(
+        &self,
+        _hit_test: Rc<dyn Fn(Point<Pixels>) -> Option<crate::NativeViewId>>,
+    ) {
+    }
     /// Presents a cached scene. False leaves presentation demand pending.
     fn present_scene(&self, scene: &Scene) -> bool {
         self.draw(scene);

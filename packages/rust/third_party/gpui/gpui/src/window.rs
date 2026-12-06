@@ -1421,7 +1421,7 @@ pub struct Window {
     accepted_native_views: Vec<Rc<NativeViewState>>,
     presented_in_draw: bool,
     frame_submission_failed: bool,
-    accepted_native_hit_test: Option<NativeViewHitSnapshot>,
+    accepted_native_hit_test: Option<Rc<NativeViewHitSnapshot>>,
     next_native_view_id: u64,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -4328,7 +4328,11 @@ impl Window {
                         .any(|placement| placement.id == view.id())
                 })
                 .collect();
-            self.accepted_native_hit_test = Some(NativeViewHitSnapshot::capture(self));
+            let snapshot = Rc::new(NativeViewHitSnapshot::capture(self));
+            let hit_test = snapshot.clone();
+            self.platform_window
+                .publish_native_view_hit_test(Rc::new(move |position| hit_test.hit_test(position)));
+            self.accepted_native_hit_test = Some(snapshot);
             self.presented_in_draw = true;
         }
 

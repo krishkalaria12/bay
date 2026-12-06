@@ -144,6 +144,7 @@ pub trait HostedWindowHost {
     fn detach(&self);
 }
 
+type NativeHitTest = Rc<dyn Fn(Point<Pixels>) -> Option<NativeViewId>>;
 type Callback<T> = RefCell<Option<Box<dyn FnMut(T)>>>;
 type Query<T, R> = RefCell<Option<Box<dyn FnMut(T) -> R>>>;
 
@@ -181,6 +182,7 @@ struct Inner {
     input_handler: RefCell<Option<PlatformInputHandler>>,
     reservation: RefCell<Option<ReservedFrame>>,
     generation: Cell<u64>,
+    accepted_hit_test: RefCell<Option<(u64, NativeHitTest)>>,
     blocked: Cell<bool>,
     closed: Cell<bool>,
     background: Cell<WindowBackgroundAppearance>,
@@ -268,7 +270,7 @@ impl Inner {
         }
     }
 
-    fn submit(&self, scene: &Scene) -> bool {
+    fn submit(&self, scene: &Scene, cached: bool) -> bool {
         let Some(reserved) = self.reservation.borrow_mut().take() else {
             return false;
         };
@@ -299,6 +301,11 @@ impl Inner {
         match result {
             Ok(()) => {
                 self.generation.set(params.generation);
+                if cached
+                    && let Some((generation, _)) = self.accepted_hit_test.borrow_mut().as_mut()
+                {
+                    *generation = params.generation;
+                }
                 true
             }
             Err(error) => {
@@ -334,6 +341,7 @@ impl HostedWindow {
             input_handler: RefCell::default(),
             reservation: RefCell::default(),
             generation: Cell::new(0),
+            accepted_hit_test: RefCell::default(),
             blocked: Cell::new(false),
             closed: Cell::new(false),
             background: Cell::new(WindowBackgroundAppearance::Transparent),
@@ -432,8 +440,8 @@ impl HostedWindowHandle {
         self.enqueue(Inner::close);
     }
 
-    /// Asks GPUI whether the user's native close request may proceed. The reply
-    /// is always queued and occurs exactly once, including after drop/detachment.
+    /// Asks GPUI whether the user's native close request may proceed. A queued
+    /// reply occurs exactly once even after drop. An expired endpoint replies immediately.
     pub fn should_close(&self, reply: impl FnOnce(bool) + 'static) {
         self.query(
             move |inner| {
@@ -538,6 +546,43 @@ impl HostedWindowHandle {
             },
             reply,
         );
+    }
+
+    /// Returns the last compositor-accepted generation while the endpoint is alive.
+    pub fn accepted_generation(&self) -> Option<u64> {
+        self.0
+            .upgrade()
+            .filter(|inner| !inner.closed.get())
+            .map(|inner| inner.generation.get())
+            .filter(|generation| *generation != 0)
+    }
+
+    /// Answers Chromium's synchronous native hit test using an immutable snapshot.
+    /// This does not borrow App/Window, even when the caller already holds App.
+    /// Reserved/submitting, stale, detached or not-yet-published generations fail explicitly.
+    pub fn hit_test_native_view_now(
+        &self,
+        generation: u64,
+        position: Point<Pixels>,
+    ) -> Result<Option<NativeViewId>> {
+        let inner = self
+            .0
+            .upgrade()
+            .ok_or_else(|| anyhow!("hosted window was dropped"))?;
+        ensure!(!inner.closed.get(), "hosted window is detached");
+        ensure!(
+            !inner.submitting.get() && inner.reservation.borrow().is_none(),
+            "hosted frame is reserved"
+        );
+        let hit_test = inner.accepted_hit_test.borrow();
+        let (accepted, hit_test) = hit_test
+            .as_ref()
+            .ok_or_else(|| anyhow!("no accepted hosted hit snapshot"))?;
+        ensure!(
+            generation != 0 && generation == *accepted && generation == inner.generation.get(),
+            "stale hosted hit-test generation"
+        );
+        Ok(hit_test(position))
     }
 
     /// Hit-tests the accepted generation, independently of overlay texture alpha.
@@ -736,10 +781,18 @@ impl PlatformWindow for HostedWindow {
         Some(self.0.reserve())
     }
     fn draw_before_commit(&self, scene: &Scene) -> Option<bool> {
-        Some(self.0.submit(scene))
+        Some(self.0.submit(scene, false))
+    }
+    fn publish_native_view_hit_test(
+        &self,
+        hit_test: Rc<dyn Fn(Point<Pixels>) -> Option<NativeViewId>>,
+    ) {
+        self.0
+            .accepted_hit_test
+            .replace(Some((self.0.generation.get(), hit_test)));
     }
     fn present_scene(&self, scene: &Scene) -> bool {
-        self.0.reserve() && self.0.submit(scene)
+        self.0.reserve() && self.0.submit(scene, true)
     }
     fn draw(&self, scene: &Scene) {
         self.present_scene(scene);
