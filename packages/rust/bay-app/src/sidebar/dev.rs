@@ -16,13 +16,14 @@ pub fn describe() -> Value {
     TRACE.with_borrow(|trace| json!({"frames": trace}))
 }
 
-pub fn record(frame: Value) {
+/// Keeps the probe `frame` makes, only while a trace is on (the harness's `trace`): otherwise it isn't built.
+pub fn record(frame: impl FnOnce() -> Value) {
     TRACE.with_borrow_mut(|trace| {
         if let Some(trace) = trace {
             if trace.len() == 256 {
                 trace.pop_front();
             }
-            trace.push_back(frame);
+            trace.push_back(frame());
         }
     });
 }

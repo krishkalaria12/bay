@@ -144,6 +144,8 @@ pub struct CommandBar {
     scroll: gpui::ScrollHandle,
     presence: bay_runtime::overlay_motion::Presence,
     menu_presence: bay_runtime::overlay_motion::Presence,
+    /// The tabs, history and bookmarks suggestions are drawn from, and the store revision they were read at.
+    source: Option<(u64, std::rc::Rc<SuggestionSource>)>,
 }
 
 impl CommandBar {
@@ -206,6 +208,7 @@ impl CommandBar {
             scroll: gpui::ScrollHandle::new(),
             presence: Default::default(),
             menu_presence: Default::default(),
+            source: None,
         }
     }
 
@@ -222,6 +225,8 @@ impl CommandBar {
             .map(|ui| ui.panel.clone())
             .unwrap_or_default();
         if !panel.open {
+            // Only a bar that was open (or still fading in) has anything to redraw.
+            let closing = self.presence.target() || self.session.is_some();
             self.presence.set(
                 false,
                 0.120,
@@ -229,7 +234,9 @@ impl CommandBar {
                 crate::motion::now(),
             );
             self.session = None;
-            cx.notify();
+            if closing {
+                cx.notify();
+            }
             return;
         }
         self.presence.set(
@@ -400,8 +407,16 @@ impl CommandBar {
             return;
         }
         let engine = self.engine(cx);
-        let b = &self.shell.read(cx).store;
-        let source = suggestion_source(b, &self.window_id);
+        let shell = self.shell.read(cx);
+        let b = &shell.store;
+        let source = match &self.source {
+            Some((revision, source)) if *revision == shell.revision() => source.clone(),
+            _ => {
+                let source = std::rc::Rc::new(suggestion_source(b, &self.window_id));
+                self.source = Some((shell.revision(), source.clone()));
+                source
+            }
+        };
         let remote = if self.remote.0 == query {
             self.remote.1.clone()
         } else if !self.remote.0.is_empty()

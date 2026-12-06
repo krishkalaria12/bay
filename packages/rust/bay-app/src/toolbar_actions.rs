@@ -177,10 +177,12 @@ pub fn hold_button(
                             *current == ticket && hold.fire(crate::motion::now())
                         });
                     if fire {
-                        crate::sidebar::dev::record(serde_json::json!({
-                            "kind":"historyLongPress", "window":key.0, "tab":key.1,
-                            "back":key.2, "at":crate::motion::now()
-                        }));
+                        crate::sidebar::dev::record(|| {
+                            serde_json::json!({
+                                "kind":"historyLongPress", "window":key.0, "tab":key.1,
+                                "back":key.2, "at":crate::motion::now()
+                            })
+                        });
                         if std::env::var("BAY_BACKGROUND").as_deref() != Ok("1") {
                             shell.read(cx).history_menu(&key.1, key.2);
                         }

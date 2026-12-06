@@ -374,7 +374,7 @@ fn favicon(
     size: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    crate::sidebar::rows::RowContext::new(view, theme, 228., cx).favicon(tab_id, size, cx)
+    crate::sidebar::rows::tab_favicon(&view.shell, theme, tab_id, size, true, cx)
 }
 
 fn chip_frame(id: SharedString, width: f32, selected: bool, theme: &Theme) -> Stateful<Div> {
@@ -449,11 +449,14 @@ fn tab_chip(
         .flatten()
     };
     let selected_theme = if selected && !FLOATING.get() {
-        crate::site::palette::toolbar_theme(theme, website.as_deref())
+        std::borrow::Cow::Owned(crate::site::palette::toolbar_theme(
+            theme,
+            website.as_deref(),
+        ))
     } else {
-        theme.clone()
+        std::borrow::Cow::Borrowed(theme)
     };
-    let theme = &selected_theme;
+    let theme = &*selected_theme;
     let tooltip = if url.is_empty() {
         title.clone()
     } else {
@@ -1077,7 +1080,7 @@ fn group_container(
         (frame.open as f32, frame.width as f32, frame.moving)
     });
     crate::sidebar::dev::record(
-        serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),
+        || serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),
     );
     let alpha = open.clamp(0., 1.);
     let title_color = tint.map_or(

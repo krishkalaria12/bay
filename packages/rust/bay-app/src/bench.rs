@@ -113,6 +113,31 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     if token.is_empty() {
         return json!({"error":"token is required"});
     }
+    // Keys typed on a timer, each timed as `type` is (`<token>-<n>`), without a harness request (and its store change)
+    // per key.
+    if command["do"] == "typeEvery" {
+        let keys: Vec<String> = command["keys"]
+            .as_array()
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|k| k.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let every = std::time::Duration::from_millis(command["everyMs"].as_u64().unwrap_or(100));
+        let window = command["window"].clone();
+        let shell = shell.clone();
+        cx.spawn(async move |cx| {
+            for (i, key) in keys.into_iter().enumerate() {
+                cx.background_executor().timer(every).await;
+                let step =
+                    json!({"do":"type","key":key,"token":format!("{token}-{i}"),"window":window});
+                cx.update(|cx| dev(&shell, &step, cx));
+            }
+        })
+        .detach();
+        return json!({"queued":true});
+    }
     let shell = shell.clone();
     cx.defer(move |cx| {
         let window_id = command["window"].as_str().unwrap_or("w1").to_owned();

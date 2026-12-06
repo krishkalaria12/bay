@@ -31,12 +31,37 @@ pub fn virtual_list(
     scroll: &ScrollHandle,
     rows: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
 ) -> VirtualList {
+    virtual_list_laid_out(id, ListLayout::new(items), scroll, rows)
+}
+
+/// `virtual_list` on a layout already made (to ask `visible_range` first and build only those rows).
+pub fn virtual_list_laid_out(
+    id: impl Into<gpui::ElementId>,
+    layout: ListLayout,
+    scroll: &ScrollHandle,
+    rows: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> VirtualList {
     VirtualList {
         id: id.into(),
-        layout: ListLayout::new(items),
+        layout,
         scroll: scroll.clone(),
         rows: Box::new(rows),
     }
+}
+
+/// The rows a list of `layout` scrolled by `scroll` draws now, overscan included: the range its rows are asked for.
+pub fn visible_range(layout: &ListLayout, scroll: &ScrollHandle) -> Range<usize> {
+    let viewport = scroll.bounds().size.height.as_f32();
+    let viewport = if viewport > 0.0 {
+        viewport
+    } else {
+        UNKNOWN_VIEWPORT
+    };
+    // A wheel moves the offset past the end until the list's prepaint clamps it: read it as clamped already, so a long
+    // scroll doesn't draw an empty list.
+    let end = (layout.total_height() - viewport).max(0.0);
+    let scroll_top = (-scroll.offset().y.as_f32()).clamp(0.0, end);
+    layout.visible(scroll_top, viewport, OVERSCAN)
 }
 
 impl VirtualList {
@@ -47,14 +72,7 @@ impl VirtualList {
 
 impl RenderOnce for VirtualList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let viewport = self.scroll.bounds().size.height.as_f32();
-        let viewport = if viewport > 0.0 {
-            viewport
-        } else {
-            UNKNOWN_VIEWPORT
-        };
-        let scroll_top = -self.scroll.offset().y.as_f32();
-        let range = self.layout.visible(scroll_top, viewport, OVERSCAN);
+        let range = visible_range(&self.layout, &self.scroll);
         let tops: Vec<(f32, f32)> = range.clone().filter_map(|i| self.layout.band(i)).collect();
         let rows = (self.rows)(range, window, cx);
         let placed = rows.into_iter().zip(tops).map(|(row, (top, height))| {
@@ -78,5 +96,25 @@ impl RenderOnce for VirtualList {
                     .h(px(self.layout.total_height()))
                     .children(placed),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scroll_past_the_end_still_shows_the_last_rows() {
+        let items: Vec<ListItem> = (0..500)
+            .map(|i| ListItem::new(format!("r{i}"), 36.0))
+            .collect();
+        let layout = ListLayout::new(&items);
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-100_000.0)));
+        let range = visible_range(&layout, &scroll);
+        assert_eq!(range.end, 500);
+        assert!(range.start > 0 && range.start < 500);
+        scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        assert_eq!(visible_range(&layout, &scroll).start, 0);
     }
 }

@@ -214,7 +214,7 @@ fn wrap(
             }),
         );
     crate::sidebar::dev::record(
-        serde_json::json!({"kind":"stripDragSlot","window":view.id,"at":now,"key":item.key,"row":item.row,"offset":frame.offset,"lift":frame.lift,"raised":frame.raised}),
+        || serde_json::json!({"kind":"stripDragSlot","window":view.id,"at":now,"key":item.key,"row":item.row,"offset":frame.offset,"lift":frame.lift,"raised":frame.raised}),
     );
     if frame.raised {
         gpui::deferred(element).with_priority(10).into_any_element()
@@ -501,9 +501,10 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
         }
         let b = &view.shell.read(cx).store;
         let visible = b.view_tab_ids(&view.id, None);
+        let visible: std::collections::HashSet<&str> = visible.iter().map(String::as_str).collect();
         let active = b.active_tab_id(&view.id, None);
         state.entries.retain(|_, entry| {
-            if !entry.item.ids.iter().any(|id| visible.contains(id)) { return false; }
+            if !entry.item.ids.iter().any(|id| visible.contains(id.as_str())) { return false; }
             if entry.item.local && entry.item.group.as_ref().is_none_or(|id|!b.groups.contains_key(id)){return false;}
             let split=b.splits.values().find(|s|entry.item.ids.first().is_some_and(|id|s.tab_ids.contains(id)));
             if entry.item.pane && split.is_none(){return false;}
@@ -518,7 +519,7 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
             state.press = None;
         state.pane_press = None;
         }
-        crate::sidebar::dev::record(serde_json::json!({"kind":"stripSlots","window":view.id,"at":crate::motion::now(),"slots":state.entries.values().map(|e|serde_json::json!({"key":e.item.key,"row":e.item.row,"left":e.left,"top":e.top,"width":e.width,"height":e.height})).collect::<Vec<_>>()}));
+        crate::sidebar::dev::record(|| serde_json::json!({"kind":"stripSlots","window":view.id,"at":crate::motion::now(),"slots":state.entries.values().map(|e|serde_json::json!({"key":e.item.key,"row":e.item.row,"left":e.left,"top":e.top,"width":e.width,"height":e.height})).collect::<Vec<_>>()}));
     });
     land(view, false, cx);
     if WINDOWS.with_borrow(|windows| {
@@ -778,7 +779,7 @@ pub fn pane(
             .map_or(0., |r| r.motion.frame(&key, crate::motion::now()).lift)
     });
     crate::sidebar::dev::record(
-        serde_json::json!({"kind":"stripPane","window":view.id,"key":key,"at":crate::motion::now(),"lift":lift}),
+        || serde_json::json!({"kind":"stripPane","window":view.id,"key":key,"at":crate::motion::now(),"lift":lift}),
     );
     div()
         .relative()

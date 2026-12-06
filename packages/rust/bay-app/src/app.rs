@@ -493,7 +493,6 @@ impl Shell {
     }
 
     /// The store's revision: it moves on every change of the store.
-    #[allow(dead_code, reason = "the render caches key on it")]
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -2236,6 +2235,7 @@ impl Shell {
             }
         }
         self.engine.flush();
+        self.engine.release_icons(cx);
         if !self.quitting
             && let Some(saver) = &mut self.saver
             && let Err(error) = saver.tick(&self.store)

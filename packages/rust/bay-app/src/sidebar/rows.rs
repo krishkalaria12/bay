@@ -35,13 +35,11 @@ pub struct RowContext {
     into: Option<String>,
     renaming: Option<String>,
     rename_field: Entity<bay_widgets::text_input::TextInput>,
-    /// Tabs whose page is out of memory (asleep): their icons dim.
-    asleep: Vec<String>,
     folds: std::collections::HashMap<String, f64>,
     highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,
     hovered_tile: Option<String>,
     pressed_tile: Option<String>,
-    badges: std::collections::HashMap<String, f64>,
+    badges: bay_runtime::sidebar_tiles::Badges,
     drag: bay_runtime::sidebar_drag::Motion,
 }
 
@@ -55,23 +53,17 @@ impl RowContext {
         let shell = view.shell.read(cx);
         let b = &shell.store;
         let target = view.sidebar.target.clone();
-        let layout = super::sidebar_layout(
-            b,
+        let layout = super::layouts::layout(
+            shell,
             &view.id,
             None,
             super::inner_width(width) as f64,
-            super::field_shown(b, &view.id),
+            false,
         );
         let (line_before, line_after) = match target.as_ref().and_then(|t| t.gap_before.clone()) {
             Some(tail) if tail.starts_with("tail:") => (None, tail_row(&layout.rows, &tail)),
             other => (other, None),
         };
-        let asleep = b
-            .tabs
-            .values()
-            .filter(|t| shell.lifecycle.discarded.contains(&t.id))
-            .map(|t| t.id.clone())
-            .collect();
         let folds = b
             .groups
             .keys()
@@ -85,14 +77,13 @@ impl RowContext {
                     .map(|p| (key, p))
             })
             .collect();
+        let active = b.active_tab_id(&view.id, None);
         let highlights = layout
             .rows
             .iter()
             .filter(|r| matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. }))
             .filter_map(|r| {
-                let selected = b
-                    .active_tab_id(&view.id, None)
-                    .is_some_and(|id| r.tab_ids.contains(&id));
+                let selected = active.as_ref().is_some_and(|id| r.tab_ids.contains(id));
                 view.sidebar
                     .rows
                     .highlight(
@@ -112,7 +103,7 @@ impl RowContext {
             theme: theme.clone(),
             width,
             metrics: bay_runtime::sidebar::metrics(b),
-            active: b.active_tab_id(&view.id, None),
+            active,
             selection: b.selection.get(&view.id).cloned().unwrap_or_default(),
             keyboard_row: view.sidebar.keyboard_row.clone(),
             line_before,
@@ -120,22 +111,12 @@ impl RowContext {
             into: target.and_then(|t| t.into),
             renaming: view.sidebar.renaming.clone(),
             rename_field: view.rename_field.clone(),
-            asleep,
             folds,
             highlights,
             hovered_tile: view.sidebar.hovered_tile.clone(),
             pressed_tile: view.sidebar.pressed_tile.clone(),
             drag: view.sidebar.drag.motion.clone(),
-            badges: b
-                .tabs
-                .keys()
-                .map(|id| {
-                    (
-                        id.clone(),
-                        view.sidebar.badges.value(id, crate::motion::now()),
-                    )
-                })
-                .collect(),
+            badges: view.sidebar.badges.clone(),
         }
     }
 
@@ -319,36 +300,6 @@ impl RowContext {
         crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
 
-    pub(super) fn ghost_icon(
-        &self,
-        source: &DragSource,
-        size: f32,
-        cx: &mut Context<BrowserWindow>,
-    ) -> AnyElement {
-        if let DragSource::Folder(id) = source {
-            let icon = self
-                .shell
-                .read(cx)
-                .store
-                .pinned_folders
-                .get(id)
-                .and_then(|f| f.icon.clone());
-            return custom_icon(
-                icon.as_deref().unwrap_or("symbol:folder"),
-                size,
-                Some(color(&self.theme.text_tab)),
-                &self.theme,
-            );
-        }
-        source
-            .tab_ids(&self.shell.read(cx).store)
-            .first()
-            .map_or_else(
-                || div().size(px(size)).into_any_element(),
-                |id| self.favicon_inner(id, size, !matches!(source, DragSource::Group(_)), cx),
-            )
-    }
-
     pub(crate) fn favicon(
         &self,
         tab_id: &str,
@@ -365,45 +316,7 @@ impl RowContext {
         custom: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
-        let (profile, url, icon, custom) = {
-            let b = &self.shell.read(cx).store;
-            match b.tabs.get(tab_id) {
-                Some(t) => (
-                    b.engine_profile(&t.space_id),
-                    t.url.clone(),
-                    t.favicon.clone(),
-                    custom.then(|| t.custom_icon.clone()).flatten(),
-                ),
-                None => return div().size(px(size)).into_any_element(),
-            }
-        };
-        let image = self
-            .shell
-            .update(cx, |shell, _| {
-                shell.engine.favicon(&profile, &url, icon.as_deref())
-            })
-            .or_else(|| crate::engine::bundled::site_icon(&url, self.theme.dark));
-        let dim = self.asleep.iter().any(|a| a == tab_id);
-        let el: AnyElement = match (custom, image) {
-            (Some(custom), _) => custom_icon(&custom, size, None, &self.theme),
-            (None, Some(image)) => img(image)
-                .size(px(size))
-                .rounded(px(if size > 18. { 4. } else { 3. }))
-                .into_any_element(),
-            (None, None) if url.is_empty() => super::tab_icon::new_tab_mark(size, self.theme.dark),
-            (None, None) => super::tab_icon::fallback(&url, size, &self.theme),
-        };
-        let mark = crate::page_engines::view::mark(self.shell.read(cx), &self.theme, tab_id, size);
-        div()
-            .relative()
-            .size(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(dim, |d| d.opacity(SLEEPING_OPACITY))
-            .child(el)
-            .children(mark)
-            .into_any_element()
+        tab_favicon(&self.shell, &self.theme, tab_id, size, custom, cx)
     }
 
     /// The handlers every tab row and tile shares: a click (⌘ and ⇧ select), a middle click closes, a right click opens
@@ -518,7 +431,7 @@ impl RowContext {
                 let glass = theme.glass && window.liquid_glass_available();
                 let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
                 let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
-                let badge = self.badges.get(id).copied().unwrap_or(if away { 1. } else { 0. }) as f32;
+                let badge = self.badges.value(id, crate::motion::now()) as f32;
                 let selected_tile = selected.then(|| {
                     let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
                     let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
@@ -693,7 +606,7 @@ impl RowContext {
                 }).on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = press_view.update(cx, |view, cx| { view.sidebar.pressed_tile = Some(press_id.clone()); cx.notify(); });
                 });
-                super::dev::record(serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
+                super::dev::record(|| serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
                 let cell=self.drag.cell(&format!("t:{id}"),tile_width,crate::motion::now());
                 div().relative().flex_none().w(px(cell.width as f32)).h(px(self.metrics.tile as f32)).ml(px(cell.lead as f32)).mr(px(if cell.source {-6.}else{0.})).overflow_hidden().opacity(if cell.source {0.}else{1.})
                     .child(self.tab_handlers(tile,id,&title,true))
@@ -917,27 +830,35 @@ impl RowContext {
 
     fn tab(&self, r: &Row, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
         let theme = &self.theme;
-        let (tab, live) = {
+        // What the row shows of its tab, read without copying the tab.
+        let (title, is_row, is_unloaded, muted, loading, playing) = {
             let b = &self.shell.read(cx).store;
-            match b.tabs.get(tab_id) {
-                Some(t) => (t.clone(), b.live.get(tab_id).cloned().unwrap_or_default()),
-                None => return div().into_any_element(),
-            }
+            let Some(t) = b.tabs.get(tab_id) else {
+                return div().into_any_element();
+            };
+            let live = b.live.get(tab_id);
+            (
+                tab_title(t),
+                t.is_row(),
+                t.is_unloaded(),
+                t.muted,
+                live.is_some_and(|l| l.is_loading),
+                live.is_some_and(|l| l.playing_audio),
+            )
         };
-        let title = tab_title(&tab);
         let selected = self.active.as_deref() == Some(tab_id);
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         let icon = self.favicon(tab_id, self.metrics.icon as f32, cx);
         let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
-        let (close_symbol, close_label) = match (tab.is_row(), tab.is_unloaded()) {
+        let (close_symbol, close_label) = match (is_row, is_unloaded) {
             (false, _) => ("xmark", "Close Tab (⌘W)"),
             (true, true) => ("xmark", "Remove Pinned Tab"),
             (true, false) => ("minus", "Unload Tab (⌘W)"),
         };
         let (close, mute) = (self.shell.clone(), self.shell.clone());
-        let (t_close, t_mute) = (tab.id.clone(), tab.id.clone());
-        let unloaded = tab.is_row() && tab.is_unloaded();
+        let (t_close, t_mute) = (tab_id.to_owned(), tab_id.to_owned());
+        let unloaded = is_row && is_unloaded;
         let tokens = sidebar_tokens(theme.dark);
         let close_button = icon_button(format!("close:{tab_id}"), close_symbol, close_label, theme)
             .on_click(move |_, _, cx| {
@@ -951,7 +872,7 @@ impl RowContext {
                     }
                 });
             });
-        let spinner = (live.is_loading && !renaming).then(|| {
+        let spinner = (loading && !renaming).then(|| {
             div().mr(px(2.)).child(
                 Icon::new("circle.dotted")
                     .size(12.)
@@ -971,16 +892,12 @@ impl RowContext {
                     .pr(px(5.5))
             })
             .child(icon)
-            .when(live.playing_audio || tab.muted, |row| {
+            .when(playing || muted, |row| {
                 row.child(
                     div()
                         .id(SharedString::from(format!("mute:{tab_id}")))
                         .role(Role::Button)
-                        .aria_label(if tab.muted {
-                            "Unmute Site"
-                        } else {
-                            "Mute Site"
-                        })
+                        .aria_label(if muted { "Unmute Site" } else { "Mute Site" })
                         .focusable()
                         .tab_stop(true)
                         .keyboard_click_on_key_down()
@@ -992,13 +909,13 @@ impl RowContext {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .tooltip(bay_widgets::tooltip(if tab.muted {
+                        .tooltip(bay_widgets::tooltip(if muted {
                             "Unmute Site"
                         } else {
                             "Mute Site"
                         }))
                         .child(
-                            Icon::new(if tab.muted {
+                            Icon::new(if muted {
                                 "speaker.slash"
                             } else {
                                 "speaker.wave.2"
@@ -1883,3 +1800,90 @@ fn unread_badge(unread: bay_runtime::unread::Unread, away: bool, dark: bool) -> 
 
 /// The system's notification red (sidebar/constants.ts UNREAD_BADGE_RED).
 const UNREAD_BADGE_RED: &str = "#FF3B30";
+
+/// A tab's icon as its row shows it: its custom icon (when `custom`), its page's icon, a bundled site icon, or the
+/// fallback mark; dimmed while its page is out of memory, with its page engine's mark.
+pub(crate) fn tab_favicon(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    size: f32,
+    custom: bool,
+    cx: &mut App,
+) -> AnyElement {
+    let (profile, url, icon, custom) = {
+        let b = &shell.read(cx).store;
+        match b.tabs.get(tab_id) {
+            Some(t) => (
+                b.engine_profile(&t.space_id),
+                t.url.clone(),
+                t.favicon.clone(),
+                custom.then(|| t.custom_icon.clone()).flatten(),
+            ),
+            None => return div().size(px(size)).into_any_element(),
+        }
+    };
+    let image = shell
+        .update(cx, |shell, _| {
+            shell.engine.favicon(&profile, &url, icon.as_deref())
+        })
+        .or_else(|| crate::engine::bundled::site_icon(&url, theme.dark));
+    let shell = shell.read(cx);
+    let dim = shell.lifecycle.discarded.contains(tab_id);
+    let el: AnyElement = match (custom, image) {
+        (Some(custom), _) => custom_icon(&custom, size, None, theme),
+        (None, Some(image)) => img(image)
+            .size(px(size))
+            .rounded(px(if size > 18. { 4. } else { 3. }))
+            .into_any_element(),
+        (None, None) if url.is_empty() => super::tab_icon::new_tab_mark(size, theme.dark),
+        (None, None) => super::tab_icon::fallback(&url, size, theme),
+    };
+    let mark = crate::page_engines::view::mark(shell, theme, tab_id, size);
+    div()
+        .relative()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(dim, |d| d.opacity(SLEEPING_OPACITY))
+        .child(el)
+        .children(mark)
+        .into_any_element()
+}
+
+/// The dragged rows' icon on the drag's card: a folder's own, else its first tab's (a group's without its custom icon).
+pub(super) fn ghost_icon(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    source: &DragSource,
+    size: f32,
+    cx: &mut App,
+) -> AnyElement {
+    if let DragSource::Folder(id) = source {
+        let icon = shell
+            .read(cx)
+            .store
+            .pinned_folders
+            .get(id)
+            .and_then(|f| f.icon.clone());
+        return custom_icon(
+            icon.as_deref().unwrap_or("symbol:folder"),
+            size,
+            Some(color(&theme.text_tab)),
+            theme,
+        );
+    }
+    let first = source.tab_ids(&shell.read(cx).store).into_iter().next();
+    match first {
+        Some(id) => tab_favicon(
+            shell,
+            theme,
+            &id,
+            size,
+            !matches!(source, DragSource::Group(_)),
+            cx,
+        ),
+        None => div().size(px(size)).into_any_element(),
+    }
+}

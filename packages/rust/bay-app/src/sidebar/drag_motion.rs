@@ -97,8 +97,7 @@ impl Render for Ghost {
         let glyph = p
             .view
             .update(cx, |view, cx| {
-                super::rows::RowContext::new(view, &p.theme, p.width, cx)
-                    .ghost_icon(&p.source, p.icon, cx)
+                super::rows::ghost_icon(&view.shell, &p.theme, &p.source, p.icon, cx)
             })
             .ok();
         let tokens = crate::tokens::sidebar_tokens(p.theme.dark);
@@ -519,7 +518,7 @@ pub fn sample(
         window.request_animation_frame();
     }
     super::dev::record(
-        serde_json::json!({"kind":"sidebarDrag","window":view.id,"at":now,"motion":view.sidebar.drag.motion.describe(now),"landing":view.sidebar.drag.landing.as_ref().map(|l|serde_json::json!({"key":l.key,"x":l.position.value(now).0,"y":l.position.value(now).1}))}),
+        || serde_json::json!({"kind":"sidebarDrag","window":view.id,"at":now,"motion":view.sidebar.drag.motion.describe(now),"landing":view.sidebar.drag.landing.as_ref().map(|l|serde_json::json!({"key":l.key,"x":l.position.value(now).0,"y":l.position.value(now).1}))}),
     );
 }
 

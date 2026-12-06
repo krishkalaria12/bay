@@ -79,6 +79,8 @@ pub struct BrowserWindow {
     bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
     /// The app's own pages its tabs show (bay://history…).
     pub pages: crate::pages::Pages,
+    /// The store revision `pages` were made for.
+    pages_at: Option<u64>,
     /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
     switcher: Option<(Vec<String>, usize, bool)>,
     switcher_generation: u64,
@@ -121,10 +123,12 @@ impl BrowserWindow {
         let cancelled = crate::tab_strip::drag::cancel(self, window, cx)
             || sidebar::drag_motion::cancel(self, window, cx)
             || self.drag_out.is_some();
-        sidebar::dev::record(serde_json::json!({
-            "kind": "dragEscape", "window": self.id, "cancelled": cancelled,
-            "armed": self.drag_out.is_some(),
-        }));
+        sidebar::dev::record(|| {
+            serde_json::json!({
+                "kind": "dragEscape", "window": self.id, "cancelled": cancelled,
+                "armed": self.drag_out.is_some(),
+            })
+        });
         if cancelled {
             self.drag_out = None;
         }
@@ -211,6 +215,7 @@ impl BrowserWindow {
             live_icon: None,
             bookmark_dialog: None,
             pages: crate::pages::Pages::default(),
+            pages_at: None,
             swipe: Default::default(),
             switcher: None,
             switcher_generation: 0,
@@ -785,6 +790,10 @@ impl BrowserWindow {
 
     /// A view for each of the window's tabs showing one of the app's pages; those that went are let go.
     fn make_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.shell.read(cx).revision();
+        if self.pages_at.replace(revision) == Some(revision) {
+            return;
+        }
         let shown: Vec<(String, &'static str)> = {
             let b = &self.shell.read(cx).store;
             b.tabs
@@ -1195,14 +1204,16 @@ impl Render for BrowserWindow {
             cx.reduce_motion(),
         );
         let peek_progress = self.motion.sidebar_peek.value(now) as f32;
-        sidebar::dev::record(serde_json::json!({
-            "at": now, "window": self.id,
-            "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
-            "dock": dock_progress, "peek": peek_progress,
-            "peekLive": self.peek_out, "peekTarget": self.peek_target,
-            "slot": slot, "sidebarWidth": sidebar_width,
-            "reduced": cx.reduce_motion(), "keyboard": self.sidebar.keyboard_row,
-        }));
+        sidebar::dev::record(|| {
+            serde_json::json!({
+                "at": now, "window": self.id,
+                "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
+                "dock": dock_progress, "peek": peek_progress,
+                "peekLive": self.peek_out, "peekTarget": self.peek_target,
+                "slot": slot, "sidebarWidth": sidebar_width,
+                "reduced": cx.reduce_motion(), "keyboard": self.sidebar.keyboard_row,
+            })
+        });
         if self.motion.sidebar_peek.moving(now) {
             window.request_animation_frame();
         } else if !self.peek_target {

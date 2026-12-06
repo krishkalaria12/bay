@@ -40,7 +40,7 @@ pub use menu::{
 #[cfg(target_os = "macos")]
 pub use tooltip::{Tooltip, tooltip};
 #[cfg(target_os = "macos")]
-pub use virtual_list::{VirtualList, virtual_list};
+pub use virtual_list::{VirtualList, virtual_list, virtual_list_laid_out, visible_range};
 
 /// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs (never the real clipboard then).
 #[cfg(target_os = "macos")]

@@ -255,7 +255,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             let now = crate::motion::now();
             run.retarget(l.progress, now, cx.reduce_motion());
             let progress = run.value(now);
-            crate::sidebar::dev::record(serde_json::json!({"kind":"little", "at":now, "window":id, "progress":progress, "reduced":cx.reduce_motion()}));
+            crate::sidebar::dev::record(|| serde_json::json!({"kind":"little", "at":now, "window":id, "progress":progress, "reduced":cx.reduce_motion()}));
             progress
         })
     });

@@ -6,6 +6,7 @@
 pub(crate) mod dev;
 pub(crate) mod drag_motion;
 pub(crate) mod hover;
+pub(crate) mod layouts;
 pub(crate) mod library_slide;
 pub(crate) mod menus;
 pub(crate) mod new_menu;
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 use bay_runtime::sidebar::{DragSource, DropTarget, RowKind, SidebarLayout, apply_drop, drop_at};
 use bay_state::Browser;
 use bay_theme::Theme;
-use bay_widgets::{Icon, ListItem, color, virtual_list};
+use bay_widgets::{Icon, ListItem, color, virtual_list_laid_out};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ExternalPaths, KeyBinding,
     MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
@@ -97,6 +98,11 @@ pub struct SidebarDrag {
 #[derive(Default)]
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
+    /// The expanded layout `rows` last sampled settled, and what it gave (row_motion::sample).
+    settled: Option<(
+        std::rc::Rc<SidebarLayout>,
+        Vec<bay_runtime::sidebar_rows::Frame>,
+    )>,
     pub drag: drag_motion::State,
     pub spaces: bay_runtime::space_switcher::Switcher,
     pub badges: bay_runtime::sidebar_tiles::Badges,
@@ -174,10 +180,12 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    let _drawing = layouts::Drawing::begin();
     let (layout_rows, field, header, right, has_spaces, active_url) = {
-        let b = &view.shell.read(cx).store;
+        let shell = view.shell.read(cx);
+        let b = &shell.store;
         let field = field_shown(b, &view.id);
-        let rows = sidebar_layout(b, &view.id, None, inner_width(width) as f64, field);
+        let rows = layouts::layout(shell, &view.id, None, inner_width(width) as f64, false);
         let right = b.settings.str("sidebarPosition") == Some("right");
         let private = b.windows.get(&view.id).is_some_and(|w| w.incognito);
         let url = b
@@ -616,17 +624,23 @@ fn list(
         .chain(std::iter::once(ListItem::new("bottom-gap", 24.)))
         .collect();
     let ctx = rows::RowContext::new(view, theme, width, cx);
-    let elements: Vec<AnyElement> = (top_gap > 0.)
-        .then(|| div().h(px(top_gap)).into_any_element())
-        .into_iter()
-        .chain(
-            frames
-                .iter()
-                .map(|frame| row_motion::render(frame, &ctx, window, cx)),
-        )
-        .chain(std::iter::once(div().h(px(24.)).into_any_element()))
-        .collect();
-    let mut elements = elements.into_iter().map(Some).collect::<Vec<_>>();
+    // Only the rows the list draws are built: the rest would be dropped unseen.
+    let list_layout = bay_widgets::ListLayout::new(&items);
+    let shown = bay_widgets::visible_range(&list_layout, &view.sidebar.scroll);
+    let first_frame = usize::from(top_gap > 0.);
+    let mut elements = (0..items.len())
+        .map(|i| {
+            shown.contains(&i).then(|| {
+                if i < first_frame {
+                    div().h(px(top_gap)).into_any_element()
+                } else if let Some(frame) = frames.get(i - first_frame) {
+                    row_motion::render(frame, &ctx, window, cx)
+                } else {
+                    div().h(px(24.)).into_any_element()
+                }
+            })
+        })
+        .collect::<Vec<_>>();
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let inner = inner_width(width) as f64;
@@ -720,9 +734,9 @@ fn list(
             let (shell, w) = (view.shell.clone(), view.id.clone());
             move |_, _, cx| menus::sidebar_menu(&shell, &w, cx)
         })
-        .child(virtual_list(
+        .child(virtual_list_laid_out(
             "sidebar-list",
-            &items,
+            list_layout,
             &scroll,
             move |range, _, _| {
                 range
@@ -759,7 +773,7 @@ fn footer(
         window.request_animation_frame();
     }
     dev::record(
-        serde_json::json!({"kind":"newButton", "window":view.id, "at":now,"angle":angle,"present":menu_present,"reduced":cx.reduce_motion()}),
+        || serde_json::json!({"kind":"newButton", "window":view.id, "at":now,"angle":angle,"present":menu_present,"reduced":cx.reduce_motion()}),
     );
     let plus = {
         let (shell, w) = (view.shell.clone(), view.id.clone());

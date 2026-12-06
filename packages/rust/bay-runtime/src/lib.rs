@@ -22,6 +22,7 @@ pub mod easel;
 pub mod extensions;
 pub mod history;
 pub mod history_page;
+pub mod icon_cache;
 pub mod import_apply;
 pub mod import_flow;
 pub mod kill_switches;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::motion::{Animated, Spring};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Badges(HashMap<String, Animated>);
 
 impl Badges {

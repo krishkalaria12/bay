@@ -152,7 +152,7 @@ pub fn render(
         window.request_animation_frame();
     }
     super::dev::record(
-        serde_json::json!({"kind":"spaces", "at":now, "window":view.id, "width":left, "position":position, "cells":spaces.iter().zip(&icons).map(|((id, _, _), icon)| serde_json::json!({"id":id,"icon":icon,"grown":view.sidebar.spaces.grow(id,*icon,now,reduced),"offset":view.sidebar.spaces.offset(id,now),"lifted":view.sidebar.spaces.lifted(id)})).collect::<Vec<_>>() }),
+        || serde_json::json!({"kind":"spaces", "at":now, "window":view.id, "width":left, "position":position, "cells":spaces.iter().zip(&icons).map(|((id, _, _), icon)| serde_json::json!({"id":id,"icon":icon,"grown":view.sidebar.spaces.grow(id,*icon,now,reduced),"offset":view.sidebar.spaces.offset(id,now),"lifted":view.sidebar.spaces.lifted(id)})).collect::<Vec<_>>() }),
     );
     div()
         .h(px(super::FOOTER - 3.))

@@ -1,0 +1,113 @@
+//! Icons by profile and address, read without building a key, and bounded: past `cap` entries, the ones not read since
+//! the last sweep are let go (and handed back, so their decoded images can be released too).
+
+use std::collections::HashMap;
+
+struct Slot<V> {
+    value: V,
+    read: bool,
+}
+
+pub struct IconCache<V> {
+    by_profile: HashMap<String, HashMap<String, Slot<V>>>,
+    len: usize,
+    cap: usize,
+}
+
+impl<V> IconCache<V> {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            by_profile: HashMap::new(),
+            len: 0,
+            cap,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The entry for `url` in `profile`, marked as read.
+    pub fn get(&mut self, profile: &str, url: &str) -> Option<&V> {
+        let slot = self.by_profile.get_mut(profile)?.get_mut(url)?;
+        slot.read = true;
+        Some(&slot.value)
+    }
+
+    /// Keeps `value` for `url` in `profile`; what a sweep let go comes back.
+    pub fn insert(&mut self, profile: &str, url: &str, value: V) -> Vec<V> {
+        let slots = self.by_profile.entry(profile.to_owned()).or_default();
+        let slot = Slot { value, read: true };
+        let mut gone = Vec::new();
+        match slots.insert(url.to_owned(), slot) {
+            Some(old) => gone.push(old.value),
+            None => self.len += 1,
+        }
+        if self.len > self.cap {
+            gone.extend(self.sweep());
+        }
+        gone
+    }
+
+    /// Lets go of what wasn't read since the last sweep; the rest starts unread again.
+    fn sweep(&mut self) -> Vec<V> {
+        let mut gone = Vec::new();
+        for slots in self.by_profile.values_mut() {
+            let unread: Vec<String> = slots
+                .iter()
+                .filter(|(_, slot)| !slot.read)
+                .map(|(url, _)| url.clone())
+                .collect();
+            for url in unread {
+                if let Some(slot) = slots.remove(&url) {
+                    gone.push(slot.value);
+                }
+            }
+            for slot in slots.values_mut() {
+                slot.read = false;
+            }
+        }
+        self.by_profile.retain(|_, slots| !slots.is_empty());
+        self.len -= gone.len();
+        gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_by_profile_and_address() {
+        let mut cache = IconCache::new(8);
+        assert!(cache.insert("", "https://a/", 1).is_empty());
+        assert!(cache.insert("work", "https://a/", 2).is_empty());
+        assert_eq!(cache.get("", "https://a/"), Some(&1));
+        assert_eq!(cache.get("work", "https://a/"), Some(&2));
+        assert_eq!(cache.get("work", "https://b/"), None);
+        assert_eq!(cache.insert("", "https://a/", 3), vec![1]);
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn past_its_cap_it_lets_go_of_what_was_not_read() {
+        let mut cache = IconCache::new(3);
+        for (i, url) in ["a", "b", "c"].into_iter().enumerate() {
+            cache.insert("", url, i);
+        }
+        // The fourth sweeps: all were just put in (read), so all stay, now unread.
+        assert!(cache.insert("", "d", 3).is_empty());
+        assert_eq!(cache.len(), 4);
+        cache.get("", "b");
+        let mut gone = cache.insert("", "e", 4);
+        gone.sort();
+        assert_eq!(gone, vec![0, 2, 3]);
+        assert_eq!(cache.get("", "b"), Some(&1));
+        assert_eq!(cache.get("", "e"), Some(&4));
+        assert_eq!(cache.len(), 2);
+    }
+}

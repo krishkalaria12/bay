@@ -206,12 +206,12 @@ impl BrowserWindow {
             .value("sidebarWidth")
             .and_then(|v| v.as_f64())
             .unwrap_or(f64::from(crate::window::layout::SIDEBAR_WIDTH));
-        let layout = super::sidebar_layout(
-            b,
+        let layout = super::layouts::layout(
+            self.shell.read(cx),
             &self.id,
             None,
             f64::from(super::inner_width(width as f32)),
-            super::field_shown(b, &self.id),
+            false,
         );
         // A live folder's item: its block's place, and its row's in the block.
         if let Some((folder, item)) = key.strip_prefix("l:").and_then(|k| k.split_once('|')) {

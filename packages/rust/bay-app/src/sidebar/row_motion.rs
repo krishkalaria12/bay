@@ -15,25 +15,31 @@ pub fn sample(
 ) -> (Vec<Frame>, SidebarLayout) {
     let shell = view.shell.clone();
     let b = &shell.read(cx).store;
-    let live = crate::live::sidebar_blocks(b, &view.id, None);
-    let files = crate::mac::files::rows(b, &view.id, None);
-    let mut expanded = bay_runtime::sidebar::sidebar_layout_expanded(
-        b,
+    let expanded = super::layouts::layout(
+        shell.read(cx),
         &view.id,
         None,
         super::inner_width(width) as f64,
-        super::field_shown(b, &view.id),
-        &live,
-        &files,
+        true,
     );
-    if crate::tidy::divider::has_buttons(b, &view.id, None) {
-        expanded.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
-    }
     let now = crate::motion::now();
-    let mut frames = view
-        .sidebar
-        .rows
-        .sample(b, &view.id, &expanded, now, cx.reduce_motion());
+    // Settled rows over the same layout sample alike: the last ones are kept rather than sampled again.
+    let mut frames = match &view.sidebar.settled {
+        Some((layout, frames))
+            if std::rc::Rc::ptr_eq(layout, &expanded) && !view.sidebar.rows.moving(now) =>
+        {
+            frames.clone()
+        }
+        _ => {
+            let frames = view
+                .sidebar
+                .rows
+                .sample(b, &view.id, &expanded, now, cx.reduce_motion());
+            view.sidebar.settled =
+                (!view.sidebar.rows.moving(now)).then(|| (expanded.clone(), frames.clone()));
+            frames
+        }
+    };
     if view.sidebar.rows.moving(now) {
         window.request_animation_frame();
     }
@@ -49,13 +55,15 @@ pub fn sample(
         frame.place(y, &mut rows);
         y += frame.height + frame.gap + frame.lead;
     }
-    super::dev::record(serde_json::json!({
-        "kind": "rows", "window": view.id, "at": now,
-        "listTop": list_top,
-        "scrollY": f32::from(view.sidebar.scroll.offset().y),
-        "rows": rows.iter().map(|row| serde_json::json!({"key": row.key, "y": row.y, "height": row.height, "indent": row.indent})).collect::<Vec<_>>(),
-        "blocks": frames.iter().map(describe).collect::<Vec<_>>(),
-    }));
+    super::dev::record(|| {
+        serde_json::json!({
+            "kind": "rows", "window": view.id, "at": now,
+            "listTop": list_top,
+            "scrollY": f32::from(view.sidebar.scroll.offset().y),
+            "rows": rows.iter().map(|row| serde_json::json!({"key": row.key, "y": row.y, "height": row.height, "indent": row.indent})).collect::<Vec<_>>(),
+            "blocks": frames.iter().map(describe).collect::<Vec<_>>(),
+        })
+    });
     let layout = SidebarLayout { rows, height: y };
     super::drag_motion::retarget_scroll(view, &layout, cx);
     (frames, layout)

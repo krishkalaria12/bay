@@ -138,7 +138,7 @@ pub fn tick(view: &BrowserWindow, window: &mut Window, cx: &gpui::App) {
         if cx.reduce_motion(){for gap in s.gaps.values_mut(){*gap=Tween::still(gap.to);}}
         if s.gaps.values().any(|v|!v.done(now)){window.request_animation_frame();}
         if s.target.is_none() && s.gaps.values().all(|v|v.done(now)){s.basis.clear();}
-        crate::sidebar::dev::record(serde_json::json!({"kind":"stripIncoming","window":view.id,"at":now,"target":s.target.as_ref().map(|t|&t.key),"gaps":s.gaps.iter().map(|(k,v)|serde_json::json!({"key":k,"value":v.value(now)})).collect::<Vec<_>>()}));
+        crate::sidebar::dev::record(|| serde_json::json!({"kind":"stripIncoming","window":view.id,"at":now,"target":s.target.as_ref().map(|t|&t.key),"gaps":s.gaps.iter().map(|(k,v)|serde_json::json!({"key":k,"value":v.value(now)})).collect::<Vec<_>>()}));
     });
 }
 

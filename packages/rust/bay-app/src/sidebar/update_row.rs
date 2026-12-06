@@ -77,7 +77,7 @@ pub fn render(
             .into_any_element()
     };
     super::dev::record(
-        json!({"kind":"updateRow","window":view.id,"at":crate::motion::now(),"title":title,"version":pending.version,"downloading":downloading,"height":HEIGHT}),
+        || json!({"kind":"updateRow","window":view.id,"at":crate::motion::now(),"title":title,"version":pending.version,"downloading":downloading,"height":HEIGHT}),
     );
     Some(
         div()
