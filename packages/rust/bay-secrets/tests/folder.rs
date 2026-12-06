@@ -1,6 +1,6 @@
 //! A test instance's secrets, in its data folder as the Mac app keeps them (never the Keychain here).
 
-use bay_secrets::Secrets;
+use bay_secrets::{SecretError, Secrets};
 
 #[test]
 fn connected_accounts_live_in_one_json_file_and_sync_keys_one_file_each() {
@@ -53,5 +53,20 @@ fn an_unreadable_accounts_file_is_never_overwritten() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join("Connected Accounts.json")).unwrap(),
         "{ not json"
+    );
+}
+
+#[test]
+fn a_test_instance_tells_missing_from_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Secrets::Folder(dir.path().to_owned());
+    assert_eq!(secrets.try_account("github"), Ok(None));
+    assert_eq!(secrets.try_sync_key("me"), Ok(None));
+    std::fs::write(dir.path().join("Connected Accounts.json"), "{ not json").unwrap();
+    assert_eq!(secrets.try_account("github"), Err(SecretError::Invalid));
+    assert_eq!(
+        secrets.account("github"),
+        None,
+        "the old call still says missing"
     );
 }

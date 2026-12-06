@@ -13,16 +13,14 @@ use security_framework_sys::keychain_item::{
     SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate,
 };
 
-/// How an item is written: a connected account (labelled "Bay: <account>"), or the sync key (labelled with its
-/// service, never synchronized, this device only, after first unlock).
-#[derive(Clone, Copy)]
-enum Item {
-    Account,
-    SyncKey,
-}
+use crate::SecretError;
+use crate::names::Kind;
 
 const ERR_SEC_SUCCESS: i32 = 0;
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+const ERR_SEC_USER_CANCELED: i32 = -128;
+const ERR_SEC_AUTH_FAILED: i32 = -25293;
+const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
 
 unsafe extern "C" {
     static kSecAttrAccessible: core_foundation::string::CFStringRef;
@@ -38,14 +36,17 @@ fn key(raw: core_foundation::string::CFStringRef) -> CFType {
 }
 
 /// The item's query: its class, service and account (and, for the sync key, never synchronized).
-fn query(service: &str, account: &str, item: Item) -> CFMutableDictionary<CFType, CFType> {
+fn query(item: Kind, account: &str) -> CFMutableDictionary<CFType, CFType> {
     let mut q = CFMutableDictionary::new();
     // SAFETY: as above, for each constant.
     unsafe {
         q.add(&key(kSecClass), &key(kSecClassGenericPassword));
-        q.add(&key(kSecAttrService), &CFString::new(service).as_CFType());
+        q.add(
+            &key(kSecAttrService),
+            &CFString::new(item.service()).as_CFType(),
+        );
         q.add(&key(kSecAttrAccount), &CFString::new(account).as_CFType());
-        if matches!(item, Item::SyncKey) {
+        if item == Kind::SyncKey {
             q.add(
                 &key(kSecAttrSynchronizable),
                 &CFBoolean::false_value().as_CFType(),
@@ -55,16 +56,8 @@ fn query(service: &str, account: &str, item: Item) -> CFMutableDictionary<CFType
     q
 }
 
-fn item_for(service: &str) -> Item {
-    if service == super::SYNC_KEY {
-        Item::SyncKey
-    } else {
-        Item::Account
-    }
-}
-
-pub fn get(service: &str, account: &str) -> Option<Vec<u8>> {
-    let mut q = query(service, account, item_for(service));
+pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+    let mut q = query(item, account);
     // SAFETY: Security's constants, and a dictionary it reads during the call.
     unsafe {
         q.add(&key(kSecReturnData), &CFBoolean::true_value().as_CFType());
@@ -77,26 +70,31 @@ pub fn get(service: &str, account: &str) -> Option<Vec<u8>> {
             );
         }
         let mut out: core_foundation::base::CFTypeRef = std::ptr::null();
-        if SecItemCopyMatching(q.as_concrete_TypeRef(), &mut out) != ERR_SEC_SUCCESS
-            || out.is_null()
-        {
-            return None;
+        match SecItemCopyMatching(q.as_concrete_TypeRef(), &mut out) {
+            ERR_SEC_SUCCESS if !out.is_null() => {
+                let data = CFData::wrap_under_create_rule(out.cast());
+                Ok(Some(data.bytes().to_vec()))
+            }
+            ERR_SEC_SUCCESS | ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+            ERR_SEC_INTERACTION_NOT_ALLOWED | ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => {
+                Err(SecretError::Locked)
+            }
+            _ => Err(SecretError::Unavailable),
         }
-        let data = CFData::wrap_under_create_rule(out.cast());
-        Some(data.bytes().to_vec())
     }
 }
 
-pub fn set(service: &str, account: &str, secret: &[u8]) -> bool {
-    let item = item_for(service);
+/// Writes a connected account labelled "Bay: <account>", or the sync key labelled with its service, never
+/// synchronized, this device only, after first unlock.
+pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
     let data = CFData::from_buffer(secret).as_CFType();
     let add = |label: &str| {
-        let mut a = query(service, account, item);
+        let mut a = query(item, account);
         // SAFETY: Security's constants.
         unsafe {
             a.add(&key(kSecValueData), &data);
             a.add(&key(kSecAttrLabel), &CFString::new(label).as_CFType());
-            if matches!(item, Item::SyncKey) {
+            if item == Kind::SyncKey {
                 a.add(
                     &key(kSecAttrAccessible),
                     &key(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
@@ -107,18 +105,18 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> bool {
     };
     match item {
         // As SyncKeyStore.save: the old item goes, the new one is added.
-        Item::SyncKey => {
-            delete(service, account);
-            add(service) == ERR_SEC_SUCCESS
+        Kind::SyncKey => {
+            delete(item, account);
+            add(item.service()) == ERR_SEC_SUCCESS
         }
         // As Keychain.swift's set: an update, else an add, else a delete and an add.
-        Item::Account => {
+        Kind::ConnectedAccount => {
             let mut update = CFMutableDictionary::<CFType, CFType>::new();
             // SAFETY: Security's constant, and dictionaries it reads during the call.
             let status = unsafe {
                 update.add(&key(kSecValueData), &data);
                 SecItemUpdate(
-                    query(service, account, item).as_concrete_TypeRef(),
+                    query(item, account).as_concrete_TypeRef(),
                     update.as_concrete_TypeRef(),
                 )
             };
@@ -126,7 +124,7 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> bool {
                 ERR_SEC_SUCCESS => status,
                 ERR_SEC_ITEM_NOT_FOUND => add(&format!("Bay: {account}")),
                 _ => {
-                    delete(service, account);
+                    delete(item, account);
                     add(&format!("Bay: {account}"))
                 }
             };
@@ -135,9 +133,8 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> bool {
     }
 }
 
-pub fn delete(service: &str, account: &str) -> bool {
+pub fn delete(item: Kind, account: &str) -> bool {
     // SAFETY: a dictionary Security reads during the call.
-    let status =
-        unsafe { SecItemDelete(query(service, account, item_for(service)).as_concrete_TypeRef()) };
+    let status = unsafe { SecItemDelete(query(item, account).as_concrete_TypeRef()) };
     status == ERR_SEC_SUCCESS || status == ERR_SEC_ITEM_NOT_FOUND
 }
