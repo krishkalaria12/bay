@@ -39,11 +39,11 @@ _Static_assert(offsetof(nncore_gpui_window_params, title) == 96,
 _Static_assert(sizeof(nncore_gpui_window_delegate) == 112, "64-bit delegate");
 _Static_assert(offsetof(nncore_gpui_window_delegate, detached) == 104,
                "delegate tail");
-_Static_assert(sizeof(nncore_gpui_host_api) == 256, "64-bit host table");
+_Static_assert(sizeof(nncore_gpui_host_api) == 264, "64-bit host table");
 _Static_assert(offsetof(nncore_gpui_host_api, page_command) == 248,
                "host table tail");
 _Static_assert(sizeof(nncore_gpui_app_api) == 48, "64-bit app table");
-_Static_assert(sizeof(nncore_gpui_start_params) == 40, "64-bit start params");
+_Static_assert(sizeof(nncore_gpui_start_params) == 56, "64-bit start params");
 #endif
 
 // Both directions' function shapes, checked against plain C definitions.

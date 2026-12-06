@@ -2075,111 +2075,12 @@ void NativeHost::InvokeView(const std::string& method,
     std::move(callback).Run(Success());
     return;
   }
-  if (command == "loadUrl" || command == "loadURL" || command == "navigate") {
-    const GURL url(Text(params, 0));
-    if (!url.is_valid() || url.SchemeIs("javascript") || url.SchemeIs("bay")) {
-      std::move(callback).Run(
-          Failure("invalid_url", "navigation URL is not allowed"));
-      return;
-    }
-    contents->GetController().LoadURL(url, content::Referrer(),
-                                      ui::PAGE_TRANSITION_TYPED, "");
-  } else if (command == "goBack" || command == "back") {
-    if (contents->GetController().CanGoBack())
-      contents->GetController().GoBack();
-  } else if (command == "goForward" || command == "forward") {
-    if (contents->GetController().CanGoForward())
-      contents->GetController().GoForward();
-  } else if (command == "goToOffset") {
-    auto& controller = contents->GetController();
-    const int offset = Number(params, 0);
-    if (controller.CanGoToOffset(offset))
-      controller.GoToOffset(offset);
-  } else if (command == "navigationEntries") {
-    auto& controller = contents->GetController();
-    base::ListValue entries;
-    for (int i = 0; i < controller.GetEntryCount(); ++i) {
-      const auto* entry = controller.GetEntryAtIndex(i);
-      entries.Append(
-          base::DictValue()
-              .Set("url", entry->GetURL().spec())
-              .Set("title", base::UTF16ToUTF8(entry->GetTitle()))
-              .Set("current", i == controller.GetCurrentEntryIndex()));
-    }
-    std::move(callback).Run(Success(base::Value(std::move(entries))));
-    return;
-  } else if (command == "reload" || command == "reloadIgnoringCache" ||
-             command == "forceReload")
-    contents->GetController().Reload(command == "reload"
-                                         ? content::ReloadType::NORMAL
-                                         : content::ReloadType::BYPASSING_CACHE,
-                                     true);
-  else if (command == "stop" || command == "stopLoading")
-    contents->Stop();
-  else if (command == "focus") {
+  if (command == "focus") {
     session_->FocusPage(tabs_.at(tag)->lease());
-  } else if (command == "showDevTools")
-    DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
-                                       DevToolsOpenedByAction::kUnknown);
-  else if (command == "zoomStep") {
-    const int direction = Number(params, 0);
-    zoom::PageZoom::Zoom(contents, direction > 0   ? content::PAGE_ZOOM_IN
-                                   : direction < 0 ? content::PAGE_ZOOM_OUT
-                                                   : content::PAGE_ZOOM_RESET);
-  } else if (command == "setFrozen")
-    contents->SetPageFrozen(Boolean(params, 0));
-  else if (command == "setMuted" || command == "setAudioMuted" ||
-           command == "mute")
-    contents->SetAudioMuted(Boolean(params, 0));
-  else if (command == "close" || command == "closeNow")
-    contents->ClosePage();
-  else if (command == "executeJavaScript" || command == "execute" ||
-           command == "evaluateJavaScript" || command == "evaluate" ||
-           command == "evaluateWithGesture") {
-    base::DictValue request;
-    request.Set("expression", Text(params, 0));
-    request.Set("returnByValue", true);
-    request.Set("awaitPromise", true);
-    request.Set("userGesture", command == "evaluateWithGesture");
-    nncore::CallDevTools(
-        contents, "Runtime.evaluate", std::move(request), base::Seconds(10),
-        base::BindOnce(
-            [](InvokeCallback callback, std::optional<base::DictValue> result,
-               std::optional<std::string> error) {
-              if (error || !result) {
-                std::move(callback).Run(
-                    Failure("evaluation_failed", error.value_or("no result")));
-                return;
-              }
-              if (result->contains("exceptionDetails")) {
-                std::move(callback).Run(
-                    Failure("javascript_error", "evaluation threw"));
-                return;
-              }
-              const auto* remote = result->FindDict("result");
-              const auto* value = remote ? remote->Find("value") : nullptr;
-              std::move(callback).Run(
-                  Success(base::Value(value ? JSON(*value) : "null")));
-            },
-            std::move(callback)));
-    return;
-  } else if (command == "find") {
-    if (auto* find = find_in_page::FindTabHelper::FromWebContents(contents))
-      find->StartFinding(base::UTF8ToUTF16(Text(params, 0)),
-                         Boolean(params, 1, true), false, true);
-  } else if (command == "stopFinding") {
-    if (auto* find = find_in_page::FindTabHelper::FromWebContents(contents))
-      find->StopFinding(Boolean(params, 0)
-                            ? find_in_page::SelectionAction::kClear
-                            : find_in_page::SelectionAction::kKeep);
-  } else if (DispatchPageMethod(contents, command, params, callback)) {
-    return;
-  } else {
-    std::move(callback).Run(
-        Failure("unsupported_method", "WebView." + command));
-    return;
+    std::move(callback).Run(Success());
+  } else if (!DispatchPageMethod(contents, command, params, callback)) {
+    std::move(callback).Run(Failure("unsupported_method", "WebView." + command));
   }
-  std::move(callback).Run(Success());
 }
 
 void BindNativeHost(content::WebUI* web_ui,

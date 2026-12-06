@@ -22,6 +22,10 @@
 #include "bay/core/renderer/nn_content_renderer_client.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/bay_webui.h"
+#include "chrome/browser/bay/gpui/app/buildflags.h"
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+#include "chrome/browser/bay/gpui/gpui_host.h"
+#endif
 #include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
 #include "chrome/browser/chrome_content_browser_client.h"
@@ -79,7 +83,27 @@ class BayRuntimeMainExtraParts final : public ChromeBrowserMainExtraParts {
         &bay::Notifications::InstallHandler);
 #endif
   }
-  void PostMainMessageLoopRun() override { bay::ShutdownAppRuntimeIfStarted(); }
+  void PostProfileInit(Profile* profile, bool initial) override {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+    if (initial) initial_profile_ = profile;
+#endif
+  }
+  void PostBrowserStart() override {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+    bay::gpui::Start(initial_profile_);
+#endif
+  }
+  void PostMainMessageLoopRun() override {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+    bay::gpui::Stop();
+#else
+    bay::ShutdownAppRuntimeIfStarted();
+#endif
+  }
+ private:
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+  raw_ptr<Profile> initial_profile_ = nullptr;
+#endif
 };
 
 // Chrome retains its native UI delegates and process lifetime. NNCore adds the

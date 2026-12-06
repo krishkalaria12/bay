@@ -312,6 +312,16 @@ void HostSession::Invoke(const std::string& module,
                                                response) ||
       engine_services_->DispatchEngineModule(module, method, *args, response))
     return;
+  if (module == "BayCEF" && method == "prepareTransfer") {
+    const auto error = TabBroker::Get().PrepareTransfer(Text(*args, 0));
+    std::move(response).Run(error ? Failure("transfer_failed", *error) : Success());
+    return;
+  }
+  if (module == "BayCEF" && method == "releaseTransfer") {
+    TabBroker::Get().ReleaseTransfer(Text(*args, 0));
+    std::move(response).Run(Success());
+    return;
+  }
   if (module == "BayCEF" && method == "engineCall") {
     InvokeWebEngine(*args, std::move(response));
     return;

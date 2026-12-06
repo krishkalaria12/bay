@@ -101,6 +101,8 @@ chromium win,linux chromium-bay-notifications.patch
 chromium linux chromium-bay-notification-native-route-linux.patch
 chromium win,linux chromium-bay-native-widget.patch
 chromium linux chromium-bay-window-identity-linux.patch
+# A Bay window whose UI GPUI draws loads no document: no shell renderer, and the window runs without its WebUI controller.
+chromium win,linux chromium-bay-gpui-window.patch
 chromium all chromium-injected-author-sheet-order.patch
 
 chromium all chromium-devtools-control-token.patch

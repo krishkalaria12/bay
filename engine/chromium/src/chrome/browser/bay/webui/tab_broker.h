@@ -83,6 +83,20 @@ class TabBroker final {
   // Must run before explicit app quit starts destroying browser profiles.
   void Shutdown();
 
+  // A browser-owned runtime other than AppRuntime (the GPUI host) answering
+  // for workspace pages while AppRuntime is not started: whether tab key
+  // `key` mounts in window `window_id` with `profile`, and each page's facts.
+  struct PageRuntime {
+    base::RepeatingCallback<bool(const std::string& window_id,
+                                 const std::string& key,
+                                 const std::string& profile)>
+        can_mount;
+    base::RepeatingCallback<
+        void(const std::string& key, const char* event, base::DictValue)>
+        page_event;
+  };
+  void SetPageRuntime(PageRuntime runtime);
+
  private:
   friend class base::NoDestructor<TabBroker>;
   class Entry;
@@ -101,6 +115,7 @@ class TabBroker final {
   std::map<content::WebContents*, std::unique_ptr<Entry>> entries_;
   base::RepeatingCallback<void(base::WeakPtr<Profile>)> profile_released_;
   ContentsReplacedCallback contents_replaced_;
+  PageRuntime page_runtime_;
   uint64_t next_lease_ = 0;
   bool shutting_down_ = false;
 };

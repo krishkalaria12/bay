@@ -59,3 +59,54 @@ test("composition_frame_unittests") {
     "//testing/gtest",
   ]
 }
+
+source_set("hooks") {
+  sources = [ "gpui_hooks.h" ]
+}
+
+if (is_win || is_linux) {
+  source_set("host") {
+    sources = [
+      "gpui_host.cc",
+      "gpui_host.h",
+      "gpui_input.cc",
+      "gpui_input.h",
+      "gpui_window.cc",
+      "gpui_window.h",
+    ]
+    deps = [
+      ":composition",
+      ":hooks",
+      ":host_abi",
+      "//base",
+      "//chrome/browser/bay/gpui/app:buildflags",
+      "//chrome/browser/bay/gpui/app:rust_app",
+      "//chrome/browser/bay/webui:document_store",
+      "//chrome/browser/bay/webui:impl",
+      "//chrome/browser/ui/browser_window",
+      "//content/public/browser",
+      "//ui/aura",
+      "//ui/base",
+      "//ui/compositor",
+      "//ui/display",
+      "//ui/events",
+      "//ui/gfx",
+      "//ui/native_theme",
+      "//ui/views",
+    ]
+  }
+}
+
+test("input_unittests") {
+  sources = [
+    "gpui_input.cc",
+    "gpui_input.h",
+    "gpui_input_unittest.cc",
+  ]
+  deps = [
+    ":host_abi",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+    "//ui/events",
+  ]
+}

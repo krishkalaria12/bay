@@ -36,6 +36,9 @@ class BayWebUIBrowserWindow : public WebUIBrowserWindow {
   // then the window's own key shortcuts (RunWindowShortcut), then Chrome's.
   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
       const input::NativeWebKeyboardEvent& event) override;
+  // Keys a page left unhandled. GPUI's windows already offered them to GPUI,
+  // so Chrome's accelerators don't run them again (gpui/gpui_window.h).
+  bool HandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) override;
   // A window Chrome opened beside Bay's own is never shown (WindowRegistry).
   void Show() override;
   void ShowInactive() override;

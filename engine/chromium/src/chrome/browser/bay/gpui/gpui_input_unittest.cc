@@ -1,0 +1,143 @@
+// Copyright 2026 Bay. Apache-2.0.
+#include "chrome/browser/bay/gpui/gpui_input.h"
+
+#include <string>
+#include <vector>
+
+#include "bay/core/public/nncore_gpui_host.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "ui/events/event_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+
+namespace bay::gpui {
+namespace {
+
+// The header's C enumerators are plain ints in C++.
+constexpr uint32_t U(int value) {
+  return static_cast<uint32_t>(value);
+}
+
+struct Key {
+  std::string name;
+  bool up = false;
+};
+
+std::vector<std::pair<std::string, bool>> Drain(HeldKeys<Key>& keys) {
+  std::vector<std::pair<std::string, bool>> out;
+  while (auto next = keys.Pop([](const Key& key) { return key.up; }))
+    out.emplace_back(next->first.name, next->second);
+  return out;
+}
+
+TEST(GpuiInputTest, ModifiersMapAltGrAsTypingNotAlt) {
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN),
+            U(NNCORE_GPUI_MOD_SHIFT | NNCORE_GPUI_MOD_CONTROL));
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_ALT_DOWN), U(NNCORE_GPUI_MOD_ALT));
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_ALT_DOWN | ui::EF_ALTGR_DOWN), 0u);
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_COMMAND_DOWN),
+            U(NNCORE_GPUI_MOD_PLATFORM));
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_CAPS_LOCK_ON),
+            U(NNCORE_GPUI_MOD_CAPS_LOCK));
+  EXPECT_EQ(ModifiersFromEventFlags(ui::EF_LEFT_MOUSE_BUTTON), 0u);
+}
+
+TEST(GpuiInputTest, ButtonsPreferLeftThenMiddleThenRight) {
+  EXPECT_EQ(ButtonFromEventFlags(0), U(NNCORE_GPUI_BUTTON_NONE));
+  EXPECT_EQ(ButtonFromEventFlags(ui::EF_RIGHT_MOUSE_BUTTON),
+            U(NNCORE_GPUI_BUTTON_RIGHT));
+  EXPECT_EQ(ButtonFromEventFlags(ui::EF_RIGHT_MOUSE_BUTTON |
+                                 ui::EF_LEFT_MOUSE_BUTTON),
+            U(NNCORE_GPUI_BUTTON_LEFT));
+  EXPECT_EQ(ButtonFromEventFlags(ui::EF_BACK_MOUSE_BUTTON),
+            U(NNCORE_GPUI_BUTTON_BACK));
+  EXPECT_EQ(ButtonFromEventFlags(ui::EF_FORWARD_MOUSE_BUTTON),
+            U(NNCORE_GPUI_BUTTON_FORWARD));
+}
+
+TEST(GpuiInputTest, KeyNamesUseGpuiKeystrokeNames) {
+  EXPECT_EQ(KeyName(ui::VKEY_A), "a");
+  EXPECT_EQ(KeyName(ui::VKEY_Z), "z");
+  EXPECT_EQ(KeyName(ui::VKEY_7), "7");
+  EXPECT_EQ(KeyName(ui::VKEY_NUMPAD3), "3");
+  EXPECT_EQ(KeyName(ui::VKEY_F1), "f1");
+  EXPECT_EQ(KeyName(ui::VKEY_F12), "f12");
+  EXPECT_EQ(KeyName(ui::VKEY_RETURN), "enter");
+  EXPECT_EQ(KeyName(ui::VKEY_PRIOR), "pageup");
+  EXPECT_EQ(KeyName(ui::VKEY_NEXT), "pagedown");
+  EXPECT_EQ(KeyName(ui::VKEY_BACK), "backspace");
+  EXPECT_EQ(KeyName(ui::VKEY_OEM_COMMA), ",");
+  EXPECT_EQ(KeyName(ui::VKEY_OEM_4), "[");
+  EXPECT_EQ(KeyName(ui::VKEY_OEM_7), "'");
+  EXPECT_EQ(KeyName(ui::VKEY_SHIFT), "");
+  EXPECT_TRUE(IsModifierKey(ui::VKEY_RCONTROL));
+  EXPECT_FALSE(IsModifierKey(ui::VKEY_A));
+}
+
+TEST(GpuiInputTest, HeldKeysWaitForTheirOwnAnswerInOrder) {
+  HeldKeys<Key> keys;
+  const auto first = keys.Offer({"a"});
+  EXPECT_TRUE(keys.Follow({"a-char"}));
+  const auto second = keys.Offer({"b"});
+  EXPECT_NE(first, second);
+  // The second answer alone releases nothing: "a" is still ahead of it.
+  EXPECT_TRUE(keys.Answer(second, false));
+  EXPECT_TRUE(Drain(keys).empty());
+  EXPECT_TRUE(keys.Answer(first, false));
+  EXPECT_EQ(Drain(keys),
+            (std::vector<std::pair<std::string, bool>>{
+                {"a", true}, {"a-char", true}, {"b", true}}));
+  EXPECT_TRUE(keys.empty());
+}
+
+TEST(GpuiInputTest, HandledKeysDropTheirCharsButNotKeyUps) {
+  HeldKeys<Key> keys;
+  const auto token = keys.Offer({"k"});
+  keys.Follow({"k-char"});
+  keys.Follow({"k-up", true});
+  EXPECT_TRUE(keys.Answer(token, true));
+  EXPECT_EQ(Drain(keys), (std::vector<std::pair<std::string, bool>>{
+                             {"k", false}, {"k-up", true}}));
+  // Nothing held: a later key goes straight through.
+  EXPECT_FALSE(keys.Follow({"later"}));
+}
+
+TEST(GpuiInputTest, LateDuplicateAndClearedAnswersAreRejected) {
+  HeldKeys<Key> keys;
+  const auto token = keys.Offer({"x"});
+  EXPECT_FALSE(keys.Answer(token + 1, true));
+  EXPECT_TRUE(keys.Answer(token, false));
+  EXPECT_FALSE(keys.Answer(token, true));
+  keys.Clear();
+  EXPECT_TRUE(keys.empty());
+  EXPECT_TRUE(Drain(keys).empty());
+  EXPECT_FALSE(keys.Answer(token, false));
+  EXPECT_FALSE(keys.Answer(0, false));
+}
+
+TEST(GpuiInputTest, FramesFlipBetweenTopLeftAndBottomLeft) {
+  const TopLeftRect top_left{100, 50, 800, 600};
+  const auto bottom_left = FlipFrame(top_left, 1080);
+  EXPECT_DOUBLE_EQ(bottom_left.y, 430);
+  const auto back = FlipFrame(bottom_left, 1080);
+  EXPECT_DOUBLE_EQ(back.y, 50);
+  EXPECT_DOUBLE_EQ(back.x, 100);
+  EXPECT_DOUBLE_EQ(FlipFrame({-1440.5, -200.25, 900, 640}, 900).y, 460.25);
+}
+
+TEST(GpuiInputTest, FramePacerCoalescesAndShowsOnce) {
+  FramePacer pacer;
+  EXPECT_FALSE(pacer.Step());
+  EXPECT_TRUE(pacer.Request());
+  EXPECT_FALSE(pacer.Request());
+  EXPECT_TRUE(pacer.Step());
+  EXPECT_FALSE(pacer.Step());
+  EXPECT_FALSE(pacer.TakeHeldShow());
+  pacer.HoldShow(true);
+  EXPECT_EQ(pacer.TakeHeldShow(), std::optional<bool>(true));
+  EXPECT_FALSE(pacer.TakeHeldShow());
+  pacer.HoldShow(false);
+  EXPECT_EQ(pacer.TakeHeldShow(), std::optional<bool>(false));
+}
+
+}  // namespace
+}  // namespace bay::gpui

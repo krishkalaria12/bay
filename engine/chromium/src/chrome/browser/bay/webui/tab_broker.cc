@@ -125,10 +125,13 @@ class TabBroker::Entry final : public content::WebContentsObserver {
         Profile::FromBrowserContext(contents->GetBrowserContext()) !=
             profile.get())
       return;
-    if (auto* runtime = AppRuntime::GetIfStarted())
+    if (auto* runtime = AppRuntime::GetIfStarted()) {
       runtime->PageEvent(key, native_profile,
                          sessions::SessionTabHelper::IdForTab(contents).id(),
                          event, std::move(payload));
+    } else if (const auto& other = TabBroker::Get().page_runtime_.page_event) {
+      other.Run(key, event, std::move(payload));
+    }
   }
   void ObserveFacts(const std::string& profile_id) {
     if (key.empty()) {
@@ -174,6 +177,9 @@ TabBroker::TabBroker() {
 #endif
 }
 TabBroker::~TabBroker() = default;
+void TabBroker::SetPageRuntime(PageRuntime runtime) {
+  page_runtime_ = std::move(runtime);
+}
 content::WebContents* TabBroker::ContentsForBrowserId(int id) const {
   for (const auto& [contents, entry] : entries_) {
     if (entry->contents &&
@@ -348,8 +354,13 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
                                   : profile_name;
   if (!key.empty()) {
     auto* runtime = AppRuntime::GetIfStarted();
-    if (!runtime || !runtime->CanMountPage(WindowRegistry::Get().IdFor(browser),
-                                           key, native_profile, adopt_id))
+    const auto window_id = WindowRegistry::Get().IdFor(browser);
+    const bool allowed =
+        runtime ? runtime->CanMountPage(window_id, key, native_profile, adopt_id)
+        : page_runtime_.can_mount
+            ? page_runtime_.can_mount.Run(window_id, key, native_profile)
+            : false;
+    if (!allowed)
       return {.error =
                   "The tab key does not belong to this window and profile"};
   }

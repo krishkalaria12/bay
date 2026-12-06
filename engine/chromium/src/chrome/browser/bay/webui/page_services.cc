@@ -4,6 +4,20 @@
 #include "chrome/browser/bay/webui/page_interaction_events.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
 
+#include "base/strings/utf_string_conversions.h"
+
+#include "chrome/browser/devtools/devtools_window.h"
+
+#include "chrome/browser/devtools/devtools_toggle_action.h"
+
+#include "components/find_in_page/find_tab_helper.h"
+
+#include "components/find_in_page/find_types.h"
+
+#include "components/zoom/page_zoom.h"
+
+#include "content/public/common/page_zoom.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -276,10 +290,122 @@ base::DictValue GetPageSecurityInfo(content::WebContents* contents) {
   return nncore::PageSecurityInfo(contents);
 }
 
+namespace {
+bool Boolean(const base::ListValue& params, size_t index, bool fallback = false) {
+  return index < params.size() && params[index].is_bool() ? params[index].GetBool() : fallback;
+}
+bool DispatchNavigation(content::WebContents* contents, const std::string& command, const base::ListValue& params, PageResponse& callback) {
+  if (command == "loadUrl" || command == "loadURL" || command == "navigate") {
+    const GURL url(Text(params, 0));
+    if (!url.is_valid() || url.SchemeIs("javascript") || url.SchemeIs("bay")) {
+      std::move(callback).Run(
+          Failure("navigation URL is not allowed"));
+      return true;
+    }
+    contents->GetController().LoadURL(url, content::Referrer(),
+                                      ui::PAGE_TRANSITION_TYPED, "");
+  } else if (command == "goBack" || command == "back") {
+    if (contents->GetController().CanGoBack())
+      contents->GetController().GoBack();
+  } else if (command == "goForward" || command == "forward") {
+    if (contents->GetController().CanGoForward())
+      contents->GetController().GoForward();
+  } else if (command == "goToOffset") {
+    auto& controller = contents->GetController();
+    const int offset = Number(params, 0);
+    if (controller.CanGoToOffset(offset))
+      controller.GoToOffset(offset);
+  } else if (command == "navigationEntries") {
+    auto& controller = contents->GetController();
+    base::ListValue entries;
+    for (int i = 0; i < controller.GetEntryCount(); ++i) {
+      const auto* entry = controller.GetEntryAtIndex(i);
+      entries.Append(
+          base::DictValue()
+              .Set("url", entry->GetURL().spec())
+              .Set("title", base::UTF16ToUTF8(entry->GetTitle()))
+              .Set("current", i == controller.GetCurrentEntryIndex()));
+    }
+    std::move(callback).Run(Success(base::Value(std::move(entries))));
+    return true;
+  } else if (command == "reload" || command == "reloadIgnoringCache" ||
+             command == "forceReload")
+    contents->GetController().Reload(command == "reload"
+                                         ? content::ReloadType::NORMAL
+                                         : content::ReloadType::BYPASSING_CACHE,
+                                     true);
+  else if (command == "stop" || command == "stopLoading")
+    contents->Stop();
+  else if (command == "focus") {
+    contents->Focus();
+  } else if (command == "showDevTools")
+    DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
+                                       DevToolsOpenedByAction::kUnknown);
+  else if (command == "zoomStep") {
+    const int direction = Number(params, 0);
+    zoom::PageZoom::Zoom(contents, direction > 0   ? content::PAGE_ZOOM_IN
+                                   : direction < 0 ? content::PAGE_ZOOM_OUT
+                                                   : content::PAGE_ZOOM_RESET);
+  } else if (command == "setFrozen")
+    contents->SetPageFrozen(Boolean(params, 0));
+  else if (command == "setMuted" || command == "setAudioMuted" ||
+           command == "mute")
+    contents->SetAudioMuted(Boolean(params, 0));
+  else if (command == "close" || command == "closeNow")
+    contents->ClosePage();
+  else if (command == "executeJavaScript" || command == "execute" ||
+           command == "evaluateJavaScript" || command == "evaluate" ||
+           command == "evaluateWithGesture") {
+    base::DictValue request;
+    request.Set("expression", Text(params, 0));
+    request.Set("returnByValue", true);
+    request.Set("awaitPromise", true);
+    request.Set("userGesture", command == "evaluateWithGesture");
+    nncore::CallDevTools(
+        contents, "Runtime.evaluate", std::move(request), base::Seconds(10),
+        base::BindOnce(
+            [](PageResponse callback, std::optional<base::DictValue> result,
+               std::optional<std::string> error) {
+              if (error || !result) {
+                std::move(callback).Run(
+                    Failure(error.value_or("no result")));
+                return;
+              }
+              if (result->contains("exceptionDetails")) {
+                std::move(callback).Run(
+                    Failure("evaluation threw"));
+                return;
+              }
+              const auto* remote = result->FindDict("result");
+              const auto* value = remote ? remote->Find("value") : nullptr;
+              std::move(callback).Run(
+                  Success(base::Value(value ? base::WriteJson(*value).value_or("null") : "null")));
+            },
+            std::move(callback)));
+    return true;
+  } else if (command == "find") {
+    if (auto* find = find_in_page::FindTabHelper::FromWebContents(contents))
+      find->StartFinding(base::UTF8ToUTF16(Text(params, 0)),
+                         Boolean(params, 1, true), false, true);
+  } else if (command == "stopFinding") {
+    if (auto* find = find_in_page::FindTabHelper::FromWebContents(contents))
+      find->StopFinding(Boolean(params, 0)
+                            ? find_in_page::SelectionAction::kClear
+                            : find_in_page::SelectionAction::kKeep);
+  } else {
+    return false;
+  }
+  std::move(callback).Run(Success());
+  return true;
+}
+}
+
 bool DispatchPageMethod(content::WebContents* contents,
                         const std::string& command,
                         const base::ListValue& params,
                         PageResponse& callback) {
+  if (DispatchNavigation(contents, command, params, callback))
+    return true;
   if (PageMessageEvents::Dispatch(contents, command, params, callback))
     return true;
   if (PageInteractionEvents::Dispatch(contents, command, params, callback))

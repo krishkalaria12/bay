@@ -9,6 +9,7 @@
 #include "base/path_service.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
+#include "chrome/browser/bay/gpui/app/buildflags.h"
 #include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #if BUILDFLAG(IS_LINUX)
@@ -26,6 +27,9 @@
 #include "content/public/common/url_constants.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "third_party/skia/include/core/SkColor.h"
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+#include "chrome/browser/bay/gpui/gpui_hooks.h"
+#endif
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/bay/webui/frame_win.h"
 #endif
@@ -80,8 +84,14 @@ bool BayWebUIConfig::IsWebUIEnabled(content::BrowserContext*) {
   return webui_browser::IsWebUIBrowserEnabled();
 }
 
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+// GPUI draws the window's UI natively: it loads no document at all.
+BayWebUIBrowserWindow::BayWebUIBrowserWindow(BrowserWindowInterface* browser)
+    : WebUIBrowserWindow(browser, GURL()) {}
+#else
 BayWebUIBrowserWindow::BayWebUIBrowserWindow(BrowserWindowInterface* browser)
     : WebUIBrowserWindow(browser, GURL(kBayURL)) {}
+#endif
 
 void BayWebUIBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
   EmitWindowCommand(browser(), "focusCommandBar");
@@ -89,6 +99,11 @@ void BayWebUIBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
 content::KeyboardEventProcessingResult
 BayWebUIBrowserWindow::PreHandleKeyboardEvent(
     const input::NativeWebKeyboardEvent& event) {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+  // GPUI was offered the key before the page (gpui_window.cc) and declined
+  // it, so neither Bay's WebUI shortcuts nor Chrome's run it.
+  return content::KeyboardEventProcessingResult::NOT_HANDLED;
+#else
   if (RecordWindowShortcut(browser(), event))
     return content::KeyboardEventProcessingResult::HANDLED;
 #if BUILDFLAG(IS_LINUX)
@@ -108,12 +123,29 @@ BayWebUIBrowserWindow::PreHandleKeyboardEvent(
   if (shortcut == WindowShortcut::kForDocument)
     return content::KeyboardEventProcessingResult::NOT_HANDLED;
   return WebUIBrowserWindow::PreHandleKeyboardEvent(event);
+#endif
+}
+bool BayWebUIBrowserWindow::HandleKeyboardEvent(
+    const input::NativeWebKeyboardEvent& event) {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+  return false;
+#else
+  return WebUIBrowserWindow::HandleKeyboardEvent(event);
+#endif
 }
 void BayWebUIBrowserWindow::Show() {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+  if (gpui::HoldShow(browser(), /*focus=*/true))
+    return;
+#endif
   if (!WindowRegistry::Get().AbsorbOnShow(browser()))
     WebUIBrowserWindow::Show();
 }
 void BayWebUIBrowserWindow::ShowInactive() {
+#if BUILDFLAG(BAY_GPUI_RUNTIME)
+  if (gpui::HoldShow(browser(), /*focus=*/false))
+    return;
+#endif
   if (!WindowRegistry::Get().AbsorbOnShow(browser()))
     WebUIBrowserWindow::ShowInactive();
 }

@@ -1,0 +1,108 @@
+diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+--- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
++++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
+@@ -212,7 +212,10 @@
+       std::make_unique<ui::ScopedUnownedUserData<ExtensionsContainer>>(
+           browser_->GetUnownedUserDataHost(), *extensions_container_);
+ 
+-  web_view->LoadInitialURL(initial_url);
++  // An empty URL starts no document or renderer (Bay's GPUI windows).
++  if (!initial_url.is_empty()) {
++    web_view->LoadInitialURL(initial_url);
++  }
+   web_view_ = widget_->SetClientContentsView(std::move(web_view));
+   // Set the ColorProviderSource after attaching to the WebView otherwise
+   // attaching overwrites it.
+@@ -341,7 +344,8 @@
+   } else {
+     BrowserActiveStateManager::From(browser_)->DidBecomeInactive();
+   }
+-  if (webui_browser::mojom::Page* page = GetWebUIBrowserUI()->page()) {
++  WebUIBrowserUI* ui = GetWebUIBrowserUI();
++  if (webui_browser::mojom::Page* page = ui ? ui->page() : nullptr) {
+     page->OnPaintAsActiveChanged(widget_->ShouldPaintAsActive());
+   }
+ }
+@@ -493,9 +497,12 @@
+ }
+ 
+ float WebUIBrowserWindow::GetScaleFactor() const {
+-  return web_contents_delegate_->web_contents()
+-      ->GetWebUI()
+-      ->GetDeviceScaleFactor();
++  if (content::WebUI* web_ui =
++          web_contents_delegate_->web_contents()->GetWebUI()) {
++    return web_ui->GetDeviceScaleFactor();
++  }
++  ui::Compositor* compositor = widget_->GetCompositor();
++  return compositor ? compositor->device_scale_factor() : 1.0f;
+ }
+ 
+ ui::ColorProviderKey::ThemeInitializerSupplier*
+@@ -665,7 +672,8 @@
+   }
+ 
+   // Notify the WebUI about the fullscreen mode.
+-  if (webui_browser::mojom::Page* page = GetWebUIBrowserUI()->page()) {
++  WebUIBrowserUI* ui = GetWebUIBrowserUI();
++  if (webui_browser::mojom::Page* page = ui ? ui->page() : nullptr) {
+     page->OnFullscreenModeChanged(fullscreen, context);
+   }
+ 
+@@ -776,7 +784,9 @@
+ 
+ void WebUIBrowserWindow::OnBookmarkBarStateChanged(
+     BookmarkBar::AnimateChangeType change_type) {
+-  GetWebUIBrowserUI()->BookmarkBarStateChanged(change_type);
++  if (WebUIBrowserUI* ui = GetWebUIBrowserUI()) {
++    ui->BookmarkBarStateChanged(change_type);
++  }
+ }
+ 
+ void WebUIBrowserWindow::UpdateLoadingAnimations(bool is_visible) {
+@@ -860,13 +870,15 @@
+ }
+ 
+ void WebUIBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
+-  if (webui_browser::mojom::Page* page = GetWebUIBrowserUI()->page()) {
++  WebUIBrowserUI* ui = GetWebUIBrowserUI();
++  if (webui_browser::mojom::Page* page = ui ? ui->page() : nullptr) {
+     page->SetFocusToLocationBar(is_user_initiated);
+   }
+ }
+ 
+ void WebUIBrowserWindow::UpdateReloadStopState(bool is_loading, bool force) {
+-  if (webui_browser::mojom::Page* page = GetWebUIBrowserUI()->page()) {
++  WebUIBrowserUI* ui = GetWebUIBrowserUI();
++  if (webui_browser::mojom::Page* page = ui ? ui->page() : nullptr) {
+     page->SetReloadStopState(is_loading);
+   }
+ }
+@@ -1360,18 +1372,21 @@
+ }
+ 
+ WebUIBrowserUI* WebUIBrowserWindow::GetWebUIBrowserUI() const {
+-  return web_contents_delegate_->web_contents()
+-      ->GetWebUI()
+-      ->GetController()
+-      ->GetAs<WebUIBrowserUI>();
++  // Bay's GPUI windows draw their UI natively and load no WebUI document.
++  content::WebUI* web_ui = web_contents_delegate_->web_contents()->GetWebUI();
++  return web_ui ? web_ui->GetController()->GetAs<WebUIBrowserUI>() : nullptr;
+ }
+ 
+ void WebUIBrowserWindow::ShowSidePanel(SidePanelEntryKey side_panel_entry_key) {
+-  GetWebUIBrowserUI()->ShowSidePanel(side_panel_entry_key);
++  if (WebUIBrowserUI* ui = GetWebUIBrowserUI()) {
++    ui->ShowSidePanel(side_panel_entry_key);
++  }
+ }
+ 
+ void WebUIBrowserWindow::CloseSidePanel() {
+-  GetWebUIBrowserUI()->CloseSidePanel();
++  if (WebUIBrowserUI* ui = GetWebUIBrowserUI()) {
++    ui->CloseSidePanel();
++  }
+ }
+ 
+ WebUIBrowserSidePanelUI* WebUIBrowserWindow::GetWebUIBrowserSidePanelUI() {

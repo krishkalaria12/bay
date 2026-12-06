@@ -254,6 +254,8 @@ source_set("impl") {
       "//chrome/app/theme:chrome_unscaled_resources_grit",
       "//chrome/browser:icon_loader",
       "//chrome/browser/bay/data:data_services",
+      "//chrome/browser/bay/gpui:hooks",
+      "//chrome/browser/bay/gpui/app:buildflags",
       "//chrome/browser/lifetime:termination_notification",
       "//chrome/browser/status_icons",
       "//chrome/common:constants",

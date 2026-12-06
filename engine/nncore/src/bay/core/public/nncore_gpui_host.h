@@ -463,6 +463,9 @@ typedef struct nncore_gpui_host_api {
                        nncore_gpui_str args_json,
                        nncore_gpui_reply_fn reply,
                        void* context);
+  // Stop composition/input and detach the delegate, retaining the host-owned
+  // native widget. Used when GPUI drops a backend or a submission fails.
+  void (*window_detach)(void* host, nncore_gpui_window* window);
 } nncore_gpui_host_api;
 
 // ---------------------------------------------------------------------------
@@ -496,6 +499,9 @@ typedef struct nncore_gpui_start_params {
   // The process arguments, UTF-8, for the app's own switches.
   const nncore_gpui_str* args;
   size_t arg_count;
+  // Chromium DIR_USER_DATA, used only for host-specific credential namespaces.
+  // It is distinct from document_root and never selects the Rust document store.
+  nncore_gpui_str user_data_root;
 } nncore_gpui_start_params;
 
 // Exported by the Rust app library. Start once on the UI thread after browser

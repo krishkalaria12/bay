@@ -1,0 +1,74 @@
+// Copyright 2026 Bay. Apache-2.0.
+#ifndef CHROME_BROWSER_BAY_GPUI_GPUI_HOST_H_
+#define CHROME_BROWSER_BAY_GPUI_GPUI_HOST_H_
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "base/functional/callback.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/timer/timer.h"
+#include "bay/core/public/nncore_gpui_host.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_LINUX)
+#include "base/files/file_descriptor_watcher_posix.h"
+#endif
+
+class BrowserWindowInterface;
+class Profile;
+namespace bay { class HostSession; }
+namespace bay::gpui {
+class HostWindow;
+
+class Host final {
+ public:
+  static Host& Get();
+  void Start(Profile* profile);
+  void Stop();
+  bool HoldShow(BrowserWindowInterface* browser, bool focus);
+  void Emit(const char* module, const char* event, const std::string& json);
+  void WindowDetached(HostWindow* window);
+  void CancelPage(HostWindow* window, uint64_t lease);
+  void PrepareQuit(base::OnceCallback<void(bool)> done);
+  void ReplyQuit(bool proceed);
+  void CancelQuit();
+  void RequestQuit();
+  void DispatchWatch(int fd, int64_t delay_us);
+  void Dispatch();
+  const nncore_gpui_host_api& api() const { return api_; }
+  HostSession* coordinator() const { return coordinator_.get(); }
+  HostWindow* Create(const nncore_gpui_window_params& params,
+                     const nncore_gpui_window_delegate& delegate);
+  // Pending responses survive session destruction and cancel exactly once.
+  uint64_t AddReply(HostWindow* window, uint64_t lease,
+                    nncore_gpui_reply_fn reply, void* context);
+  void Complete(uint64_t token, const std::string& json);
+  base::WeakPtr<Host> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+
+ private:
+  friend class base::NoDestructor<Host>;
+  Host();
+  ~Host();
+  nncore_gpui_host_api api_{};
+  const nncore_gpui_app_api* app_ = nullptr;
+  std::unique_ptr<HostSession> coordinator_;
+  std::vector<scoped_refptr<HostWindow>> windows_;
+  struct Reply { HostWindow* window; uint64_t lease; nncore_gpui_reply_fn callback; void* context; };
+  std::map<uint64_t, Reply> replies_;
+  uint64_t next_reply_ = 0;
+  base::OnceCallback<void(bool)> quit_;
+  bool stopping_ = false;
+  base::OneShotTimer dispatch_timer_;
+#if BUILDFLAG(IS_LINUX)
+  std::unique_ptr<base::FileDescriptorWatcher::Controller> dispatch_watch_;
+#endif
+  base::WeakPtrFactory<Host> weak_factory_{this};
+};
+void Start(Profile* profile);
+void Stop();
+}  // namespace bay::gpui
+#endif  // CHROME_BROWSER_BAY_GPUI_GPUI_HOST_H_
