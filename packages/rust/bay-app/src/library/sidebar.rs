@@ -4,7 +4,8 @@
 
 use std::rc::Rc;
 
-use bay_engine::macos::shell::{FileAction, file_action};
+use crate::platform::files::FileAction;
+use crate::platform::files::file_action;
 use bay_runtime::downloads::{download_status, is_finished, matching, progress};
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::lists::{
@@ -315,20 +316,22 @@ impl Render for LibrarySidebar {
                     let (shell, w) = (self.shell.clone(), self.window_id.clone());
                     move |_, _, cx| {
                         if healthy {
-                            let failed = super::import_media(&shell, &w, cx);
-                            if failed > 0 {
-                                let files = if failed == 1 {
-                                    "One file".to_owned()
-                                } else {
-                                    format!("{failed} files")
-                                };
-                                crate::toast::show(
-                                    cx,
-                                    &w,
-                                    crate::toast::Toast::plain("Couldn't Import Images")
-                                        .message(format!("{files} couldn't be imported.")),
-                                );
-                            }
+                            let window_id = w.clone();
+                            super::import_media(&shell, &w, cx, move |failed, cx| {
+                                if failed > 0 {
+                                    let files = if failed == 1 {
+                                        "One file".to_owned()
+                                    } else {
+                                        format!("{failed} files")
+                                    };
+                                    crate::toast::show(
+                                        cx,
+                                        &window_id,
+                                        crate::toast::Toast::plain("Couldn't Import Images")
+                                            .message(format!("{files} couldn't be imported.")),
+                                    );
+                                }
+                            });
                         }
                     }
                 })
@@ -583,12 +586,12 @@ fn downloads(
                 .on_click({
                     let w = w.clone();
                     move |_, _, cx| {
-                        if done && !file_action(FileAction::Open, &path) {
-                            crate::toast::show(
-                                cx,
+                        if done {
+                            crate::platform::files::open_with_feedback(
+                                &path,
                                 &w,
-                                crate::toast::Toast::plain("Couldn't Open File")
-                                    .message("The file may have been moved or deleted."),
+                                "Couldn't Open File",
+                                cx,
                             );
                         }
                     }

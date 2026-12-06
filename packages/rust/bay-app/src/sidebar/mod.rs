@@ -136,7 +136,7 @@ pub fn sidebar_layout(
     field_shown: bool,
 ) -> SidebarLayout {
     let live = crate::live::sidebar_blocks(b, window_id, space_id);
-    let files = crate::mac::files::rows(b, window_id, space_id);
+    let files = crate::desktop::files::rows(b, window_id, space_id);
     let mut layout = bay_runtime::sidebar::sidebar_layout_files(
         b,
         window_id,
@@ -698,7 +698,7 @@ fn list(
                     && zone.is_some_and(|(top, bottom)| (top..bottom).contains(&(y as f64)));
                 if over != this.sidebar.files_over {
                     if over {
-                        crate::mac::files::drag_over(&this.id);
+                        crate::desktop::files::drag_over(&this.id);
                     }
                     this.sidebar.files_over = over;
                     cx.notify();
@@ -709,7 +709,7 @@ fn list(
             if std::mem::take(&mut this.sidebar.files_over) {
                 let paths = paths.paths().iter();
                 let paths = paths.map(|p| p.to_string_lossy().into_owned()).collect();
-                crate::mac::files::dropped(&file_shell, &file_window, paths, cx);
+                crate::desktop::files::dropped(&file_shell, &file_window, paths, cx);
                 cx.notify();
             }
         }))
@@ -1208,22 +1208,22 @@ impl BrowserWindow {
     fn file_key(
         &mut self,
         key: &str,
-        pressed: crate::mac::files::Key,
+        pressed: crate::desktop::files::Key,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let place = crate::mac::files::Place {
+        let place = crate::desktop::files::Place {
             shell: self.shell.clone(),
             view: cx.entity().downgrade(),
             window: window.window_handle(),
             window_id: self.id.clone(),
         };
-        crate::mac::files::key(&place, key, pressed, cx)
+        crate::desktop::files::key(&place, key, pressed, cx)
     }
 
     fn fold(&mut self, key: &str, collapsed: bool, window: &Window, cx: &mut Context<Self>) {
         if crate::live::keyboard::fold(key, collapsed, cx)
-            || self.file_key(key, crate::mac::files::Key::Fold(collapsed), window, cx)
+            || self.file_key(key, crate::desktop::files::Key::Fold(collapsed), window, cx)
         {
             return;
         }
@@ -1278,7 +1278,7 @@ impl BrowserWindow {
         if let Some(collapsed) = collapsed {
             return self.fold(&key, !collapsed, window, cx);
         }
-        if self.file_key(&key, crate::mac::files::Key::Enter, window, cx) {
+        if self.file_key(&key, crate::desktop::files::Key::Enter, window, cx) {
             return;
         }
         if let Some(opened) = crate::live::keyboard::open(&self.shell, &self.id, &key, cx) {
@@ -1323,7 +1323,7 @@ impl BrowserWindow {
         let Some((key, _, _)) = self.keyboard_entry(cx) else {
             return;
         };
-        if self.file_key(&key, crate::mac::files::Key::Space, window, cx) {
+        if self.file_key(&key, crate::desktop::files::Key::Space, window, cx) {
             return;
         }
         let Some(tab) = self.row_tab(&key, cx) else {
@@ -1351,7 +1351,7 @@ impl BrowserWindow {
         if parent.is_none() || !bay_runtime::local_files::is_file_row(&key) {
             self.keyboard_step(1, cx);
         }
-        if self.file_key(&key, crate::mac::files::Key::Close, window, cx) {
+        if self.file_key(&key, crate::desktop::files::Key::Close, window, cx) {
             return;
         }
         let (shell, w) = (self.shell.clone(), self.id.clone());

@@ -10,6 +10,51 @@
 
 pub mod hosted;
 
+pub(crate) use crate::desktop as integration;
+
+// Native capabilities the app's features use, one module each. Each module re-exports the macOS engine's items
+// unchanged on macOS; Windows/Linux implement the same items over the Chromium host's services.
+pub(crate) mod about;
+pub(crate) mod boosts;
+pub(crate) mod calendar;
+pub mod capabilities;
+pub(crate) mod capture;
+pub(crate) mod desktop;
+pub(crate) mod dialogs;
+pub(crate) mod easel_live;
+pub(crate) mod extensions;
+pub(crate) mod files;
+pub(crate) mod media;
+pub(crate) mod net;
+pub(crate) mod notifications;
+pub(crate) mod privacy;
+pub(crate) mod prompts;
+pub(crate) mod services;
+pub(crate) mod site;
+pub(crate) mod webkit;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod page_host;
+
+/// Hands an answer a host operation may give later (`ask` gets the callback) to `then`, on the main thread with the
+/// app. On macOS most operations answer during `ask`; `then` still runs on the next turn of the executor.
+pub(crate) fn answer<T: 'static>(
+    cx: &mut gpui::App,
+    ask: impl FnOnce(Box<dyn FnOnce(T)>),
+    then: impl FnOnce(T, &mut gpui::App) + 'static,
+) {
+    let (sender, answer) = futures::channel::oneshot::channel();
+    ask(Box::new(move |value| {
+        let _ = sender.send(value);
+    }));
+    cx.spawn(async move |cx| {
+        if let Ok(value) = answer.await {
+            cx.update(|cx| then(value, cx));
+        }
+    })
+    .detach();
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

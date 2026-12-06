@@ -10,7 +10,7 @@ pub mod preview;
 use std::cell::RefCell;
 use std::time::SystemTime;
 
-use bay_engine::macos::system::{self, CalendarAccess};
+use crate::platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_runtime::live_doc::{self, CalendarSettings, MeetingGroups};
 use bay_runtime::meeting_groups::{self, Seen};
 use bay_runtime::meetings::{self, CalendarEvent, SystemCalendar};
@@ -122,7 +122,7 @@ fn write_live(text: &str) {
 
 /// CalendarPreview's date in the Mac's locale, as toLocaleDateString formats it.
 pub fn short_date(now: f64) -> String {
-    bay_engine::macos::swift::ask("calendar.shortDate", &serde_json::json!({"now": now}))
+    crate::platform::services::ask("calendar.shortDate", &serde_json::json!({"now": now}))
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| meetings::short_date(now))
@@ -147,10 +147,13 @@ fn with_settings<R>(read: impl FnOnce(&CalendarSettings) -> R) -> R {
 }
 
 fn access_now() -> Access {
+    if !crate::platform::capabilities::CURRENT.system_calendar {
+        return Access::Restricted;
+    }
     if fixture_mode() {
         return Access::Fixture;
     }
-    match system::calendar_access() {
+    match system_calendar::calendar_access() {
         CalendarAccess::Full => Access::Full,
         CalendarAccess::WriteOnly => Access::WriteOnly,
         CalendarAccess::Denied => Access::Denied,
@@ -183,7 +186,7 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
         cal.events.clear();
         return;
     }
-    cal.calendars = system::calendars()
+    cal.calendars = system_calendar::calendars()
         .into_iter()
         .filter_map(|c| serde_json::from_value(c).ok())
         .collect();
@@ -192,7 +195,7 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
         Vec::new()
     } else {
         let (start, _) = meetings::day_bounds(now);
-        serde_json::from_str(&system::calendar_events(
+        serde_json::from_str(&system_calendar::calendar_events(
             start,
             now + meetings::CALENDAR_HORIZON_MS,
             &ids,
@@ -228,6 +231,9 @@ pub fn refresh(now: f64, cx: &mut App) {
 /// The shell's tick: the reads when due, the alert and the badges' minute, and the sweep of the call groups. True
 /// when the store changed, or the meeting Join Meeting joins did (the menu follows the store).
 pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
+    if !crate::platform::capabilities::CURRENT.system_calendar {
+        return false;
+    }
     let now = b.now();
     let mut redraw = false;
     let mut changed = false;
@@ -245,7 +251,7 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             // Without access nothing is asked of the Mac: connecting reads it (calendarService's refreshes).
             if cal.access.connected()
                 && (access_now() != cal.access
-                    || system::calendar_changed()
+                    || system_calendar::calendar_changed()
                     || with_settings(|s| s.hidden_calendar_ids != cal.hidden))
             {
                 cal.next_refresh = now;
@@ -310,6 +316,9 @@ pub fn is_meeting_group(group_id: &str) -> bool {
 /// The store changed (startMeetingGroups' watcher): a call's tab joins its group, the links it opens join it too, and
 /// a calendar just made a favorite offers the alerts.
 pub fn follow(b: &mut Browser, cx: &mut App) {
+    if !crate::platform::capabilities::CURRENT.system_calendar {
+        return;
+    }
     if !CALENDAR.with_borrow(|cal| meeting_groups::tabs_moved(b, cal.seen.as_ref())) {
         return;
     }
@@ -358,7 +367,7 @@ fn offer_alerts(cx: &mut App) {
 /// Asks the Mac for Calendar access (connectCalendar; macOS shows its prompt), then reads the calendar.
 pub fn connect(cx: &mut App) {
     let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-    system::request_calendar_access(move |granted| {
+    system_calendar::request_calendar_access(move |granted| {
         let _ = tx.send(granted);
     });
     cx.spawn(async move |cx| {

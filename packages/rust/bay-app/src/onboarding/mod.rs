@@ -278,9 +278,12 @@ impl OnboardingView {
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .is_some_and(|s| s["introSeen"] == true);
         let reduced = cx.reduce_motion()
-            || bay_engine::macos::swift::ask("onboarding.reduceMotion", &serde_json::json!({}))
+            || crate::platform::services::ask("onboarding.reduceMotion", &serde_json::json!({}))
                 == true;
-        let intro = (state.step == logic::FIRST_STEP && !seen && !reduced)
+        let intro = (crate::platform::capabilities::CURRENT.mac_integration
+            && state.step == logic::FIRST_STEP
+            && !seen
+            && !reduced)
             .then(|| intro::Intro::new(state.session));
         Self {
             shell,

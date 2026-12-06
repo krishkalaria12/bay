@@ -1,7 +1,7 @@
 //! Share Quote (site/selection.ts shareSelectionQuote): the page's selection on a card in its space's colours, copied
 //! with a link straight to the passage. The selection popover (page chrome) calls `share_selection_quote`.
 
-use bay_engine::macos::capture as engine;
+use crate::platform::capture as engine;
 use bay_runtime::capture::fragment::SelectionContext;
 use bay_runtime::capture::quote::{QuoteCard, QuoteProblem, SELECTION_CONTEXT, quote_card};
 use bay_runtime::capture::session::CapturedImage;
@@ -103,42 +103,54 @@ pub(super) fn selection_read(
             return false;
         }
     };
-    let image = render(&card);
-    let copied = image
-        .as_ref()
-        .is_some_and(|image| super::copy_to_clipboard(&image.path, Some(&card.url)));
-    if !copied {
+    let Some(image) = render(&card) else {
         failed(
             cx,
             &window,
-            "The card couldn't be copied. Try a shorter selection.",
+            "The card couldn't be rendered. Try a shorter selection.",
         );
         return false;
-    }
-    let at = window.clone();
-    show(
+    };
+    let path = image.path.clone();
+    let link = card.url.clone();
+    crate::platform::answer(
         cx,
-        &window,
-        Toast::new("quote.bubble.fill", "Copied Quote")
-            .message("Paste the card or its link into another app.")
-            .key("share-quote")
-            .action("Share…", move |cx| {
-                let shared = image.as_ref().is_some_and(|image| {
-                    crate::sharing::sheet::share_file(
-                        &image.path,
-                        &card.title,
-                        Some(&card.url),
-                        &at,
-                    )
-                });
-                if !shared {
-                    failed(
-                        cx,
-                        &at,
-                        "The share menu couldn't be opened. You can still paste the quote.",
-                    );
-                }
-            }),
+        |done| super::copy_to_clipboard(&path, Some(&link), done),
+        move |copied, cx| {
+            if !copied {
+                return failed(
+                    cx,
+                    &window,
+                    "The card couldn't be copied. Try a shorter selection.",
+                );
+            }
+            let image = Some(image);
+            let at = window.clone();
+            show(
+                cx,
+                &window,
+                Toast::new("quote.bubble.fill", "Copied Quote")
+                    .message("Paste the card or its link into another app.")
+                    .key("share-quote")
+                    .action("Share…", move |cx| {
+                        let shared = image.as_ref().is_some_and(|image| {
+                            crate::sharing::sheet::share_file(
+                                &image.path,
+                                &card.title,
+                                Some(&card.url),
+                                &at,
+                            )
+                        });
+                        if !shared {
+                            failed(
+                                cx,
+                                &at,
+                                "The share menu couldn't be opened. You can still paste the quote.",
+                            );
+                        }
+                    }),
+            );
+        },
     );
     true
 }

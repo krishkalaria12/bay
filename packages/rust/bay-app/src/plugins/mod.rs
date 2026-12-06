@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_live::FolderKind;
 use bay_live::sources::{SourceInfo, set_plugin_sources};
 use bay_plugins::manifest::Manifest;
@@ -59,7 +59,7 @@ struct Running {
     runs: BTreeMap<u64, oneshot::Sender<Answer>>,
     next: u64,
     fetches: usize,
-    requests: Vec<bay_engine::macos::shell::RequestToken>,
+    requests: Vec<crate::platform::net::RequestToken>,
     /// Runs the person started (a command, an item): bay.tabs.open works only during one.
     personal: usize,
     notified_at: Option<Instant>,
@@ -105,7 +105,7 @@ fn save(saved: &Saved) {
 }
 
 fn post(id: &str, message: &Value) {
-    swift::call(
+    services::call(
         "plugins.post",
         &json!({ "id": id, "message": message.to_string() }),
         |_| {},
@@ -136,8 +136,8 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
     if let Some(live) = live {
         live.requests
             .into_iter()
-            .for_each(bay_engine::macos::shell::cancel_request);
-        swift::call("plugins.stop", &json!({ "id": id }), |_| {});
+            .for_each(crate::platform::net::cancel_request);
+        services::call("plugins.stop", &json!({ "id": id }), |_| {});
         for (_, run) in live.runs {
             let _ = run.send(Err(error.unwrap_or("The plugin stopped").to_owned()));
         }
@@ -181,7 +181,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         m.generation
     });
     let started = id.clone();
-    swift::call("plugins.start", &json!({ "id": id }), move |answer| {
+    services::call("plugins.start", &json!({ "id": id }), move |answer| {
         if answer != Value::Bool(true) && current(&started, generation) {
             stop_one(&started, Status::Failed, Some("This Bay can't run plugins"));
         }
@@ -264,10 +264,11 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     MODEL.with_borrow_mut(|m| {
         m.shell = Some(shell.clone());
         m.saved = saved;
-        m.halted = crate::kill_switches::off("plugins");
+        m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
+            || crate::kill_switches::off("plugins");
     });
     let (to, mut events) = mpsc::unbounded();
-    swift::subscribe("plugins", move |name, payload| {
+    services::subscribe("plugins", move |name, payload| {
         let _ = to.unbounded_send((name.to_owned(), payload));
     });
     cx.spawn(async move |cx| {
@@ -281,6 +282,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 
 /// A kill switch turned plugins off or on again: they stop or start, and what the person chose stays saved.
 pub fn set_halted(halted: bool, cx: &mut App) {
+    let halted = halted || !crate::platform::capabilities::CURRENT.plugin_processes;
     let changed = MODEL.with_borrow_mut(|m| std::mem::replace(&mut m.halted, halted) != halted);
     if changed && MODEL.with_borrow(|m| m.shell.is_some()) {
         reload(cx);
@@ -771,6 +773,9 @@ pub fn sources_for(kind: FolderKind) -> Vec<String> {
 
 /// Whether a plugin is turned on.
 pub fn enabled(id: &str) -> bool {
+    if !crate::platform::capabilities::CURRENT.plugin_processes {
+        return false;
+    }
     MODEL.with_borrow(|m| m.entries.iter().any(|e| e.manifest.id == id && e.enabled))
 }
 

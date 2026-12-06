@@ -211,7 +211,12 @@ fn kit_sheet(
         |view, cx| {
             let items = [
                 MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
-                MenuItem::action("share", "Share…").symbol("square.and.arrow.up"),
+                MenuItem::action("share", "Share…")
+                    .symbol("square.and.arrow.up")
+                    .enabled(
+                        crate::platform::capabilities::CURRENT.share_sheet
+                            && crate::platform::capabilities::CURRENT.recovery_kit_pdf,
+                    ),
                 MenuItem::separator(),
                 MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
             ];
@@ -228,7 +233,10 @@ fn kit_sheet(
             .flex()
             .gap(px(18.))
             .child(text)
-            .child(page)
+            .when(
+                crate::platform::capabilities::CURRENT.recovery_kit_pdf,
+                |d| d.child(page),
+            )
             .into_any_element(),
         kit::buttons(
             vec![more],
@@ -249,7 +257,13 @@ fn kit_sheet(
                     true,
                     theme,
                     cx,
-                    |view, cx| save_kit(view, false, cx),
+                    |view, cx| {
+                        save_kit(
+                            view,
+                            !crate::platform::capabilities::CURRENT.recovery_kit_pdf,
+                            cx,
+                        )
+                    },
                 ),
             ],
         ),

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::ask_page::{self, AskState, FOOTER, PLACEHOLDER};
 use bay_state::Browser;
 use bay_theme::Theme;
@@ -59,7 +59,7 @@ fn model_status() -> String {
         {
             return status.clone();
         }
-        let status = swift::ask("askPage.status", &json!({}))
+        let status = services::ask("askPage.status", &json!({}))
             .as_str()
             .unwrap_or("unavailable")
             .to_owned();
@@ -70,7 +70,8 @@ fn model_status() -> String {
 
 /// Whether the tab's page can be asked about now (canAskPage, with a web page in front).
 pub fn can_ask(b: &Browser, tab_id: &str) -> bool {
-    !crate::kill_switches::off("askPage")
+    crate::platform::capabilities::CURRENT.on_device_model
+        && !crate::kill_switches::off("askPage")
         && b.tabs.get(tab_id).is_some_and(|t| {
             let internal = bay_state::model::internal_page_of(t.destination()).is_some();
             ask_page::can_ask(&t.url, internal, &model_status())

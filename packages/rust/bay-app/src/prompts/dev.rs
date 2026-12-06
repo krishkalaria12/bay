@@ -1,7 +1,7 @@
 //! The dev harness's prompts (`{"app": "prompts"}`): made-up requests, shown as the engine's are, and their buttons.
 //! What a check makes up is answered here only, never in the engine.
 
-use bay_engine::macos::prompts as engine;
+use crate::platform::prompts as engine;
 use bay_runtime::prompts::{
     AutofillAnswer, DeviceChooser, PasswordAnswer, PermissionRequest, PermissionResult, permission,
     read,

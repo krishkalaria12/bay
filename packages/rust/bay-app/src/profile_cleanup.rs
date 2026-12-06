@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::profile_cleanup::{self as logic, Next};
 use gpui::{Context, Global};
 
@@ -44,7 +44,7 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
                 Some(Next::Delete(profile)) => {
                     let (to, answer) = futures::channel::oneshot::channel();
                     cx.update(|_| {
-                        swift::call(
+                        services::call(
                             "profiles.deleteData",
                             &serde_json::json!({ "profile": profile }),
                             move |value| {

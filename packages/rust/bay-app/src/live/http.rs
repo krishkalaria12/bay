@@ -3,7 +3,9 @@
 
 use std::cell::RefCell;
 
-use bay_engine::macos::shell::{RequestToken, cancel_request, request_cancellable};
+use crate::platform::net::RequestToken;
+use crate::platform::net::cancel_request;
+use crate::platform::net::request_cancellable;
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};

@@ -26,6 +26,9 @@ pub fn now_color(theme: &Theme) -> &'static str {
 
 /// Whether the hovered tab shows the calendar's card: a calendar favorite, with the preview on (useIsCalendarTab).
 pub fn shows(view: &BrowserWindow, tab_id: &str, cx: &Context<BrowserWindow>) -> bool {
+    if !crate::platform::capabilities::CURRENT.system_calendar {
+        return false;
+    }
     view.shell
         .read(cx)
         .store

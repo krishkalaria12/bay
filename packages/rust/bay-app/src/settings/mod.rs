@@ -7,7 +7,7 @@ mod focus_ring;
 mod motion_probe;
 mod panes;
 
-use bay_runtime::settings_nav::{Nav, item_of, search};
+use bay_runtime::settings_nav::{Nav, item_of};
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
 use bay_widgets::{Icon, color};
@@ -223,7 +223,7 @@ impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;
         let (to, mut changes) = futures::channel::mpsc::unbounded::<bool>();
-        bay_engine::macos::swift::subscribe("settings", move |name, _| {
+        crate::platform::services::subscribe("settings", move |name, _| {
             if name == "settings.blockerChanged" {
                 let _ = to.unbounded_send(true);
             } else if name == "settings.colorsChanged" {
@@ -231,7 +231,7 @@ impl SettingsWindow {
                 let _ = to.unbounded_send(false);
             }
         });
-        bay_engine::macos::swift::call("settings.watch", &serde_json::json!({}), |_| ());
+        crate::platform::services::call("settings.watch", &serde_json::json!({}), |_| ());
         cx.spawn(async move |this, cx| {
             while let Some(blocker) = changes.next().await {
                 if this
@@ -258,7 +258,7 @@ impl SettingsWindow {
             .detach();
         Self::follow_blocker(cx);
         bay_runtime::settings_panes::set_local_grouping(|n| {
-            bay_engine::macos::swift::ask("settings.grouped", &serde_json::json!({ "n": n }))
+            crate::platform::services::ask("settings.grouped", &serde_json::json!({ "n": n }))
                 .as_str()
                 .map(str::to_owned)
         });
@@ -552,7 +552,7 @@ impl SettingsWindow {
         if let Some(pane) = search(&query).into_iter().flatten().next() {
             return self.go(pane.id, cx);
         }
-        if let Some(entry) = bay_runtime::settings_nav::find_settings(&query).first() {
+        if let Some(entry) = find_settings(&query).first() {
             let entry = (*entry).clone();
             self.go_setting(&entry, cx);
         }
@@ -610,16 +610,21 @@ impl SettingsWindow {
             return;
         }
         self.asked_engine = true;
-        self.chromium_version = bay_engine::macos::shell::engine_info()
-            .and_then(|i| {
-                i.get("chromiumVersion")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-            })
-            .filter(|v| !v.is_empty());
+        let view = cx.weak_entity();
+        crate::platform::answer(cx, crate::platform::about::engine_info, move |info, cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.chromium_version = info.and_then(|i| {
+                    i["chromiumVersion"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned)
+                });
+                cx.notify();
+            });
+        });
         let this = cx.entity().downgrade();
         let (tx, rx) = futures::channel::oneshot::channel::<Option<serde_json::Value>>();
-        bay_engine::macos::shell::components(move |list| {
+        crate::platform::about::components(move |list| {
             let _ = tx.send(list);
         });
         cx.spawn(async move |_, cx| {
@@ -834,7 +839,7 @@ impl SettingsWindow {
         ));
         let query = self.search.read(cx).text().to_owned();
         let sections = search(&query);
-        let found = bay_runtime::settings_nav::find_settings(&query);
+        let found = find_settings(&query);
         let empty = sections.iter().all(Vec::is_empty);
         let current = self.nav.pane.clone();
         div()
@@ -1325,4 +1330,23 @@ impl Render for SettingsWindow {
 
 fn entry_title(entry: &bay_runtime::settings_nav::SettingEntry) -> String {
     entry.title.clone()
+}
+
+fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
+    bay_runtime::settings_nav::search(query)
+        .into_iter()
+        .map(|items| {
+            items
+                .into_iter()
+                .filter(|item| crate::platform::capabilities::settings_pane(item.id))
+                .collect()
+        })
+        .collect()
+}
+
+fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
+    bay_runtime::settings_nav::find_settings(query)
+        .into_iter()
+        .filter(|item| crate::platform::capabilities::settings_pane(&item.pane))
+        .collect()
 }

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::mac_integration::{self as logic, Action, Command};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -17,10 +17,10 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    swift::call("integration.start", &json!({}), |_| {});
+    services::call("integration.start", &json!({}), |_| {});
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
-    swift::subscribe("integration", move |name, payload| {
+    services::subscribe("integration", move |name, payload| {
         if name == "integration.command" {
             let _ = to.unbounded_send(payload);
         }
@@ -54,7 +54,7 @@ pub fn publish(shell: &Shell) {
         true
     });
     if changed {
-        swift::call("integration.publish", &state, |_| {});
+        services::call("integration.publish", &state, |_| {});
     }
 }
 
@@ -79,7 +79,7 @@ fn reply(id: &str, result: Result<Value, String>) {
         Ok(result) => json!({ "id": id, "result": result }),
         Err(error) => json!({ "id": id, "error": error }),
     };
-    swift::call("integration.reply", &args, |_| {});
+    services::call("integration.reply", &args, |_| {});
 }
 
 fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
@@ -158,5 +158,5 @@ pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
         return dispatch(&request["request"], shell, cx);
     }
     publish(shell.read(cx));
-    swift::ask("integration.inspect", &json!({}))
+    services::ask("integration.inspect", &json!({}))
 }

@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use bay_engine::macos::shell::{FileAction, file_action};
+use crate::platform::files::FileAction;
+use crate::platform::files::file_action;
 use bay_plugins::manifest::Setting;
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugins_pane::summary;

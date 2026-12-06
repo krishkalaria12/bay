@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use crate::platform::{about, desktop, dialogs, net};
 use bay_core::input::engines::{SearchEngine, parse_suggestions_body, suggest_request_url};
 use bay_core::input::scope_suggest::{parse_scope_suggestions, scope_suggest_request};
 use bay_core::input::site_search::{SearchScope, find_scope, scoped_search_url};
@@ -14,7 +15,6 @@ use bay_core::input::suggest::{
     Suggestion, SuggestionSource, build_suggestions, display_url,
 };
 use bay_core::input::url::resolve_input;
-use bay_engine::macos::shell;
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_runtime::palette_menu::PaletteAction;
 use bay_state::Browser;
@@ -514,7 +514,7 @@ impl CommandBar {
         };
         let bar = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
-        shell::fetch(&url, move |body| {
+        net::fetch(&url, move |body| {
             let list = body.map(parse_suggestions_body).unwrap_or_default();
             let _ = bar.update(&mut async_cx, |bar, cx| {
                 // An answer for text no longer typed is dropped.
@@ -536,7 +536,7 @@ impl CommandBar {
         };
         let bar = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
-        shell::fetch(&url, move |body| {
+        net::fetch(&url, move |body| {
             let rows = body
                 .map(|body| parse_scope_suggestions(scope, body))
                 .unwrap_or_default();
@@ -667,7 +667,7 @@ impl CommandBar {
     /// changelog, shortcuts, the default browser, setup, About and Settings.
     fn app_menu(&mut self, _: &AppMenu, window: &mut Window, cx: &mut Context<Self>) {
         let has_changelog = changelog_url().is_some();
-        let is_default = shell::is_default_browser();
+        let is_default = desktop::is_default_browser();
         let mut actions = vec![PaletteAction::new(
             "sendFeedback",
             "Send Feedback",
@@ -713,8 +713,14 @@ impl CommandBar {
                         self.go(&url, Disposition::NewTab, false, cx);
                     }
                 }
-                "about" => shell::about_panel(),
-                "defaultBrowser" => shell::set_default_browser(|_| {}),
+                "about" => {
+                    if crate::platform::capabilities::CURRENT.mac_integration {
+                        dialogs::about_panel();
+                    } else {
+                        crate::settings::open(&self.shell, Some("general"), None, cx);
+                    }
+                }
+                "defaultBrowser" => desktop::set_default_browser(|_| {}),
                 other => {
                     let _ = self
                         .shell
@@ -2135,9 +2141,9 @@ fn forgettable(row: &Suggestion) -> bool {
 
 /// The release notes page for this version, when the build names one (releaseNotesUrl).
 fn changelog_url() -> Option<String> {
-    let page = shell::info_string("NNReleaseNotesURL")
+    let page = about::release_notes_url()
         .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
-    Some(match shell::info_string("CFBundleShortVersionString") {
+    Some(match about::version() {
         Some(version) => format!("{page}#{version}"),
         None => page,
     })

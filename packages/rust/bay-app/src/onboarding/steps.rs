@@ -47,13 +47,13 @@ pub struct StepState {
 impl StepState {
     pub fn new(b: &Browser, state: &logic::Onboarding) -> Self {
         let system = if state.step == Step::DefaultBrowser {
-            bay_engine::macos::swift::ask("onboarding.system", &serde_json::json!({}))
+            crate::platform::services::ask("onboarding.system", &serde_json::json!({}))
         } else {
             Value::Null
         };
         let login = state.step == Step::DefaultBrowser
             && crate::import::may_focus()
-            && bay_engine::macos::shell::login_item() == bay_engine::macos::shell::LoginItem::On;
+            && crate::platform::desktop::login_item() == crate::platform::desktop::LoginItem::On;
         Self {
             look: logic::look_of(b, &state.window_id),
             engine: b
@@ -69,7 +69,7 @@ impl StepState {
             sites: logic::preselected_sites(&logic::history_of(b, &state.window_id)),
             share: crate::telemetry::sharing(),
             is_default: state.step == Step::DefaultBrowser
-                && bay_engine::macos::shell::is_default_browser(),
+                && crate::platform::desktop::is_default_browser(),
             set_default: true,
             trial: false,
             login,
@@ -149,7 +149,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             // A test instance never changes the Mac's default browser.
             if s.set_default && !s.is_default && crate::import::may_focus() {
                 let trial = s.trial;
-                bay_engine::macos::shell::set_default_browser(move |set| {
+                crate::platform::desktop::set_default_browser(move |set| {
                     if set && trial {
                         super::save(
                             serde_json::json!({"defaultBrowserTrialStartedAt": super::now()}),
@@ -159,10 +159,10 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             }
             if crate::import::may_focus() {
                 if s.login != s.login_was_on {
-                    bay_engine::macos::shell::set_login_item(s.login);
+                    crate::platform::desktop::set_login_item(s.login);
                 }
-                if s.dock && !s.in_dock {
-                    bay_engine::macos::swift::ask(
+                if crate::platform::capabilities::CURRENT.mac_integration && s.dock && !s.in_dock {
+                    crate::platform::services::ask(
                         "onboarding.system",
                         &serde_json::json!({"addDock": true}),
                     );
@@ -1210,7 +1210,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
             .into_any_element(),
         );
     }
-    if !s.in_dock {
+    if crate::platform::capabilities::CURRENT.mac_integration && !s.in_dock {
         rows.push(
             check_row(
                 colors,
@@ -1294,7 +1294,10 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
                 .items_center()
                 .gap(px(8.))
                 .child(chip(default_on, "globe", "Default browser"))
-                .child(chip(s.dock || s.in_dock, "dock.rectangle", "In your Dock"))
+                .when(
+                    crate::platform::capabilities::CURRENT.mac_integration,
+                    |d| d.child(chip(s.dock || s.in_dock, "dock.rectangle", "In your Dock")),
+                )
                 .child(chip(s.login, "power", "Opens at login")),
         )
         .into_any_element();

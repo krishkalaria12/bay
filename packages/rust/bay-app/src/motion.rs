@@ -16,7 +16,7 @@ pub fn now() -> f64 {
 
 /// A trackpad tap: "alignment" (a detent), "levelChange" (a threshold) or "generic".
 pub fn haptic(pattern: &str) {
-    bay_engine::macos::shell::haptic(pattern);
+    crate::platform::desktop::haptic(pattern);
 }
 
 /// What a browser window animates on its own: the spaces' pager and a download's flight to its button.

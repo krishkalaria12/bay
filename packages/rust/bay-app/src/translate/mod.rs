@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::translate::{self as model, Batch, Outcome, Sample, Status, Translations};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
@@ -31,7 +31,8 @@ fn fake() -> bool {
 }
 
 pub fn available() -> bool {
-    fake() || swift::ask("translate.available", &json!({})).as_bool() == Some(true)
+    crate::platform::capabilities::CURRENT.on_device_translation
+        && (fake() || services::ask("translate.available", &json!({})).as_bool() == Some(true))
 }
 
 pub fn state(tab: &str) -> model::TranslateState {
@@ -39,14 +40,14 @@ pub fn state(tab: &str) -> model::TranslateState {
 }
 
 pub fn language_name(language: &str) -> String {
-    swift::ask("translate.languageName", &json!({ "language": language }))
+    services::ask("translate.languageName", &json!({ "language": language }))
         .as_str()
         .unwrap_or(language)
         .to_owned()
 }
 
 fn user_languages() -> Vec<String> {
-    strings(&swift::ask("translate.userLanguages", &json!({})))
+    strings(&services::ask("translate.userLanguages", &json!({})))
 }
 
 fn strings(value: &Value) -> Vec<String> {

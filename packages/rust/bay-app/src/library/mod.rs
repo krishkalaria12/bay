@@ -76,7 +76,7 @@ pub fn start(cx: &mut App) {
     state.error = error;
     state.boosts = boosts;
     state.boosts_error = boosts_error;
-    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
+    crate::platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
 }
 
 pub fn state(cx: &App) -> Option<&LibraryState> {
@@ -111,7 +111,7 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     {
         eprintln!("bay: boosts.json couldn't be written: {e}");
     }
-    bay_engine::macos::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
+    crate::platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
     cx.refresh_windows();
 }
 
@@ -408,12 +408,38 @@ fn rand_id() -> u64 {
 }
 
 /// Import Images…: the chosen files kept in the Library; how many couldn't be (importMediaFiles).
-pub fn import_media(shell: &Entity<Shell>, window_id: &str, cx: &mut App) -> usize {
+pub fn import_media(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    cx: &mut App,
+    done: impl FnOnce(usize, &mut App) + 'static,
+) {
     if library_window(shell, Some(window_id), cx).is_none() {
-        return 0;
+        return done(0, cx);
+    }
+    let (shell, window_id) = (shell.clone(), window_id.to_owned());
+    crate::platform::answer(
+        cx,
+        crate::platform::files::choose_files,
+        move |files, cx| {
+            let failed = import_media_files(&shell, &window_id, files, cx);
+            done(failed, cx);
+        },
+    );
+}
+
+/// The chosen files kept in the Library; how many couldn't be.
+fn import_media_files(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    files: Vec<String>,
+    cx: &mut App,
+) -> usize {
+    if library_window(shell, Some(window_id), cx).is_none() {
+        return files.len();
     }
     let mut failed = 0;
-    for file in bay_engine::macos::shell::choose_files() {
+    for file in files {
         let path = file.strip_prefix("file://").map_or_else(
             || file.clone(),
             |p| bay_core::js::decode_uri_component(p).unwrap_or_else(|| p.to_owned()),
@@ -446,15 +472,7 @@ pub fn import_media(shell: &Entity<Shell>, window_id: &str, cx: &mut App) -> usi
 
 /// Opens a media file in its app (openMediaFile); a toast says when it can't.
 pub fn open_media_file(path: &str, window_id: &str, cx: &mut App) {
-    use bay_engine::macos::shell::{FileAction, file_action};
-    if !file_action(FileAction::Open, path) {
-        crate::toast::show(
-            cx,
-            window_id,
-            crate::toast::Toast::plain("Couldn't Open Image")
-                .message("The file may have been moved or deleted."),
-        );
-    }
+    crate::platform::files::open_with_feedback(path, window_id, "Couldn't Open Image", cx);
 }
 
 /// A media card's menu (mediaMenu); what goes wrong is said in a toast.
@@ -485,15 +503,30 @@ fn run_media_menu(
     let items = [
         MenuItem::action("copy", "Copy Image").enabled(exists),
         MenuItem::action("save", "Save to Downloads").enabled(exists),
-        MenuItem::action("share", "Share…").enabled(exists),
+        MenuItem::action("share", "Share…")
+            .enabled(exists && crate::platform::capabilities::CURRENT.share_sheet),
         MenuItem::action("source", "Open Source").enabled(media.source.is_some()),
         MenuItem::action("easel", "Add to Easel…").enabled(exists && healthy),
         MenuItem::separator(),
         MenuItem::action("remove", "Remove from Library").enabled(healthy),
     ];
     match show_menu(&items).as_deref() {
-        Some("copy") if !crate::capture::copy_to_clipboard(&media.path, None) => {
-            return Err("The image is unavailable.".into());
+        Some("copy") => {
+            let window = window_id.to_owned();
+            crate::platform::answer(
+                cx,
+                |done| crate::capture::copy_to_clipboard(&media.path, None, done),
+                move |ok, cx| {
+                    if !ok {
+                        crate::toast::show(
+                            cx,
+                            &window,
+                            crate::toast::Toast::plain("Couldn't Copy Image")
+                                .message("The image is unavailable."),
+                        );
+                    }
+                },
+            );
         }
         Some("save") => {
             save_to_downloads(media)?;
@@ -744,20 +777,27 @@ pub fn export_pinned(shell: &Entity<Shell>, window: &str, space: &str, choice: &
             if json { "json" } else { "html" },
         )
     };
-    let done = bay_engine::macos::swift::ask(
+    let answer = crate::platform::services::answer(
         "sharing.saveText",
-        &serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
+        serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
     );
-    if done.is_null() {
-        return;
-    }
-    crate::toast::show(
-        cx,
-        window,
-        crate::toast::Toast::plain(if done == true {
-            "Pinned Tabs Exported"
-        } else {
-            "Couldn't Export Pinned Tabs"
-        }),
-    );
+    let window = window.to_owned();
+    cx.spawn(async move |cx| {
+        let done = answer.await;
+        if done.is_null() {
+            return;
+        }
+        cx.update(|cx| {
+            crate::toast::show(
+                cx,
+                &window,
+                crate::toast::Toast::plain(if done == true {
+                    "Pinned Tabs Exported"
+                } else {
+                    "Couldn't Export Pinned Tabs"
+                }),
+            )
+        });
+    })
+    .detach();
 }

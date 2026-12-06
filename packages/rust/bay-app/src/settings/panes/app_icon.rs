@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use bay_engine::macos::system;
+use crate::platform::desktop;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, color};
@@ -72,7 +72,7 @@ thread_local! {
 
 /// The chosen icon's id ("default" when none or an unknown one is saved).
 fn current() -> String {
-    system::default_string(DEFAULTS_KEY)
+    desktop::default_string(DEFAULTS_KEY)
         .filter(|id| VARIANTS.iter().any(|(v, ..)| v == id))
         .unwrap_or_else(|| "default".to_owned())
 }
@@ -82,11 +82,14 @@ fn apply(id: &str) {
         .iter()
         .find(|(v, ..)| *v == id && *v != "default")
         .map(|(_, _, png)| *png);
-    system::set_app_icon(png);
+    desktop::set_app_icon(png);
 }
 
 /// Shows the chosen icon at launch (AppIcons.restore).
 pub fn restore() {
+    if !crate::platform::capabilities::CURRENT.app_icon {
+        return;
+    }
     let id = current();
     if id != "default" {
         apply(&id);
@@ -123,9 +126,9 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
-                system::set_default_string(DEFAULTS_KEY, &id);
+                desktop::set_default_string(DEFAULTS_KEY, &id);
                 apply(&id);
-                bay_engine::macos::swift::call(
+                crate::platform::services::call(
                     "integration.iconChanged",
                     &serde_json::json!({ "icon": id }),
                     |_| {},

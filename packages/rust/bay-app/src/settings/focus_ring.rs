@@ -29,7 +29,7 @@ pub fn painter(dark: bool) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + '
         );
         let cached = RINGS.with_borrow(|rings| rings.get(&key).cloned());
         let image = cached.unwrap_or_else(|| {
-            let result = bay_engine::macos::swift::ask("settings.focusRing", &json!({"width":f32::from(bounds.size.width),"height":f32::from(bounds.size.height),"scale":scale,"dark":dark}));
+            let result = crate::platform::services::ask("settings.focusRing", &json!({"width":f32::from(bounds.size.width),"height":f32::from(bounds.size.height),"scale":scale,"dark":dark}));
             let image = result.as_str().and_then(|encoded| {
                 let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
                 let mut pixels = image::load_from_memory(&bytes).ok()?.to_rgba8();

@@ -69,7 +69,7 @@ async fn fetch_steps(
             "maxResponseBytes": MAX_FETCH_BODY,
         });
         let (to, answer) = oneshot::channel();
-        let token = bay_engine::macos::shell::request_cancellable(&spec.to_string(), move |text| {
+        let token = crate::platform::net::request_cancellable(&spec.to_string(), move |text| {
             let _ = to.send(text);
         });
         MODEL.with_borrow_mut(|m| {
@@ -237,7 +237,7 @@ pub(super) async fn execute(
             if allowed.is_none() {
                 return Err("A plugin notifies at most every 10 seconds".into());
             }
-            bay_engine::macos::swift::call(
+            crate::platform::services::call(
                 "notifications.post",
                 &json!({
                     "id": format!("plugin:{id}:{}", crate::live::now()),

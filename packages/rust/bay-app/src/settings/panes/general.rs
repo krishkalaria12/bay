@@ -17,7 +17,7 @@ use crate::settings::controls::{
 
 fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let form = form_colors(theme.dark);
-    let is_default = bay_engine::macos::shell::is_default_browser();
+    let is_default = crate::platform::desktop::is_default_browser();
     div()
         .mt(px(20.))
         .p(px(14.))
@@ -66,7 +66,7 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
                     |_, _, _, cx| {
                         let this = cx.entity().downgrade();
                         let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-                        bay_engine::macos::shell::set_default_browser(move |done| {
+                        crate::platform::desktop::set_default_browser(move |done| {
                             let _ = tx.send(done);
                         });
                         // Asked of the person by macOS: the banner says what came of it.
@@ -87,7 +87,9 @@ pub(super) fn general(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    use bay_engine::macos::shell::{LoginItem, login_item, set_login_item};
+    use crate::platform::desktop::LoginItem;
+    use crate::platform::desktop::login_item;
+    use crate::platform::desktop::set_login_item;
     let shell = &view.shell.clone();
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);

@@ -2,7 +2,7 @@
 //! pinned calendar's preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in
 //! live.json (activity/activityStore.ts), beside the live folders.
 
-use bay_engine::macos::system::{self, CalendarAccess};
+use crate::platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_runtime::live_doc::{self, ALERT_LEADS, CalendarSettings};
 use bay_theme::Theme;
 use bay_widgets::color;
@@ -91,8 +91,9 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
             false,
             theme,
             |_, _| {
-                system::open_url(
+                crate::platform::desktop::open_url(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
+                    |_| (),
                 );
             },
         ))
@@ -106,7 +107,7 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
             |_, cx| {
                 let (tx, rx) = futures::channel::oneshot::channel::<bool>();
                 // macOS asks the person; the pane shows what came of it.
-                system::request_calendar_access(move |granted| {
+                system_calendar::request_calendar_access(move |granted| {
                     let _ = tx.send(granted);
                 });
                 cx.spawn(async move |cx| {
@@ -233,7 +234,10 @@ pub(super) fn pane(
                 .filter_map(|c| serde_json::to_value(c).ok())
                 .collect(),
         ),
-        None => (system::calendar_access(), system::calendars()),
+        None => (
+            system_calendar::calendar_access(),
+            system_calendar::calendars(),
+        ),
     };
     let lead = {
         let options = ALERT_LEADS

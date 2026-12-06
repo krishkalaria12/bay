@@ -47,7 +47,7 @@ struct Preview {
 }
 
 struct DraftPreview {
-    surface: bay_engine::macos::capture::MarkupPreview,
+    surface: crate::platform::capture::MarkupPreview,
     size: (u32, u32),
     key: String,
     image: Option<Arc<gpui::RenderImage>>,
@@ -307,7 +307,7 @@ impl Editor {
                 let generation = self.draft_generation;
                 let source = decoded.size(0);
                 let prepared = cx.background_executor().spawn(async move {
-                    bay_engine::macos::capture::PreparedMarkupPreview::new(
+                    crate::platform::capture::PreparedMarkupPreview::new(
                         decoded.as_bytes(0)?,
                         (source.width.into(), source.height.into()),
                         size,
@@ -320,7 +320,7 @@ impl Editor {
                             return;
                         }
                         editor.draft = prepared
-                            .and_then(bay_engine::macos::capture::MarkupPreview::new)
+                            .and_then(crate::platform::capture::MarkupPreview::new)
                             .map(|surface| DraftPreview {
                                 surface,
                                 size,
@@ -753,7 +753,7 @@ impl Render for Editor {
             }
             // Use the export compositor for settled marks too: multiply highlighter, rounded boxes and text shadows.
             if let Some(image) =
-                bay_engine::macos::capture::markup(&self.image.path, &self.marks.to_json(), ppp)
+                crate::platform::capture::markup(&self.image.path, &self.marks.to_json(), ppp)
                     .as_ref()
                     .and_then(CapturedImage::from_json)
                 && image.path != self.image.path

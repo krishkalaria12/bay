@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::local_files::{
     self as files, Access, Ask, FileRow, FileRowKind, FileTree, Listing, NoteAction, Peeked, Status,
 };
@@ -14,7 +14,7 @@ use bay_state::store::FileDescriptor;
 use bay_theme::Theme;
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use futures::StreamExt;
-use futures::channel::{mpsc, oneshot};
+use futures::channel::mpsc;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Role, SharedString, WeakEntity, div, prelude::*, px,
@@ -36,18 +36,14 @@ thread_local! {
 /// How far a press moves before it drags the file out.
 const DRAG_DISTANCE: f32 = 4.;
 
-/// Asks a Swift service; null when it can't answer.
+/// Asks a service; null when it can't answer.
 pub(super) fn ask(name: &str, args: Value) -> impl Future<Output = Value> + 'static {
-    let (tx, rx) = oneshot::channel();
-    swift::call(name, &args, move |answer| {
-        let _ = tx.send(answer);
-    });
-    async move { rx.await.unwrap_or_default() }
+    services::answer(name, args)
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded::<()>();
-    swift::subscribe("localFiles", move |_, _| {
+    services::subscribe("localFiles", move |_, _| {
         let _ = to.unbounded_send(());
     });
     let shell = shell.clone();
@@ -69,7 +65,7 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     }
     if WATCHED.with_borrow(|w| *w != watched) {
         let folders: Vec<[&str; 2]> = watched.iter().map(|(p, r)| [p.as_str(), r]).collect();
-        swift::call("localFiles.watch", &json!({ "folders": folders }), |_| ());
+        services::call("localFiles.watch", &json!({ "folders": folders }), |_| ());
         WATCHED.set(watched);
     }
 }
@@ -423,7 +419,7 @@ pub fn dropped(shell: &Entity<Shell>, window_id: &str, paths: Vec<String>, cx: &
 /// A file pulled out of the window: the pin's (or one under it), or a file of the app's own (a download's).
 pub fn drag_out(window_id: &str, path: &str, relative: Option<&str>) {
     let args = json!({ "window": window_id, "root": path, "relative": relative.unwrap_or_default(), "pinned": relative.is_some() });
-    swift::call("localFiles.drag", &args, |_| ());
+    services::call("localFiles.drag", &args, |_| ());
 }
 
 fn pressed(event: &MouseDownEvent) {
@@ -659,7 +655,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
         ("locate", Some(row)) => {
             let path = pin_path(shell, &row.pin_id, cx);
             let args = json!({ "paths": [text("path")], "alias": path });
-            swift::call("localFiles.grant", &args, |answer| {
+            services::call("localFiles.grant", &args, |answer| {
                 eprintln!("bay-dev mac locate: {answer}")
             });
             retry(shell, &row.pin_id, cx);

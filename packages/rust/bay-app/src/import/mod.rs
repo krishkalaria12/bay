@@ -186,18 +186,7 @@ pub fn dev(command: serde_json::Value, cx: &mut App) {
     }
     if let Some(steps) = command.get("mouse").map(|s| s.to_string()) {
         let _ = handle.update(cx, |_, window, _| {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            if let Ok(h) = HasWindowHandle::window_handle(window)
-                && let RawWindowHandle::AppKit(appkit) = h.as_raw()
-            {
-                // SAFETY: the import window's own view, alive while its handle updates; main thread.
-                unsafe {
-                    bay_engine::macos::shell::simulate_mouse_in_view(
-                        appkit.ns_view.as_ptr(),
-                        &steps,
-                    )
-                };
-            }
+            crate::platform::simulate_mouse(window, &steps)
         });
         return;
     }

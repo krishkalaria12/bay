@@ -1,0 +1,175 @@
+//! Files: open/save pickers, open/reveal/trash/copy actions and file icons.
+//!
+//! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
+
+pub(crate) use bay_engine::host::FileAction;
+
+/// Open File…: the chosen files as file:// addresses (none when cancelled).
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_files(done: impl FnOnce(Vec<String>) + 'static) {
+    done(bay_engine::macos::shell::choose_files());
+}
+
+/// A folder for a Shared Folder: its path, None when cancelled.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
+    done(bay_engine::macos::shell::choose_folder());
+}
+
+/// A folder chosen in a picker with this button title and message: its path, None when cancelled.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_folder_titled(
+    prompt: &str,
+    message: &str,
+    done: impl FnOnce(Option<String>) + 'static,
+) {
+    done(bay_engine::macos::system::choose_folder(prompt, message));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use bay_engine::macos::shell::{file_action, file_icon};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn perform(action: FileAction, path: &str, done: impl FnOnce(bool) + 'static) {
+    done(bay_engine::macos::shell::file_action(action, path));
+}
+
+/// Opens a local file and reports a failed host operation after it completes.
+pub(crate) fn open_with_feedback(
+    path: &str,
+    window: &str,
+    title: &'static str,
+    cx: &mut gpui::App,
+) {
+    let window = window.to_owned();
+    super::answer(
+        cx,
+        |done| perform(FileAction::Open, path, done),
+        move |ok, cx| {
+            if !ok {
+                crate::toast::show(
+                    cx,
+                    &window,
+                    crate::toast::Toast::plain(title)
+                        .message("The file may have been moved or deleted."),
+                );
+            }
+        },
+    );
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use chromium::*;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod chromium {
+    use bay_engine::chromium::services as host;
+    use bay_engine::host::FileAction;
+    use serde_json::{Value, json};
+
+    fn path(answer: Result<Value, String>) -> Option<String> {
+        let value = answer.ok()?;
+        value
+            .as_str()
+            .or_else(|| value["path"].as_str())
+            .map(str::to_owned)
+    }
+
+    pub(crate) fn choose_files(done: impl FnOnce(Vec<String>) + 'static) {
+        host::call("BayShell", "pickFiles", &json!([]), move |answer| {
+            done(
+                answer
+                    .ok()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default(),
+            )
+        });
+    }
+
+    /// The host grants the picked folder for Shared Folders as it answers.
+    pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
+        host::call("BaySharedFolders", "pick", &json!([]), move |answer| {
+            done(path(answer))
+        });
+    }
+
+    /// The host's folder picker has its own title; the prompt and message are not shown.
+    pub(crate) fn choose_folder_titled(
+        _prompt: &str,
+        _message: &str,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        host::call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
+            done(path(answer))
+        });
+    }
+
+    /// Performs the native action, reporting completion rather than queue acceptance.
+    pub(crate) fn perform(action: FileAction, path: &str, done: impl FnOnce(bool) + 'static) {
+        let exists = std::path::Path::new(path).exists();
+        let method = match action {
+            FileAction::Exists => return done(exists),
+            _ if !exists => return done(false),
+            FileAction::Open => "openFile",
+            FileAction::Reveal => "revealFile",
+            FileAction::Trash => "moveToTrash",
+            FileAction::Copy => "copyFile",
+        };
+        host::call("BaySystem", method, &json!([path]), move |answer| {
+            done(answer.is_ok_and(|v| v != false));
+        });
+    }
+
+    /// Compatibility for fire-and-forget actions and immediate existence checks.
+    /// Callers needing the operation's result use `perform`.
+    pub(crate) fn file_action(action: FileAction, path: &str) -> bool {
+        use std::{cell::Cell, rc::Rc};
+        let result = Rc::new(Cell::new(false));
+        let reply = result.clone();
+        perform(action, path, move |ok| {
+            reply.set(ok);
+            if !ok {
+                eprintln!("bay: native file action failed");
+            }
+        });
+        result.get()
+    }
+
+    thread_local! {
+        static ICONS: std::cell::RefCell<std::collections::HashMap<(String, u64), Option<Vec<u8>>>> = std::cell::RefCell::default();
+    }
+
+    /// Returns a cached icon and starts one asynchronous read for a new path/size.
+    pub(crate) fn file_icon(path: &str, size: f64) -> Option<Vec<u8>> {
+        let key = (path.to_owned(), size.to_bits());
+        let fresh = ICONS.with_borrow_mut(|cache| {
+            if cache.contains_key(&key) {
+                false
+            } else {
+                cache.insert(key.clone(), None);
+                true
+            }
+        });
+        if fresh {
+            let reply_key = key.clone();
+            host::call(
+                "BaySystem",
+                "fileIcon",
+                &json!([path, size]),
+                move |answer| {
+                    use base64::Engine as _;
+                    let png = answer.ok().and_then(|v| {
+                        v.as_str()
+                            .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+                            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+                    });
+                    if png.is_some() {
+                        ICONS.with_borrow_mut(|cache| cache.insert(reply_key, png));
+                        crate::app::refresh_later();
+                    }
+                },
+            );
+        }
+        ICONS.with_borrow(|cache| cache.get(&key).cloned().flatten())
+    }
+}

@@ -1,0 +1,119 @@
+//! Media: playback commands, picture in picture, screen sharing, casting and image downloads.
+
+#[cfg(target_os = "macos")]
+pub(crate) use bay_engine::macos::media::*;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use chromium::*;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod chromium {
+    use bay_engine::chromium::services as host;
+    use serde_json::json;
+
+    use crate::platform::page_host::send;
+    use crate::platform::shell::PageView;
+
+    /// Cast route changes ("routes", their JSON) from the host's BayChromeUI events.
+    pub(crate) fn on_cast_event(handler: impl Fn(&str, &str) + 'static) {
+        host::subscribe("BayChromeUI", move |event, payload| {
+            if event == "onCastRoutes" {
+                handler("routes", &payload.to_string());
+            }
+        });
+    }
+
+    pub(crate) fn command(page: &PageView, action: &str, seconds: f64) {
+        crate::platform::page_host::send_page(page, "mediaCommand", json!([action, seconds]));
+    }
+    pub(crate) fn request_pip(page: &PageView, done: impl FnOnce(bool) + 'static) {
+        page.call("requestPictureInPicture", &json!([]), move |answer| {
+            done(answer.is_ok_and(|v| v == true))
+        });
+    }
+    pub(crate) fn exit_pip(page: &PageView) {
+        crate::platform::page_host::send_page(page, "exitPictureInPicture", json!([]));
+    }
+    pub(crate) fn run_script(page: &PageView, code: &str) {
+        page.evaluate(code, |_| ());
+    }
+    pub(crate) fn set_auto_pip(page: &PageView, on: bool) {
+        crate::platform::page_host::send_page(page, "setAutoPictureInPicture", json!([on]));
+    }
+    pub(crate) fn resolve_display_media(
+        page: &PageView,
+        request_id: &str,
+        source_id: Option<&str>,
+    ) {
+        crate::platform::page_host::send_page(
+            page,
+            "resolveDisplayMedia",
+            json!([request_id, source_id]),
+        );
+    }
+    pub(crate) fn capture_source_id(_page: &PageView) -> Option<String> {
+        None
+    }
+    pub(crate) fn download_image(
+        page: &PageView,
+        url: &str,
+        max_pixels: i32,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        page.call("downloadImage", &json!([url, max_pixels]), move |answer| {
+            done(answer.ok().filter(|v| !v.is_null()).map(|v| v.to_string()))
+        });
+    }
+
+    pub(crate) fn set_display_media_picker(enabled: bool) {
+        send("BayCEF", "setDisplayMediaPicker", json!([enabled]));
+    }
+    pub(crate) fn set_auto_pip_enabled(enabled: bool) {
+        send("BayCEF", "setAutoPictureInPicture", json!([enabled]));
+    }
+    /// Screens and windows to share, as JSON; None unless the host answers at once.
+    pub(crate) fn display_sources() -> Option<String> {
+        host::ask("BayCEF", "displayMediaSources", &json!([]))
+            .ok()
+            .map(|v| v.to_string())
+    }
+    /// Shows the cast dialog for the tab's browser; true once asked.
+    pub(crate) fn cast_show(browser_id: i64) -> bool {
+        send("BayChromeUI", "showCastDialog", json!([browser_id]));
+        true
+    }
+    pub(crate) fn cast_start(dialog_id: i64, sink: &str, mode: u32) {
+        send(
+            "BayChromeUI",
+            "startCasting",
+            json!([dialog_id, sink, mode]),
+        );
+    }
+    pub(crate) fn cast_stop(dialog_id: i64, route: &str) {
+        send("BayChromeUI", "stopCasting", json!([dialog_id, route]));
+    }
+    pub(crate) fn cast_close(dialog_id: i64) {
+        send("BayChromeUI", "closeCastDialog", json!([dialog_id]));
+    }
+    pub(crate) fn cast_watch_routes(profile: &str) {
+        send("BayChromeUI", "watchCastRoutes", json!([profile]));
+    }
+    pub(crate) fn terminate_cast_route(route: &str) {
+        send("BayChromeUI", "terminateCastRoute", json!([route]));
+    }
+    /// The capturing app's bundle path is a Mac idea; the share bar shows no app icon here.
+    pub(crate) fn app_path(_pid: i64) -> Option<String> {
+        None
+    }
+    pub(crate) fn share_tab_instead(capturer: i64, target: i64) -> bool {
+        host::ask(
+            "BayChromeUI",
+            "changeCaptureSource",
+            &json!([capturer, target]),
+        )
+        .is_ok()
+    }
+    pub(crate) fn stop_capture(browser_id: i64) -> bool {
+        host::ask("BayChromeUI", "stopCapture", &json!([browser_id])).is_ok()
+    }
+}

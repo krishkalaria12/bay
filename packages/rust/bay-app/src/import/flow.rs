@@ -95,7 +95,11 @@ impl ImportFlow {
             let _ = this.update(cx, |flow, cx| {
                 flow.browsers = list
                     .into_iter()
-                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .filter_map(|v| serde_json::from_value::<BrowserSource>(v).ok())
+                    .filter(|source| {
+                        crate::platform::capabilities::CURRENT.safari_and_dia_import
+                            || !(source.is_safari() || source.is_dia_tabs())
+                    })
                     .collect();
                 let first = BrowserSource::first_choice(&flow.browsers, flow.requested.as_deref())
                     .map(|b| b.id.clone());
@@ -129,7 +133,7 @@ impl ImportFlow {
         self.kinds = logic::available_kinds(&b);
         if b.is_safari() {
             self.full_disk_access =
-                bay_engine::macos::swift::ask("import.safariAccess", &serde_json::json!({}))
+                crate::platform::services::ask("import.safariAccess", &serde_json::json!({}))
                     == true;
         }
         self.source = Some(b);
@@ -248,7 +252,7 @@ impl ImportFlow {
     pub fn recheck_access(&mut self, cx: &mut Context<Self>) {
         if self.step == Step::Safari {
             self.full_disk_access =
-                bay_engine::macos::swift::ask("import.safariAccess", &serde_json::json!({}))
+                crate::platform::services::ask("import.safariAccess", &serde_json::json!({}))
                     == true;
             cx.notify();
             return;
@@ -284,7 +288,7 @@ impl ImportFlow {
     }
 
     pub fn open_dia(&mut self, cx: &mut Context<Self>) {
-        bay_engine::macos::swift::call("import.openDia", &serde_json::json!({}), |_| {});
+        crate::platform::services::call("import.openDia", &serde_json::json!({}), |_| {});
         self.refresh_dia(cx);
     }
 
@@ -409,7 +413,7 @@ impl ImportFlow {
         self.cancel.store(true, Ordering::Relaxed);
         self.unlocking = false;
         self.ready_job = None;
-        bay_engine::macos::swift::call(
+        crate::platform::services::call(
             "import.forget",
             &serde_json::json!({"job": self.job}),
             |_| {},
@@ -420,7 +424,7 @@ impl ImportFlow {
         self.cancel();
         self.cancel = Arc::new(AtomicBool::new(false));
         self.job = format!("gpui-import-{}", NEXT_JOB.fetch_add(1, Ordering::Relaxed));
-        bay_engine::macos::swift::ask("import.begin", &serde_json::json!({"job": self.job}));
+        crate::platform::services::ask("import.begin", &serde_json::json!({"job": self.job}));
     }
 
     pub fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {

@@ -39,12 +39,34 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
 
 /// Load Unpacked: a folder chosen (or given, by a check), read, and the install dialog shown in the window.
 pub fn load_unpacked(window_id: &str, profile: &str, path: Option<String>, cx: &mut App) {
-    let Some(path) = path.or_else(bay_engine::macos::extensions::choose_folder) else {
+    let Some(path) = path else {
+        let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
+        crate::platform::answer(
+            cx,
+            crate::platform::extensions::choose_folder,
+            move |path, cx| {
+                if let Some(path) = path {
+                    load_unpacked(&window_id, &profile, Some(path), cx);
+                }
+            },
+        );
         return;
     };
-    let pkg: Value = engine::inspect(&path)
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
+    let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
+    let inspect_path = path.clone();
+    crate::platform::answer(
+        cx,
+        |done| engine::inspect(&inspect_path, done),
+        move |answer, cx| {
+            let pkg: Value = answer
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default();
+            offer_unpacked(&window_id, &profile, path, pkg, cx);
+        },
+    );
+}
+
+fn offer_unpacked(window_id: &str, profile: &str, path: String, pkg: Value, cx: &mut App) {
     let texts = |key: &str| -> Vec<String> {
         pkg.get(key)
             .and_then(Value::as_array)

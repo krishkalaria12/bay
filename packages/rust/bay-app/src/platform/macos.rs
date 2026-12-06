@@ -6,10 +6,9 @@ mod routes;
 use bay_engine::host::FileAction;
 use gpui::{App, Application, ExternalWindowHandle, NativeView, Window, WindowOptions};
 
-pub(crate) use crate::mac as integration;
 pub(crate) use bay_engine::macos::NativeEngine as ServiceEngine;
 pub(crate) use bay_engine::macos::{
-    on_app_event, reply_terminate, run, shell, swift, system_state, terminate, webkit,
+    on_app_event, reply_terminate, run, shell, system_state, terminate,
 };
 
 pub(crate) fn service_engine() -> ServiceEngine {
@@ -45,7 +44,7 @@ pub(crate) fn route_window(chrome: &shell::ChromeWindow) -> bool {
 }
 
 pub(crate) fn open_file(path: &str) {
-    shell::file_action(FileAction::Open, path);
+    super::files::file_action(FileAction::Open, path);
 }
 
 /// Native input for the settings-window development probe.
@@ -71,4 +70,14 @@ pub(crate) fn data_dir() -> Option<bay_state::DataDir> {
 
 pub(crate) fn development_data_dir() -> Option<std::path::PathBuf> {
     paths::development_data_dir(std::env::var_os("HOME").as_deref())
+}
+
+/// Opens GPUI in the live AppKit host window.
+pub(crate) fn open_window<V: 'static + gpui::Render>(
+    cx: &mut App,
+    _chrome: &shell::ChromeWindow,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V>,
+) -> gpui::Result<gpui::WindowHandle<V>> {
+    cx.open_window(options, build)
 }

@@ -143,7 +143,7 @@ pub fn blocker(
     then: impl FnOnce(&mut SettingsWindow, Value, &mut Context<SettingsWindow>) + 'static,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    bay_engine::macos::shell::content_blocker(command, args, move |answer| {
+    crate::platform::privacy::content_blocker(command, args, move |answer| {
         let _ = tx.send(answer);
     });
     answer_with(rx, cx, then);

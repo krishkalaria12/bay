@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bay_engine::macos::shell::{FileAction, file_action, file_icon};
+use crate::platform::files::FileAction;
+use crate::platform::files::file_action;
+use crate::platform::files::file_icon;
 use bay_runtime::downloads::{download_status, is_finished, matching, progress};
 use bay_runtime::history_page::host_label;
 use bay_runtime::open::OpenMode;
@@ -50,13 +52,13 @@ pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
         size as u32,
     );
     let image = ICONS.with_borrow_mut(|icons| {
-        icons
-            .entry(key.clone())
-            .or_insert_with(|| {
-                file_icon(&key.0, f64::from(size))
-                    .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)))
-            })
-            .clone()
+        if let Some(Some(image)) = icons.get(&key) {
+            return Some(image.clone());
+        }
+        let image = file_icon(&key.0, f64::from(size))
+            .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+        icons.insert(key, image.clone());
+        image
     });
     match image {
         Some(image) => img(image).size(px(size)).into_any_element(),
@@ -145,9 +147,16 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
             crate::commands::open_internal_page(b, &w, "downloads")
         }),
         Some("trash") => {
-            if file_action(FileAction::Trash, &path) {
-                update_store(shell, cx, |b| b.remove_download(&id));
-            }
+            let shell = shell.clone();
+            crate::platform::answer(
+                cx,
+                |done| crate::platform::files::perform(FileAction::Trash, &path, done),
+                move |ok, cx| {
+                    if ok {
+                        update_store(&shell, cx, |b| b.remove_download(&id));
+                    }
+                },
+            );
         }
         Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
         Some("tidy") => {
@@ -396,7 +405,7 @@ fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &Ap
                     PRESSED_FILE.set(None);
                     DRAGGED_FILE.set(true);
                     cx.stop_propagation();
-                    crate::mac::files::drag_out(&w, &path, None);
+                    crate::desktop::files::drag_out(&w, &path, None);
                 }
             })
         })

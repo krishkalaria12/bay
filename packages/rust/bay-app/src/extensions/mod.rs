@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bay_engine::macos::extensions as engine;
-use bay_engine::macos::shell::PageView;
+use crate::platform::extensions as engine;
+use crate::platform::shell::PageView;
 use bay_runtime::extensions::service::Service;
 use bay_runtime::extensions::side_panels::{PanelContext, SidePanels};
 use bay_runtime::extensions::web_store::{STORE_SCRIPT, StorePages, removed_id};

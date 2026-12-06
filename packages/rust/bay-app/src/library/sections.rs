@@ -31,7 +31,7 @@ fn date_time_label(now: f64) -> String {
 }
 
 fn localized_date(now: f64, time: bool) -> String {
-    bay_engine::macos::swift::ask(
+    crate::platform::services::ask(
         "pages.dateText",
         &serde_json::json!({"now": now, "time": time}),
     )

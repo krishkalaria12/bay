@@ -353,7 +353,9 @@ fn off(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let form = form_colors(theme.dark);
-    let no_icloud = info.is_default && !info.icloud_available;
+    let no_icloud = crate::platform::capabilities::CURRENT.mac_integration
+        && info.is_default
+        && !info.icloud_available;
     let has_data = info.has_sync_data;
     let description = match (&ui.error, ui.status) {
         (Some(error), SyncStatus::Reset) => error.clone(),
@@ -441,7 +443,7 @@ fn off(
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
-            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Plain, true, theme).on_click(|_, _, _| { bay_engine::macos::system::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane"); }).into_any_element()),
+            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Plain, true, theme).on_click(|_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); }).into_any_element()),
         ));
     }
     let failure = view.pane_state.sync_failure.clone();

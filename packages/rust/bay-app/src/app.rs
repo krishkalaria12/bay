@@ -67,6 +67,8 @@ pub const SWIPE_UNIT: f64 = bay_runtime::history::SWIPE_UNIT;
 const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 pub enum Inbound {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    HostChanged,
     Window(WindowEvent),
     TabStrip(serde_json::Value),
     Switcher(String),
@@ -133,6 +135,7 @@ pub fn kick_tick() {
     });
 }
 
+#[cfg(target_os = "macos")]
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     use_dev_data_dir();
     host::run(args, launch)
@@ -150,6 +153,7 @@ pub fn data_dir() -> Option<DataDir> {
     host::data_dir()
 }
 
+#[cfg(target_os = "macos")]
 fn use_dev_data_dir() {
     if std::env::var_os("BAY_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
         return;
@@ -169,7 +173,7 @@ fn use_dev_data_dir() {
     }
 }
 
-fn launch() {
+pub(crate) fn launch() {
     // BAY_SPIKE_ENGINE_CHECK=1: one engine service call, its answer printed, then quit (the engine interface's check).
     if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
         return check_engine();
@@ -249,6 +253,8 @@ fn launch() {
 
 /// The engine's and AppKit's reports, queued.
 fn listen(sender: &UnboundedSender<Inbound>) {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    REFRESH.with_borrow_mut(|slot| *slot = Some(sender.clone()));
     let to = sender.clone();
     shell::on_window_event(move |event| {
         let _ = to.unbounded_send(Inbound::Window(event));
@@ -664,7 +670,7 @@ impl Shell {
     }
 
     /// ⌘Q (Windows.swift confirmQuit): "Are you sure?" when the setting asks, then the quit.
-    pub fn quit_asking(&mut self) {
+    pub fn quit_asking(&mut self, cx: &mut App) {
         if self
             .store
             .settings
@@ -672,19 +678,32 @@ impl Shell {
             .and_then(|v| v.as_bool())
             == Some(true)
         {
-            let (ok, suppressed) = shell::confirm(
-                "Are you sure you want to quit Bay?",
-                "Your windows and tabs will be restored the next time you open it.",
-                "Quit",
-                Some("Don't ask again"),
+            host::answer(
+                cx,
+                |done| {
+                    host::dialogs::confirm(
+                        "Are you sure you want to quit Bay?",
+                        "Your windows and tabs will be restored the next time you open it.",
+                        "Quit",
+                        Some("Don't ask again"),
+                        move |ok, suppressed| done((ok, suppressed)),
+                    )
+                },
+                |(ok, suppressed), cx| {
+                    if suppressed {
+                        crate::prompts::change_store(cx, |b| {
+                            b.update_settings([(
+                                "warnBeforeQuitting".to_owned(),
+                                serde_json::json!(false),
+                            )]);
+                        });
+                    }
+                    if ok {
+                        host::terminate();
+                    }
+                },
             );
-            if suppressed {
-                self.store
-                    .update_settings([("warnBeforeQuitting".to_owned(), serde_json::json!(false))]);
-            }
-            if !ok {
-                return;
-            }
+            return;
         }
         host::terminate();
     }
@@ -897,7 +916,7 @@ impl Shell {
         // The reload waits for the blocker to take the change: the sender queues it as a menu command.
         let to = self.menu.sender();
         let tab = tab_id.to_owned();
-        shell::allow_blocked_page(&host, false, move |error| match error {
+        crate::platform::privacy::allow_blocked_page(&host, false, move |error| match error {
             Some(error) => eprintln!("bay: the page couldn't be allowed: {error}"),
             None => {
                 let _ = to.unbounded_send(Inbound::Menu(format!("reloadTab|{tab}")));
@@ -1127,10 +1146,12 @@ impl Shell {
         };
         let token = self.next_token;
         self.next_token += 1;
-        self.store.keep_engine(&spec.tab_id, &spec.engine);
+        if host::capabilities::CURRENT.webkit_pages {
+            self.store.keep_engine(&spec.tab_id, &spec.engine);
+        }
         let page = PageView::new(
             token,
-            spec.engine == bay_state::store::WEBKIT,
+            host::capabilities::CURRENT.webkit_pages && spec.engine == bay_state::store::WEBKIT,
             &spec.profile,
             spec.url.as_deref(),
             spec.adopt_id.as_deref(),
@@ -1411,6 +1432,8 @@ impl Shell {
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
         crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            Inbound::HostChanged => cx.refresh_windows(),
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
             Inbound::Switcher(input) => {
@@ -1975,7 +1998,7 @@ impl Shell {
                             .get("args")
                             .cloned()
                             .unwrap_or_else(|| serde_json::json!({}));
-                        host::swift::call(&name.clone(), &args, move |answer| {
+                        host::services::call(&name.clone(), &args, move |answer| {
                             eprintln!("bay-dev swift {name}: {answer}")
                         });
                         Some(Ok(serde_json::Value::Null))
@@ -2326,7 +2349,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let options = host::window_options(&chrome);
     let id = spec.id.clone();
     let view_shell = shell.clone();
-    let handle = cx.open_window(options, |window, cx| {
+    let handle = host::open_window(cx, &chrome, options, |window, cx| {
         cx.new(|cx| BrowserWindow::new(view_shell, id, window, cx))
     });
     let handle = match handle {
@@ -2390,7 +2413,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
 
 /// The app's appearance, from the setting ("auto", "light", "dark").
 pub fn set_appearance(mode: &str) {
-    shell::set_appearance(mode);
+    host::desktop::set_appearance(mode);
 }
 
 /// Where a shell change goes from a window: the window's own handlers call this, then the windows and pages follow.
@@ -2399,4 +2422,26 @@ pub fn update_store(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mu
         change(&mut shell.store);
         shell.changed(cx);
     });
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+thread_local! { static REFRESH: RefCell<Option<UnboundedSender<Inbound>>> = const { RefCell::new(None) }; }
+
+/// Queues a redraw after a native callback, including callbacks delivered during a GPUI update.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn refresh_later() {
+    REFRESH.with_borrow(|sender| {
+        if let Some(sender) = sender {
+            let _ = sender.unbounded_send(Inbound::HostChanged);
+        }
+    });
+}
+
+/// Releases GPUI before the embedded host's UI loop and service session shut down.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn stop() {
+    let app = APP.with_borrow_mut(Option::take);
+    drop(app);
+    REFRESH.with_borrow_mut(|slot| *slot = None);
+    KICK.with_borrow_mut(|slot| *slot = None);
 }

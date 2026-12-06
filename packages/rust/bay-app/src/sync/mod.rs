@@ -120,7 +120,7 @@ impl Host for AppHost {
         let (tx, rx) = channel();
         let profile = profile.to_owned();
         if !self.on_main(move |_, _| {
-            bay_engine::macos::swift::call(
+            crate::platform::services::call(
                 "sync.readPasswords",
                 &json!({"profile": profile}),
                 move |v| {
@@ -187,7 +187,7 @@ impl HttpClient for EngineHttp {
         }
         let (answer, answered) = channel();
         let work: MainWork = Box::new(move |_, _| {
-            bay_engine::macos::shell::request(&spec.to_string(), move |reply| {
+            crate::platform::net::request(&spec.to_string(), move |reply| {
                 let _ = answer.send(reply);
             });
         });

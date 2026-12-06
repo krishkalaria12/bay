@@ -44,7 +44,7 @@ impl Intro {
 
 impl Drop for Intro {
     fn drop(&mut self) {
-        bay_engine::macos::swift::call("onboarding.introStop", &json!({"id": self.id}), |_| {});
+        crate::platform::services::call("onboarding.introStop", &json!({"id": self.id}), |_| {});
     }
 }
 
@@ -57,7 +57,7 @@ pub(super) fn skip(view: &mut OnboardingView, cx: &mut Context<OnboardingView>) 
     }
     let elapsed = crate::motion::now() - intro.at;
     intro.skip = Some((elapsed, timing::frame(elapsed, None).exit));
-    bay_engine::macos::swift::call("onboarding.introSkip", &json!({}), |_| {});
+    crate::platform::services::call("onboarding.introSkip", &json!({}), |_| {});
     cx.notify();
 }
 
@@ -78,7 +78,7 @@ pub(super) fn render(
     window.request_animation_frame();
     if !intro.started {
         intro.started = true;
-        let result = bay_engine::macos::swift::ask(
+        let result = crate::platform::services::ask(
             "onboarding.intro",
             &json!({"id": intro.id, "muted": intro.muted, "dark":colors.dark}),
         );
@@ -91,7 +91,7 @@ pub(super) fn render(
         }
     }
     // NativeView is opaque to GPUI's opacity; fade its native surface through the same frame value.
-    bay_engine::macos::swift::call(
+    crate::platform::services::call(
         "onboarding.introFrame",
         &json!({"id":intro.id,"opacity":frame.opacity,"dark":colors.dark}),
         |_| {},
@@ -190,7 +190,7 @@ pub(super) fn render(
                         if let Some(intro) = &mut this.intro {
                             intro.muted = !intro.muted;
                             super::save(json!({"introMusicMuted":intro.muted}));
-                            bay_engine::macos::swift::ask(
+                            crate::platform::services::ask(
                                 "onboarding.mute",
                                 &json!({"muted":intro.muted}),
                             );

@@ -139,7 +139,7 @@ fn run(
     let (main, mut requests) = unbounded::<Request>();
     cx.spawn(async move |_| {
         while let Some(request) = requests.next().await {
-            bay_engine::macos::shell::request(&request.spec, move |reply| {
+            crate::platform::net::request(&request.spec, move |reply| {
                 let _ = request.answer.send(reply);
             });
         }

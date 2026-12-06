@@ -14,7 +14,7 @@ mod quote;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bay_engine::macos::capture as engine;
+use crate::platform::capture as engine;
 use bay_runtime::capture::portrait::{PORTRAIT_SCALE, portrait_colors};
 use bay_runtime::capture::script::capture_script;
 use bay_runtime::capture::session::{
@@ -371,20 +371,22 @@ fn save_to_downloads(path: &str, name: &str) -> Option<String> {
 }
 
 /// The picture on the clipboard. A check sets `BAY_DEV_CLIPBOARD` to a file, and the copy is noted there instead.
-pub(crate) fn copy_to_clipboard(path: &str, link: Option<&str>) -> bool {
+pub(crate) fn copy_to_clipboard(path: &str, link: Option<&str>, done: impl FnOnce(bool) + 'static) {
     if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
         use std::io::Write;
         let line = format!("{path}\t{}\n", link.unwrap_or_default());
-        return std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .and_then(|mut f| f.write_all(line.as_bytes()))
-            .is_ok();
+        return done(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .and_then(|mut f| f.write_all(line.as_bytes()))
+                .is_ok(),
+        );
     }
     match link {
-        Some(link) => engine::copy_quote(path, link),
-        None => engine::copy_image(path),
+        Some(link) => engine::copy_quote(path, link, done),
+        None => engine::copy_image(path, done),
     }
 }
 
@@ -415,17 +417,22 @@ pub fn copy(shell: &Shell, tab_id: &str, cx: &mut App) {
     ) else {
         return;
     };
-    let copied = session
-        .image
-        .as_ref()
-        .is_some_and(|i| copy_to_clipboard(&i.path, None));
     close(shell, tab_id, cx);
-    let shown = if copied {
-        toast::Toast::new("doc.on.doc", "Copied Capture")
-    } else {
-        toast::Toast::new(ICON, "Couldn’t Copy the Capture")
-    };
-    toast::show(cx, &window, shown);
+    crate::platform::answer(
+        cx,
+        |done| match session.image.as_ref() {
+            Some(i) => copy_to_clipboard(&i.path, None, done),
+            None => done(false),
+        },
+        move |copied, cx| {
+            let shown = if copied {
+                toast::Toast::new("doc.on.doc", "Copied Capture")
+            } else {
+                toast::Toast::new(ICON, "Couldn’t Copy the Capture")
+            };
+            toast::show(cx, &window, shown);
+        },
+    );
 }
 
 /// Share: the share sheet for the picture, under its own name; the capture stays up.
@@ -455,25 +462,37 @@ fn screenshot_taken(shell: &Shell, tab_id: &str, png: Option<String>, cx: &mut A
     let Some(window) = window_of(shell, tab_id) else {
         return;
     };
-    let copied = png.is_some_and(|png| match std::env::var_os("BAY_DEV_CLIPBOARD") {
-        Some(log) => {
-            use std::io::Write;
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log)
-                .and_then(|mut f| writeln!(f, "screenshot\t{} bytes of base64", png.len()))
-                .is_ok()
-        }
-        None => engine::copy_png(&png),
-    });
-    let shown = if copied {
-        toast::Toast::new("camera", "Copied Screenshot").message("The page as it's shown now.")
-    } else {
-        toast::Toast::new("camera", "Couldn’t Take a Screenshot")
-            .message("The page didn’t paint in time.")
-    };
-    toast::show(cx, &window, shown);
+    crate::platform::answer(
+        cx,
+        |done| {
+            let Some(png) = png else {
+                return done(false);
+            };
+            if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
+                use std::io::Write;
+                done(
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(log)
+                        .and_then(|mut f| writeln!(f, "screenshot\t{} bytes of base64", png.len()))
+                        .is_ok(),
+                );
+            } else {
+                engine::copy_png(&png, done);
+            }
+        },
+        move |copied, cx| {
+            let shown = if copied {
+                toast::Toast::new("camera", "Copied Screenshot")
+                    .message("The page as it's shown now.")
+            } else {
+                toast::Toast::new("camera", "Couldn’t Take a Screenshot")
+                    .message("The page didn’t paint in time.")
+            };
+            toast::show(cx, &window, shown);
+        },
+    );
 }
 
 /// Save to Downloads.
@@ -711,7 +730,7 @@ fn framed(shell: &Shell, tab_id: &str, image: Option<Value>, cx: &mut App) {
         return failed_to_paint(cx, &window);
     };
     let name = name_for(shell, tab_id, CaptureKind::Portrait);
-    copy_to_clipboard(&framed.path, None);
+    copy_to_clipboard(&framed.path, None, |_| ());
     let url = title_of(shell, tab_id).1;
     let source = source_of(shell, tab_id, &url, None);
     keep_in_library(shell, tab_id, &framed, &name, source, cx);
@@ -721,6 +740,9 @@ fn framed(shell: &Shell, tab_id: &str, image: Option<Value>, cx: &mut App) {
 
 /// Mark Up opened or left.
 pub fn set_markup(tab_id: &str, on: bool, cx: &mut App) {
+    if on && !crate::platform::capabilities::CURRENT.capture_rendering {
+        return;
+    }
     state(cx).captures.set_markup(tab_id, on);
     cx.refresh_windows();
 }

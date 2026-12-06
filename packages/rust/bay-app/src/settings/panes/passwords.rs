@@ -107,11 +107,29 @@ fn in_applications() -> bool {
 }
 
 /// Import CSV…: a file the person picks, each of its logins saved in turn; a failure ends it there.
-fn import_csv(this: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
-    let Some(path) = bay_engine::macos::shell::choose_files().into_iter().next() else {
-        return;
-    };
-    let rows = match std::fs::read_to_string(&path)
+fn import_csv(profile: &str, cx: &mut Context<SettingsWindow>) {
+    let (sender, picked) = futures::channel::oneshot::channel();
+    crate::platform::files::choose_files(move |files| {
+        let _ = sender.send(files);
+    });
+    let profile = profile.to_owned();
+    cx.spawn(async move |this, cx| {
+        let Some(path) = picked.await.ok().and_then(|files| files.into_iter().next()) else {
+            return;
+        };
+        let _ = this.update(cx, |this, cx| import_csv_file(this, &profile, &path, cx));
+    })
+    .detach();
+}
+
+/// The CSV the person picked (a path or a file:// address), imported.
+fn import_csv_file(
+    this: &mut SettingsWindow,
+    profile: &str,
+    path: &str,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let rows = match std::fs::read_to_string(path)
         .map_err(|e| e.to_string())
         .and_then(|text| bay_import::parse_passwords_csv(&text).map_err(|e| e.to_string()))
     {
@@ -157,7 +175,7 @@ fn import_csv(this: &mut SettingsWindow, profile: &str, cx: &mut Context<Setting
 
 fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    bay_engine::macos::shell::export_passwords(profile, move |a| {
+    crate::platform::privacy::export_passwords(profile, move |a| {
         let _ = tx.send(a);
     });
     data::answer_with(rx, cx, move |this, a, _| {
@@ -166,7 +184,8 @@ fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow
         this.data.export_status = if !to_passwords {
             model::export_status(&a, path)
         } else if status == Some("succeeded") && path.is_some() {
-            use bay_engine::macos::shell::{FileAction, file_action};
+            use crate::platform::files::FileAction;
+            use crate::platform::files::file_action;
             if file_action(FileAction::Open, "/System/Applications/Passwords.app") {
                 "In Passwords, choose File › Import Passwords and pick the file Bay saved, then delete the file.".to_owned()
             } else {
@@ -230,7 +249,7 @@ pub(super) fn pane(
     let import = {
         let p = profile.clone();
         kit::button("import-passwords", "Import CSV…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |this, _, _, cx| import_csv(this, &p, cx)))
+            .on_click(cx.listener(move |_, _, _, cx| import_csv(&p, cx)))
             .into_any_element()
     };
     let export = {
@@ -276,19 +295,25 @@ pub(super) fn pane(
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .children([export, export_to_passwords])
+                            .child(export)
+                            .when(
+                                crate::platform::capabilities::CURRENT.mac_integration,
+                                |d| d.child(export_to_passwords),
+                            )
                             .into_any_element(),
                     ),
                 ),
             ];
             // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
             rows.extend(super::engines::passkeys(view, theme, cx));
-            rows.push(row(
-                theme,
-                "Password manager apps",
-                Some(&model::apps_note(in_applications())),
-                None,
-            ));
+            if crate::platform::capabilities::CURRENT.mac_integration {
+                rows.push(row(
+                    theme,
+                    "Password manager apps",
+                    Some(&model::apps_note(in_applications())),
+                    None,
+                ));
+            }
             rows
         }),
     ];

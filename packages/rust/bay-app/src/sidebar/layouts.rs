@@ -62,7 +62,7 @@ fn outside(shell: &Shell, window_id: &str, space_id: Option<&str>) -> Outside {
         Outside {
             field: super::field_shown(b, window_id),
             live: crate::live::sidebar_blocks(b, window_id, space_id),
-            files: crate::mac::files::rows(b, window_id, space_id),
+            files: crate::desktop::files::rows(b, window_id, space_id),
             buttons: crate::tidy::divider::has_buttons(b, window_id, space_id),
         }
     };

@@ -12,12 +12,21 @@ use crate::prompts::{ConfirmOptions, SETTINGS, confirm, when_confirmed};
 
 /// The person picks the folder.
 pub fn choose(cx: &mut App) {
-    if let Some(folder) = bay_engine::macos::system::choose_folder(
-        "Add Plugin",
-        "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
-    ) {
-        add(Path::new(&folder), cx);
-    }
+    crate::platform::answer(
+        cx,
+        |done| {
+            crate::platform::files::choose_folder_titled(
+                "Add Plugin",
+                "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
+                done,
+            )
+        },
+        |folder, cx| {
+            if let Some(folder) = folder {
+                add(Path::new(&folder), cx);
+            }
+        },
+    );
 }
 
 pub fn add(folder: &Path, cx: &mut App) {

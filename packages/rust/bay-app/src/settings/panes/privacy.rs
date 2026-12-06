@@ -215,7 +215,7 @@ fn blocker_steps(steps: Vec<(&'static str, Value)>, cx: &mut Context<SettingsWin
     cx.spawn(async move |this, cx| {
         for (command, args) in steps {
             let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-            bay_engine::macos::shell::content_blocker(command, args, move |a| {
+            crate::platform::privacy::content_blocker(command, args, move |a| {
                 let _ = tx.send(a);
             });
             if rx.await.map_or(true, |a| a.get("error").is_some()) {

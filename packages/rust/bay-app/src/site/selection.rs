@@ -195,7 +195,8 @@ pub fn bar(
 ) -> Option<AnyElement> {
     let selection = site.shown_selection()?.clone();
     let b = &view.shell.read(cx).store;
-    let quote = quote_available(&b.tabs.get(tab_id)?.url);
+    let quote = crate::platform::capabilities::CURRENT.capture_rendering
+        && quote_available(&b.tabs.get(tab_id)?.url);
     let engine = b.settings.search_engine().name;
     let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(quote, cx), area)?;
     let (s1, s2) = (view.shell.clone(), view.shell.clone());
@@ -223,26 +224,27 @@ pub fn bar(
             cx,
         );
     });
-    let quote_button = quote.then(|| {
-        button(
-            "selection-quote",
-            theme,
-            "quote.bubble",
-            "Share Quote",
-            "Share Quote".to_owned(),
-        )
-        .px(px(8.))
-        .when(site.quoting, |d| d.opacity(0.5))
-        .tooltip(bay_widgets::tooltip(
-            "Copy the selected text as a card and link",
-        ))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            if !quoting {
-                share_quote(&s2, &t2, cx);
-            }
-        })
-    });
+    let quote_button =
+        (quote && crate::platform::capabilities::CURRENT.capture_rendering).then(|| {
+            button(
+                "selection-quote",
+                theme,
+                "quote.bubble",
+                "Share Quote",
+                "Share Quote".to_owned(),
+            )
+            .px(px(8.))
+            .when(site.quoting, |d| d.opacity(0.5))
+            .tooltip(bay_widgets::tooltip(
+                "Copy the selected text as a card and link",
+            ))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if !quoting {
+                    share_quote(&s2, &t2, cx);
+                }
+            })
+        });
     let key = format!("selection-bar-{}-{}", selection.rect.x, selection.rect.y);
     Some(
         div()

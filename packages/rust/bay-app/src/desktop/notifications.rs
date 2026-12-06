@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use bay_engine::macos::{mac as engine, swift};
+use crate::platform::{notifications as engine, services};
 use bay_runtime::notifications::{
     MeetingNotes, Permission, PermissionStep, Response, Show, Shown, WebNotification,
     permission_step, post_options, settings_question,
@@ -31,9 +31,9 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    swift::call("notifications.start", &json!({}), |_| {});
+    services::call("notifications.start", &json!({}), |_| {});
     let (to, mut responses) = mpsc::unbounded::<Value>();
-    swift::subscribe("notifications", move |name, payload| {
+    services::subscribe("notifications", move |name, payload| {
         if name == "notifications.response" {
             let _ = to.unbounded_send(payload);
         }
@@ -93,7 +93,7 @@ pub fn page_event(
             let engine_id = payload["id"].as_str().unwrap_or_default();
             let ids = SHOWN.with_borrow_mut(|s| s.close(engine_id));
             if !ids.is_empty() {
-                swift::call("notifications.remove", &json!({ "ids": ids }), |_| {});
+                services::call("notifications.remove", &json!({ "ids": ids }), |_| {});
             }
         }
         _ => {}
@@ -184,7 +184,7 @@ pub fn tick() {
             .unwrap_or_default()
             .to_owned();
         POSTED_MEETINGS.with_borrow_mut(|p| p.push(occurrence));
-        swift::call("notifications.post", &options, |_| {});
+        services::call("notifications.post", &options, |_| {});
     }
     let dismissed = bay_runtime::live_doc::dismissed_alerts(doc.as_deref());
     let gone: Vec<String> = POSTED_MEETINGS.with_borrow_mut(|p| {
@@ -197,7 +197,7 @@ pub fn tick() {
             .iter()
             .map(|o| bay_runtime::notifications::meeting_id(o))
             .collect();
-        swift::call("notifications.remove", &json!({ "ids": ids }), |_| {});
+        services::call("notifications.remove", &json!({ "ids": ids }), |_| {});
     }
 }
 
@@ -229,7 +229,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     }
     let store = &shell.read(cx).store;
     json!({
-        "standIn": swift::ask("notifications.standIn", &json!({})),
+        "standIn": services::ask("notifications.standIn", &json!({})),
         "active": ACTIVE.get(),
         "focusedWindow": store.ui.focused_window_id,
     })

@@ -147,13 +147,22 @@ impl Render for LibraryPage {
                             return;
                         }
                         this.error = None;
-                        let failed = super::import_media(&this.shell, &this.window_id, cx);
-                        if failed > 0 {
-                            let files = if failed == 1 { "One file couldn't".to_owned() } else { format!("{failed} files couldn't") };
-                            this.error =
-                                Some(format!("{files} be imported. Choose image files that are available on this Mac."));
-                        }
-                        cx.notify();
+                        let view = cx.weak_entity();
+                        super::import_media(&this.shell, &this.window_id, cx, move |failed, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                if failed > 0 {
+                                    let files = if failed == 1 {
+                                        "One file couldn't".to_owned()
+                                    } else {
+                                        format!("{failed} files couldn't")
+                                    };
+                                    this.error = Some(format!(
+                                        "{files} be imported. Choose available image files."
+                                    ));
+                                }
+                                cx.notify();
+                            });
+                        });
                     }))
                     .into_any_element(),
             ),

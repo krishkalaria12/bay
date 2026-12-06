@@ -1,7 +1,7 @@
 //! Follows Chrome's strips through the shared host bridge. Events enter the shell's queue, so a synchronous engine
 //! answer cannot mutate the store while it is already being read or changed.
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use gpui::{App, BorrowAppContext, Context, Entity, Global};
 use serde_json::{Value, json};
 
@@ -13,13 +13,13 @@ impl Global for State {}
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let queue = shell.read(cx).queue();
-    swift::subscribe("engine", move |name, value| {
+    services::subscribe("engine", move |name, value| {
         if name == "engine.tabStrip" {
             let _ = queue.unbounded_send(Inbound::TabStrip(value));
         }
     });
     let queue = shell.read(cx).queue();
-    swift::call("engine.tabStrips", &json!({}), move |mut value| {
+    services::call("engine.tabStrips", &json!({}), move |mut value| {
         if value.is_object() {
             value["cmd"] = json!(-1);
         }
@@ -29,7 +29,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         let commands = cx
             .update_default_global(|state: &mut State, cx| state.0.commands(&shell.read(cx).store));
         for (id, command) in commands {
-            swift::call(
+            services::call(
                 "engine.tabStripCommand",
                 &json!({ "id":id, "command":command }),
                 |_| {},

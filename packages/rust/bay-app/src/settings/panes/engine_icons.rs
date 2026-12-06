@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::platform::{net, services};
 use base64::Engine as _;
-use bay_engine::macos::{shell, swift};
 use bay_theme::Theme;
 use gpui::{AnyElement, Context, Entity, Image, ImageFormat, IntoElement, Styled, px};
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {
     let page = url.to_owned();
     let spec = json!({"url": format!("{}/favicon.ico", url.trim_end_matches('/')), "binary": true, "maxResponseBytes": 1_048_576, "redirects": false});
     let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-    shell::request(&spec.to_string(), move |answer| {
+    net::request(&spec.to_string(), move |answer| {
         let _ = tx.send(answer);
     });
     cx.spawn(async move |_, cx| {
@@ -65,7 +65,7 @@ fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {
             .and_then(Value::as_str);
         let Some(encoded) = encoded else { return };
         cx.update(|cx| {
-            let png = swift::ask("settings.icon", &json!({"data": encoded}));
+            let png = services::ask("settings.icon", &json!({"data": encoded}));
             let image = png
                 .as_str()
                 .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok())

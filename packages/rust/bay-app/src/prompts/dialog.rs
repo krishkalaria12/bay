@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use bay_engine::macos::shell;
+use crate::platform::dialogs;
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 use bay_runtime::prompts::{DialogAnswer, DialogKind, DialogRequest};
 use bay_widgets::color;
@@ -113,39 +113,51 @@ fn ask(kind: DialogKind, cx: &mut App, done: impl FnOnce(DialogAnswer, &mut App)
                 with_state(cx, |s| s.callbacks.insert(id, Box::new(done)));
                 refresh(cx);
             }
-            None => done(system_alert(&kind), cx),
+            None => crate::platform::answer(cx, |reply| system_alert(&kind, reply), done),
         }
     });
 }
 
 /// The system's alert, with no window to ask in.
-fn system_alert(kind: &DialogKind) -> DialogAnswer {
+fn system_alert(kind: &DialogKind, done: impl FnOnce(DialogAnswer) + 'static) {
     let text = |t: &Option<String>| t.clone().unwrap_or_default();
     match kind {
         DialogKind::Confirm(o) => {
             let action = o.confirm_title.as_deref().unwrap_or("Confirm");
-            let (confirmed, suppressed) = if o.destructive {
-                let ok = shell::confirm_destructive(&o.title, &text(&o.message), action);
-                (ok, false)
+            if o.destructive {
+                dialogs::confirm_destructive(
+                    &o.title,
+                    &text(&o.message),
+                    action,
+                    move |confirmed| {
+                        done(DialogAnswer::Confirm {
+                            confirmed,
+                            suppressed: false,
+                        })
+                    },
+                );
             } else {
-                shell::confirm(
+                dialogs::confirm(
                     &o.title,
                     &text(&o.message),
                     action,
                     o.suppression.as_deref(),
-                )
-            };
-            DialogAnswer::Confirm {
-                confirmed,
-                suppressed,
+                    move |confirmed, suppressed| {
+                        done(DialogAnswer::Confirm {
+                            confirmed,
+                            suppressed,
+                        })
+                    },
+                );
             }
         }
-        DialogKind::Prompt(o) => DialogAnswer::Prompt(shell::prompt(
+        DialogKind::Prompt(o) => dialogs::prompt(
             &o.title,
             &text(&o.message),
             &text(&o.placeholder),
             o.confirm_title.as_deref().unwrap_or("OK"),
-        )),
+            move |value| done(DialogAnswer::Prompt(value)),
+        ),
     }
 }
 

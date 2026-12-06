@@ -141,7 +141,7 @@ fn split(id: &str) -> (&str, Option<&str>) {
 }
 
 pub fn runs(command: &str) -> bool {
-    RUNS.contains(&command)
+    RUNS.contains(&command) && crate::platform::capabilities::command(command)
 }
 
 /// The focused window, else the frontmost one (store/model.ts resolveWindowId).
@@ -156,11 +156,14 @@ fn window_of(b: &Browser) -> Option<String> {
 
 pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     let (command, arg) = split(id);
+    if !crate::platform::capabilities::command(command) {
+        return;
+    }
     if command == "toolTour" {
         return crate::onboarding::start_tour(shell, cx);
     }
     if command == "quit" {
-        return shell.quit_asking();
+        return shell.quit_asking(cx);
     }
     // The app's own queued work, not menu items.
     if command == "reloadTab" {
@@ -675,18 +678,26 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
             }
         }
         "openFile" => {
-            let files = bay_engine::macos::shell::choose_files();
             let space = tab.as_ref().map(|t| t.space_id.clone());
-            for url in files {
-                shell.store.new_tab(
-                    &window_id,
-                    NewTab {
-                        url: Some(url),
-                        space_id: space.clone(),
-                        ..Default::default()
-                    },
-                );
-            }
+            let window_id = window_id.clone();
+            crate::platform::answer(
+                cx,
+                crate::platform::files::choose_files,
+                move |files, cx| {
+                    crate::prompts::change_store(cx, move |b| {
+                        for url in files {
+                            b.new_tab(
+                                &window_id,
+                                NewTab {
+                                    url: Some(url),
+                                    space_id: space.clone(),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    });
+                },
+            );
         }
         "showHistory" => open_internal_page(b, &window_id, "history"),
         "manageBookmarks" => open_internal_page(b, &window_id, "bookmarks"),

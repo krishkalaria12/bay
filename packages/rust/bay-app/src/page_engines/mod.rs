@@ -10,7 +10,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
-use bay_engine::macos::webkit;
+use crate::platform::webkit;
 use bay_runtime::page_engines::sign_ins::{self, Ledger};
 use bay_runtime::page_engines::visits::WebKitPage;
 use bay_runtime::page_engines::{self as engines, OfferAnswer, PageEngines, ProtectedVideo};
@@ -85,6 +85,9 @@ fn write_doc(name: &str, contents: &str) {
 
 /// From launch: the moves left from the last run, the sign-in ledger, and WebKit's reports.
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
+    if !crate::platform::capabilities::CURRENT.webkit_pages {
+        return;
+    }
     let moves = read_doc(engines::MOVES_DOC);
     let ledger = Ledger::read(read_doc(sign_ins::LEDGER_DOC).as_deref());
     let mut engines = PageEngines::default();
@@ -228,6 +231,9 @@ pub fn end_private_session(shell: &Shell, space_id: &str) {
 /// Each sync: Settings › Engines' changes move open tabs, tabs coming on screen take a move left for them, and WebKit's
 /// fraud warnings follow their setting.
 pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
+    if !crate::platform::capabilities::CURRENT.webkit_pages {
+        return;
+    }
     if !cx.has_global::<EngineState>() {
         return;
     }

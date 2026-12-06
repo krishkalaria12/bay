@@ -1143,7 +1143,7 @@ impl Render for BrowserWindow {
             small,
         };
         let lights = {
-            use bay_engine::macos::shell::LightsMode;
+            use crate::platform::shell::LightsMode;
             // App.tsx's trafficLightsMode: with the address bar in the sidebar the page has no toolbar to hold them.
             // With the sidebar closed they show only with its peek, as Arc has it; with the top strip closed, only
             // while the pointer is over the window's top, as Zen has it.

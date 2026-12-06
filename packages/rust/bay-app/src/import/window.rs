@@ -1503,7 +1503,7 @@ fn settings_steps(
                 .gap(px(10.))
                 .child(
                     button("open-settings", open_title, true, theme).on_click(move |_, _, _| {
-                        bay_engine::macos::swift::call(
+                        crate::platform::services::call(
                             "import.settings",
                             &serde_json::json!({"pane": pane}),
                             |_| {},

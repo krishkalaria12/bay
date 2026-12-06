@@ -162,14 +162,14 @@ impl RowContext {
             RowKind::NewTab => self.new_tab(),
             RowKind::Live(id) => self.live_folder(r, id, cx),
             RowKind::File(file) => {
-                let place = crate::mac::files::Place {
+                let place = crate::desktop::files::Place {
                     shell: self.shell.clone(),
                     view: self.view.clone(),
                     window: window.window_handle(),
                     window_id: self.window_id.clone(),
                 };
                 let keyboard = self.keyboard_row.as_deref() == Some(r.key.as_str());
-                crate::mac::files::render(place, file, &self.theme, keyboard)
+                crate::desktop::files::render(place, file, &self.theme, keyboard)
             }
         };
         let accent = color(&self.theme.accent);

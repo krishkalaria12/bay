@@ -162,7 +162,7 @@ pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
     for tab in shell.shown_tabs(&view.id) {
         if let Some(live) = shell.live(&tab) {
             // The engine compares the descriptor, so unchanged renders do not replace any page styles.
-            bay_engine::macos::boosts::set_boost_style(live.page(), &style);
+            crate::platform::boosts::set_boost_style(live.page(), &style);
         }
     }
 }
@@ -307,7 +307,7 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
     let name = format!("{}.json", if name.is_empty() { "Boost" } else { name });
     let text = model::export_boost(&boost, script.as_ref());
     let (tx, rx) = futures::channel::oneshot::channel();
-    bay_engine::macos::swift::call(
+    crate::platform::services::call(
         "sharing.saveText",
         &json!({"name":name,"text":text}),
         move |value| {
@@ -337,7 +337,7 @@ fn import_file(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) {
     };
     let (shell, window, tab) = (shell.clone(), window.to_owned(), tab.to_owned());
     let (tx, rx) = futures::channel::oneshot::channel();
-    bay_engine::macos::swift::call(
+    crate::platform::services::call(
         "sharing.openText",
         &json!({"extensions":["json"]}),
         move |value| {

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use bay_engine::macos::shell::{FileAction, file_action};
 use bay_runtime::library::lists::{media_shown, public_window};
 use bay_state::model::Download;
 use bay_theme::Theme;
@@ -162,14 +161,7 @@ fn file_row(
             d.on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 close(&w, cx);
-                if !file_action(FileAction::Open, &path) {
-                    crate::toast::show(
-                        cx,
-                        &w,
-                        crate::toast::Toast::plain("Couldn't Open File")
-                            .message("The file may have been moved or deleted."),
-                    );
-                }
+                crate::platform::files::open_with_feedback(&path, &w, "Couldn't Open File", cx);
             })
         })
         .child(

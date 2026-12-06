@@ -65,7 +65,7 @@ impl ClearData {
         self.failed = false;
         let profile = self.shell.read(cx).store.engine_profile(&space);
         let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-        bay_engine::macos::shell::clear_browsing_data(&profile, &types, since, move |cleared| {
+        crate::platform::privacy::clear_browsing_data(&profile, &types, since, move |cleared| {
             let _ = tx.send(cleared);
         });
         cx.spawn(async move |this, cx| {

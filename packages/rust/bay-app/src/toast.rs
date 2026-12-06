@@ -312,7 +312,8 @@ pub fn toast_layer(
         }))
     } else if let Some(path) = toast.reveal.clone() {
         Some(button("Show in Finder").on_click(move |_, _, cx| {
-            use bay_engine::macos::shell::{FileAction, file_action};
+            use crate::platform::files::FileAction;
+            use crate::platform::files::file_action;
             file_action(FileAction::Reveal, &path);
             hide(cx, &window_id, id);
         }))

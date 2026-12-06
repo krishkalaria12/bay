@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use bay_engine::macos::{self as engine, HotKeyStatus};
+use crate::platform::desktop::{self as engine, HotKeyStatus};
 use bay_state::store::Browser;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};

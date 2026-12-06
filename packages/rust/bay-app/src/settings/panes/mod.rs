@@ -53,6 +53,9 @@ pub fn pane(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
+    if !crate::platform::capabilities::settings_pane(&view.nav.pane) {
+        return vec![not_yet(theme, "gearshape", "Unavailable on this platform")];
+    }
     match view.nav.pane.as_str() {
         "general" => general::general(view, theme, cx),
         "tabs" => tabs::tabs(view, theme, cx),

@@ -9,7 +9,7 @@ pub mod note;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::tidy_tabs::{self, MINIMUM_RUN_MS, ModelStatus, Outcome, TidyTabs};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
@@ -39,18 +39,17 @@ pub fn shell() -> Option<Entity<Shell>> {
     STATE.with_borrow(|s| s.shell.clone())
 }
 
-/// A Swift service's answer.
+/// A service's answer.
 pub async fn ask(name: &str, args: Value) -> Value {
-    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    swift::call(name, &args, move |answer| {
-        let _ = tx.send(answer);
-    });
-    rx.await.unwrap_or_default()
+    services::answer(name, args).await
 }
 
 /// Where the Mac's model stands now: Apple Intelligence can be turned on, or finish downloading, while Bay runs.
 pub fn model_status() -> ModelStatus {
-    ModelStatus::parse(&swift::ask("tidyTabs.status", &json!({})))
+    if !crate::platform::capabilities::CURRENT.on_device_model {
+        return ModelStatus::Unavailable;
+    }
+    ModelStatus::parse(&services::ask("tidyTabs.status", &json!({})))
 }
 
 /// Tidy Tabs, from the divider, the menus and the command bar (runTidyTabs): sorts the loose tabs of the window's space,

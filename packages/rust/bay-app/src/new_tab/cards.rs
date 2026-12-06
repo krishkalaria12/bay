@@ -1,6 +1,6 @@
 //! New Tab's default-browser trial check-in, diagnostics consent and release-notes postcard.
 
-use bay_engine::macos::shell;
+use crate::platform::about;
 use bay_runtime::new_tab_cards as model;
 use bay_state::DataDir;
 use bay_theme::Theme;
@@ -69,7 +69,7 @@ pub fn start(cx: &mut App) {
     if cx.default_global::<Cards>().loaded {
         return;
     }
-    let version = shell::info_string("CFBundleShortVersionString").unwrap_or_default();
+    let version = about::version().unwrap_or_default();
     let saved = read(model::RELEASE_NOTES);
     // Whether a session was saved before only matters without a record of the last version.
     let existing = saved.is_none() && read("session.json").is_some();

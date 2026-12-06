@@ -118,7 +118,7 @@ pub fn image(uri: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     if let Some(inline) = inline {
         let _ = send.send(Some(json!({"status":200,"bodyBase64":inline}).to_string()));
     } else if let Some(spec) = spec {
-        bay_engine::macos::shell::request_cancellable(&spec.to_string(), move |answer| {
+        crate::platform::net::request_cancellable(&spec.to_string(), move |answer| {
             let _ = send.send(answer);
         });
     }

@@ -42,8 +42,7 @@ fn feed_url() -> Option<String> {
 
 /// Runs `f` with what the feed is checked against: the keys, this platform and release, and now.
 fn checked<R>(f: impl FnOnce(&switches::Context) -> R) -> R {
-    let version =
-        bay_engine::macos::shell::info_string("CFBundleShortVersionString").unwrap_or_default();
+    let version = crate::platform::about::version().unwrap_or_default();
     let key = test_instance()
         .then(|| test_value("BAY_SWITCHES_KEY"))
         .flatten();
@@ -54,7 +53,7 @@ fn checked<R>(f: impl FnOnce(&switches::Context) -> R) -> R {
         } else {
             switches::PUBLIC_KEYS
         },
-        platform: "macos",
+        platform: std::env::consts::OS,
         version: &version,
         now: crate::live::now() / 1000,
     })
@@ -91,7 +90,7 @@ fn follow(cx: &mut App) {
     let Some(shell) = SHELL.with_borrow(Clone::clone) else {
         return;
     };
-    let webkit = !off("webkit");
+    let webkit = crate::platform::capabilities::CURRENT.webkit_pages && !off("webkit");
     if shell.read(cx).store.webkit_on() != webkit {
         update_store(&shell, cx, |b| b.set_webkit_on(webkit));
     }
@@ -121,7 +120,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 async fn fetch(url: String) -> Option<String> {
     let (to, answer) = oneshot::channel();
     let spec = json!({ "url": url, "method": "GET", "headers": [["Cache-Control", "no-cache"]] });
-    bay_engine::macos::shell::request(&spec.to_string(), move |text| {
+    crate::platform::net::request(&spec.to_string(), move |text| {
         let _ = to.send(text);
     });
     let answer: Value = serde_json::from_str(&answer.await.ok().flatten()?).ok()?;

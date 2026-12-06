@@ -361,7 +361,11 @@ impl CaptureLayer {
             .occlude()
             .role(Role::Toolbar)
             .aria_label("Capture");
-        for b in &BUTTONS {
+        for b in BUTTONS.iter().filter(|b| match b.id {
+            "capture-share" => crate::platform::capabilities::CURRENT.share_sheet,
+            "capture-markup" => crate::platform::capabilities::CURRENT.capture_rendering,
+            _ => true,
+        }) {
             let (shell, tab, run) = (self.shell.clone(), self.tab_id.clone(), b.run);
             row = row.child(
                 self.controls

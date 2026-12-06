@@ -16,7 +16,7 @@ pub mod view;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use bay_engine::macos::prompts as engine;
+use crate::platform::prompts as engine;
 use bay_runtime::prompts::{
     AutofillAnswer, BlockedPopup, ChooserEvent, DeviceChooser, DialogAnswer, Dialogs,
     ExternalAppAnswer, ExternalAppRequest, Navigated, PagePrompts, PasswordAnswer, PasswordPrompt,
@@ -391,7 +391,7 @@ pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResul
             let b = &shell.read(cx).store;
             b.tabs.get(tab_id).map(|t| t.window_id.clone())
         });
-        crate::mac::notifications::permission_accepted(window, cx);
+        crate::desktop::notifications::permission_accepted(window, cx);
     }
     refresh(cx);
 }

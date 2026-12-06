@@ -52,7 +52,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mut name_engine = move |shell: &Entity<Shell>, cx: &App| {
         let name = shell.read(cx).store.settings.search_engine().name;
         if name != named {
-            bay_engine::macos::site::set_search_engine_name(&name);
+            crate::platform::site::set_search_engine_name(&name);
             named = name;
         }
     };
@@ -90,7 +90,7 @@ pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
         return;
     };
     if origin_of(&tab.url).is_some() {
-        bay_engine::macos::site::share(live.page(), &tab.url, page_title(tab));
+        crate::platform::site::share(live.page(), &tab.url, page_title(tab));
     }
 }
 
@@ -223,7 +223,7 @@ fn ask(
 /// A content blocker command, its answer to `then`.
 fn blocker(command: &str, args: Value, cx: &mut App, then: impl FnOnce(Value, &mut App) + 'static) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    bay_engine::macos::shell::content_blocker(command, args, move |answer| {
+    crate::platform::privacy::content_blocker(command, args, move |answer| {
         let _ = tx.send(answer);
     });
     when_answered(rx, cx, move |a, cx| then(a.unwrap_or(Value::Null), cx));
@@ -273,7 +273,7 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
 fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &str, cx: &mut App) {
     let (id, o) = (tab_id.to_owned(), origin.to_owned());
     if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT {
-        let settings = bay_engine::macos::webkit::site_settings(profile, origin);
+        let settings = crate::platform::webkit::site_settings(profile, origin);
         if settings.is_object() {
             state(cx).tabs.tab(&id).settings = Some((o, SiteSettings(settings)));
             cx.refresh_windows();
@@ -308,7 +308,7 @@ pub fn set_permission(shell: &Entity<Shell>, tab_id: &str, kind: &str, value: &s
         return;
     };
     if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
-        bay_engine::macos::webkit::set_site_setting(&profile, &origin, kind, value);
+        crate::platform::webkit::set_site_setting(&profile, &origin, kind, value);
         read_settings(shell, tab_id, &profile, &origin, cx);
         return;
     }
@@ -481,7 +481,7 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         return;
     }
     let (cleared, cache) = futures::channel::oneshot::channel::<bool>();
-    bay_engine::macos::shell::clear_browsing_data(&profile, &["cache"], None, move |done| {
+    crate::platform::privacy::clear_browsing_data(&profile, &["cache"], None, move |done| {
         let _ = cleared.send(done);
     });
     let (shell2, id) = (shell.clone(), tab_id.to_owned());

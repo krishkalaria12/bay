@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use bay_engine::macos::easel_live::LiveClip;
+use crate::platform::easel_live::LiveClip;
 use bay_runtime::easel::editor::EaselEditor;
 use bay_runtime::easel::geometry::is_live;
 use gpui::{AnyElement, App, Entity, NativeView, Window, div, prelude::*, px};

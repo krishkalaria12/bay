@@ -6,7 +6,7 @@ use serde_json::json;
 
 pub(super) async fn service(name: &str, args: Value) -> Value {
     let (tx, rx) = futures::channel::oneshot::channel();
-    bay_engine::macos::swift::call(name, &args, move |v| {
+    crate::platform::services::call(name, &args, move |v| {
         let _ = tx.send(v);
     });
     rx.await.unwrap_or(Value::Null)
@@ -347,7 +347,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
 }
 
 pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Context<ImportFlow>) {
-    if path.is_none() && bay_engine::macos::swift::ask("import.safariAccess", &json!({})) != true {
+    if path.is_none() && crate::platform::services::ask("import.safariAccess", &json!({})) != true {
         return flow.set_step(Step::Safari, cx);
     }
     let kinds = if path.is_some() {

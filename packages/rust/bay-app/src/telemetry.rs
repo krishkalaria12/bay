@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use bay_runtime::telemetry::{Client, Event, QUEUE_DOC, STATE_DOC};
 pub use bay_runtime::telemetry::{SHARING_SUMMARY, SHARING_TITLE};
 use gpui::App;
@@ -16,7 +16,7 @@ struct Telemetry {
     launched_at: f64,
     counts_at: f64,
     last_pane: Option<String>,
-    request: Option<(u64, bay_engine::macos::shell::RequestToken)>,
+    request: Option<(u64, crate::platform::net::RequestToken)>,
     error: Option<String>,
 }
 
@@ -35,7 +35,7 @@ fn dir() -> Option<bay_state::DataDir> {
 }
 
 fn identity() -> String {
-    swift::ask("telemetry.id", &json!({}))
+    services::ask("telemetry.id", &json!({}))
         .as_str()
         .unwrap_or_default()
         .to_owned()
@@ -101,7 +101,7 @@ pub fn start() {
     } else {
         "first"
     };
-    let mut resource = swift::ask("telemetry.info", &json!({}));
+    let mut resource = services::ask("telemetry.info", &json!({}));
     if let Some(resource) = resource.as_object_mut() {
         resource.insert(
             "$environment".into(),
@@ -231,7 +231,7 @@ pub fn tick(b: &bay_state::Browser) {
     let Some(delivery) = delivery else { return };
     let args = json!({"url": url, "method": "POST", "headers": [["Content-Type", "application/json"]], "body": delivery.body.to_string(), "redirects": false, "maxResponseBytes": 65_536});
     let generation = delivery.generation;
-    let token = bay_engine::macos::shell::request_cancellable(&args.to_string(), move |answer| {
+    let token = crate::platform::net::request_cancellable(&args.to_string(), move |answer| {
         let answer = answer
             .and_then(|answer| serde_json::from_str::<Value>(&answer).ok())
             .unwrap_or_default();
@@ -296,6 +296,6 @@ fn cancel_request() {
     let token =
         CLIENT.with_borrow_mut(|client| client.as_mut().and_then(|client| client.request.take()));
     if let Some((_, token)) = token {
-        bay_engine::macos::shell::cancel_request(token);
+        crate::platform::net::cancel_request(token);
     }
 }

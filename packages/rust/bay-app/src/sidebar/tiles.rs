@@ -68,7 +68,7 @@ pub fn selected(
         }
         let tile = (|| {
             let uri = image.map(|image| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(image.bytes())));
-            let result = bay_engine::macos::swift::ask("pinnedTile.render", &json!({"emoji":emoji,"image":uri,"width":width,"height":height,"dark":theme.dark,"glass":glass}));
+            let result = crate::platform::services::ask("pinnedTile.render", &json!({"emoji":emoji,"image":uri,"width":width,"height":height,"dark":theme.dark,"glass":glass}));
             let bytes = base64::engine::general_purpose::STANDARD.decode(result["png"].as_str()?).ok()?;
             Some((Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), result["template"].as_bool().unwrap_or(false)))
         })();

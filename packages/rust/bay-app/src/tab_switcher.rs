@@ -7,7 +7,7 @@ use crate::app::{Inbound, Shell};
 
 pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {
     let queue = shell.read(cx).queue();
-    bay_engine::macos::swift::subscribe("switcher", move |_, value| {
+    crate::platform::services::subscribe("switcher", move |_, value| {
         if let Some(input) = value.as_str() {
             let _ = queue.unbounded_send(Inbound::Switcher(input.to_owned()));
         }
@@ -15,7 +15,7 @@ pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {
 }
 
 pub(super) fn capture(enabled: bool) {
-    bay_engine::macos::swift::call(
+    crate::platform::services::call(
         "switcher.capture",
         &serde_json::json!({"enabled": enabled}),
         |_| {},

@@ -89,8 +89,8 @@ fn app_icon(shell: &Entity<Shell>, pid: i64, cx: &mut App) -> Option<Arc<Image>>
             .icons
             .entry(pid)
             .or_insert_with(|| {
-                let path = bay_engine::macos::media::app_path(pid)?;
-                let png = bay_engine::macos::shell::file_icon(&path, 20.)?;
+                let path = crate::platform::media::app_path(pid)?;
+                let png = crate::platform::files::file_icon(&path, 20.)?;
                 Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
             })
             .clone()

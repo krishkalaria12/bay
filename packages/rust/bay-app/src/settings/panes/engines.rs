@@ -1,7 +1,7 @@
 //! Settings › Engines (components/settings/panes/Engines.tsx): mode, default engine, site rules, protected video,
 //! switching preferences, WebKit warnings and passkey access.
 
-use bay_engine::macos::webkit;
+use crate::platform::webkit;
 use bay_state::store::{CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, site_from_input};
 use bay_theme::Theme;
 use gpui::{
@@ -313,6 +313,9 @@ pub(super) fn passkeys(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
+    if !crate::platform::capabilities::CURRENT.webkit_pages {
+        return None;
+    }
     if !view.pane_state.asked_passkeys {
         view.pane_state.asked_passkeys = true;
         let access = webkit::passkey_access();
@@ -380,8 +383,9 @@ pub(super) fn passkeys(
             false,
             theme,
             |_, _| {
-                bay_engine::macos::system::open_url(
+                crate::platform::desktop::open_url(
                     "x-apple.systempreferences:com.apple.preference.security",
+                    |_| (),
                 );
             },
         ))

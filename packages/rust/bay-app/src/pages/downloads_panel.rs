@@ -1,7 +1,8 @@
 //! The downloads panel (components/downloads/DownloadsPanel.tsx): the window's downloads as a palette over the page,
 //! searched as typed and filtered by kind, ↩ for the selected file (open, pause, resume, remove) and ⌘K for the rest.
 
-use bay_engine::macos::shell::{FileAction, file_action};
+use crate::platform::files::FileAction;
+use crate::platform::files::file_action;
 use bay_runtime::downloads::{
     FILTERS, Filter, Primary, download_status, is_finished, primary_of, primary_title, progress,
     shown_in,
@@ -369,24 +370,52 @@ impl DownloadsPanel {
                     "reveal" => (FileAction::Reveal, "The file couldn't be shown in Finder."),
                     _ => (FileAction::Copy, "The file couldn't be copied."),
                 };
-                if !file_action(action, &path) {
-                    return self.action_failed(message, cx);
-                }
+                let view = cx.weak_entity();
+                crate::platform::answer(
+                    cx,
+                    |done| crate::platform::files::perform(action, &path, done),
+                    move |ok, cx| {
+                        if !ok {
+                            let _ = view.update(cx, |view, cx| view.action_failed(message, cx));
+                        }
+                    },
+                );
             }
             "copyPath" => bay_widgets::copy_text(&path, cx),
             "copy" => bay_widgets::copy_text(&url, cx),
             "trash" => {
-                if !file_action(FileAction::Trash, &path) {
-                    return self.action_failed("The file couldn't be moved to Trash.", cx);
-                }
-                update_store(&self.shell, cx, |b| b.remove_download(&id));
+                let view = cx.weak_entity();
+                crate::platform::answer(
+                    cx,
+                    |done| crate::platform::files::perform(FileAction::Trash, &path, done),
+                    move |ok, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            if ok {
+                                update_store(&view.shell, cx, |b| b.remove_download(&id));
+                            } else {
+                                view.action_failed("The file couldn't be moved to Trash.", cx);
+                            }
+                        });
+                    },
+                );
             }
             "remove" => update_store(&self.shell, cx, |b| b.remove_download(&id)),
             "folder" => {
-                if !downloads_folder().is_some_and(|folder| file_action(FileAction::Open, &folder))
-                {
+                let Some(folder) = downloads_folder() else {
                     return self.action_failed("The Downloads folder couldn't be opened.", cx);
-                }
+                };
+                let view = cx.weak_entity();
+                crate::platform::answer(
+                    cx,
+                    |done| crate::platform::files::perform(FileAction::Open, &folder, done),
+                    move |ok, cx| {
+                        if !ok {
+                            let _ = view.update(cx, |view, cx| {
+                                view.action_failed("The Downloads folder couldn't be opened.", cx)
+                            });
+                        }
+                    },
+                );
             }
             "ask" => {
                 let next = !self.ask_where.unwrap_or(false);

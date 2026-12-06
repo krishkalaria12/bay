@@ -30,7 +30,7 @@ pub fn fetch(tab_id: &str, url: &str, generation: u64, cx: &mut App) {
         Err(now) => return answered(tab_id, generation, now.to_owned(), cx),
     };
     let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-    bay_engine::macos::shell::request(&spec.to_string(), move |answer| {
+    crate::platform::net::request(&spec.to_string(), move |answer| {
         let _ = tx.send(answer);
     });
     let id = tab_id.to_owned();

@@ -494,7 +494,7 @@ fn little_bay(
                     cx,
                     move |_, combo, cx| {
                         let code = if combo.key.chars().count() == 1 {
-                            bay_engine::macos::system::key_code(&combo.key)
+                            crate::platform::desktop::key_code(&combo.key)
                         } else {
                             bay_runtime::shortcuts::mac_key_code(&combo.key)
                         };
@@ -600,7 +600,9 @@ pub(super) fn pane(
 ) -> Vec<AnyElement> {
     let shell = view.shell.clone();
     let mut out = link_rules(view, theme, cx);
-    out.extend(little_bay(view, theme, cx));
+    if crate::platform::capabilities::CURRENT.little_bay_global {
+        out.extend(little_bay(view, theme, cx));
+    }
     out.extend([
         section_header(theme, "Clicking links", None),
         group(

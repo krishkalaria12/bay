@@ -91,8 +91,7 @@ fn installer(data: Option<PathBuf>) -> Installer {
             .ok()
             .and_then(|exe| bundle_resources(&exe))
             .unwrap_or_default(),
-        version: bay_engine::macos::shell::info_string("CFBundleShortVersionString")
-            .unwrap_or_default(),
+        version: crate::platform::about::version().unwrap_or_default(),
         data: data.unwrap_or_default(),
         isolated: bay_runtime::cli::install::is_isolated(
             !crate::app::DATA_DIR_CHOSEN.load(std::sync::atomic::Ordering::Relaxed),

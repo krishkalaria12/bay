@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 use futures::{StreamExt, channel::mpsc};
 use gpui::App;
 use serde_json::{Value, json};
@@ -28,10 +28,10 @@ fn publish(value: &Value, cx: &mut App) {
 
 pub fn start(cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded();
-    swift::subscribe("accessibility", move |_, value| {
+    services::subscribe("accessibility", move |_, value| {
         let _ = to.unbounded_send(value);
     });
-    publish(&swift::ask("accessibility.start", &json!({})), cx);
+    publish(&services::ask("accessibility.start", &json!({})), cx);
     cx.spawn(async move |cx| {
         while let Some(value) = changes.next().await {
             if !OVERRIDE.with(Cell::get) {
@@ -54,7 +54,7 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
         }
         Some("resetPreferences") => {
             OVERRIDE.with(|overridden| overridden.set(false));
-            publish(&swift::ask("accessibility.start", &json!({})), cx);
+            publish(&services::ask("accessibility.start", &json!({})), cx);
         }
         _ => {}
     }

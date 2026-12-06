@@ -60,7 +60,7 @@ pub fn qr_image(entropy: &[u8; 32], scale: u32) -> Option<Arc<Image>> {
 fn pdf(words: &[String], entropy: &[u8; 32]) -> Option<Vec<u8>> {
     let (side, modules) = modules(entropy);
     let args = json!({ "words": words, "device": device(), "side": side, "modules": &*modules });
-    let answer = bay_engine::macos::swift::ask("syncKit.pdf", &args);
+    let answer = crate::platform::services::ask("syncKit.pdf", &args);
     base64::engine::general_purpose::STANDARD
         .decode(answer.as_str()?)
         .ok()
@@ -70,7 +70,7 @@ fn pdf(words: &[String], entropy: &[u8; 32]) -> Option<Vec<u8>> {
 pub fn preview(words: &[String], entropy: &[u8; 32], width: f32) -> Option<Arc<Image>> {
     let (side, modules) = modules(entropy);
     let args = json!({ "words": words, "device": device(), "side": side, "modules": &*modules, "width": width, "scale": 2 });
-    let answer = bay_engine::macos::swift::ask("syncKit.preview", &args);
+    let answer = crate::platform::services::ask("syncKit.preview", &args);
     let png = base64::engine::general_purpose::STANDARD
         .decode(answer.as_str()?)
         .ok()?;
@@ -154,6 +154,7 @@ pub fn copy_kit(cx: &mut App) {
 }
 
 /// Shares the kit's PDF through the same native sheet as a capture.
+#[cfg(target_os = "macos")]
 pub fn share_kit(cx: &mut App) {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -186,4 +187,9 @@ pub fn share_kit(cx: &mut App) {
             let _ = std::fs::remove_file(path);
         }
     });
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn share_kit(_cx: &mut App) {
+    eprintln!("bay: sharing a recovery kit PDF is unavailable on this desktop");
 }

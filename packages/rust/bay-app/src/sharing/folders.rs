@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use bay_engine::macos::swift;
+use crate::platform::services;
 
 use bay_runtime::sharing::folders::{
     BINDINGS, Binding, DirectoryLink, FolderStatus, LinkFormat, bindings_json, folder_tabs,
@@ -70,7 +70,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         sync(shell, &id, cx);
     }
     let (to, mut changed) = futures::channel::mpsc::unbounded::<String>();
-    swift::subscribe("sharing", move |name, payload| {
+    services::subscribe("sharing", move |name, payload| {
         if let Some(path) = payload.get("path").and_then(|p| p.as_str())
             && name == "sharing.folderChanged"
         {
@@ -99,7 +99,7 @@ fn watch(cx: &App) {
         .try_global::<SharedFolders>()
         .map(|s| s.bindings.values().map(|b| b.path.clone()).collect())
         .unwrap_or_default();
-    swift::call(
+    services::call(
         "sharing.watch",
         &serde_json::json!({ "paths": paths }),
         |_| (),
@@ -253,8 +253,8 @@ pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
         for name in &plan.remove_files {
             let path = dir.join(name);
             if valid_file_name(name) && path.exists() {
-                bay_engine::macos::shell::file_action(
-                    bay_engine::macos::shell::FileAction::Trash,
+                crate::platform::files::file_action(
+                    crate::platform::files::FileAction::Trash,
                     &path.to_string_lossy(),
                 );
             }
@@ -376,17 +376,24 @@ pub fn menu_items(folder_id: &str, cx: &App) -> Vec<MenuItem> {
 pub fn run_menu(shell: &Entity<Shell>, folder_id: &str, choice: &str, cx: &mut App) {
     match choice {
         "shared:keep" => {
-            if let Some(path) = bay_engine::macos::shell::choose_folder() {
-                bind(shell, folder_id, &path, cx);
-            }
+            let (shell, folder_id) = (shell.clone(), folder_id.to_owned());
+            crate::platform::answer(
+                cx,
+                crate::platform::files::choose_folder,
+                move |path, cx| {
+                    if let Some(path) = path {
+                        bind(&shell, &folder_id, &path, cx);
+                    }
+                },
+            );
         }
         "shared:show" => {
             if let Some(b) = cx
                 .try_global::<SharedFolders>()
                 .and_then(|s| s.bindings.get(folder_id))
             {
-                bay_engine::macos::shell::file_action(
-                    bay_engine::macos::shell::FileAction::Reveal,
+                crate::platform::files::file_action(
+                    crate::platform::files::FileAction::Reveal,
                     &b.path,
                 );
             }
