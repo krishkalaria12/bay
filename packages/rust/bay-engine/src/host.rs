@@ -1,0 +1,263 @@
+//! Values shared by the desktop app and its native engine host.
+//!
+//! These types contain no native handles. Adapters own windows, pages and input routing, and deliver these reports
+//! on the UI thread. Event handlers must queue work before calling back into the reporting window or page: a native
+//! engine call can report synchronously. Engine services remain the `bay_engine_api::Engine` contract.
+
+/// A window's screen rectangle: x, y, width and height in logical points, with the origin at the bottom-left.
+///
+/// This preserves the existing persisted-window convention. An adapter with a different native coordinate system
+/// must convert at its boundary, including the screen origin; page and pointer coordinates can use other origins.
+pub type WindowFrame = [f64; 4];
+
+/// A window's width and height in logical points.
+pub type WindowSize = [f64; 2];
+
+/// What the app hears from the native host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    /// A quit was requested. Save before answering with the host's quit reply.
+    Quit,
+    /// The application was reopened with no window open.
+    Reopen,
+    /// The app became active or inactive, including a locked screen.
+    Active(bool),
+    /// Memory pressure: 0 normal, 1 warning, 2 critical.
+    Pressure(u8),
+    /// Links from another app, with its platform identifier when available.
+    OpenUrls {
+        urls: Vec<String>,
+        source_app: Option<String>,
+    },
+    /// Little Bay's global shortcut or native status-area button was used.
+    LittleBay,
+}
+
+/// Decodes the host bridge's application messages. Unknown messages are ignored.
+///
+/// URL batches retain string entries in order, skip non-strings, and treat malformed JSON as an empty batch. This
+/// matches the existing macOS bridge; native adapters can also construct [`AppEvent`] directly.
+pub fn decode_app_event(message: &str) -> Option<AppEvent> {
+    Some(match message {
+        open if open.starts_with("open:") => {
+            let batch: serde_json::Value = serde_json::from_str(&open[5..]).unwrap_or_default();
+            AppEvent::OpenUrls {
+                urls: batch["urls"]
+                    .as_array()
+                    .map(|urls| {
+                        urls.iter()
+                            .filter_map(|url| url.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                source_app: batch["sourceApp"].as_str().map(str::to_owned),
+            }
+        }
+        "littleBay" => AppEvent::LittleBay,
+        "quit" => AppEvent::Quit,
+        "reopen" => AppEvent::Reopen,
+        "active" => AppEvent::Active(true),
+        "inactive" => AppEvent::Active(false),
+        "pressure:normal" => AppEvent::Pressure(0),
+        "pressure:warning" => AppEvent::Pressure(1),
+        "pressure:critical" => AppEvent::Pressure(2),
+        _ => return None,
+    })
+}
+
+/// What a window reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowEventKind {
+    /// It gained keyboard focus.
+    Focus,
+    /// The user moved or sized it.
+    Frame,
+    /// The user closed it; a close the app requested is not reported.
+    Close,
+    /// Its close button was clicked. The app decides whether to close it.
+    CloseRequest,
+    FullscreenEntered,
+    FullscreenExited,
+}
+
+/// A window report, with the host's native frame converted to [`WindowFrame`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowEvent {
+    pub window_id: String,
+    pub kind: WindowEventKind,
+    pub frame: WindowFrame,
+}
+
+/// Decodes the host bridge's window messages, preserving the supplied frame exactly. Unknown messages are ignored.
+pub fn decode_window_event(
+    window_id: String,
+    kind: &str,
+    frame: WindowFrame,
+) -> Option<WindowEvent> {
+    let kind = match kind {
+        "focus" => WindowEventKind::Focus,
+        "frame" => WindowEventKind::Frame,
+        "close" => WindowEventKind::Close,
+        "closeRequest" => WindowEventKind::CloseRequest,
+        "fullscreenEntered" => WindowEventKind::FullscreenEntered,
+        "fullscreenExited" => WindowEventKind::FullscreenExited,
+        _ => return None,
+    };
+    Some(WindowEvent {
+        window_id,
+        kind,
+        frame,
+    })
+}
+
+/// A page report. The token identifies a live page, independently of any native handle.
+///
+/// The host forwards the event name and raw JSON without interpreting the page protocol. Owning the strings lets
+/// the app queue the report after the native callback returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageEvent {
+    pub token: u64,
+    pub name: String,
+    pub json: String,
+}
+
+/// Memory and power facts supplied by the native host to the app's lifecycle policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemState {
+    pub memory_bytes: u64,
+    pub low_power: bool,
+    pub on_battery: bool,
+}
+
+impl From<SystemState> for (u64, bool, bool) {
+    fn from(state: SystemState) -> Self {
+        (state.memory_bytes, state.low_power, state.on_battery)
+    }
+}
+
+/// Whether a global shortcut is disabled, registered, or already held by another app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotKeyStatus {
+    Off,
+    Ok,
+    Taken,
+}
+
+/// Whether the app opens at login, needs user approval, is disabled, or has no registered login item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItem {
+    Off,
+    On,
+    NeedsApproval,
+    NotFound,
+}
+
+/// What can be done with a downloaded file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    Exists,
+    Open,
+    Reveal,
+    Trash,
+    Copy,
+}
+
+impl FileAction {
+    /// The command name passed to the native file-action bridge.
+    pub fn host_name(self) -> &'static str {
+        match self {
+            Self::Exists => "exists",
+            Self::Open => "open",
+            Self::Reveal => "reveal",
+            Self::Trash => "trash",
+            Self::Copy => "copy",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_batches_keep_string_order_and_source() {
+        assert_eq!(
+            decode_app_event(
+                r#"open:{"urls":["https://one.test",42,null,"https://two.test"],"sourceApp":"browser.id"}"#
+            ),
+            Some(AppEvent::OpenUrls {
+                urls: vec!["https://one.test".into(), "https://two.test".into()],
+                source_app: Some("browser.id".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn malformed_url_batches_still_report_an_empty_batch() {
+        for message in [
+            "open:",
+            "open:{",
+            "open:null",
+            r#"open:{"urls":7,"sourceApp":false}"#,
+        ] {
+            assert_eq!(
+                decode_app_event(message),
+                Some(AppEvent::OpenUrls {
+                    urls: Vec::new(),
+                    source_app: None,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_app_and_pressure_messages_are_ignored() {
+        for message in ["", "unknown", "pressure:", "pressure:urgent", "open"] {
+            assert_eq!(decode_app_event(message), None);
+        }
+    }
+
+    #[test]
+    fn activity_and_pressure_messages_match_lifecycle_values() {
+        for (message, event) in [
+            ("active", AppEvent::Active(true)),
+            ("inactive", AppEvent::Active(false)),
+            ("pressure:normal", AppEvent::Pressure(0)),
+            ("pressure:warning", AppEvent::Pressure(1)),
+            ("pressure:critical", AppEvent::Pressure(2)),
+            ("quit", AppEvent::Quit),
+            ("reopen", AppEvent::Reopen),
+            ("littleBay", AppEvent::LittleBay),
+        ] {
+            assert_eq!(decode_app_event(message), Some(event));
+        }
+    }
+
+    #[test]
+    fn window_reports_preserve_negative_origins_and_fractional_points() {
+        let frame = [-1440.5, -200.25, 900.75, 640.125];
+        assert_eq!(
+            decode_window_event("window".into(), "frame", frame),
+            Some(WindowEvent {
+                window_id: "window".into(),
+                kind: WindowEventKind::Frame,
+                frame,
+            })
+        );
+    }
+
+    #[test]
+    fn close_requests_are_distinct_from_closed_windows() {
+        let kinds = ["closeRequest", "close", "unknown"].map(|kind| {
+            decode_window_event("window".into(), kind, [0.; 4]).map(|event| event.kind)
+        });
+        assert_eq!(
+            kinds,
+            [
+                Some(WindowEventKind::CloseRequest),
+                Some(WindowEventKind::Close),
+                None
+            ]
+        );
+    }
+}

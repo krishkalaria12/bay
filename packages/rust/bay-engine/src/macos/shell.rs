@@ -7,6 +7,11 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
+use crate::host::decode_window_event;
+pub use crate::host::{
+    FileAction, LoginItem, PageEvent, WindowEvent, WindowEventKind, WindowFrame, WindowSize,
+};
+
 type Done = unsafe extern "C" fn(*mut c_void, *const c_char);
 type WindowHandler = unsafe extern "C" fn(*const c_char, *const c_char, f64, f64, f64, f64);
 type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
@@ -490,21 +495,6 @@ fn text(ptr: *const c_char) -> String {
 
 // MARK: Windows
 
-/// What a window reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowEventKind {
-    /// It became key.
-    Focus,
-    /// The user moved or sized it.
-    Frame,
-    /// The user closed it; a close the app asked for isn't reported.
-    Close,
-    /// Its close button was clicked: the app closes it, after asking if it has to.
-    CloseRequest,
-    FullscreenEntered,
-    FullscreenExited,
-}
-
 /// Where the traffic lights show (Windows.swift's modes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LightsMode {
@@ -512,14 +502,6 @@ pub enum LightsMode {
     /// Only while the pointer is over the window's top.
     Hover = 1,
     Hidden = 2,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct WindowEvent {
-    pub window_id: String,
-    pub kind: WindowEventKind,
-    /// AppKit's frame: screen points from the bottom-left.
-    pub frame: [f64; 4],
 }
 
 type WindowSink = Box<dyn Fn(WindowEvent)>;
@@ -538,19 +520,8 @@ unsafe extern "C" fn window_event(
     w: f64,
     h: f64,
 ) {
-    let kind = match text(kind).as_str() {
-        "focus" => WindowEventKind::Focus,
-        "frame" => WindowEventKind::Frame,
-        "close" => WindowEventKind::Close,
-        "closeRequest" => WindowEventKind::CloseRequest,
-        "fullscreenEntered" => WindowEventKind::FullscreenEntered,
-        "fullscreenExited" => WindowEventKind::FullscreenExited,
-        _ => return,
-    };
-    let event = WindowEvent {
-        window_id: text(id),
-        kind,
-        frame: [x, y, w, h],
+    let Some(event) = decode_window_event(text(id), &text(kind), [x, y, w, h]) else {
+        return;
     };
     WINDOW_SINK.with(|sink| {
         if let Ok(sink) = sink.try_borrow()
@@ -675,15 +646,6 @@ pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
     unsafe { bay_shell_set_default_browser(context, reply) }
 }
 
-/// The app's login item: opened at login, waiting for the person's approval in System Settings, or neither.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoginItem {
-    Off,
-    On,
-    NeedsApproval,
-    NotFound,
-}
-
 pub fn login_item() -> LoginItem {
     // SAFETY: main thread.
     match unsafe { bay_shell_login_item_status() } {
@@ -753,25 +715,9 @@ pub fn choose_files() -> Vec<String> {
     serde_json::from_str(&json).unwrap_or_default()
 }
 
-/// What can be done with a downloaded file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FileAction {
-    Exists,
-    Open,
-    Reveal,
-    Trash,
-    Copy,
-}
-
 /// Does it to the file at `path`; whether it was done (for `Exists`, whether the file is there).
 pub fn file_action(action: FileAction, path: &str) -> bool {
-    let name = match action {
-        FileAction::Exists => "exists",
-        FileAction::Open => "open",
-        FileAction::Reveal => "reveal",
-        FileAction::Trash => "trash",
-        FileAction::Copy => "copy",
-    };
+    let name = action.host_name();
     let (name, path) = (c(name), c(path));
     // SAFETY: main thread; the strings outlive the call.
     unsafe { bay_shell_file_action(name.as_ptr(), path.as_ptr()) }
@@ -831,7 +777,7 @@ impl ChromeWindow {
     }
 
     /// At `frame` (AppKit's), else cascaded from the frontmost main window; Little Bay centred at `small`'s size.
-    pub fn place(&self, frame: Option<[f64; 4]>, small: Option<Option<[f64; 2]>>) {
+    pub fn place(&self, frame: Option<WindowFrame>, small: Option<Option<WindowSize>>) {
         let [x, y, w, h] = frame.unwrap_or_default();
         let [sw, sh] = small.flatten().unwrap_or_default();
         // SAFETY: a live window, main thread.
@@ -857,7 +803,7 @@ impl ChromeWindow {
     }
 
     /// Grows a temporary picture over this window, then reveals it at its unchanged frame.
-    pub fn grow_picture(&self, from: [f64; 4], png: &[u8]) -> bool {
+    pub fn grow_picture(&self, from: WindowFrame, png: &[u8]) -> bool {
         // SAFETY: the bridge copies the image and frame before returning; this window is live on the main thread.
         unsafe {
             bay_shell_window_grow_picture(self.0.as_ptr(), from.as_ptr(), png.as_ptr(), png.len())
@@ -882,7 +828,7 @@ impl ChromeWindow {
 
     /// The window's opacity: a new one is held clear until its content has drawn.
     /// The window's frame on screen (points from the bottom-left): x, y, width, height.
-    pub fn frame(&self) -> [f64; 4] {
+    pub fn frame(&self) -> WindowFrame {
         let mut out = [0.; 4];
         // SAFETY: a live window, main thread; the bridge writes four values.
         unsafe { bay_shell_window_frame(self.0.as_ptr(), out.as_mut_ptr()) };
@@ -974,12 +920,18 @@ impl Drop for ChromeWindow {
 // MARK: Pages
 
 unsafe extern "C" fn page_event(token: u64, name: *const c_char, json: *const c_char) {
-    let (name, json) = (text(name), text(json));
+    let event = PageEvent {
+        token,
+        name: text(name),
+        json: text(json),
+    };
     PAGE_SINK.with(|sink| {
         if let Ok(sink) = sink.try_borrow()
             && let Some(sink) = sink.as_ref()
         {
-            let _ = catch_unwind(AssertUnwindSafe(|| sink(token, &name, &json)));
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                sink(event.token, &event.name, &event.json)
+            }));
         }
     });
 }

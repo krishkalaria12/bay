@@ -6,12 +6,16 @@ publish.workspace = true
 license.workspace = true
 description = "The desktop app's engine: Chromium (NNCore) started, its windows and tabs, and the input routing GPUI needs."
 
-# Its test binary would link Chrome's framework, which loads only from inside an app bundle. Phase 1 puts the engine's
-# tests on the stand-in engine (docs/gpui-desktop-plan.html, D12).
+# The native library's test binary would load Chrome's framework outside an app bundle. The separate host target
+# tests only portable values and decoding, without referencing the native library.
 [lib]
 name = "bay_engine"
 test = false
 doctest = false
+
+[[test]]
+name = "host"
+path = "src/host.rs"
 
 [dependencies]
 bay-engine-api = { path = "../bay-engine-api" }

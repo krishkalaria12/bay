@@ -13,6 +13,9 @@ use bay_lists as _;
 use bay_plugins as _;
 use bay_switches as _;
 
+use crate::host::decode_app_event;
+pub use crate::host::{AppEvent, HotKeyStatus, SystemState};
+
 type Launched = unsafe extern "C" fn(context: *mut c_void);
 type VoidSuper = unsafe extern "C" fn(thunk: *mut c_void);
 type BoolSuper = unsafe extern "C" fn(thunk: *mut c_void) -> bool;
@@ -398,26 +401,6 @@ pub mod swift;
 pub mod system;
 pub mod webkit;
 
-/// What the app hears of itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AppEvent {
-    /// A quit was asked for (⌘Q, the Dock, logout): save, then `reply_terminate`.
-    Quit,
-    /// The Dock icon was clicked with no window open.
-    Reopen,
-    /// The app came to the front, or went out of use (resigned, or the screen locked).
-    Active(bool),
-    /// The Mac's memory pressure: 0 normal, 1 warning, 2 critical.
-    Pressure(u8),
-    /// Links from another app, and that app's bundle id when the Mac says.
-    OpenUrls {
-        urls: Vec<String>,
-        source_app: Option<String>,
-    },
-    /// Little Bay's shortcut or menu bar button, from any app.
-    LittleBay,
-}
-
 type AppSink = Box<dyn Fn(AppEvent)>;
 
 thread_local! {
@@ -426,30 +409,8 @@ thread_local! {
 
 unsafe extern "C" fn app_event(kind: *const c_char) {
     let kind = text(kind);
-    let event = match kind.as_str() {
-        open if open.starts_with("open:") => {
-            let batch: serde_json::Value = serde_json::from_str(&open[5..]).unwrap_or_default();
-            AppEvent::OpenUrls {
-                urls: batch["urls"]
-                    .as_array()
-                    .map(|urls| {
-                        urls.iter()
-                            .filter_map(|u| u.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                source_app: batch["sourceApp"].as_str().map(str::to_owned),
-            }
-        }
-        "littleBay" => AppEvent::LittleBay,
-        "quit" => AppEvent::Quit,
-        "reopen" => AppEvent::Reopen,
-        "active" => AppEvent::Active(true),
-        "inactive" => AppEvent::Active(false),
-        "pressure:normal" => AppEvent::Pressure(0),
-        "pressure:warning" => AppEvent::Pressure(1),
-        "pressure:critical" => AppEvent::Pressure(2),
-        _ => return,
+    let Some(event) = decode_app_event(&kind) else {
+        return;
     };
     APP_SINK.with(|sink| {
         if let Ok(sink) = sink.try_borrow()
@@ -471,14 +432,6 @@ pub fn on_app_event(handler: impl Fn(AppEvent) + 'static) {
 pub fn set_little_bay_menu_bar(on: bool) {
     // SAFETY: main thread.
     unsafe { bay_engine_little_bay_menu_bar(on) }
-}
-
-/// Whether Little Bay's shortcut is the app's: none chosen, registered, or held by another app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HotKeyStatus {
-    Off,
-    Ok,
-    Taken,
 }
 
 /// Registers Little Bay's global shortcut (a Mac key code and its modifiers: "command", "option", "control",
@@ -506,11 +459,23 @@ pub fn set_little_bay_hot_key(shortcut: Option<(u16, &[String])>) -> HotKeyStatu
 }
 
 /// The Mac's memory (bytes), and whether it's in Low Power Mode or on battery.
+/// Kept as a tuple for existing callers; [`read_system_state`] returns named host values.
 pub fn system_state() -> (u64, bool, bool) {
-    let (mut memory, mut low_power, mut on_battery) = (0u64, false, false);
+    read_system_state().into()
+}
+
+/// Reads the native memory and power facts for the app's lifecycle policy.
+pub fn read_system_state() -> SystemState {
+    let mut state = SystemState::default();
     // SAFETY: plain out-parameters, main thread.
-    unsafe { bay_engine_system_state(&mut memory, &mut low_power, &mut on_battery) };
-    (memory, low_power, on_battery)
+    unsafe {
+        bay_engine_system_state(
+            &mut state.memory_bytes,
+            &mut state.low_power,
+            &mut state.on_battery,
+        )
+    };
+    state
 }
 
 /// Quits: the app's quit flow (AppEvent::Quit) follows.
