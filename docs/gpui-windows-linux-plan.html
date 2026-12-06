@@ -717,8 +717,22 @@
               checkout; native Windows/Linux execution remains scheduled for Phase 5.
             </p>
             <p>
-              Phase 0 remains in progress. The remaining Swift-dependent UI modules are still macOS-gated. Windows/Linux native hosting, service/menu backends
-              and the full UI enablement follow in later chunks; this foundation does not yet run the app on those platforms.
+              <strong>Shared UI adapters integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/a0862b3e3"><code>a0862b3e3</code></a> defines portable service routes and host values;
+              <a href="https://github.com/krishkalaria12/bay/commit/db1e4d103"><code>db1e4d103</code></a> removes shared UI module gates, introduces capability
+              adapters and converts asynchronous native callers while retaining the macOS implementation. Shared file/notification logic now lives in
+              <code>desktop</code>. Apple integration stays gated, and unavailable capabilities preserve stored preferences.
+              <a href="https://github.com/krishkalaria12/bay/commit/d0f4e4d39"><code>d0f4e4d39</code></a> records the
+              <a href="../packages/rust/bay-app/src/platform/SERVICES.md">complete service inventory and remaining gaps</a>, including 97 literal call/event
+              names.
+            </p>
+            <p>
+              Facade validation passed workspace formatting, strict Clippy, repository checks, 1,208 Rust tests with one ignored, and the macOS app-profile
+              build. Windows checking stopped in SQLite before reaching the app because the Windows SDK headers were unavailable; Linux cross-checking was not
+              run without its C toolchain. The build-script relocation fix in
+              <a href="https://github.com/krishkalaria12/bay/commit/1a92d760c"><code>1a92d760c</code></a> reads Cargo's runtime checkout path; its regression
+              passed again in the integration worktree. Phase 0 and Phase 2 remain in progress pending the Chromium host companion, native service/menu
+              extraction and page-operation wiring. Shared module enablement alone does not establish a Windows/Linux UI build or native run.
             </p>
             <p class="deliverable">
               <strong>Deliverable:</strong> one shared app and widget implementation, with explicit macOS, Windows and Linux host modules and Cargo
