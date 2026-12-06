@@ -8,6 +8,8 @@ mod app;
 #[cfg(target_os = "macos")]
 mod ask;
 #[cfg(target_os = "macos")]
+mod bench;
+#[cfg(target_os = "macos")]
 mod boosts;
 #[cfg(target_os = "macos")]
 mod calendar;

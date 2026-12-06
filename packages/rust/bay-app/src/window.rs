@@ -1014,6 +1014,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::bench::rendered(&self.id, window, cx);
         let theme = self.theme(window, cx);
         crate::boosts::follow(self, &theme, cx);
         if theme.glass != self.see_through {
