@@ -98,6 +98,15 @@ fn placeholder(section: Section) -> String {
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let form = form_colors(theme.dark);
         let title = div()
             .flex_none()
@@ -112,7 +121,7 @@ impl Render for LibraryPage {
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(&theme.card));
+            .line_height(gpui::relative(1.2));
         if !public {
             return page
                 .p(px(24.))
@@ -132,7 +141,7 @@ impl Render for LibraryPage {
         let action: Option<AnyElement> = match section {
             Section::Media => Some(
                 button("library-import", "Import Images…", false, &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.5))
+                    .when(!loaded_ok, |d| d.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !loaded_ok {
                             return;
@@ -149,8 +158,8 @@ impl Render for LibraryPage {
                     .into_any_element(),
             ),
             Section::Easels => Some(
-                button("library-new-easel", "New Easel", false, &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.5))
+                crate::pages::icon_text_button("library-new-easel", "New Easel", "plus", &theme)
+                    .when(!loaded_ok, |d| d.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if loaded_ok {
                             super::new_easel(&this.shell, &this.window_id, "Untitled Easel", cx);
@@ -173,8 +182,9 @@ impl Render for LibraryPage {
             .child(if !compact && searchable {
                 div()
                     .flex_1()
+                    .max_w(px(480.))
                     .ml(px(8.))
-                    .child(div().max_w(px(480.)).child(search))
+                    .child(search)
                     .into_any_element()
             } else {
                 div().flex_1().into_any_element()

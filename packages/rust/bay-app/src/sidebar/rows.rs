@@ -9,10 +9,10 @@ use gpui::{
     WeakEntity, Window, div, img, prelude::*, px, rgb,
 };
 
-use super::{DragGhost, SidebarDrag, menus, space_glyph, tab_title};
+use super::{SidebarDrag, menus, space_glyph, tab_title};
 use crate::app::{Shell, update_store};
 use crate::tokens::{group_color, sidebar_tokens};
-use crate::window::{BrowserWindow, layout};
+use crate::window::BrowserWindow;
 
 const SLEEPING_OPACITY: f32 = 0.45;
 
@@ -20,11 +20,12 @@ const SLEEPING_OPACITY: f32 = 0.45;
 pub struct RowContext {
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
-    window_id: String,
+    pub(super) window_id: String,
     /// Another space than the window's (a neighbour the pager shows).
     space_id: Option<String>,
     theme: Theme,
     width: f32,
+    metrics: bay_runtime::sidebar::Metrics,
     active: Option<String>,
     selection: Vec<String>,
     keyboard_row: Option<String>,
@@ -34,8 +35,12 @@ pub struct RowContext {
     into: Option<String>,
     renaming: Option<String>,
     rename_field: Entity<bay_widgets::text_input::TextInput>,
-    /// Tabs whose page is out of memory (asleep): their icons dim.
-    asleep: Vec<String>,
+    folds: std::collections::HashMap<String, f64>,
+    highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,
+    hovered_tile: Option<String>,
+    pressed_tile: Option<String>,
+    badges: bay_runtime::sidebar_tiles::Badges,
+    drag: bay_runtime::sidebar_drag::Motion,
 }
 
 impl RowContext {
@@ -48,22 +53,47 @@ impl RowContext {
         let shell = view.shell.read(cx);
         let b = &shell.store;
         let target = view.sidebar.target.clone();
-        let layout = super::sidebar_layout(
-            b,
+        let layout = super::layouts::layout(
+            shell,
             &view.id,
             None,
             super::inner_width(width) as f64,
-            super::field_shown(b, &view.id),
+            false,
         );
         let (line_before, line_after) = match target.as_ref().and_then(|t| t.gap_before.clone()) {
             Some(tail) if tail.starts_with("tail:") => (None, tail_row(&layout.rows, &tail)),
             other => (other, None),
         };
-        let asleep = b
-            .tabs
-            .values()
-            .filter(|t| !t.url.is_empty() && shell.is_asleep(&t.id))
-            .map(|t| t.id.clone())
+        let folds = b
+            .groups
+            .keys()
+            .map(|id| format!("g:{id}"))
+            .chain(b.pinned_folders.keys().map(|id| format!("f:{id}")))
+            .chain(std::iter::once("fold:pinned".to_owned()))
+            .filter_map(|key| {
+                view.sidebar
+                    .rows
+                    .progress(&key, crate::motion::now())
+                    .map(|p| (key, p))
+            })
+            .collect();
+        let active = b.active_tab_id(&view.id, None);
+        let highlights = layout
+            .rows
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. }))
+            .filter_map(|r| {
+                let selected = active.as_ref().is_some_and(|id| r.tab_ids.contains(id));
+                view.sidebar
+                    .rows
+                    .highlight(
+                        &r.tab_ids,
+                        selected,
+                        crate::motion::now(),
+                        cx.reduce_motion(),
+                    )
+                    .map(|highlight| (r.key.clone(), highlight))
+            })
             .collect();
         Self {
             view: cx.entity().downgrade(),
@@ -72,7 +102,8 @@ impl RowContext {
             space_id: None,
             theme: theme.clone(),
             width,
-            active: b.active_tab_id(&view.id, None),
+            metrics: bay_runtime::sidebar::metrics(b),
+            active,
             selection: b.selection.get(&view.id).cloned().unwrap_or_default(),
             keyboard_row: view.sidebar.keyboard_row.clone(),
             line_before,
@@ -80,7 +111,12 @@ impl RowContext {
             into: target.and_then(|t| t.into),
             renaming: view.sidebar.renaming.clone(),
             rename_field: view.rename_field.clone(),
-            asleep,
+            folds,
+            highlights,
+            hovered_tile: view.sidebar.hovered_tile.clone(),
+            pressed_tile: view.sidebar.pressed_tile.clone(),
+            drag: view.sidebar.drag.motion.clone(),
+            badges: view.sidebar.badges.clone(),
         }
     }
 
@@ -101,12 +137,21 @@ impl RowContext {
                 ids,
                 columns,
                 tile_width,
-            } => self.tiles(ids, *columns, *tile_width, cx),
+            } => self.tiles(ids, *columns, *tile_width, window, cx),
             RowKind::SpaceTitle => self.space_title(cx),
             RowKind::Tab(id) => self.tab(r, id, cx),
             RowKind::Split { id, tabs } => self.split(r, id, tabs, cx),
             RowKind::Group { id, collapsed } => self.group(r, id, *collapsed, cx),
             RowKind::Folder { id, collapsed } => self.folder(r, id, *collapsed, cx),
+            RowKind::EmptyFolder => div()
+                .h(px(self.metrics.row as f32))
+                .pl(px(9.))
+                .flex()
+                .items_center()
+                .text_size(px(13.))
+                .text_color(color(&self.theme.text_tertiary))
+                .child("Drag tabs here")
+                .into_any_element(),
             RowKind::Divider => crate::tidy::divider::divider(
                 &self.shell,
                 &self.window_id,
@@ -141,14 +186,10 @@ impl RowContext {
             _ => None,
         };
         let row_y = r.y as f32;
-        let view = self.view.clone();
         div()
             .id(SharedString::from(format!("wrap:{}", r.key)))
             .when_some(hover, |d, target| {
-                d.on_hover(move |hovered, _, cx| {
-                    let target = target.clone();
-                    let _ = view.update(cx, |this, cx| this.row_hover(target, row_y, *hovered, cx));
-                })
+                super::hover::watch(d, self.view.clone(), target, row_y)
             })
             .relative()
             .w_full()
@@ -182,6 +223,43 @@ impl RowContext {
             .into_any_element()
     }
 
+    /// ClosingTabRow keeps the deleted tab's label, icon and selection while its room closes.
+    pub fn closing(
+        &self,
+        tab: &bay_state::model::Tab,
+        active: bool,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        let icon = if let Some(icon) = &tab.custom_icon {
+            custom_icon(icon, self.metrics.icon as f32, None, &self.theme)
+        } else {
+            let profile = self.shell.read(cx).store.engine_profile(&tab.space_id);
+            let image = self
+                .shell
+                .update(cx, |shell, _| {
+                    shell
+                        .engine
+                        .favicon(&profile, &tab.url, tab.favicon.as_deref())
+                })
+                .or_else(|| crate::engine::bundled::site_icon(&tab.url, self.theme.dark));
+            match image {
+                Some(image) => img(image)
+                    .size(px(self.metrics.icon as f32))
+                    .rounded(px(3.))
+                    .into_any_element(),
+                None if tab.url.is_empty() => {
+                    super::tab_icon::new_tab_mark(self.metrics.icon as f32, self.theme.dark)
+                }
+                None => super::tab_icon::fallback(&tab.url, self.metrics.icon as f32, &self.theme),
+            }
+        };
+        self.row_frame(&format!("closing:{}", tab.id), active)
+            .pointer_events_none()
+            .child(icon)
+            .child(label(&tab_title(tab)))
+            .into_any_element()
+    }
+
     /// A live folder's block (crate::live::block), its stray tabs drawn as tab rows.
     fn live_folder(&self, r: &Row, folder_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
         let layout =
@@ -201,7 +279,7 @@ impl RowContext {
                     parent: None,
                     indent: 0.,
                     y: r.y,
-                    height: layout::ROW_HEIGHT as f64,
+                    height: self.metrics.row,
                     tab_ids: vec![tab.clone()],
                 };
                 let el = self.tab(&row, &tab, cx);
@@ -222,49 +300,23 @@ impl RowContext {
         crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
 
-    fn favicon(&self, tab_id: &str, size: f32, cx: &mut Context<BrowserWindow>) -> AnyElement {
-        let (profile, url, icon, custom) = {
-            let b = &self.shell.read(cx).store;
-            match b.tabs.get(tab_id) {
-                Some(t) => (
-                    b.engine_profile(&t.space_id),
-                    t.url.clone(),
-                    t.favicon.clone(),
-                    t.custom_icon.clone(),
-                ),
-                None => return div().size(px(size)).into_any_element(),
-            }
-        };
-        // A tab's own icon (a symbol or an emoji) before its page's.
-        if let Some(custom) = custom {
-            return space_glyph(Some(&custom), "", size, &self.theme);
-        }
-        let image = self.shell.update(cx, |shell, _| {
-            shell.engine.favicon(&profile, &url, icon.as_deref())
-        });
-        let dim = self.asleep.iter().any(|a| a == tab_id);
-        let el: AnyElement = match image {
-            Some(image) => img(image).size(px(size)).rounded(px(3.)).into_any_element(),
-            None if url.is_empty() => Icon::new("plus.square.dashed")
-                .size(size - 2.)
-                .color(color(&self.theme.icon))
-                .into_any_element(),
-            None => Icon::new("globe")
-                .size(size - 2.)
-                .color(color(&self.theme.icon))
-                .into_any_element(),
-        };
-        let mark = crate::page_engines::view::mark(self.shell.read(cx), &self.theme, tab_id, size);
-        div()
-            .relative()
-            .size(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(dim, |d| d.opacity(SLEEPING_OPACITY))
-            .child(el)
-            .children(mark)
-            .into_any_element()
+    pub(crate) fn favicon(
+        &self,
+        tab_id: &str,
+        size: f32,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        self.favicon_inner(tab_id, size, true, cx)
+    }
+
+    fn favicon_inner(
+        &self,
+        tab_id: &str,
+        size: f32,
+        custom: bool,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
+        tab_favicon(&self.shell, &self.theme, tab_id, size, custom, cx)
     }
 
     /// The handlers every tab row and tile shares: a click (⌘ and ⇧ select), a middle click closes, a right click opens
@@ -287,7 +339,9 @@ impl RowContext {
         );
         let selection = self.selection.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
+        let drag_view = self.view.clone();
         let ghost = (
             SharedString::from(title.to_owned()),
             color(&self.theme.panel),
@@ -321,13 +375,16 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&s3, &w2, &t3, cx);
         })
-        .on_drag(drag, move |_, _, window, cx| {
+        .drag_threshold(4.)
+        .on_drag(drag, move |drag, grab, window, cx| {
+            if tile {
+                let _ = drag_view.update(cx, |view, cx| {
+                    view.sidebar.pressed_tile = None;
+                    cx.notify();
+                });
+            }
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-            cx.new(|_| DragGhost {
-                title: ghost.0.clone(),
-                fill: ghost.1,
-                text: ghost.2,
-            })
+            super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
         })
     }
 
@@ -336,6 +393,7 @@ impl RowContext {
         ids: &[String],
         columns: usize,
         tile_width: f64,
+        window: &mut Window,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -347,61 +405,165 @@ impl RowContext {
                 let selected = self.active.as_deref() == Some(id.as_str());
                 let multi = self.selection.contains(id);
                 let keyboard = self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str());
-                let (title, away, unread, meeting) = {
+                let (title, away, unread, meeting, sound) = {
                     let b = &self.shell.read(cx).store;
                     let t = b.tabs.get(id);
                     let badges = b
                         .settings
                         .value("unreadBadges")
                         .is_none_or(|v| v.as_bool() != Some(false));
+                    let playing = b.live.get(id).is_some_and(|l| l.playing_audio);
                     (
                         t.map(tab_title).unwrap_or_default(),
                         t.is_some_and(bay_state::store::away_from_pin),
                         t.filter(|_| badges)
                             .and_then(|t| bay_runtime::unread::unread_from_title(&t.url, &t.title)),
                         t.and_then(|t| crate::calendar::badge_text(t, b.now())),
+                        t.and_then(|t| {
+                            if t.muted {
+                                Some("speaker.slash.fill")
+                            } else {
+                                playing.then_some("speaker.wave.2.fill")
+                            }
+                        }),
                     )
                 };
-                let icon = self.favicon(id, 16., cx);
+                let glass = theme.glass && window.liquid_glass_available();
+                let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
+                let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
+                let badge = self.badges.value(id, crate::motion::now()) as f32;
+                let selected_tile = selected.then(|| {
+                    let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
+                    let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
+                    let image = if tab.custom_icon.is_none() {
+                        let profile = self.shell.read(cx).store.engine_profile(&tab.space_id);
+                        self.shell.update(cx, |shell, _| shell.engine.favicon(&profile, &tab.url, tab.favicon.as_deref()))
+                            .or_else(|| crate::engine::bundled::site_icon(&tab.url, theme.dark))
+                    } else { None };
+                    super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme, glass)
+                }).flatten();
+                let icon = self.favicon(id, self.metrics.icon as f32, cx);
                 let icon =
                     crate::media::badged(icon, self.shell.read(cx), id, 16., true, theme.dark);
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
+                let tokens = sidebar_tokens(theme.dark);
+                let (back_shell, back_tab) = (self.shell.clone(), id.clone());
+                // PinnedGrid.tsx PinnedTile: the shown tile is a raised card (a dark rim round a light fill with a
+                // brighter top edge); the others rest on a faint fill and hairline.
                 let tile = div()
                     .id(SharedString::from(format!("tile:{id}")))
+                    .group("tile")
                     .relative()
                     .w(px(tile_width as f32))
-                    .h(px(layout::PINNED_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .h(px(self.metrics.tile as f32))
                     .rounded(px(10.))
                     .role(Role::Tab)
+                    .aria_selected(selected)
+                    .when(self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str()), |tile| tile.aria_active_descendant())
                     .aria_label(SharedString::from(title.clone()))
-                    .when(selected, |t| {
-                        t.bg(color(&theme.pinned_selected_fill))
-                            .border(px(1.))
-                            .border_color(color(&theme.pinned_selected_rim))
-                            .shadow_sm()
+                    .map(|t| {
+                        if glass {
+                            let fill = if selected { &theme.pinned_selected_fill } else if pressed { &theme.tab_pressed } else if hovered || multi { &theme.tab_hover } else { &theme.pinned_resting };
+                            return t.flex().items_center().justify_center()
+                                .child(gpui::liquid_glass().absolute().inset_0().corner_radius(px(10.)).tint(color(&bay_widgets::glass_tint(theme, fill, selected && !pressed, theme.dark))).pointer_events_none())
+                                .when_some(selected_tile, |t, (image, _)| t.child(div().absolute().inset_0().child(img(image).size_full()).pointer_events_none()))
+                                .when(multi && !selected, |t| t.child(div().absolute().inset_0().rounded(px(10.)).border(px(1.)).border_color(tokens.drag_border).pointer_events_none()))
+                                .child(icon);
+                        }
+                        if let Some((image, template)) = selected_tile {
+                            return t.flex().items_center().justify_center()
+                                .child(div().absolute().inset_0().rounded(px(10.)).overflow_hidden().child(img(image).size_full()).pointer_events_none())
+                                .when(!template, |t| t.child(icon));
+                        }
+                        if !selected {
+                            return t
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(color(if multi {
+                                    &theme.tab_hover
+                                } else {
+                                    &theme.pinned_resting
+                                }))
+                                .border(px(if multi { 1. } else { 0.5 }))
+                                .border_color(if multi {
+                                    tokens.drag_border
+                                } else {
+                                    color(&theme.pinned_resting_stroke)
+                                })
+                                .hover(|t| t.bg(color(&theme.tab_hover)))
+                                .active(|t| t.bg(color(&theme.tab_pressed)))
+                                .child(icon);
+                        }
+                        t.p(px(1.))
+                            .bg(color(&theme.pinned_selected_rim))
+                            .shadow(vec![gpui::BoxShadow {
+                                color: if theme.dark {
+                                    gpui::hsla(0., 0., 1., 0.15)
+                                } else {
+                                    gpui::hsla(0., 0., 0., 0.12)
+                                },
+                                offset: gpui::point(px(0.), px(0.5)),
+                                blur_radius: px(1.5),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .child(
+                                div()
+                                    .size_full()
+                                    .rounded(px(9.))
+                                    .bg(color(&theme.pinned_selected_fill))
+                                    .border_t(px(1.))
+                                    .border_color(color(&theme.pinned_selected_outline))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon),
+                            )
                     })
-                    .when(!selected, |t| {
-                        t.bg(color(&theme.pinned_resting))
-                            .border(px(1.))
-                            .border_color(color(&theme.pinned_resting_stroke))
-                            .hover(|t| t.bg(color(&theme.tab_hover)))
-                    })
-                    .when(multi && !selected, |t| t.border_color(color(&theme.accent)))
-                    .when(keyboard, |t| t.border(px(2.)).border_color(accent))
-                    .child(icon)
-                    .when(away, |t| {
-                        // Away from its pinned page: a badge to go back (PinnedGrid's back-to-pin badge).
+                    .when(keyboard, |t| {
                         t.child(
                             div()
                                 .absolute()
-                                .top(px(4.))
-                                .right(px(4.))
-                                .size(px(6.))
+                                .inset_0()
+                                .rounded(px(10.))
+                                .border(px(2.))
+                                .border_color(accent),
+                        )
+                    })
+                    .when(away || badge.abs() > 0.001, |t| {
+                        // Away from its pinned page: the way back, in the top right (PinnedGrid's back-to-pin badge).
+                        t.child(
+                            div()
+                                .id(SharedString::from(format!("back-to-pin:{id}")))
+                                .absolute()
+                                .top(px(3.))
+                                .right(px(3.))
+                                .size(px(14.))
+                                .opacity(badge.clamp(0., 1.))
+                                .scale((0.4 + 0.6 * badge).max(0.01))
+                                .when(!away, |d| d.pointer_events_none())
                                 .rounded_full()
-                                .bg(color(&theme.text_secondary)),
+                                .bg(tokens.badge)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .role(Role::Button)
+        .focusable().tab_stop(true).keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                                .aria_label("Back to Pinned URL")
+                                .tooltip(bay_widgets::tooltip("Back to Pinned URL (⌘↩)"))
+                                .child(
+                                    Icon::new("arrow.uturn.backward")
+                                        .size(7.)
+                                        .weight(700)
+                                        .color(tokens.badge_glyph),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let t = back_tab.clone();
+                                    update_store(&back_shell, cx, |b| b.return_to_pinned_url(&t));
+                                }),
                         )
                     })
                     .when_some(unread, |t, unread| {
@@ -409,6 +571,15 @@ impl RowContext {
                     })
                     .when_some(meeting, |t, text| {
                         t.child(crate::calendar::preview::badge(text, theme))
+                    })
+                    .when_some(sound, |t, symbol| {
+                        t.child(
+                            div().absolute().bottom(px(3.)).right(px(4.)).child(
+                                div().w(px(12.)).h(px(10.)).flex().items_center().justify_center().child(
+                                    Icon::new(symbol).size(8.).color(color(&theme.text_secondary)),
+                                ),
+                            ),
+                        )
                     })
                     .when(line, |t| {
                         t.child(
@@ -421,7 +592,25 @@ impl RowContext {
                                 .bg(accent),
                         )
                     });
-                self.tab_handlers(tile, id, &title, true).into_any_element()
+                let tile_view = self.view.clone();
+                let hover_id = id.clone();
+                let press_view = self.view.clone();
+                let press_id = id.clone();
+                let tile = tile.child(super::hover::tile_anchor(&self.window_id, id)).on_hover(move |hovered, _, cx| {
+                    let _ = tile_view.update(cx, |view, cx| {
+                        if *hovered { view.sidebar.hovered_tile = Some(hover_id.clone()); }
+                        else if view.sidebar.hovered_tile.as_ref() == Some(&hover_id) { view.sidebar.hovered_tile = None; }
+                        view.tile_hover(&hover_id, *hovered, cx);
+                        cx.notify();
+                    });
+                }).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let _ = press_view.update(cx, |view, cx| { view.sidebar.pressed_tile = Some(press_id.clone()); cx.notify(); });
+                });
+                super::dev::record(|| serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
+                let cell=self.drag.cell(&format!("t:{id}"),tile_width,crate::motion::now());
+                div().relative().flex_none().w(px(cell.width as f32)).h(px(self.metrics.tile as f32)).ml(px(cell.lead as f32)).mr(px(if cell.source {-6.}else{0.})).overflow_hidden().opacity(if cell.source {0.}else{1.})
+                    .child(self.tab_handlers(tile,id,&title,true))
+                    .child(super::drag_motion::anchor(&self.window_id,&format!("t:{id}"),0.,0.,0.)).into_any_element()
             })
             .collect();
         let tail = self.line_after.as_deref() == Some("tiles");
@@ -431,7 +620,7 @@ impl RowContext {
             .gap(px(bay_runtime::sidebar::TILE_GAP as f32))
             .children(cells)
             .when(tail, |d| {
-                d.child(div().w(px(2.)).h(px(layout::PINNED_HEIGHT)).bg(accent))
+                d.child(div().w(px(2.)).h(px(self.metrics.tile as f32)).bg(accent))
             })
             .into_any_element()
     }
@@ -458,7 +647,7 @@ impl RowContext {
         div()
             .id("space-title")
             .group("space-title")
-            .h(px(layout::ROW_HEIGHT))
+            .h(px(self.metrics.row as f32))
             .pl(px(8.))
             .pr(px(4.))
             .flex()
@@ -467,6 +656,10 @@ impl RowContext {
             .rounded(px(10.))
             .hover(|d| d.bg(color(&theme.tab_hover)))
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{} {name}",
                 if folded { "Expand" } else { "Fold" }
@@ -477,7 +670,12 @@ impl RowContext {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(space_glyph(icon.as_deref(), &name, 16., theme)),
+                    .child(space_glyph(
+                        icon.as_deref(),
+                        &name,
+                        self.metrics.icon as f32 - 2.,
+                        theme,
+                    )),
             )
             .child(
                 div()
@@ -488,29 +686,55 @@ impl RowContext {
                     .text_ellipsis()
                     .text_size(px(13.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(color(&theme.text_primary))
                     .child(SharedString::from(name.clone())),
             )
             .child(
-                Icon::new(if folded {
-                    "chevron.right"
-                } else {
-                    "chevron.down"
-                })
-                .size(9.)
-                .color(color(&theme.text_secondary)),
+                div()
+                    .size(px(12.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("chevron.down")
+                            .rotated(
+                                ((self.folds.get("fold:pinned").copied().unwrap_or(if folded {
+                                    0.
+                                } else {
+                                    1.
+                                }) - 1.)
+                                    * std::f64::consts::FRAC_PI_2)
+                                    as f32,
+                            )
+                            .size(9.)
+                            .color(color(&theme.text_secondary)),
+                    ),
             )
             .child(
+                // Its fill shows while the title row is hovered (SpaceTitle.tsx), not only the button.
                 div()
                     .id("space-menu")
                     .w(px(26.))
                     .h(px(22.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(7.))
-                    .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                    .group_hover("space-title", |d| {
+                        let mut fill = sidebar_tokens(theme.dark).group_title;
+                        fill.a *= 0.12;
+                        d.bg(fill)
+                    })
+                    .active(|d| d.bg(color(&theme.tab_pressed)))
                     .role(Role::Button)
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                     .aria_label(SharedString::from(format!("{name} menu")))
+                    .tooltip(bay_widgets::tooltip("Space menu"))
                     .child(
                         Icon::new("ellipsis")
                             .size(12.)
@@ -546,86 +770,152 @@ impl RowContext {
             .into_any_element()
     }
 
+    /// A row's surface (TabRow.tsx TabRowBody's Surface): 9 in at its start, 6 at its end, its fill by state.
     fn row_frame(&self, key: &str, selected: bool) -> Stateful<Div> {
+        self.row_frame_with(key, selected, 0.5)
+    }
+
+    /// `row_frame` with the active fill's border this wide (a split row's is 1).
+    fn row_frame_with(&self, key: &str, selected: bool, border: f32) -> Stateful<Div> {
         let theme = &self.theme;
         let keyboard = self.keyboard_row.as_deref() == Some(key);
         let into = self.into.as_deref().is_some_and(|i| key.ends_with(i));
-        div()
+        let frame = div()
             .id(SharedString::from(key.to_owned()))
             .group("row")
-            .h(px(layout::ROW_HEIGHT))
+            .relative()
+            .h(px(self.metrics.row as f32))
             .w_full()
             .pl(px(9.))
             .pr(px(6.))
             .flex()
             .items_center()
-            .gap(px(5.))
             .rounded(px(10.))
             .text_size(px(13.))
             .text_color(color(&theme.text_tab))
             .when(selected, |row| {
-                row.bg(color(&theme.tab_selected))
-                    .text_color(color(&theme.tab_selected_text))
-                    .border(px(0.5))
-                    .border_color(color(&theme.tab_selected_border[0]))
-                    .shadow_sm()
+                row.text_color(color(&theme.tab_selected_text))
+            })
+            .when(selected || self.highlights.contains_key(key), |row| {
+                let motion = self.highlights.get(key);
+                let offset = motion.map_or(0., |h| h.offset) as f32;
+                row.child(
+                    selected_fill(
+                        div()
+                            .id("active-fill")
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(offset))
+                            .bottom(px(-offset))
+                            .rounded(px(10.))
+                            .pointer_events_none(),
+                        theme,
+                        border,
+                    )
+                    .opacity(motion.map_or(1., |h| h.opacity) as f32),
+                )
             })
             .when(!selected && key != "new-tab", |row| {
                 row.hover(|row| row.bg(color(&theme.tab_hover)))
                     .active(|row| row.bg(color(&theme.tab_pressed)))
             })
-            .when(into, |row| row.bg(color(&theme.tab_pressed)))
-            .when(keyboard, |row| {
-                row.border(px(2.)).border_color(color(&theme.accent))
-            })
+            .when(into, |row| row.bg(color(&theme.tab_pressed)));
+        keyboard_ring(
+            frame.when(keyboard, |row| row.aria_active_descendant()),
+            keyboard,
+            theme,
+        )
     }
 
     fn tab(&self, r: &Row, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
         let theme = &self.theme;
-        let (tab, live) = {
+        // What the row shows of its tab, read without copying the tab.
+        let (title, is_row, is_unloaded, muted, loading, playing) = {
             let b = &self.shell.read(cx).store;
-            match b.tabs.get(tab_id) {
-                Some(t) => (t.clone(), b.live.get(tab_id).cloned().unwrap_or_default()),
-                None => return div().into_any_element(),
-            }
+            let Some(t) = b.tabs.get(tab_id) else {
+                return div().into_any_element();
+            };
+            let live = b.live.get(tab_id);
+            (
+                tab_title(t),
+                t.is_row(),
+                t.is_unloaded(),
+                t.muted,
+                live.is_some_and(|l| l.is_loading),
+                live.is_some_and(|l| l.playing_audio),
+            )
         };
-        let title = tab_title(&tab);
         let selected = self.active.as_deref() == Some(tab_id);
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
-        let icon = self.favicon(tab_id, 16., cx);
+        let icon = self.favicon(tab_id, self.metrics.icon as f32, cx);
         let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
-        let (close_symbol, close_label) = match (tab.is_row(), tab.is_unloaded()) {
-            (false, _) => ("xmark", "Close Tab"),
+        let (close_symbol, close_label) = match (is_row, is_unloaded) {
+            (false, _) => ("xmark", "Close Tab (⌘W)"),
             (true, true) => ("xmark", "Remove Pinned Tab"),
-            (true, false) => ("minus", "Unload Tab"),
+            (true, false) => ("minus", "Unload Tab (⌘W)"),
         };
         let (close, mute) = (self.shell.clone(), self.shell.clone());
-        let (t_close, t_mute) = (tab.id.clone(), tab.id.clone());
-        let unloaded = tab.is_row() && tab.is_unloaded();
+        let (t_close, t_mute) = (tab_id.to_owned(), tab_id.to_owned());
+        let unloaded = is_row && is_unloaded;
         let tokens = sidebar_tokens(theme.dark);
+        let close_button = icon_button(format!("close:{tab_id}"), close_symbol, close_label, theme)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let t = t_close.clone();
+                update_store(&close, cx, |b| {
+                    if unloaded {
+                        b.remove_tab(&t)
+                    } else {
+                        b.close_tab(&t)
+                    }
+                });
+            });
+        let spinner = (loading && !renaming).then(|| {
+            div().mr(px(2.)).child(
+                Icon::new("circle.dotted")
+                    .size(12.)
+                    .color(color(&theme.text_secondary)),
+            )
+        });
         let frame = self
             .row_frame(&r.key, selected)
             .role(Role::Tab)
+            .aria_selected(selected)
             .aria_label(SharedString::from(title.clone()))
             .when(multi, |row| {
-                row.bg(tokens.separator)
+                row.bg(tokens.multi_selected)
                     .border(px(0.5))
-                    .border_color(tokens.separator)
+                    .border_color(tokens.multi_selected_stroke)
+                    .pl(px(8.5))
+                    .pr(px(5.5))
             })
             .child(icon)
-            .when(live.playing_audio || tab.muted, |row| {
+            .when(playing || muted, |row| {
                 row.child(
                     div()
                         .id(SharedString::from(format!("mute:{tab_id}")))
-                        .ml(px(2.))
-                        .tooltip(bay_widgets::tooltip(if tab.muted {
+                        .role(Role::Button)
+                        .aria_label(if muted { "Unmute Site" } else { "Mute Site" })
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                        .ml(px(6.))
+                        .w(px(18.))
+                        .h(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(bay_widgets::tooltip(if muted {
                             "Unmute Site"
                         } else {
                             "Mute Site"
                         }))
                         .child(
-                            Icon::new(if tab.muted {
+                            Icon::new(if muted {
                                 "speaker.slash"
                             } else {
                                 "speaker.wave.2"
@@ -647,54 +937,15 @@ impl RowContext {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .ml(px(5.))
                     .key_context("RenameField")
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
                 label(&title).into_any_element()
             })
-            .when(live.is_loading && !renaming, |row| {
-                row.child(
-                    div().group_hover("row", |d| d.invisible()).child(
-                        Icon::new("circle.dotted")
-                            .size(12.)
-                            .color(color(&theme.text_secondary)),
-                    ),
-                )
-            })
             .when(!renaming, |row| {
-                row.child(
-                    div()
-                        .id(SharedString::from(format!("close:{tab_id}")))
-                        .size(px(22.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .invisible()
-                        .group_hover("row", |b| b.visible())
-                        .hover(|b| b.bg(color(&theme.toolbar_hover)))
-                        .role(Role::Button)
-                        .aria_label(close_label)
-                        .child(
-                            Icon::new(close_symbol)
-                                .size(10.)
-                                .weight(600)
-                                .color(color(&theme.icon)),
-                        )
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            let t = t_close.clone();
-                            update_store(&close, cx, |b| {
-                                if unloaded {
-                                    b.remove_tab(&t)
-                                } else {
-                                    b.close_tab(&t)
-                                }
-                            });
-                        }),
-                )
+                row.child(hover_slot(spinner, close_button))
             });
         self.tab_handlers(frame, tab_id, &title, false)
             .into_any_element()
@@ -709,7 +960,7 @@ impl RowContext {
     ) -> AnyElement {
         let theme = &self.theme;
         let selected = self.active.as_ref().is_some_and(|a| tabs.contains(a));
-        let names: Vec<(String, AnyElement)> = tabs
+        let names: Vec<(String, String, AnyElement)> = tabs
             .iter()
             .map(|t| {
                 let name = self
@@ -720,17 +971,22 @@ impl RowContext {
                     .get(t)
                     .map(tab_title)
                     .unwrap_or_default();
-                (name, self.favicon(t, 14., cx))
+                (
+                    t.clone(),
+                    name,
+                    self.favicon(t, self.metrics.icon as f32, cx),
+                )
             })
             .collect();
         let title = names
             .iter()
-            .map(|(n, _)| n.as_str())
+            .map(|(_, n, _)| n.as_str())
             .collect::<Vec<_>>()
-            .join(" | ");
+            .join(", ");
         let first = tabs.first().cloned().unwrap_or_default();
         let (shell, w) = (self.shell.clone(), self.window_id.clone());
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(title.clone()),
@@ -748,15 +1004,70 @@ impl RowContext {
         let menu_shell = self.shell.clone();
         let menu_w = self.window_id.clone();
         let menu_tab = first.clone();
+        // TabRow.tsx SplitRowItem: 3 in at each end, each tab a pane of its own (SplitPane) beside a hairline.
         let mut row = self
-            .row_frame(&r.key, selected)
+            .row_frame_with(&r.key, selected, 1.)
+            .px(px(3.))
             .role(Role::Tab)
-            .aria_label(SharedString::from(title));
-        for (i, (name, icon)) in names.into_iter().enumerate() {
-            if i > 0 {
-                row = row.child(div().w(px(1.)).h(px(14.)).bg(color(&theme.divider)));
-            }
-            row = row.child(icon).child(label(&name));
+            .aria_label(SharedString::from(format!("Split view, {title}")));
+        for (i, (tab, name, icon)) in names.into_iter().enumerate() {
+            let pane_active = self.active.as_deref() == Some(tab.as_str());
+            let (pane_shell, pane_window, pane_tab) =
+                (self.shell.clone(), self.window_id.clone(), tab.clone());
+            let pane = div()
+                .id(SharedString::from(format!("split-pane:{tab}")))
+                .role(Role::Tab)
+                .aria_label(name.clone())
+                .aria_selected(pane_active)
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .flex_1()
+                .min_w_0()
+                .h(px(self.metrics.row as f32 - 6.))
+                .rounded(px(7.))
+                .pl(px(6.))
+                .flex()
+                .items_center()
+                .text_size(px(12.))
+                .text_color(color(if pane_active {
+                    &theme.tab_selected_text
+                } else {
+                    &theme.text_tab
+                }))
+                .when(!pane_active, |d| d.hover(|d| d.bg(color(&theme.row_hover))))
+                .child(icon)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(16.))
+                        .ml(px(7.))
+                        .child(crate::site::fade_text_over(name, 24.)),
+                )
+                .on_click(move |event, _, cx| {
+                    cx.stop_propagation();
+                    click_tab(&pane_shell, &pane_window, &pane_tab, event.modifiers(), cx);
+                });
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .when(i > 0, |d| {
+                        d.child(
+                            div()
+                                .w(px(1.))
+                                .h(px(16.))
+                                .mr(px(2.))
+                                .flex_none()
+                                .bg(color(&theme.divider)),
+                        )
+                    })
+                    .child(pane),
+            );
         }
         let _ = split_id;
         row.on_click(move |_, _, cx| {
@@ -767,13 +1078,10 @@ impl RowContext {
             cx.stop_propagation();
             menus::tab_menu(&menu_shell, &menu_w, &menu_tab, cx);
         })
-        .on_drag(drag, move |_, _, window, cx| {
+        .drag_threshold(4.)
+        .on_drag(drag, move |drag, grab, window, cx| {
             crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-            cx.new(|_| DragGhost {
-                title: ghost.0.clone(),
-                fill: ghost.1,
-                text: ghost.2,
-            })
+            super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
         })
         .into_any_element()
     }
@@ -786,11 +1094,7 @@ impl RowContext {
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let theme = &self.theme;
-        let tokens_title = if theme.dark {
-            rgb(0xffffff)
-        } else {
-            rgb(0x000000)
-        };
+        let tokens_title = sidebar_tokens(theme.dark).group_title;
         let (name, hex, first, icon) = {
             let b = &self.shell.read(cx).store;
             let Some(g) = b.groups.get(group_id) else {
@@ -805,9 +1109,9 @@ impl RowContext {
         };
         let name_color = hex.map_or(tokens_title, rgb);
         let leading: AnyElement = match (icon, first) {
-            (Some(icon), _) => space_glyph(Some(&icon), &name, 16., theme),
-            (None, Some(first)) => self.favicon(&first, 16., cx),
-            _ => div().w(px(16.)).into_any_element(),
+            (Some(icon), _) => custom_icon(&icon, self.metrics.icon as f32, None, theme),
+            (None, Some(first)) => self.favicon(&first, self.metrics.icon as f32, cx),
+            _ => div().w(px(self.metrics.icon as f32)).into_any_element(),
         };
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         let (toggle, close, menu) = (self.shell.clone(), self.shell.clone(), self.shell.clone());
@@ -820,6 +1124,7 @@ impl RowContext {
         let rename_view = self.view.clone();
         let key = r.key.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
@@ -832,6 +1137,10 @@ impl RowContext {
         };
         self.row_frame(&r.key, false)
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{name}, {}",
                 if collapsed { "collapsed" } else { "expanded" }
@@ -840,58 +1149,34 @@ impl RowContext {
             .child(if renaming {
                 div()
                     .flex_1()
+                    .ml(px(5.))
                     .key_context("RenameField")
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(name_color)
-                            .child(SharedString::from(name.clone())),
-                    )
-                    .child(
-                        div().opacity(0.5).child(
-                            Icon::new(if collapsed {
-                                "chevron.right"
-                            } else {
-                                "chevron.down"
-                            })
-                            .size(9.)
-                            .weight(600)
-                            .color(name_color),
-                        ),
-                    )
-                    .into_any_element()
+                // Dia: the name, then a chevron right after it (∨ open, › closed), no count.
+                // GroupBlock.tsx tints the chevron withAlpha(name colour, 0.5), an rgba() string the native Symbol
+                // can't parse (NSColor(hex:)), so the reference draws it in the template's own ink, as a folder's.
+                named_chevron(
+                    &name,
+                    name_color,
+                    tokens_title,
+                    self.folds
+                        .get(&r.key)
+                        .copied()
+                        .unwrap_or(if collapsed { 0. } else { 1. }),
+                    true,
+                )
+                .into_any_element()
             })
-            .child(
-                div()
-                    .id(SharedString::from(format!("close-group:{group_id}")))
-                    .size(px(22.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .invisible()
-                    .group_hover("row", |b| b.visible())
-                    .hover(|b| b.bg(color(&theme.toolbar_hover)))
-                    .role(Role::Button)
-                    .aria_label("Close Group")
-                    .child(
-                        Icon::new("xmark")
-                            .size(10.)
-                            .weight(600)
-                            .color(color(&theme.icon)),
+            .when(!renaming, |row| {
+                row.child(hover_slot(
+                    None,
+                    icon_button(
+                        format!("close-group:{group_id}"),
+                        "xmark",
+                        "Close Group",
+                        theme,
                     )
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -900,7 +1185,8 @@ impl RowContext {
                             b.record_sidebar_edit(Some(&w), |b| b.close_group(&g))
                         });
                     }),
-            )
+                ))
+            })
             .on_click(move |event, window, cx| {
                 if event.click_count() == 2 {
                     start_rename(&rename_view, &key, window, cx);
@@ -926,13 +1212,10 @@ impl RowContext {
                     menus::group_menu(&menu, &w, &g3, cx);
                 }
             })
-            .on_drag(drag, move |_, _, window, cx| {
+            .drag_threshold(4.)
+            .on_drag(drag, move |drag, grab, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-                cx.new(|_| DragGhost {
-                    title: ghost.0.clone(),
-                    fill: ghost.1,
-                    text: ghost.2,
-                })
+                super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
             })
             .into_any_element()
     }
@@ -953,12 +1236,30 @@ impl RowContext {
             }
         };
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
+        // FolderBlock.tsx: its own icon, else a folder in the rows' ink, filled while closed.
         let leading = match icon {
-            Some(icon) => space_glyph(Some(&icon), &name, 16., theme),
-            None => Icon::new(if collapsed { "folder" } else { "folder.fill" })
-                .size(14.)
-                .color(color(&theme.icon))
-                .into_any_element(),
+            Some(icon) => custom_icon(&icon, self.metrics.icon as f32, None, theme),
+            None => custom_icon(
+                if collapsed {
+                    "symbol:folder.fill"
+                } else {
+                    "symbol:folder"
+                },
+                self.metrics.icon as f32,
+                Some(color(&theme.text_tab)),
+                theme,
+            ),
+        };
+        let empty = self
+            .shell
+            .read(cx)
+            .store
+            .folder_entries(folder_id)
+            .is_empty();
+        let name = if name.is_empty() {
+            "New Folder".to_owned()
+        } else {
+            name
         };
         let (toggle, menu) = (self.shell.clone(), self.shell.clone());
         let (f1, f2) = (folder_id.to_owned(), folder_id.to_owned());
@@ -966,6 +1267,7 @@ impl RowContext {
         let rename_view = self.view.clone();
         let key = r.key.clone();
         let picture_shell = self.shell.clone();
+        let picture_view = self.view.clone();
         let picture_window = self.window_id.clone();
         let ghost = (
             SharedString::from(name.clone()),
@@ -978,36 +1280,36 @@ impl RowContext {
         };
         self.row_frame(&r.key, false)
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label(SharedString::from(format!(
                 "{name}, {}",
                 if collapsed { "collapsed" } else { "expanded" }
             )))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(leading),
-            )
+            .child(leading)
             .child(if renaming {
                 div()
                     .flex_1()
+                    .ml(px(5.))
                     .key_context("RenameField")
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
-                label(&name).into_any_element()
+                // FolderBlock.tsx: the name in the rows' ink, the chevron in the group title's.
+                named_chevron(
+                    &name,
+                    color(&theme.text_tab),
+                    sidebar_tokens(theme.dark).group_title,
+                    self.folds
+                        .get(&r.key)
+                        .copied()
+                        .unwrap_or(if collapsed { 0. } else { 1. }),
+                    !empty,
+                )
+                .into_any_element()
             })
-            .child(
-                Icon::new(if collapsed {
-                    "chevron.right"
-                } else {
-                    "chevron.down"
-                })
-                .size(9.)
-                .color(color(&theme.text_secondary)),
-            )
             .on_click(move |event, window, cx| {
                 if event.click_count() == 2 {
                     start_rename(&rename_view, &key, window, cx);
@@ -1027,48 +1329,137 @@ impl RowContext {
                     menus::folder_menu(&menu, &w, &f2, cx);
                 }
             })
-            .on_drag(drag, move |_, _, window, cx| {
+            .drag_threshold(4.)
+            .on_drag(drag, move |drag, grab, window, cx| {
                 crate::motion::prepare_drag(picture_shell.read(cx), &picture_window, window);
-                cx.new(|_| DragGhost {
-                    title: ghost.0.clone(),
-                    fill: ghost.1,
-                    text: ghost.2,
-                })
+                super::drag_motion::begin(&picture_view, drag, grab, ghost.clone(), window, cx)
             })
             .into_any_element()
     }
 
+    /// Sidebar.tsx NewTabRow: + and "New Tab" in the list's fainter inks (brighter on hover), and ⌄ at its end for
+    /// the open and recently closed tabs. ⌥ opens the new tab in a split.
     fn new_tab(&self) -> AnyElement {
-        let tokens = sidebar_tokens(self.theme.dark);
+        let theme = &self.theme;
+        let tokens = sidebar_tokens(theme.dark);
         let (shell, w) = (self.shell.clone(), self.window_id.clone());
+        let (menu_shell, menu_w) = (self.shell.clone(), self.window_id.clone());
         let _ = self.width;
-        self.row_frame("new-tab", false)
+        let keyboard = self.keyboard_row.as_deref() == Some("new-tab");
+        let row = div()
+            .id("new-tab")
+            .when(keyboard, |row| row.aria_active_descendant())
+            .group("new-tab")
+            .relative()
+            .h(px(self.metrics.row as f32))
+            .w_full()
+            .pl(px(9.))
+            .pr(px(34.))
+            .flex()
+            .items_center()
+            .rounded(px(10.))
+            .text_size(px(13.))
             .text_color(tokens.new_tab_label)
             .hover(|row| {
                 row.bg(tokens.new_tab_hover)
                     .text_color(tokens.new_tab_label_hover)
             })
+            .active(|row| row.bg(tokens.new_tab_pressed))
             .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
             .aria_label("New Tab")
             .child(
                 div()
                     .size(px(16.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Icon::new("plus").size(14.).color(tokens.new_tab_icon)),
+                    .child(
+                        div().group_hover("new-tab", |d| d.invisible()).child(
+                            Icon::new("plus")
+                                .size(13.)
+                                .weight(500)
+                                .color(tokens.new_tab_icon),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .invisible()
+                            .group_hover("new-tab", |d| d.visible())
+                            .child(
+                                Icon::new("plus")
+                                    .size(13.)
+                                    .weight(500)
+                                    .color(tokens.new_tab_icon_hover),
+                            ),
+                    ),
             )
             .child(label("New Tab"))
-            .on_click(move |_, _, cx| {
+            .child(
+                div()
+                    .id("new-tab-menu")
+                    .absolute()
+                    .right(px(6.))
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .hover(|b| b.bg(color(&theme.toolbar_hover)))
+                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
+                    .role(Role::Button)
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                    .aria_label("Open and recently closed tabs")
+                    .tooltip(bay_widgets::tooltip("Open and recently closed tabs"))
+                    .child(
+                        div().group_hover("new-tab", |d| d.invisible()).child(
+                            Icon::new("chevron.down")
+                                .size(10.)
+                                .weight(600)
+                                .color(color(&theme.text_tertiary)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .invisible()
+                            .group_hover("new-tab", |d| d.visible())
+                            .child(
+                                Icon::new("chevron.down")
+                                    .size(10.)
+                                    .weight(600)
+                                    .color(color(&theme.text_secondary)),
+                            ),
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::overflow::open(&menu_shell, &menu_w, cx);
+                    }),
+            )
+            .on_click(move |event, _, cx| {
                 let w = w.clone();
-                update_store(&shell, cx, |b| b.open_new_tab_panel(&w, None));
-            })
-            .into_any_element()
+                if event.modifiers().alt {
+                    update_store(&shell, cx, |b| {
+                        let _ = b.open_split_pane(&w, bay_state::store::OpenPane::default());
+                    });
+                } else {
+                    update_store(&shell, cx, |b| b.open_new_tab_panel(&w, None));
+                }
+            });
+        keyboard_ring(row, keyboard, theme).into_any_element()
     }
 }
 
 /// The row a drop at a section's end draws its line under.
-fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
+pub(super) fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
     let last =
         |test: &dyn Fn(&Row) -> bool| rows.iter().rev().find(|r| test(r)).map(|r| r.key.clone());
     match tail {
@@ -1091,14 +1482,209 @@ fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
     }
 }
 
+/// A row's title (FadeLabel): 5 after the icon, 18 tall, fading at its end rather than cut with "…".
 fn label(text: &str) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .child(SharedString::from(text.to_owned()))
+        .h(px(18.))
+        // FadeLabel's text field draws its text 2 pt in: 5 pt of margin puts it 7 after the icon.
+        .ml(px(7.))
+        .child(crate::site::fade_text_over(text.to_owned(), 24.))
+}
+
+/// The active row's fill under its content (ActiveHighlight.tsx SelectedFill): the theme's fill, its border lighter
+/// at the top than at the bottom (two colours), and its glow.
+pub(crate) fn selected_fill(row: Stateful<Div>, theme: &Theme, border: f32) -> Stateful<Div> {
+    let glow = color(&theme.tab_selected_shadow);
+    row.bg(color(&theme.tab_selected))
+        .border(px(border))
+        .border_color(color(&theme.tab_selected_border[1]))
+        .when(
+            glow.a > 0. && theme.tab_selected_shadow_radius > 0.,
+            |row| {
+                row.shadow(vec![gpui::BoxShadow {
+                    color: glow.into(),
+                    offset: gpui::point(px(0.), px(0.5)),
+                    blur_radius: px(theme.tab_selected_shadow_radius as f32),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            },
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(-border))
+                .left(px(-border))
+                .right(px(-border))
+                .bottom(px(-border))
+                .rounded(px(10.))
+                .border_t(px(border))
+                .border_color(color(&theme.tab_selected_border[0])),
+        )
+}
+
+/// The ring round the row the keyboard is on (keyboardFocus.tsx): 2 pt of the accent, over the row's own look.
+fn keyboard_ring(row: Stateful<Div>, on: bool, theme: &Theme) -> Stateful<Div> {
+    row.when(on, |row| {
+        row.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(10.))
+                .border(px(2.))
+                .border_color(color(&theme.accent)),
+        )
+    })
+}
+
+/// A row's small button (primitives.tsx IconButton at 22 pt, radius 6, a 10 pt semibold glyph).
+fn icon_button(
+    id: String,
+    symbol: &'static str,
+    label: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        .role(Role::Button)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .tooltip(bay_widgets::tooltip(label))
+        .child(
+            Icon::new(symbol)
+                .size(10.)
+                .weight(600)
+                .color(color(&theme.icon)),
+        )
+}
+
+/// A row's own icon (TabIcon.tsx Icon): a symbol 3 pt under the box in its colour (or `ink`), or an emoji.
+pub(crate) fn custom_icon(
+    icon: &str,
+    size: f32,
+    ink: Option<gpui::Rgba>,
+    theme: &Theme,
+) -> AnyElement {
+    let boxed = div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    if let Some(symbol) = icon.strip_prefix("symbol:") {
+        let own = ink
+            .is_none()
+            .then(|| crate::symbol_colors::icon_color(Some(icon), theme.dark))
+            .flatten();
+        let tint = own.map_or_else(|| ink.unwrap_or_else(|| color(&theme.icon)), rgb);
+        return boxed
+            .child(Icon::new(symbol).size(size - 3.).weight(500).color(tint))
+            .into_any_element();
+    }
+    boxed
+        .text_size(px(size - 3.))
+        .line_height(px(size))
+        .child(SharedString::from(icon.to_owned()))
+        .into_any_element()
+}
+
+/// A group's or folder's name (GroupBlock.tsx, FolderBlock.tsx): medium, as wide as its text with 8 more for its fade,
+/// then a 9 pt chevron at half its colour that turns with the fold (∨ open, › closed). An empty folder has none.
+fn named_chevron(
+    name: &str,
+    ink: gpui::Rgba,
+    chevron_ink: gpui::Rgba,
+    open: f64,
+    chevron: bool,
+) -> Div {
+    let mut faded = chevron_ink;
+    // withAlpha (sidebar/tokens.ts) replaces the ink's alpha.
+    faded.a = 0.5;
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(18.))
+        .ml(px(5.))
+        .flex()
+        .items_center()
+        .child(
+            // As wide as its (hidden) text; the fading label draws over it and the 8 after.
+            div()
+                .relative()
+                .flex_shrink(1.)
+                .min_w_0()
+                .pr(px(8.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(ink)
+                .child(div().invisible().child(SharedString::from(name.to_owned())))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(2.))
+                        .right_0()
+                        .child(crate::site::fade_text_over(name.to_owned(), 24.)),
+                ),
+        )
+        .when(chevron, |d| {
+            d.child(
+                div()
+                    .size(px(10.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new("chevron.down")
+                            .rotated(((open - 1.) * std::f64::consts::FRAC_PI_2) as f32)
+                            .size(9.)
+                            .weight(600)
+                            .color(faded),
+                    ),
+            )
+        })
+}
+
+/// HoverSlot.tsx: at least 22 wide at the row's end, showing `rest` until the row is hovered and `hover` over it then,
+/// so hovering never moves the title.
+fn hover_slot(rest: Option<Div>, hover: Stateful<Div>) -> Div {
+    div()
+        .relative()
+        .min_w(px(22.))
+        .h_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_end()
+        .children(rest.map(|rest| rest.group_hover("row", |d| d.invisible())))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .invisible()
+                .group_hover("row", |d| d.visible())
+                .child(hover),
+        )
 }
 
 /// A click on a tab's row (sidebar/actions.ts clickTab): ⌘ adds it to the selection, ⇧ selects from the last clicked
@@ -1214,3 +1800,90 @@ fn unread_badge(unread: bay_runtime::unread::Unread, away: bool, dark: bool) -> 
 
 /// The system's notification red (sidebar/constants.ts UNREAD_BADGE_RED).
 const UNREAD_BADGE_RED: &str = "#FF3B30";
+
+/// A tab's icon as its row shows it: its custom icon (when `custom`), its page's icon, a bundled site icon, or the
+/// fallback mark; dimmed while its page is out of memory, with its page engine's mark.
+pub(crate) fn tab_favicon(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    size: f32,
+    custom: bool,
+    cx: &mut App,
+) -> AnyElement {
+    let (profile, url, icon, custom) = {
+        let b = &shell.read(cx).store;
+        match b.tabs.get(tab_id) {
+            Some(t) => (
+                b.engine_profile(&t.space_id),
+                t.url.clone(),
+                t.favicon.clone(),
+                custom.then(|| t.custom_icon.clone()).flatten(),
+            ),
+            None => return div().size(px(size)).into_any_element(),
+        }
+    };
+    let image = shell
+        .update(cx, |shell, _| {
+            shell.engine.favicon(&profile, &url, icon.as_deref())
+        })
+        .or_else(|| crate::engine::bundled::site_icon(&url, theme.dark));
+    let shell = shell.read(cx);
+    let dim = shell.lifecycle.discarded.contains(tab_id);
+    let el: AnyElement = match (custom, image) {
+        (Some(custom), _) => custom_icon(&custom, size, None, theme),
+        (None, Some(image)) => img(image)
+            .size(px(size))
+            .rounded(px(if size > 18. { 4. } else { 3. }))
+            .into_any_element(),
+        (None, None) if url.is_empty() => super::tab_icon::new_tab_mark(size, theme.dark),
+        (None, None) => super::tab_icon::fallback(&url, size, theme),
+    };
+    let mark = crate::page_engines::view::mark(shell, theme, tab_id, size);
+    div()
+        .relative()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(dim, |d| d.opacity(SLEEPING_OPACITY))
+        .child(el)
+        .children(mark)
+        .into_any_element()
+}
+
+/// The dragged rows' icon on the drag's card: a folder's own, else its first tab's (a group's without its custom icon).
+pub(super) fn ghost_icon(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    source: &DragSource,
+    size: f32,
+    cx: &mut App,
+) -> AnyElement {
+    if let DragSource::Folder(id) = source {
+        let icon = shell
+            .read(cx)
+            .store
+            .pinned_folders
+            .get(id)
+            .and_then(|f| f.icon.clone());
+        return custom_icon(
+            icon.as_deref().unwrap_or("symbol:folder"),
+            size,
+            Some(color(&theme.text_tab)),
+            theme,
+        );
+    }
+    let first = source.tab_ids(&shell.read(cx).store).into_iter().next();
+    match first {
+        Some(id) => tab_favicon(
+            shell,
+            theme,
+            &id,
+            size,
+            !matches!(source, DragSource::Group(_)),
+            cx,
+        ),
+        None => div().size(px(size)).into_any_element(),
+    }
+}

@@ -45,7 +45,7 @@ impl Element for TextElement {
         let input = self.input.read(cx);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = (input.line_height() * input.rows as f32).into();
+        style.size.height = input.viewport_height().into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -150,9 +150,12 @@ impl Element for TextElement {
                 }
                 None => vec![run],
             };
-            let line = window
+            let mut line = window
                 .text_system()
                 .shape_line(text, font_size, &runs, None);
+            if input.rows == 1 && input.tracking != 0. {
+                track_line(&mut line, input.tracking);
+            }
             lines.push(InputLine {
                 range: if placeholder { 0..0 } else { range },
                 line,
@@ -186,7 +189,7 @@ impl Element for TextElement {
             scroll_x = scroll_x.min((width - room).max(px(0.))).max(px(0.));
             scroll_y = px(0.);
         } else {
-            let height = line_height * input.rows as f32;
+            let height = bounds.size.height;
             let top = line_height * cursor_row as f32;
             if input.reveal_cursor {
                 if top < scroll_y {
@@ -224,7 +227,9 @@ impl Element for TextElement {
                         point(origin.x + left, top),
                         point(origin.x + right, top + line_height),
                     ),
-                    rgba(0x3311ff30),
+                    input
+                        .selection_color
+                        .unwrap_or_else(|| input.ink.map_or(rgba(0x3311ff30).into(), |ink| ink.1)),
                 ));
             }
         }
@@ -237,7 +242,9 @@ impl Element for TextElement {
                     ),
                     size(px(2.), line_height),
                 ),
-                gpui::blue(),
+                input
+                    .caret_color
+                    .unwrap_or_else(|| input.ink.map_or(gpui::blue(), |ink| ink.0)),
             )
         });
         PrepaintState {
@@ -260,10 +267,15 @@ impl Element for TextElement {
         cx: &mut App,
     ) {
         let input = self.input.read(cx);
-        let (focus, line_height, laid_out) = (
+        let (focus, line_height, laid_out, placeholder_offset) = (
             input.focus_handle.clone(),
             input.line_height(),
             input.content.clone(),
+            if input.content.is_empty() {
+                input.placeholder_offset_y
+            } else {
+                0.
+            },
         );
         window.handle_input(
             &focus,
@@ -284,7 +296,7 @@ impl Element for TextElement {
                     continue;
                 }
                 let _ = line.line.paint(
-                    point(origin.x, top),
+                    point(origin.x, top + px(placeholder_offset)),
                     line_height,
                     gpui::TextAlign::Left,
                     None,
@@ -298,13 +310,78 @@ impl Element for TextElement {
                 window.paint_quad(cursor);
             }
         });
-        self.input.update(cx, |input, _| {
+        self.input.update(cx, |input, cx| {
+            let before = input.viewport_height();
             input.layout = std::mem::take(&mut prepaint.lines);
             input.laid_out = laid_out;
             input.last_bounds = Some(bounds);
             input.scroll_x = prepaint.scroll_x;
             input.scroll_y = prepaint.scroll_y;
             input.reveal_cursor = false;
+            if before != input.viewport_height() {
+                cx.notify();
+            }
         });
+    }
+}
+
+/// Keeps the text system's cached layout intact while spacing this field's glyphs and caret positions.
+fn track_line(line: &mut gpui::ShapedLine, tracking: f32) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let starts: Vec<usize> = line
+        .text
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .collect();
+    let mut runs = line.runs.clone();
+    for run in &mut runs {
+        for glyph in &mut run.glyphs {
+            glyph.position.x +=
+                px(tracking * starts.partition_point(|index| *index < glyph.index) as f32);
+        }
+    }
+    let layout = gpui::LineLayout {
+        font_size: line.font_size,
+        width: line.width + px(tracking * starts.len() as f32),
+        ascent: line.ascent,
+        descent: line.descent,
+        runs,
+        len: line.len,
+    };
+    let destination: &mut std::sync::Arc<gpui::LineLayout> = line;
+    *destination = std::sync::Arc::new(layout);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tracking_keeps_caret_offsets_and_cached_glyphs_consistent() {
+        let mut line = gpui::ShapedLine::default();
+        line.text = "AéB".into();
+        let layout: &mut std::sync::Arc<gpui::LineLayout> = &mut line;
+        *layout = std::sync::Arc::new(gpui::LineLayout {
+            width: px(30.),
+            len: 4,
+            runs: vec![gpui::ShapedRun {
+                font_id: gpui::FontId(0),
+                glyphs: [(0, 0.), (1, 10.), (3, 20.)]
+                    .map(|(index, x)| gpui::ShapedGlyph {
+                        id: gpui::GlyphId(0),
+                        position: point(px(x), px(0.)),
+                        index,
+                        is_emoji: false,
+                    })
+                    .into(),
+            }],
+            ..Default::default()
+        });
+        let cached = line.clone();
+        track_line(&mut line, 2.);
+        assert_eq!(line.x_for_index(3), px(24.));
+        assert_eq!(line.closest_index_for_x(px(23.)), 3);
+        assert_eq!(line.x_for_index(4), px(36.));
+        assert_eq!(cached.width, px(30.));
+        assert_eq!(cached.runs[0].glyphs[2].position.x, px(20.));
     }
 }

@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use bay_engine::macos::shell::{self, ChromeWindow, PageView, WindowEvent, WindowEventKind};
@@ -73,6 +72,7 @@ const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(30
 pub enum Inbound {
     Window(WindowEvent),
     TabStrip(serde_json::Value),
+    Switcher(String),
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
@@ -95,6 +95,7 @@ pub enum Inbound {
         back: bool,
         json: Option<String>,
     },
+    ToolbarHistory(crate::toolbar_actions::HistoryReply),
     /// The page's history for a held swipe's list.
     SwipeList {
         tab_id: String,
@@ -112,9 +113,27 @@ pub enum Inbound {
     Media(crate::media::Reply),
 }
 
+/// The most page reports taken in one update, so a flood can't hold the app's other work back.
+const BURST: usize = 256;
+
 thread_local! {
     /// GPUI lives inside Chromium's loop: its handle stays for the app's life.
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
+    /// Wakes the shell's tick before its sleep is over, once per sleep.
+    static KICK: RefCell<Option<UnboundedSender<()>>> = const { RefCell::new(None) };
+    static KICKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The shell's tick runs at once: work it does (icons to ask for, a save to time) was just queued.
+pub fn kick_tick() {
+    if KICKED.replace(true) {
+        return;
+    }
+    KICK.with_borrow(|kick| {
+        if let Some(kick) = kick {
+            let _ = kick.unbounded_send(());
+        }
+    });
 }
 
 pub fn run() -> i32 {
@@ -129,8 +148,23 @@ pub fn run() -> i32 {
 pub static DATA_DIR_CHOSEN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Documents use the installed identity only in an explicitly built distribution binary.
+pub fn data_dir() -> Option<DataDir> {
+    let bundle_id = if option_env!("BAY_DISTRIBUTION") == Some("1") {
+        "in.krishkalaria.bay"
+    } else {
+        "in.krishkalaria.bay.gpui"
+    };
+    DataDir::for_app(bundle_id)
+}
+
 fn use_dev_data_dir() {
     if std::env::var_os("BAY_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
+        return;
+    }
+    if option_env!("BAY_DISTRIBUTION") == Some("1") {
+        // NNCore still requires a team signature before opening the installed profile.
+        DATA_DIR_CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let Some(home) = std::env::var_os("HOME") else {
@@ -152,6 +186,7 @@ fn launch() {
     }
     let app = gpui_platform::attached_macos_application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
+        crate::a11y::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
@@ -166,6 +201,7 @@ fn launch() {
         crate::sharing::folders::start(&shell, cx);
         crate::prompts::start(&shell, cx);
         crate::chrome_tabs::start(&shell, cx);
+        crate::window::start_switcher_capture(&shell, cx);
         crate::cli::start(&shell, cx);
         crate::mac::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -173,21 +209,46 @@ fn launch() {
         crate::plugins::start(&shell, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
+        crate::updates::start(&shell, cx);
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
-                while let Some(event) = inbound.next().await {
-                    shell.update(cx, |shell, cx| shell.inbound(event, cx));
+                let mut next = None;
+                loop {
+                    let event = match next.take() {
+                        Some(event) => event,
+                        None => match inbound.next().await {
+                            Some(event) => event,
+                            None => break,
+                        },
+                    };
+                    // The page reports queued behind it join it: the windows and pages follow once for the burst.
+                    next = shell.update(cx, |shell, cx| {
+                        shell.inbound(event, cx);
+                        for _ in 0..BURST {
+                            match inbound.try_recv() {
+                                Ok(page @ Inbound::Page { .. }) => shell.inbound(page, cx),
+                                Ok(other) => return Some(other),
+                                Err(_) => return None,
+                            }
+                        }
+                        None
+                    });
                 }
             }
         })
         .detach();
-        // The dev harness and the session's save, every 50 ms.
+        // The dev harness, the session's save and the timed chores: as each falls due, or when kicked, else once a
+        // second, so an idle app stays asleep.
+        let (kick, mut kicked) = unbounded::<()>();
+        KICK.with_borrow_mut(|slot| *slot = Some(kick));
         cx.spawn(async move |cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
+                let wait = shell.read_with(cx, |shell, cx| shell.tick_wait(cx));
+                let timer = cx.background_executor().timer(wait);
+                futures::future::select(timer, kicked.next()).await;
+                while kicked.try_recv().is_ok() {}
+                KICKED.set(false);
                 shell.update(cx, |shell, cx| shell.tick(cx));
             }
         })
@@ -254,6 +315,11 @@ impl Live {
     pub fn page(&self) -> &PageView {
         &self.page
     }
+
+    /// The engine's token for the page's reports.
+    pub fn token(&self) -> u64 {
+        self.token
+    }
 }
 
 pub struct Shell {
@@ -262,6 +328,8 @@ pub struct Shell {
     pages: Pages,
     saver: Option<Saver>,
     harness: Option<bay_dev::Harness>,
+    /// When the harness last answered: it's polled quickly for a while after.
+    harness_at: Option<std::time::Instant>,
     open: HashMap<String, Open>,
     live: HashMap<String, Live>,
     tokens: HashMap<u64, String>,
@@ -307,11 +375,13 @@ pub struct Shell {
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
+    /// Counts the store's changes: caches of what's drawn from the store are kept while it stays the same.
+    revision: u64,
 }
 
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
-        let data = std::env::var_os("BAY_DATA_DIR").map(PathBuf::from);
+        let data = data_dir().map(|dir| dir.root().to_path_buf());
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
         if let Some(dir) = &data
@@ -323,8 +393,13 @@ impl Shell {
             store,
             windows: Windows::default(),
             pages: Pages::default(),
-            saver: data.as_ref().map(|dir| Saver::new(DataDir::new(dir))),
-            harness: data.map(bay_dev::Harness::new),
+            saver: data
+                .as_ref()
+                .map(|dir| Saver::in_background(DataDir::new(dir))),
+            harness: std::env::var_os("BAY_DATA_DIR")
+                .filter(|dir| !dir.is_empty())
+                .map(bay_dev::Harness::new),
+            harness_at: None,
             open: HashMap::new(),
             live: HashMap::new(),
             tokens: HashMap::new(),
@@ -352,6 +427,7 @@ impl Shell {
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
+            revision: 0,
         }
     }
 
@@ -436,12 +512,18 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.revision += 1;
         if self.sync_due {
             return;
         }
         self.sync_due = true;
         let shell = cx.entity();
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.sync(cx)));
+    }
+
+    /// The store's revision: it moves on every change of the store.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The window's warm pages (its neighbouring spaces' shown tabs), to draw out of sight.
@@ -855,6 +937,7 @@ impl Shell {
 
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
         // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
         crate::calendar::follow(&mut self.store, cx);
@@ -992,7 +1075,11 @@ impl Shell {
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
+            let waiting = saver.pending();
             saver.changed(&self.store);
+            if !waiting {
+                kick_tick();
+            }
         }
         cx.notify();
     }
@@ -1334,9 +1421,14 @@ impl Shell {
     }
 
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
+        crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
+            Inbound::Switcher(input) => {
+                let shell = cx.entity();
+                cx.defer(move |cx| crate::window::switcher_input(&shell, &input, cx));
+            }
             Inbound::Page { token, name, json } => {
                 if crate::extensions::page_event(token, &name, &json, cx) {
                     return;
@@ -1346,6 +1438,7 @@ impl Shell {
                 };
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
+                let pane = pane_report(&event);
                 // A new page can drop the mute it was made with before its first load.
                 if matches!(
                     event,
@@ -1369,7 +1462,7 @@ impl Shell {
                     && !crate::capture::escape(self, &tab_id, cx)
                     && !crate::boosts::escape(self, &tab_id, cx)
                 {
-                    self.escape_in_page(&tab_id);
+                    self.escape_in_page(&tab_id, cx);
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" {
@@ -1380,6 +1473,7 @@ impl Shell {
                 crate::mac::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
+                let swipe = matches!(event, PageEvent::Swipe { .. });
                 if let PageEvent::Swipe {
                     phase,
                     back,
@@ -1389,8 +1483,22 @@ impl Shell {
                 {
                     self.nav_swipe(&tab_id, phase, *back, *distance, *dy, cx);
                 }
-                self.pages
+                let change = self
+                    .pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                // What only the tab's pane draws redraws its window; the store and its followers stay as they are.
+                if pane {
+                    match change {
+                        bay_runtime::Change::Store => self.changed(cx),
+                        bay_runtime::Change::Nothing if !swipe => {}
+                        bay_runtime::Change::Progress => {
+                            self.revision += 1;
+                            self.redraw_pane(&tab_id, cx);
+                        }
+                        _ => self.redraw_pane(&tab_id, cx),
+                    }
+                    return;
+                }
                 if name == "navigation"
                     && payload
                         .get("isLoading")
@@ -1418,6 +1526,7 @@ impl Shell {
                 crate::commands::run(self, &id, cx)
             }
             Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::ToolbarHistory(reply) => self.toolbar_history_read(reply),
             Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
             Inbound::Media(reply) => crate::media::reply(self, reply, cx),
             Inbound::HistoryMenu { tab_id, back, json } => {
@@ -1442,6 +1551,10 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::mac::set_active(active);
+                if !active {
+                    let shell = cx.entity();
+                    cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
+                }
                 cx.defer(move |cx| crate::extensions::set_active(active, cx));
             }
             Inbound::App(AppEvent::Pressure(level)) => {
@@ -1485,14 +1598,25 @@ impl Shell {
         self.changed(cx);
     }
 
+    /// The window showing the tab draws again: what changed is drawn only by the tab's pane.
+    fn redraw_pane(&self, tab_id: &str, cx: &mut Context<Self>) {
+        let window = self
+            .pages
+            .window_of(tab_id)
+            .or_else(|| self.store.tabs.get(tab_id).map(|t| t.window_id.as_str()));
+        if let Some(open) = window.and_then(|id| self.open.get(id)) {
+            let _ = open.handle.update(cx, |_, _, cx| cx.notify());
+        }
+    }
+
     /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
     /// Bay.
-    fn escape_in_page(&mut self, tab_id: &str) {
+    fn escape_in_page(&mut self, tab_id: &str, cx: &mut App) {
         let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
         };
-        if self.store.shown_peek(&window_id).is_some() {
-            self.store.close_peek(&window_id);
+        if let Some(peek) = self.store.shown_peek(&window_id) {
+            crate::peek::dismiss(&window_id, &peek.tab_id, cx);
         } else if self.store.find.get(tab_id).is_some_and(|f| f.open) {
             self.store.set_find(tab_id, |find| {
                 find.open = false;
@@ -1560,6 +1684,34 @@ impl Shell {
         engine::reply_terminate(true);
     }
 
+    /// How long the tick sleeps: until the next save, reopening or visit falls due, 50 ms while the harness is in use
+    /// (250 ms while it's quiet), and a second at most.
+    fn tick_wait(&self, cx: &App) -> Duration {
+        const SLOW_MS: f64 = 1000.;
+        let mut wait = match (&self.harness, self.harness_at) {
+            (None, _) => SLOW_MS,
+            (Some(_), Some(at)) if at.elapsed() < Duration::from_secs(5) => 50.,
+            (Some(_), _) => 250.,
+        };
+        if self.engine.wants_icons() {
+            wait = 0.;
+        }
+        let now = self.store.now();
+        let saving = self
+            .saver
+            .as_ref()
+            .filter(|_| !self.quitting)
+            .and_then(Saver::due_at);
+        let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
+        for due in [saving, reopening, crate::page_engines::next_due(cx)]
+            .into_iter()
+            .flatten()
+        {
+            wait = wait.min(due - now);
+        }
+        Duration::from_secs_f64(wait.clamp(2., SLOW_MS) / 1000.)
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
         crate::telemetry::tick(&self.store);
@@ -1600,6 +1752,7 @@ impl Shell {
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
         let mut mouse_in_settings = false;
+        let mut mouse_window = None;
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
         let mut screens: Option<(bool, serde_json::Value)> = None;
@@ -1612,12 +1765,36 @@ impl Shell {
         let media_state = &self.media;
         let page_facts = &self.pages;
         let settings_window = self.settings_window;
+        let waiting = self.harness.as_mut().is_some_and(bay_dev::Harness::waiting);
+        let space_panel = if waiting {
+            crate::space_panel::describe(self, cx)
+        } else {
+            serde_json::Value::Null
+        };
         let live_windows = &self.open;
-        if let Some(harness) = &mut self.harness {
+        if waiting && let Some(harness) = &mut self.harness {
+            self.harness_at = Some(std::time::Instant::now());
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
-            changed = harness.poll_with(&mut self.store, |command| {
+            changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
+                    "bench" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::bench::dev(&shell, command, cx)))
+                    }
+                    "a11y" => Some(Ok(crate::a11y::dev(command, cx))),
+                    "changes" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::change_probe::dev(&shell, command, cx)))
+                    }
+                    "overlays" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::overlay_probe::dev(&shell, command, cx)))
+                    }
+                    "newMenu" => {
+                        let shell = cx.entity();
+                        Some(Ok(crate::sidebar::new_menu::dev(&shell, command, cx)))
+                    }
                     "keys" => {
                         keys_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
@@ -1695,6 +1872,7 @@ impl Shell {
                     "mouse" => {
                         mouse_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
+                        mouse_window=command.get("window").and_then(|v|v.as_str()).filter(|id|*id!="settings").map(str::to_owned);
                         mouse = command.get("steps").map(|s| s.to_string());
                         Some(Ok(serde_json::Value::Null))
                     }
@@ -1707,6 +1885,12 @@ impl Shell {
                             crate::boosts::dev(&shell, &args, cx);
                         });
                         Some(Ok(crate::boosts::describe(cx)))
+                    }
+                    "newTab" => {
+                        let window = command["window"].as_str().unwrap_or("w1").to_owned();
+                        let args = command.clone();
+                        cx.defer(move |cx| crate::new_tab::dev(&window, &args, cx));
+                        Some(Ok(crate::new_tab::describe(cx)))
                     }
                     "capture" => {
                         capture_dev = command.get("dev").cloned();
@@ -1808,6 +1992,16 @@ impl Shell {
                         });
                         Some(Ok(serde_json::Value::Null))
                     }
+                    "reduceMotion" => {
+                        if let Some(reduce) = command["on"].as_bool() {cx.set_reduce_motion(reduce);}
+                        Some(Ok(serde_json::json!({"reduceMotion":cx.reduce_motion()})))
+                    }
+                    "spacePanel" => {
+                        let request = command.clone();
+                        let shell = cx.entity();
+                        cx.defer(move |cx| crate::space_panel::dev(&request, &shell, cx));
+                        Some(Ok(space_panel.clone()))
+                    }
                     // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
                     // import::dev), answering where they are.
                     kind @ ("onboarding" | "import") => {
@@ -1866,6 +2060,7 @@ impl Shell {
                         });
                         Some(Ok(state))
                     }
+                    "updates" => Some(Ok(crate::updates::dev(command, cx))),
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
@@ -1900,6 +2095,11 @@ impl Shell {
                         })))
                     }
                     // A tear-off's private picture and pager state, without system input.
+                    "windowParity" => {
+                        let (entity, request) = (cx.entity(), command.clone());
+                        cx.defer(move |cx| crate::sidebar::dev::dev(&request, &entity, cx));
+                        Some(Ok(crate::sidebar::dev::describe()))
+                    }
                     "motion" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {
@@ -1907,6 +2107,7 @@ impl Shell {
                         });
                         Some(Ok(crate::motion::describe()))
                     }
+                    "peek" => Some(Ok(crate::peek::describe(cx))),
                     // Site Controls, zoom, previews and selection, deferred until this poll ends.
                     "site" => {
                         let (entity, request) = (cx.entity(), command.clone());
@@ -1981,8 +2182,9 @@ impl Shell {
             && let Some(handle) = self.settings_window
         {
             let steps = steps.clone();
+            let handle: gpui::AnyWindowHandle = handle.into();
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = cx.update_window(handle, |_, window, _| {
                     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                     if let Ok(h) = HasWindowHandle::window_handle(window)
                         && let RawWindowHandle::AppKit(appkit) = h.as_raw()
@@ -2000,11 +2202,9 @@ impl Shell {
             mouse = None;
         }
         if let Some(steps) = mouse
-            && let Some(open) = self
-                .store
-                .ui
-                .focused_window_id
+            && let Some(open) = mouse_window
                 .as_ref()
+                .or(self.store.ui.focused_window_id.as_ref())
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_mouse(&steps);
@@ -2083,7 +2283,11 @@ impl Shell {
                                 gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
                                     .ok();
                             if let Some(keystroke) = parsed {
-                                window.dispatch_keystroke(keystroke, cx);
+                                window.dispatch_keystroke(keystroke.clone(), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                                    cx,
+                                );
                             }
                         }
                     });
@@ -2091,6 +2295,7 @@ impl Shell {
             }
         }
         self.engine.flush();
+        self.engine.release_icons(cx);
         if !self.quitting
             && let Some(saver) = &mut self.saver
             && let Err(error) = saver.tick(&self.store)
@@ -2100,6 +2305,20 @@ impl Shell {
         if changed {
             self.changed(cx);
         }
+    }
+}
+
+/// A page's report only its pane draws: its load's progress, the link under the pointer, its blocked requests, its
+/// full screen, whether it answers, and a swipe's capsule as it moves. No other part of the app acts on these.
+fn pane_report(event: &PageEvent) -> bool {
+    match event {
+        PageEvent::Progress(_)
+        | PageEvent::Status(_)
+        | PageEvent::ContentBlocked { .. }
+        | PageEvent::Fullscreen(_)
+        | PageEvent::Unresponsive(_) => true,
+        PageEvent::Swipe { phase, .. } => phase == "began" || phase == "changed",
+        _ => false,
     }
 }
 

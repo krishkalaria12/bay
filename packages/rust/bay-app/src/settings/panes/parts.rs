@@ -3,7 +3,6 @@
 //! labelled text fields and the sheet a pane's editor opens in.
 
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, MenuItem, color, show_menu};
 use gpui::{
@@ -13,7 +12,7 @@ use gpui::{
 };
 
 use crate::settings::SettingsWindow;
-use crate::settings::controls::section_header;
+use crate::settings::controls::{ButtonKind, button};
 
 /// The orange a clash is written in (#FF9F0A).
 pub const WARNING: &str = "#FF9F0A";
@@ -52,7 +51,7 @@ pub fn rich_row(
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(12.))
                     .children(controls),
             )
         })
@@ -77,18 +76,12 @@ pub fn header_with_action(
     text: Option<&str>,
     action: Vec<AnyElement>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_end()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(section_header(theme, title, text)),
-        )
-        .child(div().mb(px(8.)).flex().gap(px(6.)).children(action))
-        .into_any_element()
+    crate::settings::controls::section_header_action(
+        theme,
+        title,
+        text.map(|text| SharedString::from(text.to_owned()).into_any_element()),
+        Some(div().flex().gap(px(6.)).children(action).into_any_element()),
+    )
 }
 
 /// A push button that may be off: dimmed, and its clicks not heard.
@@ -100,8 +93,12 @@ pub fn push_button(
     theme: &Theme,
     pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    crate::pages::button(id, title, primary, theme)
-        .when(disabled, |d| d.opacity(0.45))
+    let kind = if primary {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Default
+    };
+    button(id, title, kind, None, !disabled, theme)
         .when(!disabled, |d| {
             d.on_click(move |_, window, cx| pressed(window, cx))
         })
@@ -115,8 +112,7 @@ pub fn destructive_button(
     theme: &Theme,
     pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    crate::pages::button(id, title, false, theme)
-        .text_color(color(form_colors(theme.dark).destructive))
+    button(id, title, ButtonKind::Destructive, None, true, theme)
         .on_click(move |_, window, cx| pressed(window, cx))
         .into_any_element()
 }
@@ -129,7 +125,8 @@ pub fn icon_button(
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
+    let hover = color(&theme.toolbar_hover);
+    let pressed = color(&theme.toolbar_pressed);
     div()
         .id(id.into())
         .flex_none()
@@ -139,16 +136,22 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .when(!disabled, |d| {
-            d.hover(move |d| d.bg(color(form.control_hover)))
+            d.focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                .hover(move |d| d.bg(hover))
+                .active(move |d| d.bg(pressed))
         })
-        .when(disabled, |d| d.opacity(0.35))
         .role(gpui::Role::Button)
+        .aria_label(SharedString::from(tip.to_owned()))
+        .aria_disabled(disabled)
         .tooltip(bay_widgets::tooltip(tip.to_owned()))
-        .child(
-            Icon::new(icon)
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
+        .child(Icon::new(icon).size(11.).color(color(if disabled {
+            &theme.icon_disabled
+        } else {
+            &theme.icon
+        })))
 }
 
 /// An option of a pop-up made at run time: (value, title), or a line between options.
@@ -167,6 +170,19 @@ pub fn pop_up(
     theme: &Theme,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> AnyElement {
+    pop_up_control(id, options, current, min_width, disabled, theme, chosen).into_any_element()
+}
+
+/// A pop-up kept as a styled element for a sheet's stretch constraint.
+pub fn pop_up_control(
+    id: impl Into<SharedString>,
+    options: Vec<Choice>,
+    current: &str,
+    min_width: f32,
+    disabled: bool,
+    theme: &Theme,
+    chosen: impl Fn(&str, &mut App) + 'static,
+) -> Stateful<Div> {
     let shown = options
         .iter()
         .find_map(|c| match c {
@@ -175,7 +191,7 @@ pub fn pop_up(
         })
         .unwrap_or_default();
     let current = current.to_owned();
-    crate::pages::pop_up(id.into(), &shown, min_width, theme)
+    crate::settings::controls::pop_up_enabled(id.into(), &shown, min_width, !disabled, theme)
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
             d.on_click(move |_, _, cx| {
@@ -193,7 +209,6 @@ pub fn pop_up(
                 }
             })
         })
-        .into_any_element()
 }
 
 /// A text field the settings window redraws on as it's typed in, holding `value`.
@@ -210,6 +225,7 @@ pub fn text_field(
         f.move_to_end(cx);
         f
     });
+    crate::settings::controls::remember_field(&field);
     cx.subscribe(&field, |_, _, _: &TextChanged, cx| cx.notify())
         .detach();
     field
@@ -217,19 +233,7 @@ pub fn text_field(
 
 /// A field's box (TextField), the field in it.
 pub fn field_box(theme: &Theme, field: &Entity<TextInput>) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .h(px(28.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(field.clone()))
-        .into_any_element()
+    crate::settings::controls::field_box(theme, field, None)
 }
 
 /// A label over a sheet's control, with help under it.
@@ -242,6 +246,7 @@ pub fn labelled(theme: &Theme, label: &str, control: AnyElement, help: Option<&s
             div()
                 .mb(px(5.))
                 .text_size(px(11.5))
+                .line_height(px(13.))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(label.to_owned())),
         )
@@ -270,9 +275,10 @@ pub fn sheet(
 ) -> AnyElement {
     let panel = div()
         .id(id)
+        .relative()
+        .child(crate::settings::controls::probe(format!("sheet-{id}")))
         .w(px(width))
         .max_h(gpui::relative(0.9))
-        .overflow_y_scroll()
         .p(px(20.))
         .flex()
         .flex_col()
@@ -280,7 +286,7 @@ pub fn sheet(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(crate::settings::controls::sheet_shadow(theme))
         .on_click(|_, _, cx| cx.stop_propagation())
         .children(body);
     div()
@@ -317,6 +323,7 @@ pub fn sheet(
 pub fn sheet_title(title: impl Into<SharedString>) -> AnyElement {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(title.into())
         .into_any_element()

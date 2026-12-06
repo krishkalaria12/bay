@@ -68,7 +68,7 @@ fn state(cx: &mut App) -> &mut EngineState {
 }
 
 fn data_dir() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 
 fn read_doc(name: &str) -> Option<String> {
@@ -273,6 +273,12 @@ pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
         }
     })
     .detach();
+}
+
+/// When the next settled visit falls due (the store's clock).
+pub fn next_due(cx: &App) -> Option<f64> {
+    cx.try_global::<EngineState>()
+        .and_then(|s| s.engines.visits.next_due())
 }
 
 /// Every tick: WebKit's settled visits go into the profile's history.

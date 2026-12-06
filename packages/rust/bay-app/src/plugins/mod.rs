@@ -84,16 +84,12 @@ struct Model {
 thread_local! { static MODEL: RefCell<Model> = RefCell::default(); }
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR")
-        .filter(|d| !d.is_empty())
-        .map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 /// Bay's plugins folder: Plugins beside the documents (PluginFolder.root).
 pub fn root() -> Option<PathBuf> {
-    std::env::var_os("BAY_DATA_DIR")
-        .filter(|d| !d.is_empty())
-        .map(|dir| PathBuf::from(dir).join("Plugins"))
+    crate::app::data_dir().map(|dir| dir.root().join("Plugins"))
 }
 
 fn secret_account(plugin: &str, key: &str) -> String {

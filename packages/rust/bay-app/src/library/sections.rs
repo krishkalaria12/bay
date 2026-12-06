@@ -7,8 +7,8 @@ use std::rc::Rc;
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::Section;
 use bay_runtime::library::lists::{
-    ArchiveEntry, archive_entries, date_label, date_time_label, easel_preview, easels_shown,
-    grid_size, media_detail, media_shown, space_entries, tab_title,
+    ArchiveEntry, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
+    media_shown, space_entries, tab_title,
 };
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
@@ -21,6 +21,30 @@ use gpui::{
 
 use super::{LibraryState, state};
 use crate::app::{Shell, update_store};
+
+fn date_label(now: f64) -> String {
+    localized_date(now, false)
+}
+
+fn date_time_label(now: f64) -> String {
+    localized_date(now, true)
+}
+
+fn localized_date(now: f64, time: bool) -> String {
+    bay_engine::macos::swift::ask(
+        "pages.dateText",
+        &serde_json::json!({"now": now, "time": time}),
+    )
+    .as_str()
+    .map(str::to_owned)
+    .unwrap_or_else(|| {
+        if time {
+            bay_runtime::library::lists::date_time_label(now)
+        } else {
+            bay_runtime::library::lists::date_label(now)
+        }
+    })
+}
 
 /// Something a click does.
 pub type Action = Rc<dyn Fn(&mut App)>;
@@ -89,22 +113,10 @@ pub fn icon_button(
     tooltip: &'static str,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .tooltip(bay_widgets::tooltip(tooltip))
-        .flex_none()
-        .size(px(boxed))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
-        .role(gpui::Role::Button)
-        .aria_label(tooltip)
-        .child(Icon::new(icon).size(size).color(color(&theme.icon)))
+    crate::pages::icon_button(id, icon, size, boxed, 7., tooltip, theme)
 }
 
-/// A tab's or a site's icon (Favicon): Chrome's, else a globe.
+/// A tab's or a site's icon (Favicon): the engine's, else the host's initial.
 pub fn favicon(
     shell: &Entity<Shell>,
     space_id: &str,
@@ -125,10 +137,7 @@ pub fn favicon(
         .justify_center()
         .child(match found {
             Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => Icon::new("globe")
-                .size(14.)
-                .color(color(&theme.text_secondary))
-                .into_any_element(),
+            None => crate::pages::favicon_fallback(url, theme),
         })
         .into_any_element()
 }
@@ -715,7 +724,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                 ),
         )
         .child(
-            crate::settings::controls::toggle("boosts-on", on, false, theme)
+            crate::site::popover::toggle("boosts-on", on, theme)
                 .on_click(move |_, _, cx| super::change_boosts(cx, |d| {
                     d.set_on(!on);
                     true
@@ -767,10 +776,9 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            crate::settings::controls::toggle(
+                            crate::site::popover::toggle(
                                 SharedString::from(format!("boost-on-{}", boost.id)),
                                 enabled,
-                                false,
                                 theme,
                             )
                             .on_click(move |_, _, cx| {

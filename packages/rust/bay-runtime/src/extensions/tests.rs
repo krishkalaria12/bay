@@ -1,7 +1,7 @@
 //! Ported from extensions.test.mjs, geometry.test.mjs, privateWindows.test.mjs and service.test.mjs.
 
 use super::search_engines::{apply, extension_engines_from_chrome};
-use super::service::{FIRST_RECONCILE_MS, RECONCILE_MS, Service};
+use super::service::{self, FIRST_RECONCILE_MS, RECONCILE_MS, Service};
 use super::side_panels::{PanelContext, SidePanels};
 use super::tabs::{TabRoute, TabsRequest, route};
 use super::*;
@@ -526,6 +526,22 @@ fn an_accepted_install_is_read_after_a_moment_and_once_more_later() {
 }
 
 #[test]
+fn the_clock_sleeps_until_the_next_read_or_poll() {
+    let mut s = Service::default();
+    assert_eq!(s.next_due(), None);
+    assert_eq!(service::next_wake(s.next_due(), false, 0.), None);
+    s.after_install("", 100.);
+    s.listed("", None, &listed(&[("a", true)]), false, 0.);
+    assert_eq!(s.next_due(), Some(1600.));
+    assert_eq!(service::next_wake(None, true, 1000.), Some(2500.));
+    assert_eq!(service::next_wake(Some(1600.), true, 1000.), Some(1600.));
+    let _ = s.due(1600.);
+    assert_eq!(s.next_due(), Some(FIRST_RECONCILE_MS));
+    let _ = s.due(10_000.);
+    assert_eq!(s.next_due(), None);
+}
+
+#[test]
 fn a_question_is_answered_once() {
     let mut s = Service::default();
     assert!(s.answer("r1"));
@@ -715,4 +731,14 @@ fn the_store_script_waits_once_in_each_loaded_store_page() {
     let id = "abcdefghijklmnopabcdefghijklmnop";
     assert_eq!(removed_id(Some(&format!("\"{id}\""))).as_deref(), Some(id));
     assert!(removed_id(Some("\"x\"")).is_none() && removed_id(None).is_none());
+}
+
+#[test]
+fn a_side_panel_grab_unstretches_and_settles_without_jumping() {
+    let displayed = drag_width(700.);
+    assert!((drag_width(unstretch_width(displayed)) - displayed).abs() < 0.001);
+    assert!((unstretch_width(displayed) - 700.).abs() < 0.001);
+    assert_eq!(side_panel_settle(displayed, 600., 0.), displayed);
+    assert!(side_panel_settle(displayed, 600., 0.200) < 600.);
+    assert_eq!(side_panel_settle(displayed, 600., 0.260), 600.);
 }

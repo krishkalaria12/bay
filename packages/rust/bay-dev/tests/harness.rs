@@ -12,7 +12,9 @@ fn ask(
     command: Value,
 ) -> Value {
     std::fs::write(dir.join(REQUEST), format!("// {id}\n{command}")).unwrap();
+    assert!(harness.waiting(), "a new request waits");
     assert!(harness.poll(b), "a new request is answered");
+    assert!(!harness.waiting(), "and no longer waits once answered");
     assert!(!harness.poll(b), "and only once");
     serde_json::from_str(&std::fs::read_to_string(dir.join(ANSWER)).unwrap()).unwrap()
 }

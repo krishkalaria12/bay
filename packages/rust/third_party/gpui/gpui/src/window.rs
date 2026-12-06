@@ -824,7 +824,7 @@ impl HitboxId {
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if window.last_input_was_keyboard() {
+        if window.hover_suppressed() {
             return false;
         }
         self.hit_test(window)
@@ -889,6 +889,7 @@ pub struct Hitbox {
     /// The hitbox of the element holding the one that inserted this, even
     /// when it was drawn deferred or reused from an earlier frame.
     parent: Option<HitboxId>,
+    pub(crate) pointer_events_enabled: bool,
 }
 
 impl Hitbox {
@@ -909,12 +910,15 @@ impl Hitbox {
     /// hover styling, etc. In contrast, scrolling is about finding the current outer scrollable
     /// container.
     pub fn is_hovered(&self, window: &Window) -> bool {
-        self.id.is_hovered(window)
+        self.pointer_events_enabled && self.id.is_hovered(window)
     }
 
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
+        if !self.pointer_events_enabled {
+            return false;
+        }
         let hit_test = window.rendered_frame.hit_test(position);
         hit_test
             .ids
@@ -930,7 +934,7 @@ impl Hitbox {
     /// This can return `false` even when the hitbox contains the mouse, if a hitbox in front of
     /// this sets `HitboxBehavior::BlockMouse` (`InteractiveElement::occlude`).
     pub fn should_handle_scroll(&self, window: &Window) -> bool {
-        self.id.should_handle_scroll(window)
+        self.pointer_events_enabled && self.id.should_handle_scroll(window)
     }
 
     /// Checks if the hitbox contains the mouse and should handle pinch events, whatever the last
@@ -1088,6 +1092,7 @@ pub(crate) struct DeferredDraw {
     absolute_offset: Point<Pixels>,
     paint_transform: Option<crate::PaintTransform>,
     hitbox_parent: Option<HitboxId>,
+    pointer_events_enabled: bool,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     /// The entities the deferred element accessed while it was last drawn, in
@@ -1280,6 +1285,9 @@ impl Frame {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
         for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+            if !hitbox.pointer_events_enabled {
+                continue;
+            }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             if bounds.contains(&position) {
                 hit_test.ids.push(hitbox.id);
@@ -1404,6 +1412,7 @@ pub struct Window {
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
     next_hitbox_id: HitboxId,
+    pub(crate) pointer_events_enabled: bool,
     /// For each element being prepainted, from the outermost, the first
     /// hitbox it inserted, which holds the hitboxes inserted after it.
     pub(crate) hitbox_owners: HitboxOwners,
@@ -1446,6 +1455,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    suppress_hover_on_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2641,6 +2651,7 @@ impl Window {
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
+            pointer_events_enabled: true,
             hitbox_owners: HitboxOwners::default(),
             native_views: Vec::new(),
             next_native_view_id: 0,
@@ -2675,6 +2686,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            suppress_hover_on_keyboard: true,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3082,6 +3094,35 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
             self.focus(&handle, cx)
         }
+    }
+
+    /// Move between tab stops inside a focus scope, wrapping without focusing
+    /// any outside controls. If the scope has no tab stops, focus the scope itself.
+    pub fn focus_next_in(&mut self, scope: &FocusHandle, backwards: bool, cx: &mut App) {
+        if !self.focus_enabled {
+            return;
+        }
+        let next = |window: &mut Self, from: Option<&FocusId>| {
+            if backwards {
+                window.rendered_frame.tab_stops.prev(from)
+            } else {
+                window.rendered_frame.tab_stops.next(from)
+            }
+        };
+        let focused = self.focus;
+        let first = next(self, focused.as_ref());
+        let mut candidate = first.clone();
+        while let Some(handle) = candidate {
+            if scope.contains(&handle, self) {
+                self.focus(&handle, cx);
+                return;
+            }
+            candidate = next(self, Some(&handle.id));
+            if candidate == first {
+                break;
+            }
+        }
+        self.focus(scope, cx);
     }
 
     /// Accessor for the text system.
@@ -4129,6 +4170,18 @@ impl Window {
         self.last_input_modality == InputModality::Keyboard
     }
 
+    /// Whether typing clears pointer hover. Disable for controls that retain native mouse-enter state.
+    pub fn set_hover_suppression_on_keyboard(&mut self, suppress: bool) {
+        if self.suppress_hover_on_keyboard != suppress {
+            self.suppress_hover_on_keyboard = suppress;
+            self.refresh();
+        }
+    }
+
+    pub(crate) fn hover_suppressed(&self) -> bool {
+        self.suppress_hover_on_keyboard && self.last_input_was_keyboard()
+    }
+
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
         self.last_input_modality == InputModality::Touch
@@ -4529,6 +4582,13 @@ impl Window {
                 viewport_size: self.viewport_size,
                 scale_factor: self.scale_factor,
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+                unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
+                keyboard_tab_stops: self
+                    .a11y
+                    .focus_ids
+                    .iter()
+                    .map(|(node, focus)| (*node, self.next_frame.tab_stops.is_tab_stop(focus)))
+                    .collect(),
             };
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);
@@ -4661,6 +4721,9 @@ impl Window {
                     .hitbox_owners
                     .push(self.next_frame.deferred_draws[deferred_draw_ix].hitbox_parent);
 
+                let pointer_events = self.pointer_events_enabled;
+                self.pointer_events_enabled =
+                    self.next_frame.deferred_draws[deferred_draw_ix].pointer_events_enabled;
                 let prepaint_start = self.prepaint_index();
                 if let Some(mut element) = element {
                     let content_mask =
@@ -4692,6 +4755,7 @@ impl Window {
                     );
                     self.reuse_prepaint(prepaint_range);
                 }
+                self.pointer_events_enabled = pointer_events;
                 drop(hitbox_owner);
                 let prepaint_end = self.prepaint_index();
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
@@ -4723,6 +4787,8 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
+            let pointer_events = self.pointer_events_enabled;
+            self.pointer_events_enabled = deferred_draw.pointer_events_enabled;
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             let paint_transform = deferred_draw.paint_transform;
@@ -4742,6 +4808,7 @@ impl Window {
             } else {
                 self.reuse_paint(deferred_draw.paint_range.clone());
             }
+            self.pointer_events_enabled = pointer_events;
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
         }
@@ -4827,6 +4894,7 @@ impl Window {
                     absolute_offset: deferred_draw.absolute_offset,
                     paint_transform: deferred_draw.paint_transform,
                     hitbox_parent: reparent(deferred_draw.hitbox_parent),
+                    pointer_events_enabled: deferred_draw.pointer_events_enabled,
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
                     accessed_entities: deferred_draw.accessed_entities.clone(),
@@ -4916,6 +4984,9 @@ impl Window {
     /// during the paint phase of element drawing.
     pub fn set_cursor_style(&mut self, style: CursorStyle, hitbox: &Hitbox) {
         self.invalidator.debug_assert_paint();
+        if !self.pointer_events_enabled {
+            return;
+        }
         self.next_frame.cursor_styles.push(CursorStyleRequest {
             hitbox_id: Some(hitbox.id),
             style,
@@ -4928,6 +4999,9 @@ impl Window {
     /// phase of element drawing.
     pub fn set_window_cursor_style(&mut self, style: CursorStyle) {
         self.invalidator.debug_assert_paint();
+        if !self.pointer_events_enabled {
+            return;
+        }
         self.next_frame.cursor_styles.push(CursorStyleRequest {
             hitbox_id: None,
             style,
@@ -5535,6 +5609,7 @@ impl Window {
             absolute_offset,
             paint_transform: self.next_frame.scene.paint_transform(),
             hitbox_parent: self.hitbox_parent(),
+            pointer_events_enabled: self.pointer_events_enabled,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
             accessed_entities: FxHashSet::default(),
@@ -6598,6 +6673,7 @@ impl Window {
             content_mask,
             behavior,
             parent: self.hitbox_parent(),
+            pointer_events_enabled: self.pointer_events_enabled,
         };
         self.hitbox_owners.claim(id);
         self.next_frame.hitboxes.push(hitbox.clone());
@@ -6770,6 +6846,9 @@ impl Window {
         mut listener: impl FnMut(&Event, DispatchPhase, &mut Window, &mut App) + 'static,
     ) {
         self.invalidator.debug_assert_paint();
+        if !self.pointer_events_enabled {
+            return;
+        }
 
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
@@ -8379,6 +8458,12 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Builds the real accessibility tree for in-process inspection without connecting assistive technology.
+    pub fn set_a11y_inspection_enabled(&mut self, enabled: bool) {
+        self.a11y.set_inspection_enabled(enabled);
+        self.refresh();
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -9261,6 +9346,25 @@ mod tests {
         UnderlineStyle, Window, WindowAppearance, WindowOptions, canvas, div, hsla, point, px,
         size,
     };
+
+    #[test]
+    fn keyboard_hover_suppression_can_preserve_pointer_hover() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| EmptyView);
+        cx.update_window(window.into(), |_, window, _| {
+            let hitbox = super::HitboxId(42);
+            window.mouse_hit_test.ids.push(hitbox);
+            window.mouse_hit_test.hover_hitbox_count = 1;
+            window.last_input_modality = super::InputModality::Keyboard;
+            assert!(!hitbox.is_hovered(window));
+            window.set_hover_suppression_on_keyboard(false);
+            assert!(hitbox.is_hovered(window));
+            assert!(window.last_input_was_keyboard());
+            window.set_hover_suppression_on_keyboard(true);
+            assert!(!hitbox.is_hovered(window));
+        })
+        .unwrap();
+    }
 
     #[gpui::test]
     async fn test_focus_handle_release(cx: &mut TestAppContext) {
@@ -10590,6 +10694,67 @@ mod tests {
         .unwrap();
 
         assert_eq!(child_bounds.get().size, size(px(300.), px(200.)));
+    }
+
+    #[gpui::test]
+    fn scoped_focus_wraps_without_visiting_background_controls(cx: &mut TestAppContext) {
+        struct ModalView {
+            scope: FocusHandle,
+            background: [FocusHandle; 2],
+            fields: [FocusHandle; 2],
+        }
+        impl Render for ModalView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(div().track_focus(&self.background[0]).size(px(10.)))
+                    .child(
+                        div()
+                            .track_focus(&self.scope)
+                            .child(div().track_focus(&self.fields[0]).size(px(10.)))
+                            .child(div().track_focus(&self.fields[1]).size(px(10.))),
+                    )
+                    .child(div().track_focus(&self.background[1]).size(px(10.)))
+            }
+        }
+        let (scope, background, fields) = cx.update(|cx| {
+            (
+                cx.focus_handle().tab_stop(false),
+                [
+                    cx.focus_handle().tab_stop(true),
+                    cx.focus_handle().tab_stop(true),
+                ],
+                [
+                    cx.focus_handle().tab_stop(true),
+                    cx.focus_handle().tab_stop(true),
+                ],
+            )
+        });
+        let window = cx.add_window({
+            let (scope, background, fields) = (scope.clone(), background.clone(), fields.clone());
+            move |_, _| ModalView {
+                scope,
+                background,
+                fields,
+            }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.focus(&background[0], cx);
+            window.focus_next_in(&scope, false, cx);
+            assert!(fields[0].is_focused(window));
+            window.focus_next_in(&scope, false, cx);
+            assert!(fields[1].is_focused(window));
+            let generation = window.focus_generation;
+            window.focus_next_in(&scope, false, cx);
+            assert!(fields[0].is_focused(window));
+            assert_eq!(window.focus_generation, generation + 1);
+            window.focus_next_in(&scope, true, cx);
+            assert!(fields[1].is_focused(window));
+            let empty_scope = background[1].clone();
+            window.focus_next_in(&empty_scope, false, cx);
+            assert!(empty_scope.is_focused(window));
+        })
+        .unwrap();
     }
 
     struct TextDragView;

@@ -71,8 +71,9 @@ pub struct Calendar {
 
 thread_local! {
     static CALENDAR: RefCell<Calendar> = RefCell::new(Calendar::default());
-    /// live.json as last read, by its modification time and length.
+    /// live.json as last read, by its modification time and length, and its calendar settings once parsed.
     static LIVE: RefCell<Option<(SystemTime, u64, Option<String>)>> = const { RefCell::new(None) };
+    static SETTINGS: RefCell<Option<((SystemTime, u64), CalendarSettings)>> = const { RefCell::new(None) };
 }
 
 /// Reads the calendar's state.
@@ -85,17 +86,20 @@ fn fixture_mode() -> bool {
 }
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(bay_state::DataDir::new)
+    crate::app::data_dir()
+}
+
+/// live.json's modification time and length: what says it changed.
+fn live_key() -> Option<(SystemTime, u64)> {
+    let path = data_dir()?.path(live_doc::LIVE_DOC).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 /// live.json's text, read again only when the file changed.
 pub fn live_text() -> Option<String> {
     let dir = data_dir()?;
-    let path = dir.path(live_doc::LIVE_DOC).ok()?;
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return None;
-    };
-    let key = (meta.modified().ok()?, meta.len());
+    let key = live_key()?;
     if let Some(text) = LIVE.with_borrow(|l| {
         l.as_ref()
             .filter(|(at, len, _)| (*at, *len) == key)
@@ -116,9 +120,30 @@ fn write_live(text: &str) {
     }
 }
 
+/// CalendarPreview's date in the Mac's locale, as toLocaleDateString formats it.
+pub fn short_date(now: f64) -> String {
+    bay_engine::macos::swift::ask("calendar.shortDate", &serde_json::json!({"now": now}))
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| meetings::short_date(now))
+}
+
 /// The calendar's settings (alerts, preview, badge, hidden calendars).
 pub fn settings() -> CalendarSettings {
-    live_doc::calendar(live_text().as_deref())
+    with_settings(CalendarSettings::clone)
+}
+
+/// Reads the calendar's settings, parsed again only when live.json changed.
+fn with_settings<R>(read: impl FnOnce(&CalendarSettings) -> R) -> R {
+    let Some(key) = live_key() else {
+        return read(&live_doc::calendar(None));
+    };
+    SETTINGS.with_borrow_mut(|cached| {
+        if cached.as_ref().is_none_or(|(at, _)| *at != key) {
+            *cached = Some((key, live_doc::calendar(live_text().as_deref())));
+        }
+        read(&cached.as_ref().expect("just filled").1)
+    })
 }
 
 fn access_now() -> Access {
@@ -181,6 +206,9 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
 
 /// The meeting whose alert is due now (alertEvent), by the alert's lead.
 fn alert_event(events: &[CalendarEvent], now: f64, doc: Option<&str>) -> Option<CalendarEvent> {
+    if events.is_empty() {
+        return None;
+    }
     let lead = meetings::alert_lead_minutes(&live_doc::calendar(doc).alert_lead)?;
     let dismissed = live_doc::dismissed_alerts(doc);
     meetings::due_alerts(events, now, lead, &dismissed)
@@ -213,9 +241,13 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
         let doc = live_text();
         if now >= cal.next_check {
             cal.next_check = now + CHECK_EVERY_MS;
-            let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
-            // Access given or taken, the calendar changed, or calendars shown or hidden: read it again.
-            if access_now() != cal.access || system::calendar_changed() || hidden != cal.hidden {
+            // While connected, access taken, a change in the calendar or calendars shown or hidden read it again.
+            // Without access nothing is asked of the Mac: connecting reads it (calendarService's refreshes).
+            if cal.access.connected()
+                && (access_now() != cal.access
+                    || system::calendar_changed()
+                    || with_settings(|s| s.hidden_calendar_ids != cal.hidden))
+            {
                 cal.next_refresh = now;
             }
             let alert = alert_event(&cal.events, now, doc.as_deref());
@@ -223,9 +255,9 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
                 cal.alert = alert;
                 redraw = true;
             }
-            // The badges' minutes and the preview's times.
+            // The badges' minutes and the preview's times, while there are meetings to time.
             let minute = (now / 60_000.).floor() as i64;
-            redraw |= minute != cal.minute;
+            redraw |= minute != cal.minute && !cal.events.is_empty();
             cal.minute = minute;
             // Join Meeting's title and state follow the meeting it would join.
             let joinable =
@@ -237,9 +269,14 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             }
         }
         if now >= cal.next_refresh {
-            let hidden = live_doc::calendar(doc.as_deref()).hidden_calendar_ids;
+            let hidden = with_settings(|s| s.hidden_calendar_ids.clone());
             read(cal, &hidden, now);
-            cal.next_refresh = now + REFRESH_EVERY_MS;
+            // Every five minutes only while connected; connecting reads it at once.
+            cal.next_refresh = if cal.access.connected() {
+                now + REFRESH_EVERY_MS
+            } else {
+                f64::INFINITY
+            };
             cal.alert = alert_event(&cal.events, now, doc.as_deref());
             redraw = true;
         }
@@ -273,9 +310,12 @@ pub fn is_meeting_group(group_id: &str) -> bool {
 /// The store changed (startMeetingGroups' watcher): a call's tab joins its group, the links it opens join it too, and
 /// a calendar just made a favorite offers the alerts.
 pub fn follow(b: &mut Browser, cx: &mut App) {
+    if !CALENDAR.with_borrow(|cal| meeting_groups::tabs_moved(b, cal.seen.as_ref())) {
+        return;
+    }
     let doc = live_text();
     let mut groups = live_doc::meeting_groups(doc.as_deref());
-    let prompted = live_doc::calendar(doc.as_deref()).prompted;
+    let prompted = with_settings(|s| s.prompted);
     let out = CALENDAR.with_borrow_mut(|cal| {
         meeting_groups::follow(b, &mut groups, &mut cal.seen, &cal.events, prompted)
     });
@@ -418,7 +458,7 @@ pub fn is_calendar_favorite(tab: &Tab) -> bool {
 /// The calendar favorite's badge (NextMeetingBadge): "Now", or the time to the next meeting within the hour, when
 /// the setting is on.
 pub fn badge_text(tab: &Tab, now: f64) -> Option<String> {
-    if !is_calendar_favorite(tab) || !settings().show_time_to_next {
+    if !is_calendar_favorite(tab) || !with_settings(|s| s.show_time_to_next) {
         return None;
     }
     with(|cal| meetings::badge_text(&cal.events, now, 60. * 60_000.))

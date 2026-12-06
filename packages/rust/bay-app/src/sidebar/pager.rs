@@ -5,8 +5,8 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use bay_theme::Theme;
 
+use super::inner_width;
 use super::rows::RowContext;
-use super::{field_shown, inner_width, sidebar_layout};
 use crate::window::BrowserWindow;
 
 /// `list` (the shown space's rows) in its page, with the pages either side while the pager is off its space.
@@ -77,16 +77,13 @@ fn neighbour_rows(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
-    let layout = {
-        let b = &view.shell.read(cx).store;
-        sidebar_layout(
-            b,
-            &view.id,
-            Some(space),
-            inner_width(width) as f64,
-            field_shown(b, &view.id),
-        )
-    };
+    let layout = super::layouts::layout(
+        view.shell.read(cx),
+        &view.id,
+        Some(space),
+        inner_width(width) as f64,
+        false,
+    );
     let ctx = RowContext::new(view, theme, width, cx).in_space(space, cx);
     let rows = &layout.rows;
     let height = f64::from(f32::from(window.viewport_size().height));

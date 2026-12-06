@@ -132,6 +132,26 @@ pub fn drag_width(width: f32) -> f32 {
     }
 }
 
+/// The pointer width represented by a stretched edge, so grabbing while settling does not jump.
+pub fn unstretch_width(width: f32) -> f32 {
+    let unband = |stretch: f32| {
+        -RESIZE_BAND_SCALE * (1. - stretch.min(RESIZE_BAND - 0.01) / RESIZE_BAND).ln()
+    };
+    if width > SIDE_PANEL_MAX_WIDTH {
+        SIDE_PANEL_MAX_WIDTH + unband(width - SIDE_PANEL_MAX_WIDTH)
+    } else if width < SIDE_PANEL_MIN_WIDTH {
+        SIDE_PANEL_MIN_WIDTH - unband(SIDE_PANEL_MIN_WIDTH - width)
+    } else {
+        width
+    }
+}
+
+/// useResizeDrag's 260 ms settle, using Easing.out(Easing.back(1.2)).
+pub fn side_panel_settle(from: f32, to: f32, elapsed: f64) -> f32 {
+    let t = (elapsed / 0.260).clamp(0., 1.) as f32 - 1.;
+    from + (to - from) * (1. + t * t * (2.2 * t + 1.2))
+}
+
 /// The width kept when the edge is let go.
 pub fn settled_width(width: f32) -> f32 {
     width.clamp(SIDE_PANEL_MIN_WIDTH, SIDE_PANEL_MAX_WIDTH)

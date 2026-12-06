@@ -40,7 +40,7 @@ struct SharedFolders {
 impl Global for SharedFolders {}
 
 fn data_dir() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 
 fn save(bindings: &BTreeMap<String, Binding>) {

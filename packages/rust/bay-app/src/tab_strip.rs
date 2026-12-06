@@ -3,44 +3,79 @@
 //! splits, a New Tab button, and the Library button at the end. Tabs share the width, as Chrome's, from 173 pt down to
 //! a favicon's room. The traffic lights centre on the strip's middle.
 
+pub(crate) mod drag;
+
 use bay_state::store::StripEntry;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div, img,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div, prelude::*,
+    px, rgb,
 };
 
 use crate::app::update_store;
 use crate::sidebar::tab_title;
 use crate::tokens::group_color;
 use crate::window::{BrowserWindow, layout};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 const STRIP_MID: f32 = 21.;
 const ITEM_HEIGHT: f32 = 32.;
 const PINNED_CELL: f32 = 34.;
 const PINNED_SPACING: f32 = 2.;
 const DOCK_GAP: f32 = 4.5;
-const MIN_CHIP: f32 = 28.;
 const COMPACT_CHIP: f32 = 72.;
-const MAX_CHIP: f32 = 173.;
 const GAP: f32 = 4.;
 /// The traffic lights' room: the first item starts 8 pt after the zoom button.
 const LIGHTS_ROOM: f32 = 78.;
 const DOWNLOADS_BOX: f32 = 34.;
 pub const LIGHTS_CENTER: (f64, f64) = (20.75, 20.75);
 
+thread_local! { static FLOATING: Cell<bool> = const { Cell::new(false) }; }
+
 pub fn render(
-    view: &BrowserWindow,
+    view: &mut BrowserWindow,
     theme: &Theme,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let width = f32::from(window.viewport_size().width);
-    let left = LIGHTS_ROOM + 8.;
-    let right = DOWNLOADS_BOX + 16.;
+    render_in(
+        view,
+        theme,
+        f32::from(window.viewport_size().width),
+        false,
+        window,
+        cx,
+    )
+}
+
+pub fn render_floating(
+    view: &mut BrowserWindow,
+    theme: &Theme,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    render_in(view, theme, width, true, window, cx)
+}
+
+fn render_in(
+    view: &mut BrowserWindow,
+    theme: &Theme,
+    width: f32,
+    floating: bool,
+    window: &mut Window,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    drag::tick(view, window, cx);
+    let previous = FLOATING.replace(floating);
+    let left = if floating { 8. } else { LIGHTS_ROOM + 8. };
+    let flare = if floating { 0. } else { 15. };
+    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.);
     let page_width = (width - left - right).max(1.);
-    let items = page_items(view, theme, None, window, cx);
+    view.motion.page_width = page_width + flare * 2.;
+    let items = page_items(view, theme, None, width, window, cx);
     let offset = view.motion.pager_offset();
     let row = |items: Vec<AnyElement>| {
         div()
@@ -48,6 +83,7 @@ pub fn render(
             .size_full()
             .flex()
             .gap(px(GAP))
+            .px(px(flare))
             .overflow_x_scroll()
             .children(items)
     };
@@ -57,8 +93,8 @@ pub fn render(
             .absolute()
             .top_0()
             .bottom_0()
-            .w(px(page_width))
-            .left(px(-offset as f32 * page_width))
+            .w(px(page_width + flare * 2.))
+            .left(px(-offset as f32 * (page_width + flare * 2.)))
             .child(row(items)),
     );
     if offset.abs() > 0.001 {
@@ -79,21 +115,24 @@ pub fn render(
         };
         for (d, space) in neighbours {
             let neighbour_theme = view.space_theme(&space, window, cx);
-            let items = page_items(view, &neighbour_theme, Some(&space), window, cx);
+            let items = page_items(view, &neighbour_theme, Some(&space), width, window, cx);
             pages = pages.child(
                 div()
                     .id(SharedString::from(format!("strip-page-{space}")))
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .w(px(page_width))
-                    .left(px((d as f32 - offset as f32) * page_width))
+                    .w(px(page_width + flare * 2.))
+                    .left(px((d as f32 - offset as f32) * (page_width + flare * 2.)))
                     .child(row(items)),
             );
         }
     }
-    let library = crate::library::library_button(&view.shell, &view.id, theme, cx);
-    div()
+    let controls = controls(view, theme, window, cx);
+    if moving(&view.id) {
+        window.request_animation_frame();
+    }
+    let element = div()
         .id("tab-strip")
         .absolute()
         .top_0()
@@ -114,8 +153,10 @@ pub fn render(
             div()
                 .id("strip-items")
                 .absolute()
-                .left(px(left))
-                .right(px(right))
+                .left(px(left - flare))
+                .right(px((right - flare).max(
+                    indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 8.,
+                )))
                 .top_0()
                 .bottom_0()
                 .child(pages),
@@ -124,44 +165,32 @@ pub fn render(
             div()
                 .absolute()
                 .right(px(8.))
-                .top(px(STRIP_MID - 14.))
+                .top(px(STRIP_MID - 17.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(library),
+                .child(controls),
         )
-        .into_any_element()
+        .into_any_element();
+    FLOATING.set(previous);
+    element
 }
 
 fn page_items(
     view: &BrowserWindow,
     theme: &Theme,
     space: Option<&str>,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
-    let (entries, active, split_names) = {
+    let (entries, active) = {
         let b = &view.shell.read(cx).store;
-        let entries = b.strip_entries(&view.id, space);
-        let names: Vec<String> = entries
-            .iter()
-            .map(|e| match e {
-                StripEntry::Split { tab_ids, .. } => tab_ids
-                    .iter()
-                    .filter_map(|t| b.tabs.get(t))
-                    .map(tab_title)
-                    .collect::<Vec<_>>()
-                    .join("  |  "),
-                _ => String::new(),
-            })
-            .collect();
         (
-            entries,
+            b.strip_entries(&view.id, space),
             b.active_tab_id(&view.id, space).unwrap_or_default(),
-            names,
         )
     };
-    let width = f32::from(window.viewport_size().width);
-    let left = LIGHTS_ROOM + 8.;
-    let right = DOWNLOADS_BOX + 16.;
+    let left = if FLOATING.get() { 8. } else { LIGHTS_ROOM + 8. };
+    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.);
     let page_width = (width - left - right).max(0.);
     let pinned: Vec<String> = entries
         .iter()
@@ -188,71 +217,110 @@ fn page_items(
                 units += if *id == active { 1. } else { 0. }
             }
             StripEntry::Tab { .. } => units += 1.,
-            StripEntry::Split { tab_ids, .. } => units += tab_ids.len().min(2) as f32,
+            StripEntry::Split { tab_ids, group, .. } => {
+                if group.is_none() || *group != collapsed || tab_ids.contains(&active) {
+                    units += tab_ids.len().min(2) as f32;
+                }
+            }
             StripEntry::Pinned(_) => {}
         }
     }
     let groups = entries
         .iter()
-        .filter(|e| matches!(e, StripEntry::Group { .. }))
-        .count() as f32;
-    let free = page_width - dock_width - ITEM_HEIGHT - GAP * (units + groups) - groups * 90.;
-    let chip = if units > 0. {
-        (free / units).clamp(MIN_CHIP, MAX_CHIP)
-    } else {
-        MAX_CHIP
-    };
+        .filter_map(|entry| match entry {
+            StripEntry::Group { id, collapsed } => {
+                let shown = entries.iter().any(|e| match e {
+                    StripEntry::Tab { id: tab, group } => {
+                        group.as_deref() == Some(id.as_str()) && *tab == active
+                    }
+                    StripEntry::Split { tab_ids, group, .. } => {
+                        group.as_deref() == Some(id.as_str()) && tab_ids.contains(&active)
+                    }
+                    _ => false,
+                });
+                Some(bay_runtime::tab_strip::GroupRoom {
+                    chip: f64::from(group_chip_width(view, id, window, cx)),
+                    expanded: !collapsed,
+                    shown,
+                })
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let chip = bay_runtime::tab_strip::tab_width(
+        f64::from(page_width),
+        f64::from(dock_width),
+        &groups,
+        units as usize,
+    ) as f32;
 
     let mut items: Vec<AnyElement> = Vec::new();
     if !pinned.is_empty() {
         items.push(
             div()
                 .h(px(ITEM_HEIGHT))
+                .w(px(
+                    pinned.len() as f32 * (PINNED_CELL + PINNED_SPACING) - PINNED_SPACING
+                ))
+                .flex_none()
                 .mt(px(STRIP_MID - ITEM_HEIGHT / 2.))
-                .mr(px(DOCK_GAP))
+                .mr(px(DOCK_GAP - GAP))
+                .rounded(px(10.))
+                .border(px(0.5))
+                .border_color(color(&theme.pinned_resting_stroke))
+                .bg(color(&theme.pinned_resting))
                 .flex()
-                .gap(px(PINNED_SPACING))
-                .children(
-                    pinned
-                        .iter()
-                        .map(|id| pinned_cell(view, theme, id, *id == active, cx))
-                        .collect::<Vec<_>>(),
+                .items_center()
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(PINNED_SPACING))
+                        .ml(px(-0.5))
+                        .mr(px(-0.5))
+                        .children(
+                            pinned
+                                .iter()
+                                .map(|id| pinned_cell(view, theme, id, *id == active, cx))
+                                .collect::<Vec<_>>(),
+                        ),
                 )
                 .into_any_element(),
         );
     }
-    let mut collapsed: Option<String> = None;
-    for (i, e) in entries.iter().enumerate() {
+    for e in &entries {
         match e {
             StripEntry::Pinned(_) => {}
             StripEntry::Group { id, collapsed: c } => {
-                collapsed = c.then(|| id.clone());
-                items.push(group_chip(view, theme, id, *c, cx));
-            }
-            StripEntry::Tab { id, group } => {
-                if group.is_some() && *group == collapsed && *id != active {
-                    continue;
-                }
-                items.push(tab_chip(
-                    view,
-                    theme,
-                    id,
-                    chip,
-                    *id == active,
-                    group.is_some(),
-                    cx,
+                let members = entries
+                    .iter()
+                    .filter(|e| match e {
+                        StripEntry::Tab { group, .. } | StripEntry::Split { group, .. } => {
+                            group.as_deref() == Some(id.as_str())
+                        }
+                        _ => false,
+                    })
+                    .collect::<Vec<_>>();
+                items.push(group_container(
+                    view, theme, id, *c, &members, chip, &active, window, cx,
                 ));
             }
-            StripEntry::Split { tab_ids, .. } => {
-                let shown = tab_ids.contains(&active);
-                let first = tab_ids.first().cloned().unwrap_or_default();
+            StripEntry::Tab { id, group } => {
+                if group.is_some() {
+                    continue;
+                }
+                items.push(tab_chip(view, theme, id, chip, *id == active, None, cx));
+            }
+            StripEntry::Split { tab_ids, group, .. } => {
+                if group.is_some() {
+                    continue;
+                }
                 items.push(split_chip(
                     view,
                     theme,
-                    &first,
-                    &split_names[i],
+                    tab_ids,
                     chip * tab_ids.len().min(2) as f32,
-                    shown,
+                    &active,
+                    cx,
                 ));
             }
         }
@@ -267,14 +335,32 @@ fn page_items(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(9.))
+            .rounded(px(10.))
             .role(Role::Button)
+            .ml(px(
+                0.5 + drag::incoming::margins(&view.id, "tail:empty").0 as f32
+            ))
             .aria_label("New Tab")
+            .tooltip(bay_widgets::tooltip(
+                "New Tab (⌘T) — ⌥-click to open in Split View",
+            ))
             .hover(|b| b.bg(color(&theme.tab_hover)))
-            .child(Icon::new("plus").size(14.).color(color(&theme.icon)))
-            .on_click(move |_, _, cx| {
+            .active(|b| b.bg(color(&theme.tab_pressed)))
+            .child(
+                Icon::new("plus")
+                    .size(13.)
+                    .color(color(&theme.text_secondary)),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, _, cx| {
                 let w = w_new.clone();
-                update_store(&shell_new, cx, |b| b.open_new_tab_panel(&w, None));
+                if event.modifiers().alt {
+                    update_store(&shell_new, cx, |b| {
+                        let _ = b.open_split_pane(&w, bay_state::store::OpenPane::default());
+                    });
+                } else {
+                    update_store(&shell_new, cx, |b| b.open_new_tab_panel(&w, None));
+                }
             })
             .into_any_element(),
     );
@@ -288,68 +374,44 @@ fn favicon(
     size: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (profile, url, icon) = {
-        let b = &view.shell.read(cx).store;
-        match b.tabs.get(tab_id) {
-            Some(t) => (
-                b.engine_profile(&t.space_id),
-                t.url.clone(),
-                t.favicon.clone(),
-            ),
-            None => return div().into_any_element(),
-        }
-    };
-    let image = view.shell.update(cx, |shell, _| {
-        shell.engine.favicon(&profile, &url, icon.as_deref())
-    });
-    let icon = match image {
-        Some(image) => img(image).size(px(size)).rounded(px(3.)).into_any_element(),
-        None => Icon::new(if url.is_empty() {
-            "plus.square.dashed"
-        } else {
-            "globe"
-        })
-        .size(size - 2.)
-        .color(color(&theme.icon))
-        .into_any_element(),
-    };
-    let Some(mark) = crate::page_engines::view::mark(view.shell.read(cx), theme, tab_id, size)
-    else {
-        return icon;
-    };
-    div()
-        .relative()
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon)
-        .child(mark)
-        .into_any_element()
+    crate::sidebar::rows::tab_favicon(&view.shell, theme, tab_id, size, true, cx)
 }
 
 fn chip_frame(id: SharedString, width: f32, selected: bool, theme: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .group("strip-chip")
+        .relative()
         .w(px(width))
-        .h(px(ITEM_HEIGHT))
-        .mt(px(STRIP_MID - ITEM_HEIGHT / 2.))
-        .px(px(8.))
+        .h(px(layout::TOP_STRIP_HEIGHT))
+        .pl(px(9.5))
+        .pr(px(6.))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(7.))
-        .rounded(px(9.))
-        .text_size(px(12.5))
-        .text_color(color(&theme.text_tab))
+        .text_size(px(12.))
+        .text_color(color(if selected {
+            &theme.tab_selected_text
+        } else {
+            &theme.text_tab
+        }))
         .role(Role::Tab)
-        .when(selected, |c| {
-            c.bg(color(&theme.tab_selected))
-                .text_color(color(&theme.tab_selected_text))
-                .shadow_sm()
+        .aria_selected(selected)
+        .when(selected, |c| c.child(selected_tab(width, theme)))
+        .when(!selected, |c| {
+            c.child(
+                div()
+                    .id("strip-hover-fill")
+                    .absolute()
+                    .top(px(5.))
+                    .left_0()
+                    .right_0()
+                    .h(px(32.))
+                    .rounded(px(10.))
+                    .group_hover("strip-chip", |d| d.bg(color(&theme.tab_hover)))
+                    .group_active("strip-chip", |d| d.bg(color(&theme.tab_pressed))),
+            )
         })
-        .when(!selected, |c| c.hover(|c| c.bg(color(&theme.tab_hover))))
 }
 
 fn tab_chip(
@@ -358,22 +420,88 @@ fn tab_chip(
     tab_id: &str,
     width: f32,
     selected: bool,
-    in_group: bool,
+    tuck: Option<String>,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let title = view
-        .shell
-        .read(cx)
-        .store
-        .tabs
-        .get(tab_id)
-        .map(tab_title)
-        .unwrap_or_default();
+    let (title, url, muted, playing) = {
+        let b = &view.shell.read(cx).store;
+        let Some(tab) = b.tabs.get(tab_id) else {
+            return div().into_any_element();
+        };
+        (
+            tab_title(tab),
+            tab.url.clone(),
+            tab.muted,
+            b.live.get(tab_id).is_some_and(|l| l.playing_audio),
+        )
+    };
     let compact = width < COMPACT_CHIP;
     let icon = favicon(view, theme, tab_id, 16., cx);
     let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
-    let (activate, close) = (view.shell.clone(), view.shell.clone());
-    let (t1, t2, w) = (tab_id.to_owned(), tab_id.to_owned(), view.id.clone());
+    let website = {
+        let b = &view.shell.read(cx).store;
+        (b.settings
+            .value("extendWebsiteColor")
+            .and_then(|v| v.as_bool())
+            != Some(false)
+            && !url.is_empty())
+        .then(|| b.live.get(tab_id).and_then(|l| l.theme_color.clone()))
+        .flatten()
+    };
+    let selected_theme = if selected && !FLOATING.get() {
+        std::borrow::Cow::Owned(crate::site::palette::toolbar_theme(
+            theme,
+            website.as_deref(),
+        ))
+    } else {
+        std::borrow::Cow::Borrowed(theme)
+    };
+    let theme = &*selected_theme;
+    let tooltip = if url.is_empty() {
+        title.clone()
+    } else {
+        format!("{title}\n{url}")
+    };
+    // TabStrip.tsx TabChip: ✕ closes; a collapsed group's shown tab trades it for "–", handing the window back.
+    let close_button = |id: String| {
+        let (shell, tab, w) = (view.shell.clone(), tab_id.to_owned(), view.id.clone());
+        let tuck = tuck.clone();
+        div()
+            .id(SharedString::from(id))
+            .size(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.))
+            .hover(|b| b.bg(color(&theme.toolbar_hover)))
+            .active(|b| b.bg(color(&theme.toolbar_pressed)))
+            .role(Role::Button)
+            .aria_label(if tuck.is_some() {
+                "Hide in Group"
+            } else {
+                "Close Tab"
+            })
+            .tooltip(bay_widgets::tooltip(if tuck.is_some() {
+                "Hide in Group"
+            } else {
+                "Close Tab"
+            }))
+            .child(
+                Icon::new(if tuck.is_some() { "minus" } else { "xmark" })
+                    .size(9.)
+                    .weight(600)
+                    .color(color(&theme.icon)),
+            )
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                match &tuck {
+                    Some(target) => update_store(&shell, cx, |b| b.activate(target, Some(&w))),
+                    None => update_store(&shell, cx, |b| b.close_tab(&tab)),
+                }
+            })
+    };
+    let (activate, t1, w) = (view.shell.clone(), tab_id.to_owned(), view.id.clone());
     chip_frame(
         SharedString::from(format!("strip:{tab_id}")),
         width,
@@ -381,8 +509,8 @@ fn tab_chip(
         theme,
     )
     .when(compact, |c| c.justify_center().px(px(0.)))
-    .when(in_group, |c| c.opacity(0.95))
     .aria_label(SharedString::from(title.clone()))
+    .tooltip(bay_widgets::tooltip(tooltip))
     .child(
         div()
             .size(px(16.))
@@ -390,45 +518,80 @@ fn tab_chip(
             .flex()
             .items_center()
             .justify_center()
+            .when(compact && selected, |d| {
+                d.group_hover("strip-chip", |d| d.invisible())
+            })
             .child(icon),
     )
-    .when(!compact, |c| {
+    .when(compact && selected, |c| {
         c.child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(SharedString::from(title)),
+                .absolute()
+                .left(px((width - 20.) / 2.))
+                .top(px(11.))
+                .invisible()
+                .group_hover("strip-chip", |d| d.visible())
+                .child(close_button(format!("strip-close-compact:{tab_id}"))),
         )
-        .child(
+    })
+    .when(!compact && (playing || muted), |c| {
+        let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
+        c.child(
             div()
-                .id(SharedString::from(format!("strip-close:{tab_id}")))
-                .size(px(18.))
+                .id(SharedString::from(format!("strip-mute:{tab_id}")))
+                .ml(px(5.))
+                .size(px(16.))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.))
-                .invisible()
-                .when(selected, |b| b.visible())
-                .group_hover("strip-chip", |b| b.visible())
-                .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .role(Role::Button)
-                .aria_label("Close Tab")
-                .child(Icon::new("xmark").size(9.).color(color(&theme.icon)))
+                .aria_label(if muted { "Unmute" } else { "Mute" })
+                .tooltip(bay_widgets::tooltip(if muted { "Unmute" } else { "Mute" }))
+                .child(
+                    Icon::new(if muted {
+                        "speaker.slash"
+                    } else {
+                        "speaker.wave.2"
+                    })
+                    .size(11.)
+                    .color(color(&theme.text_tab)),
+                )
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    let t = t2.clone();
-                    update_store(&close, cx, |b| b.close_tab(&t));
+                    update_store(&shell, cx, |b| b.set_site_muted(&tab, !muted));
                 }),
         )
     })
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_click(move |_, _, cx| {
-        let (t, w) = (t1.clone(), w.clone());
-        update_store(&activate, cx, |b| b.activate(&t, Some(&w)));
+    .when(!compact, |c| {
+        // The label draws 2 pt in (FadeLabel), so the text starts 7 after the favicon.
+        c.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(16.))
+                .ml(px(7.))
+                .child(crate::site::fade_text_over(title, 24.)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .invisible()
+                .group_hover("strip-chip", |b| b.visible())
+                .child(close_button(format!("strip-close:{tab_id}"))),
+        )
+    })
+    .on_click(move |event, _, cx| {
+        if !drag::suppress_click(&w) {
+            crate::sidebar::rows::click_tab(&activate, &w, &t1, event.modifiers(), cx);
+        }
+    })
+    .on_mouse_down(MouseButton::Right, {
+        let (shell, w, tab) = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
+        move |_, _, cx| {
+            cx.stop_propagation();
+            crate::sidebar::menus::tab_menu(&shell, &w, &tab, cx);
+        }
     })
     .on_mouse_down(MouseButton::Middle, {
         let shell = view.shell.clone();
@@ -438,7 +601,7 @@ fn tab_chip(
             update_store(&shell, cx, |b| b.close_tab(&t));
         }
     })
-    .into_any_element()
+    .map(|d| drag::tab(view, &[tab_id.to_owned()], false, d.into_any_element(), cx))
 }
 
 fn pinned_cell(
@@ -450,122 +613,772 @@ fn pinned_cell(
 ) -> AnyElement {
     let icon = favicon(view, theme, tab_id, 16., cx);
     let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
+    let tooltip = view
+        .shell
+        .read(cx)
+        .store
+        .tabs
+        .get(tab_id)
+        .map(|t| {
+            let title = tab_title(t);
+            if t.url.is_empty() {
+                title
+            } else {
+                format!("{title}\n{}", t.url)
+            }
+        })
+        .unwrap_or_default();
     let shell = view.shell.clone();
     let (t, w) = (tab_id.to_owned(), view.id.clone());
+    let menu = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
     div()
         .id(SharedString::from(format!("strip-pinned:{tab_id}")))
         .w(px(PINNED_CELL))
-        .h(px(ITEM_HEIGHT))
+        .h(px(ITEM_HEIGHT - 1.))
+        .relative()
+        .group("strip-pinned")
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(9.))
         .role(Role::Tab)
-        .when(selected, |c| c.bg(color(&theme.tab_selected)).shadow_sm())
-        .when(!selected, |c| c.hover(|c| c.bg(color(&theme.tab_hover))))
-        .child(icon)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, _, cx| {
-            let (t, w) = (t.clone(), w.clone());
-            update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
-        })
-        .into_any_element()
-}
-
-fn group_chip(
-    view: &BrowserWindow,
-    _theme: &Theme,
-    group_id: &str,
-    collapsed: bool,
-    cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let (name, hex) = {
-        let b = &view.shell.read(cx).store;
-        let Some(g) = b.groups.get(group_id) else {
-            return div().into_any_element();
-        };
-        (
-            b.group_label(g),
-            g.color.as_deref().and_then(group_color).unwrap_or(0x8e8e93),
+        .aria_selected(selected)
+        .child(
+            div()
+                .id("strip-pinned-fill")
+                .absolute()
+                .top(px(2.))
+                .bottom(px(2.))
+                .left(px(2.))
+                .right(px(2.))
+                .rounded(px(8.))
+                .when(selected, |d| d.bg(color(&theme.pinned_selected_fill)))
+                .when(!selected, |d| {
+                    d.group_hover("strip-pinned", |d| d.bg(color(&theme.tab_hover)))
+                })
+                .group_active("strip-pinned", |d| d.bg(color(&theme.tab_pressed))),
         )
-    };
-    let shell = view.shell.clone();
-    let id = group_id.to_owned();
-    div()
-        .id(SharedString::from(format!("strip-group:{group_id}")))
-        .h(px(24.))
-        .mt(px(STRIP_MID - 12.))
-        .ml(px(3.5))
-        .px(px(9.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(5.))
-        .rounded(px(7.))
-        .bg(rgb(hex))
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(gpui::white())
-        .role(Role::Button)
-        .aria_label(SharedString::from(format!(
-            "{name}, {}",
-            if collapsed { "collapsed" } else { "expanded" }
-        )))
-        .child(SharedString::from(name))
-        .when(collapsed, |c| {
-            c.child(
-                Icon::new("chevron.right")
-                    .size(8.)
-                    .color(gpui::white().into()),
-            )
+        .child(icon)
+        .tooltip(bay_widgets::tooltip(tooltip))
+        .on_click(move |event, _, cx| {
+            if !drag::suppress_click(&w) {
+                crate::sidebar::rows::click_tab(&shell, &w, &t, event.modifiers(), cx);
+            }
         })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, _, cx| {
-            let patch = bay_state::store::GroupPatch {
-                collapsed: Some(!collapsed),
-                ..Default::default()
-            };
-            let g = id.clone();
-            update_store(&shell, cx, |b| b.update_group(&g, patch));
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            cx.stop_propagation();
+            crate::sidebar::menus::tab_menu(&menu.0, &menu.1, &menu.2, cx);
         })
-        .into_any_element()
+        .map(|d| drag::tab(view, &[tab_id.to_owned()], true, d.into_any_element(), cx))
 }
 
+/// TabStrip.tsx SplitChip: the split glyph, then each pane's icon and title, a hairline between them; a pane's click
+/// focuses it.
 fn split_chip(
     view: &BrowserWindow,
     theme: &Theme,
-    first: &str,
-    names: &str,
+    tab_ids: &[String],
     width: f32,
-    selected: bool,
+    active: &str,
+    cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let shell = view.shell.clone();
-    let (t, w) = (first.to_owned(), view.id.clone());
-    chip_frame(
+    let selected = tab_ids.iter().any(|t| t == active);
+    let first = tab_ids.first().cloned().unwrap_or_default();
+    let parts: Vec<(String, String, AnyElement)> = tab_ids
+        .iter()
+        .filter_map(|t| {
+            let title = view.shell.read(cx).store.tabs.get(t).map(tab_title)?;
+            Some((t.clone(), title, favicon(view, theme, t, 14., cx)))
+        })
+        .collect();
+    let names = parts
+        .iter()
+        .map(|(_, title, _)| title.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut chip = chip_frame(
         SharedString::from(format!("strip-split:{first}")),
         width,
         selected,
         theme,
     )
-    .aria_label(SharedString::from(names.to_owned()))
-    .child(
-        Icon::new("rectangle.split.2x1")
-            .size(13.)
-            .color(color(&theme.icon)),
-    )
+    .aria_label(SharedString::from(format!("Split view, {names}")))
     .child(
         div()
+            .w(px(14.))
+            .h(px(16.))
+            .mr(px(4.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new("rectangle.split.2x1")
+                    .size(11.)
+                    .color(color(&theme.text_secondary)),
+            ),
+    );
+    for (i, (tab, title, icon)) in parts.into_iter().enumerate() {
+        let focused = tab == active;
+        let (shell, w, t) = (view.shell.clone(), view.id.clone(), tab.clone());
+        let pane = div()
             .flex_1()
             .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(SharedString::from(names.to_owned())),
+            .flex()
+            .items_center()
+            .when(i > 0, |d| {
+                d.child(
+                    div()
+                        .w(px(0.5))
+                        .h(px(16.))
+                        .mx(px(6.))
+                        .flex_none()
+                        .bg(color(&theme.text_tertiary)),
+                )
+            })
+            .child(
+                div()
+                    .id(SharedString::from(format!("strip-split-part:{tab}")))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .tooltip(bay_widgets::tooltip(title.clone()))
+                    .child(div().flex_none().child(icon))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(16.))
+                            .ml(px(7.))
+                            .text_color(color(if focused {
+                                &theme.tab_selected_text
+                            } else {
+                                &theme.text_tab
+                            }))
+                            .child(crate::site::fade_text_over(title, 24.)),
+                    )
+                    .on_mouse_down(MouseButton::Right, {
+                        let (shell, w, t) = (shell.clone(), w.clone(), t.clone());
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            crate::sidebar::menus::tab_menu(&shell, &w, &t, cx);
+                        }
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if !drag::suppress_click(&w) {
+                            update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+                        }
+                    }),
+            );
+        chip = chip.child(drag::pane(view, &tab, pane.into_any_element(), cx));
+    }
+    drag::tab(view, tab_ids, false, chip.into_any_element(), cx)
+}
+
+/// The selected tab rises from the card, with its 15 pt concave foot and fading rim.
+fn selected_tab(width: f32, theme: &Theme) -> AnyElement {
+    if FLOATING.get() {
+        return div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(5.))
+            .h(px(32.))
+            .rounded(px(10.))
+            .border(px(0.5))
+            .border_color(color(if theme.dark {
+                "rgba(255,255,255,0.15)"
+            } else {
+                "rgba(0,0,0,0.08)"
+            }))
+            .bg(color(&theme.card))
+            .pointer_events_none()
+            .into_any_element();
+    }
+    let fill = color(&theme.card);
+    let rim = if theme.dark {
+        gpui::rgba(0xffffff3b)
+    } else {
+        gpui::rgba(0xfffffffa)
+    };
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let pt = |x: f32, y: f32| bounds.origin + gpui::point(px(x), px(y));
+            let left = 15.5;
+            let right = width + 14.5;
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(pt(left + 10., 3.));
+            path.line_to(pt(right - 10., 3.));
+            path.cubic_bezier_to(
+                pt(right, 13.),
+                pt(right - 4.477153, 3.),
+                pt(right, 7.477153),
+            );
+            path.line_to(pt(right, 27.));
+            path.cubic_bezier_to(
+                pt(right + 15., 42.),
+                pt(right, 35.28427),
+                pt(right + 6.715729, 42.),
+            );
+            path.line_to(pt(left - 15., 42.));
+            path.cubic_bezier_to(pt(left, 27.), pt(left - 6.715729, 42.), pt(left, 35.28427));
+            path.line_to(pt(left, 13.));
+            path.cubic_bezier_to(
+                pt(left + 10., 3.),
+                pt(left, 7.477153),
+                pt(left + 4.477153, 3.),
+            );
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, fill);
+            }
+            let mut path = gpui::PathBuilder::stroke(px(0.5));
+            path.move_to(pt(15.25, 30.));
+            path.line_to(pt(15.25, 13.));
+            path.cubic_bezier_to(pt(25.75, 2.75), pt(15.25, 7.2), pt(19.95, 2.75));
+            path.line_to(pt(width + 4.25, 2.75));
+            path.cubic_bezier_to(
+                pt(width + 14.75, 13.),
+                pt(width + 10.05, 2.75),
+                pt(width + 14.75, 7.2),
+            );
+            path.line_to(pt(width + 14.75, 30.));
+            if let Ok(path) = path.build() {
+                window.paint_path(
+                    path,
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(rim, 0.),
+                        gpui::linear_color_stop(rim.opacity(0.), 1.),
+                    ),
+                );
+            }
+        },
     )
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_click(move |_, _, cx| {
-        let (t, w) = (t.clone(), w.clone());
-        update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
-    })
+    .pointer_events_none()
+    .absolute()
+    .left(px(-15.))
+    .top_0()
+    .w(px(width + 30.))
+    .h(px(42.))
     .into_any_element()
+}
+
+fn label_width(text: &str, size: f32, weight: gpui::FontWeight, window: &Window) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = weight;
+    let run = gpui::TextRun {
+        len: text.len(),
+        font,
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(size),
+        &[run],
+        None,
+    );
+    (f32::from(line.width) * 2.).ceil() / 2.
+}
+
+fn indicator(
+    view: &BrowserWindow,
+    theme: &Theme,
+    cx: &gpui::App,
+) -> Option<(String, String, bool)> {
+    let b = &view.shell.read(cx).store;
+    let w = b.windows.get(&view.id)?;
+    if w.incognito {
+        return Some(("Incognito".into(), theme.text_primary.clone(), true));
+    }
+    if b.space_order.len() < 2 {
+        return None;
+    }
+    let space = b.spaces.get(&w.space_id)?;
+    Some((
+        space.name.clone(),
+        bay_theme::profile_name_color(&space.color, theme.dark),
+        false,
+    ))
+}
+
+fn indicator_width(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App) -> f32 {
+    indicator(view, theme, cx).map_or(0., |(name, _, _)| {
+        (label_width(&name, 13., gpui::FontWeight::SEMIBOLD, window).ceil() + 18.).min(140.)
+    })
+}
+
+fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App) -> AnyElement {
+    let width = indicator_width(view, theme, window, cx);
+    let indicator = indicator(view, theme, cx).map(|(name, ink, private)| {
+        let (shell, id) = (view.shell.clone(), view.id.clone());
+        div()
+            .id("strip-space")
+            .w(px(width))
+            .h(px(34.))
+            .rounded(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(9.))
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(color(&ink))
+            .when(!private, |d| {
+                d.hover(|d| d.bg(color(&theme.tab_hover)))
+                    .active(|d| d.bg(color(&theme.tab_pressed)))
+            })
+            .child(div().truncate().child(SharedString::from(name)))
+            .on_click(move |_, _, cx| {
+                if private {
+                    return;
+                }
+                let items = {
+                    let b = &shell.read(cx).store;
+                    b.space_order
+                        .iter()
+                        .filter_map(|s| b.spaces.get(s))
+                        .map(|s| {
+                            bay_widgets::MenuItem::action(s.id.clone(), s.name.clone())
+                                .checked(b.windows.get(&id).is_some_and(|w| w.space_id == s.id))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                if let Some(space) = bay_widgets::show_menu(&items) {
+                    update_store(&shell, cx, |b| b.switch_space(&id, &space));
+                }
+            })
+    });
+    let (shell, id) = (view.shell.clone(), view.id.clone());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .children(indicator)
+        .child(
+            div()
+                .id("strip-downloads")
+                .size(px(34.))
+                .rounded(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .role(Role::Button)
+                .aria_label("Downloads")
+                .tooltip(bay_widgets::tooltip("Downloads (⇧⌘J)"))
+                .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                .active(|d| d.bg(color(&theme.toolbar_pressed)))
+                .child(
+                    Icon::new("arrow.down.circle")
+                        .size(16.)
+                        .color(color(&theme.icon)),
+                )
+                .on_click(move |_, _, cx| {
+                    update_store(&shell, cx, |b| {
+                        let open = b.window_ui.get(&id).is_some_and(|u| u.downloads_open);
+                        b.set_downloads_open(&id, !open);
+                    })
+                }),
+        )
+        .into_any_element()
+}
+
+struct GroupRun {
+    geometry: bay_runtime::tab_strip::GroupMotion,
+    /// Each member's own fade as the shown one (STRIP_TUCK_FADE_MS, out-quad).
+    shown: HashMap<String, bay_runtime::motion::Tween>,
+}
+thread_local! {
+    static GROUPS: RefCell<HashMap<(String, String), GroupRun>> = RefCell::default();
+    /// The group chip under the pointer: Dia lightens the whole container while it's there.
+    static HOVERED_CHIP: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+const TUCK_FADE: f64 = 0.12;
+
+pub fn moving(window: &str) -> bool {
+    let now = crate::motion::now();
+    GROUPS.with_borrow(|runs| {
+        runs.iter().any(|((w, _), run)| {
+            w == window && (run.geometry.moving(now) || run.shown.values().any(|t| !t.done(now)))
+        })
+    })
+}
+
+fn group_chip_width(view: &BrowserWindow, id: &str, window: &Window, cx: &gpui::App) -> f32 {
+    let b = &view.shell.read(cx).store;
+    b.groups.get(id).map_or(0., |group| {
+        label_width(
+            &b.group_label(group),
+            12.,
+            gpui::FontWeight::SEMIBOLD,
+            window,
+        )
+        .min(120.)
+            + 41.
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn group_container(
+    view: &BrowserWindow,
+    theme: &Theme,
+    id: &str,
+    collapsed: bool,
+    members: &[&StripEntry],
+    chip: f32,
+    active: &str,
+    window: &Window,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let (name, tint, icon) = {
+        let b = &view.shell.read(cx).store;
+        let Some(g) = b.groups.get(id) else {
+            return div().into_any_element();
+        };
+        (
+            b.group_label(g),
+            g.color.as_deref().and_then(group_color),
+            g.icon.clone(),
+        )
+    };
+    let ids = |e: &StripEntry| match e {
+        StripEntry::Tab { id, .. } => vec![id.clone()],
+        StripEntry::Split { tab_ids, .. } => tab_ids.clone(),
+        _ => Vec::new(),
+    };
+    let widths = members
+        .iter()
+        .map(|m| f64::from(chip) * ids(m).len() as f64)
+        .collect::<Vec<_>>();
+    let shown = members
+        .iter()
+        .position(|m| ids(m).iter().any(|id| id == active));
+    let chip_size = group_chip_width(view, id, window, cx);
+    let target =
+        bay_runtime::tab_strip::group_width(f64::from(chip_size), &widths, !collapsed, shown);
+    let now = crate::motion::now();
+    let shown_key = shown.and_then(|index| match members[index] {
+        StripEntry::Tab { id, .. } | StripEntry::Split { id, .. } => Some(id.as_str()),
+        _ => None,
+    });
+    let (open, width, moving) = GROUPS.with_borrow_mut(|runs| {
+        let run = runs
+            .entry((view.id.clone(), id.to_owned()))
+            .or_insert_with(|| GroupRun {
+                geometry: bay_runtime::tab_strip::GroupMotion::new(!collapsed, shown_key, target),
+                shown: HashMap::new(),
+            });
+        let frame = run
+            .geometry
+            .follow(!collapsed, shown_key, target, now, cx.reduce_motion());
+        (frame.open as f32, frame.width as f32, frame.moving)
+    });
+    crate::sidebar::dev::record(
+        || serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),
+    );
+    let alpha = open.clamp(0., 1.);
+    let title_color = tint.map_or(
+        color(if shown.is_some() {
+            &theme.tab_selected_text
+        } else {
+            &theme.text_tab
+        }),
+        rgb,
+    );
+    let mut fill = tint.map_or_else(
+        || {
+            color(if theme.dark {
+                "rgba(255,255,255,0.1)"
+            } else {
+                "rgba(0,0,0,0.05)"
+            })
+        },
+        rgb,
+    );
+    if tint.is_some() {
+        fill.a = 0.18;
+    }
+    let mut hover = tint.map_or_else(
+        || {
+            color(if theme.dark {
+                "rgba(255,255,255,0.12)"
+            } else {
+                "rgba(255,255,255,0.4)"
+            })
+        },
+        rgb,
+    );
+    if tint.is_some() {
+        hover.a = 0.24;
+    }
+    let divider = color(if theme.dark {
+        "rgba(255,255,255,0.16)"
+    } else {
+        "rgba(0,0,0,0.12)"
+    });
+    let key = (view.id.clone(), id.to_owned());
+    let chip_hovered = HOVERED_CHIP.with_borrow(|h| h.as_ref() == Some(&key));
+    let mut container = div()
+        .id(SharedString::from(format!("strip-group-container:{id}")))
+        .relative()
+        .flex_none()
+        .w(px(width))
+        .h(px(42.))
+        .ml(px(3.5))
+        .mr(px(4.))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(5.))
+                .h(px(32.))
+                .rounded(px(10.))
+                .border(px(0.5))
+                .border_color(color(&theme.pinned_resting_stroke))
+                .bg(if chip_hovered { hover } else { fill })
+                .pointer_events_none(),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(chip_size + 0.75))
+                .top(px(13.5))
+                .w(px(0.5))
+                .h(px(15.))
+                .bg(divider)
+                .opacity(alpha)
+                .pointer_events_none(),
+        );
+    let tuck = (collapsed && shown.is_some())
+        .then(|| {
+            bay_runtime::tab_strip::tuck_target(&view.shell.read(cx).store, &view.id, None, id)
+        })
+        .flatten();
+    let reduce = cx.reduce_motion();
+    let shown_fades: Vec<f32> = GROUPS.with_borrow_mut(|runs| {
+        let Some(run) = runs.get_mut(&key) else {
+            return vec![0.; members.len()];
+        };
+        members
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let to = if shown == Some(index) { 1. } else { 0. };
+                let fade = run
+                    .shown
+                    .entry(ids(entry).join(","))
+                    .or_insert_with(|| bay_runtime::motion::Tween::still(to));
+                if reduce {
+                    *fade = bay_runtime::motion::Tween::still(to);
+                } else if fade.to != to {
+                    fade.to(to, TUCK_FADE, bay_runtime::tab_strip::TUCK_CURVE, now, 0.);
+                }
+                fade.value(now) as f32
+            })
+            .collect()
+    });
+    let mut offset = 0.;
+    let mut member_elements = Vec::new();
+    for (index, entry) in members.iter().enumerate() {
+        let is_shown = shown == Some(index);
+        let member_width = widths[index] as f32;
+        let body = match entry {
+            StripEntry::Tab { id, .. } => tab_chip(
+                view,
+                theme,
+                id,
+                member_width,
+                id == active,
+                tuck.clone().filter(|_| is_shown),
+                cx,
+            ),
+            StripEntry::Split { tab_ids, .. } => {
+                split_chip(view, theme, tab_ids, member_width, active, cx)
+            }
+            _ => div().into_any_element(),
+        };
+        member_elements.push((
+            is_shown,
+            div()
+                .absolute()
+                .left(px(chip_size + 6.5 + offset * open))
+                .top_0()
+                .w(px(member_width))
+                .h(px(42.))
+                .opacity((shown_fades[index] + (open * 2.).clamp(0., 1.)).min(1.))
+                .when(!(is_shown || !collapsed && !moving), |d| {
+                    d.pointer_events_none()
+                })
+                .child(body)
+                .into_any_element(),
+        ));
+        offset += member_width + GAP;
+    }
+    member_elements.sort_by_key(|(shown, _)| *shown);
+    container = container.children(member_elements.into_iter().map(|(_, element)| element));
+    let (shell_close, group_close) = (view.shell.clone(), id.to_owned());
+    container = container.child(
+        div()
+            .absolute()
+            .left(px(width - 28.))
+            .top(px(5.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .opacity(alpha)
+            .when(collapsed, |d| d.pointer_events_none())
+            .child(
+                div()
+                    .w(px(0.5))
+                    .h(px(15.))
+                    .bg(divider)
+                    .pointer_events_none(),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("strip-group-close:{id}")))
+                    .size(px(24.))
+                    .ml(px(1.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|d| d.bg(color(&theme.toolbar_hover)))
+                    .active(|d| d.bg(color(&theme.toolbar_pressed)))
+                    .role(Role::Button)
+                    .aria_label("Close Group")
+                    .tooltip(bay_widgets::tooltip("Close Group"))
+                    .child(
+                        Icon::new("xmark")
+                            .size(9.)
+                            .weight(600)
+                            .color(color(&theme.icon)),
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        update_store(&shell_close, cx, |b| b.close_group(&group_close));
+                    }),
+            ),
+    );
+    let glyph = if let Some(icon) = icon {
+        div()
+            .w(px(13.))
+            .text_size(px(12.))
+            .text_center()
+            .child(SharedString::from(icon))
+            .into_any_element()
+    } else {
+        let ink = tint.map_or(
+            color(if theme.dark { "#FFFFFF4D" } else { "#0000004D" }),
+            rgb,
+        );
+        div()
+            .w(px(13.))
+            .h(px(11.))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w(px(1.25))
+                    .h(px(7.))
+                    .rounded(px(0.625))
+                    .bg(ink)
+                    .opacity(0.5),
+            )
+            .child(
+                div()
+                    .w(px(1.25))
+                    .h(px(9.))
+                    .ml(px(0.6))
+                    .rounded(px(0.625))
+                    .bg(ink)
+                    .opacity(0.75),
+            )
+            .child(
+                div()
+                    .w(px(9.4))
+                    .h(px(10.6))
+                    .ml(px(0.5))
+                    .rounded(px(2.5))
+                    .bg(ink),
+            )
+            .into_any_element()
+    };
+    let (shell, group) = (view.shell.clone(), id.to_owned());
+    let group_window = view.id.clone();
+    let (menu_shell, menu_window, menu_group) =
+        (view.shell.clone(), view.id.clone(), id.to_owned());
+    container
+        .child(
+            div()
+                .id(SharedString::from(format!("strip-group:{id}")))
+                .absolute()
+                .left_0()
+                .top(px(5.))
+                .h(px(32.))
+                .w(px(chip_size))
+                .pl(px(8.5))
+                .pr(px(7.))
+                .flex()
+                .items_center()
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!(
+                    "{name}, {}",
+                    if collapsed { "collapsed" } else { "expanded" }
+                )))
+                .tooltip(bay_widgets::tooltip(if collapsed {
+                    "Expand Group"
+                } else {
+                    "Collapse Group"
+                }))
+                .on_hover(cx.listener({
+                    let key = key.clone();
+                    move |_, hovered: &bool, _, cx| {
+                        HOVERED_CHIP.with_borrow_mut(|h| {
+                            if *hovered {
+                                *h = Some(key.clone());
+                            } else if h.as_ref() == Some(&key) {
+                                *h = None;
+                            }
+                        });
+                        cx.notify();
+                    }
+                }))
+                .child(glyph)
+                .child(
+                    div()
+                        .ml(px(12.5))
+                        .max_w(px(120.))
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(title_color)
+                        .child(SharedString::from(name)),
+                )
+                .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                    crate::sidebar::menus::group_menu(&menu_shell, &menu_window, &menu_group, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    if drag::suppress_click(&group_window) {
+                        return;
+                    }
+                    update_store(&shell, cx, |b| {
+                        b.update_group(
+                            &group,
+                            bay_state::store::GroupPatch {
+                                collapsed: Some(!collapsed),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                }),
+        )
+        .map(|d| drag::group(view, id, d.into_any_element(), cx))
 }

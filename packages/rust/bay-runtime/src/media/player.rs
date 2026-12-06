@@ -3,6 +3,9 @@
 
 use super::{MARQUEE_PAUSE_MS, MARQUEE_SPEED, MINI_PLAYER_WIDTH};
 
+/// A sliding title's frame: 30 a second, a point a frame at its speed.
+pub const MARQUEE_FRAME_MS: f64 = 1000. / 30.;
+
 /// The hover player's left edge, clear of the sidebar's inner edge (`sidebar_left`: the sidebar's left in the window).
 pub fn hover_player_left(sidebar_left: f64, sidebar_width: f64, inset: f64, right: bool) -> f64 {
     if right {
@@ -41,6 +44,17 @@ pub fn marquee_progress(overflow: f64, elapsed: f64) -> f64 {
     let (back, t) = if t < leg { (false, t) } else { (true, t - leg) };
     let moved = ((t - MARQUEE_PAUSE_MS) / travel).clamp(0., 1.);
     if back { 1. - moved } else { moved }
+}
+
+/// How long (ms) a sliding title keeps its place from `elapsed`: to the end of its rest, or a frame while it slides.
+pub fn marquee_next_frame(overflow: f64, elapsed: f64) -> f64 {
+    let travel = overflow / MARQUEE_SPEED * 1000.;
+    let t = elapsed.max(0.) % (MARQUEE_PAUSE_MS + travel);
+    if t < MARQUEE_PAUSE_MS {
+        MARQUEE_PAUSE_MS - t
+    } else {
+        MARQUEE_FRAME_MS
+    }
 }
 
 /// The fades at a sliding title's ends (leading, trailing): the start shows once it moved, the end until it arrives.
@@ -102,5 +116,19 @@ mod tests {
         assert_eq!(marquee_fades(1.), (1., 0.));
         assert_eq!(hover_segment(0., 40), 0.5 / 40.);
         assert_eq!(hover_segment(1., 40), 39.5 / 40.);
+    }
+
+    #[test]
+    fn a_resting_title_sleeps_until_it_slides() {
+        // 30 points over: rests 1.5 s, slides 1 s, each way.
+        assert_eq!(marquee_next_frame(30., 0.), 1_500.);
+        assert_eq!(marquee_next_frame(30., 1_000.), 500.);
+        assert_eq!(marquee_next_frame(30., 2_000.), MARQUEE_FRAME_MS);
+        assert_eq!(marquee_next_frame(30., 2_600.), 1_400., "rests at its end");
+        assert_eq!(
+            marquee_next_frame(30., 4_200.),
+            MARQUEE_FRAME_MS,
+            "slides back"
+        );
     }
 }

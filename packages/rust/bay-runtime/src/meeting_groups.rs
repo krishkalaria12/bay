@@ -184,6 +184,18 @@ pub struct Followed {
     pub offer_alerts: Option<String>,
 }
 
+/// Whether a tab came, went, or changed its address or pin since `seen` (all of them before the first look): what
+/// `follow` acts on.
+pub fn tabs_moved(b: &Browser, seen: Option<&Seen>) -> bool {
+    seen.is_none_or(|seen| {
+        seen.len() != b.tabs.len()
+            || b.tabs.values().any(|t| {
+                seen.get(&t.id)
+                    .is_none_or(|(url, pinned)| *url != t.url || *pinned != t.pinned)
+            })
+    })
+}
+
 /// Follows the tabs that changed since `seen` (startMeetingGroups' watcher): a tab that went to a call joins its
 /// group, a tab a call group's tab opened joins that group, and a calendar made a favorite offers the alerts. The
 /// first look (no `seen` yet) only takes note.
@@ -352,6 +364,29 @@ mod tests {
         assert_eq!(b.group_of(&second).unwrap().id, group.id);
         assert_eq!(b.group_of(&related).unwrap().id, group.id);
         assert_eq!(b.groups.len(), 1);
+    }
+
+    #[test]
+    fn only_a_tab_moving_wakes_the_follow() {
+        let (mut b, w) = browser();
+        let tab = open(&mut b, &w, "https://example.com/", None);
+        let (mut groups, mut seen) = (MeetingGroups::new(), None);
+        assert!(tabs_moved(&b, seen.as_ref()));
+        follow(&mut b, &mut groups, &mut seen, &[], true);
+        assert!(!tabs_moved(&b, seen.as_ref()));
+        b.activate(&tab, Some(&w));
+        assert!(
+            !tabs_moved(&b, seen.as_ref()),
+            "showing a tab moves nothing"
+        );
+        b.tabs.get_mut(&tab).unwrap().url = CALL.into();
+        assert!(tabs_moved(&b, seen.as_ref()));
+        follow(&mut b, &mut groups, &mut seen, &[], true);
+        b.tabs.get_mut(&tab).unwrap().pinned = true;
+        assert!(tabs_moved(&b, seen.as_ref()));
+        follow(&mut b, &mut groups, &mut seen, &[], true);
+        open(&mut b, &w, "https://example.org/", None);
+        assert!(tabs_moved(&b, seen.as_ref()));
     }
 
     #[test]

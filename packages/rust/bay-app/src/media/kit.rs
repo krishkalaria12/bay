@@ -93,6 +93,7 @@ pub fn prompt_button(
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(title.to_owned()))
         .text_size(px(13.))
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .when(primary, |b| {
@@ -122,21 +123,8 @@ pub fn prompt_button(
 
 /// The popover's frame (toolbar/buttons.tsx Popover): its fill, edge and shadow.
 pub fn popover(id: &str, width: f32, theme: &Theme) -> Stateful<gpui::VisualEffect> {
-    let dark = theme.dark;
-    gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
-        .blending(gpui::VisualEffectBlending::WithinWindow)
-        .state(gpui::VisualEffectState::Active)
+    crate::site::popover::surface(theme, width)
         .id(SharedString::from(id.to_owned()))
-        .w(px(width))
-        .rounded(px(12.))
-        .border(px(0.5))
-        .border_color(if dark {
-            rgba(0xFFFFFF24)
-        } else {
-            rgba(0x0000001F)
-        })
-        .shadow_lg()
-        .occlude()
         .text_color(color(&theme.text_primary))
 }
 
@@ -157,6 +145,7 @@ pub fn line(text: impl Into<SharedString>, size: f32) -> Div {
         .whitespace_nowrap()
         .text_ellipsis()
         .text_size(px(size))
+        .line_height(px((size * 1.1777344).ceil()))
         .child(text.into())
 }
 
@@ -182,14 +171,5 @@ pub fn tab_icon(
     let image = shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    match image {
-        Some(image) => gpui::img(image)
-            .size(px(size))
-            .rounded(px(3.))
-            .into_any_element(),
-        None => Icon::new("globe")
-            .size(size - 2.)
-            .color(color(&theme.icon))
-            .into_any_element(),
-    }
+    crate::command_bar::tab_icon(None, image, &url, size, theme)
 }

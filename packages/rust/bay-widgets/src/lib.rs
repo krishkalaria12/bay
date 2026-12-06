@@ -1,6 +1,8 @@
 //! The desktop app's building blocks in GPUI (docs/gpui-desktop-plan.html, Phase 1 "Primitives"): symbols, a text
 //! field with IME, and the theme's colours (bay-theme) as GPUI's.
 
+pub mod a11y;
+
 #[cfg(target_os = "macos")]
 mod backdrop;
 #[cfg(target_os = "macos")]
@@ -21,7 +23,7 @@ mod tooltip;
 mod virtual_list;
 
 #[cfg(target_os = "macos")]
-pub use backdrop::{WindowBackdrop, grain_hash, grain_tile};
+pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
 #[cfg(target_os = "macos")]
 pub use color_field::ColorField;
 #[cfg(target_os = "macos")]
@@ -38,7 +40,7 @@ pub use menu::{
 #[cfg(target_os = "macos")]
 pub use tooltip::{Tooltip, tooltip};
 #[cfg(target_os = "macos")]
-pub use virtual_list::{VirtualList, virtual_list};
+pub use virtual_list::{VirtualList, virtual_list, virtual_list_laid_out, visible_range};
 
 /// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs (never the real clipboard then).
 #[cfg(target_os = "macos")]

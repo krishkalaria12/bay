@@ -123,6 +123,41 @@ pub fn host_label(url: &str) -> String {
     shown.strip_prefix("www.").unwrap_or(&shown).to_owned()
 }
 
+/// FaviconFallback's first displayed host letter; local addresses and numeric hosts use a globe.
+pub fn favicon_initial(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return String::new();
+    };
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "ftp"
+    ) {
+        return String::new();
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    if host.is_empty()
+        || host.starts_with('[')
+        || host.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return String::new();
+    }
+    let shown = bay_core::input::idn::display_host(&host.to_lowercase());
+    shown
+        .strip_prefix("www.")
+        .unwrap_or(&shown)
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
 /// Whether every word of the search is in one of the fields, Punycode hosts also as shown (matchesQuery).
 pub fn matches_query(query: &str, fields: &[&str]) -> bool {
     let words: Vec<String> = query

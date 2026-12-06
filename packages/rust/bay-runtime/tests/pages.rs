@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use bay_runtime::{PageEvent, PageOp, Pages};
+use bay_runtime::{Change, PageEvent, PageOp, Pages};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
 use serde_json::json;
@@ -408,4 +408,50 @@ fn a_web_page_is_left_alone() {
     let (_, tab) = window(&mut b, "https://example.com/");
     assert!(!bay_runtime::pages::sync_internal_page(&mut b, &tab));
     assert_eq!(b.tabs[&tab].url, "https://example.com/");
+}
+
+#[test]
+fn a_report_says_how_far_it_reached() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.com");
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    let mut apply =
+        |b: &mut Browser, name: &str, payload| pages.apply(b, &tab, event(name, payload), false);
+    let link = json!({ "text": "https://a.com/next" });
+    assert_eq!(apply(&mut b, "status", link.clone()), Change::Facts);
+    assert_eq!(
+        apply(&mut b, "status", link),
+        Change::Nothing,
+        "the same link again"
+    );
+    assert_eq!(
+        apply(&mut b, "contentBlocked", json!({ "count": 3 })),
+        Change::Facts
+    );
+    assert_eq!(
+        apply(&mut b, "contentBlocked", json!({ "count": 3 })),
+        Change::Nothing
+    );
+    assert_eq!(
+        apply(&mut b, "fullscreen", json!({ "fullscreen": false })),
+        Change::Nothing
+    );
+    assert_eq!(apply(&mut b, "unresponsive", json!({})), Change::Facts);
+    assert_eq!(
+        apply(&mut b, "progress", json!({ "progress": 0.5 })),
+        Change::Progress
+    );
+    assert_eq!(b.live[&tab].progress, 0.5);
+    assert_eq!(
+        apply(&mut b, "progress", json!({ "progress": 0.5 })),
+        Change::Nothing
+    );
+    assert_eq!(
+        apply(&mut b, "swipe", json!({ "phase": "changed" })),
+        Change::Nothing
+    );
+    let page = json!({ "url": "https://a.com/", "title": "A", "isLoading": false });
+    assert_eq!(apply(&mut b, "navigation", page), Change::Store);
+    assert_eq!(apply(&mut b, "zoom", json!({ "zoom": 1.5 })), Change::Store);
 }

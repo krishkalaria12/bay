@@ -152,3 +152,38 @@ pub fn copy_kit(cx: &mut App) {
         crate::site::copy_text(&text, cx);
     });
 }
+
+/// Shares the kit's PDF through the same native sheet as a capture.
+pub fn share_kit(cx: &mut App) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    with_key(cx, |words, entropy, _| {
+        let Some(bytes) = pdf(&words, &entropy) else {
+            return;
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "bay-recovery-kit-{}-{stamp}.pdf",
+            std::process::id()
+        ));
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            if file.write_all(&bytes).is_ok() {
+                crate::sharing::sheet::share_file(
+                    &path.to_string_lossy(),
+                    "Bay Recovery Kit",
+                    None,
+                    "settings",
+                );
+            }
+            let _ = std::fs::remove_file(path);
+        }
+    });
+}

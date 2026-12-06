@@ -207,7 +207,7 @@ pub fn import_url(shell: &Entity<Shell>, url: &str, window_id: Option<&str>, cx:
         }
     };
     let mut options = ConfirmOptions::new(&plan.title, &plan.message, "Add Folder");
-    options.window_id = window_id.map(str::to_owned);
+    options.window_id = plan.window_id.clone();
     let (shell, url) = (shell.clone(), url.to_owned());
     confirm(options, cx, move |confirmed, _, cx| {
         PENDING.with(|p| p.borrow_mut().remove(&url));

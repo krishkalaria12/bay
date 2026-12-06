@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::OnboardingView;
 use super::ui::{
     Colors, back_button, check_mark, check_row, primary_button, secondary_button, section_label,
-    select_tile, step_layout, step_title, traffic_lights,
+    select_tile, step_layout, step_title, swatch_dot, traffic_lights,
 };
 use crate::app::update_store;
 
@@ -376,37 +376,56 @@ fn color_button(
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let size = 32.;
-    let dot = if selected { size - 12. } else { size - 8. };
+    let group = SharedString::from(format!("color-button-{name}"));
     let ring = color(swatch[0]);
     let _ = colors;
+    let swatch: Vec<String> = swatch.iter().map(|s| (*s).to_owned()).collect();
     div()
         .id(id)
+        .group(group.clone())
+        .relative()
         .size(px(size))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(size / 2.))
-        .when(selected, |d| d.border(px(2.)).border_color(ring))
+        .active(|d| d.scale(0.94))
         .tooltip(bay_widgets::tooltip(name.to_owned()))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(name.to_owned()))
-        .child(
-            div()
-                .size(px(dot))
-                .rounded(px(dot / 2.))
-                .overflow_hidden()
-                .flex()
-                .when(!selected, |d| d.opacity(0.85))
-                .children(swatch.iter().enumerate().map(|(i, c)| {
-                    let last = swatch.len() - 1;
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(color(c))
-                        .when(i == 0, |d| d.rounded_l(px(dot / 2.)))
-                        .when(i == last, |d| d.rounded_r(px(dot / 2.)))
-                })),
-        )
+        .child(super::tween::selection(
+            "color-selection",
+            selected,
+            160,
+            move |t| {
+                let refs: Vec<&str> = swatch.iter().map(String::as_str).collect();
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .border(px(2.))
+                            .border_color(ring)
+                            .opacity(t),
+                    )
+                    .child(
+                        swatch_dot(&refs)
+                            .size(px(size - 8. - 4. * t))
+                            .opacity(if selected { 1. } else { 0.85 })
+                            .when(!selected, |d| {
+                                d.group_hover(group, move |d| {
+                                    d.size(px(size - 6. - 6. * t)).opacity(1.)
+                                })
+                            }),
+                    )
+                    .into_any_element()
+            },
+        ))
 }
 
 fn radio(colors: &Colors, on: bool) -> AnyElement {
@@ -624,13 +643,27 @@ fn window_preview(
         .border(px(1.))
         .border_color(colors.row_border)
         .overflow_hidden()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(color(&theme.window_tint[0]), 0.),
-            linear_color_stop(color(&theme.window_tint[1]), 1.),
-        ))
+        .relative()
+        .bg(color(&theme.window_tint[0]))
         .flex()
         .when(!sidebar, |d| d.flex_col())
+        // React's bands take their percentages of the content box (184 less padding and border, plus each band's 1%
+        // overlap), so the gradient ends 12pt above the bottom and the top colour shows below it.
+        .when(theme.window_tint[0] != theme.window_tint[1], |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(170.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(color(&theme.window_tint[0]), 0.),
+                        linear_color_stop(color(&theme.window_tint[1]), 1.),
+                    )),
+            )
+        })
         .child(chrome)
         .child(
             div()
@@ -651,6 +684,40 @@ fn window_preview(
                 ),
         )
         .into_any_element()
+}
+
+/// A dashed line (borderStyle "dashed"), dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated
+/// quad's border as a solid path, so the postcard's and receipt's dashes are separate fills.
+fn dashes(vertical: bool, width: f32, ink: gpui::Rgba) -> gpui::Div {
+    let dash = width * 3.;
+    div()
+        .flex()
+        .when(vertical, |d| d.flex_col().w(px(width)).h_full())
+        .when(!vertical, |d| d.h(px(width)).w_full())
+        .gap(px(dash))
+        .overflow_hidden()
+        .children((0..60).map(move |_| {
+            let d = div().flex_none().bg(ink);
+            if vertical {
+                d.w_full().h(px(dash))
+            } else {
+                d.h_full().w(px(dash))
+            }
+        }))
+}
+
+/// A square's dashed border, laid over it.
+fn dashed_frame(size: f32, width: f32, ink: gpui::Rgba) -> gpui::Div {
+    let side = |d: gpui::Div| d.absolute();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(size))
+        .child(side(dashes(false, width, ink)).top_0().left_0())
+        .child(side(dashes(false, width, ink)).bottom_0().left_0())
+        .child(side(dashes(true, width, ink)).top_0().left_0())
+        .child(side(dashes(true, width, ink)).top_0().right_0())
 }
 
 // MARK: Search
@@ -941,11 +1008,7 @@ fn pinned(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
 fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
     let on = view.steps.share;
     let content = vec![
-        step_title(
-            colors,
-            logic::SHARING_TITLE,
-            Some("Choose whether to share anonymous usage counts."),
-        ),
+        step_title(colors, logic::SHARING_TITLE, Some(logic::SHARING_SUBTITLE)),
         div()
             .flex()
             .flex_col()
@@ -955,8 +1018,8 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
                     colors,
                     "share",
                     Some("stethoscope"),
-                    crate::telemetry::SHARING_TITLE,
-                    crate::telemetry::SHARING_SUMMARY,
+                    logic::SHARING_TOGGLE,
+                    logic::SHARING_ROW,
                     on,
                     false,
                 )
@@ -985,10 +1048,10 @@ fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElemen
 }
 
 const SENT: [&str; 4] = [
-    "App launches",
-    "Session length",
-    "Tab, window, space counts",
-    "Settings sections",
+    "Crash reports",
+    "Error types",
+    "Feature counts",
+    "Speed and memory",
 ];
 const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your name"];
 
@@ -1015,14 +1078,11 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
     let rule = || {
         div()
             .my(px(10.))
-            .h(px(1.))
-            .border_b(px(1.))
-            .border_dashed()
-            .border_color(colors.row_border)
+            .child(dashes(false, 1., colors.row_border))
     };
     let stamp = if on { color("#2F9E5B") } else { colors.steps };
     div()
-        .rotate(gpui::radians(-0.035))
+        .rotate(gpui::radians(2_f32.to_radians()))
         .w(px(250.))
         .px(px(18.))
         .py(px(16.))
@@ -1035,16 +1095,21 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
         .child(
             mono(11.)
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_center()
+                .flex()
+                .justify_center()
                 .text_color(colors.title)
-                .child("BAY"),
+                .child(super::tracked::label("BAY", 1.)),
         )
         .child(
             mono(9.5)
                 .mt(px(3.))
-                .text_center()
+                .flex()
+                .justify_center()
                 .text_color(colors.subtitle)
-                .child("ITEMIZED. UNLIKE SOME EXPENSES."),
+                .child(super::tracked::label(
+                    "ITEMIZED. UNLIKE SOME EXPENSES.",
+                    0.6,
+                )),
         )
         .child(rule())
         .child(
@@ -1083,6 +1148,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
         .child(
             div().mt(px(14.)).flex().justify_center().child(
                 mono(10.)
+                    .rotate(gpui::radians(-6_f32.to_radians()))
                     .px(px(8.))
                     .py(px(3.))
                     .border(px(1.5))
@@ -1090,7 +1156,10 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                     .border_color(stamp)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(stamp)
-                    .child(if on { "THANK YOU" } else { "NOT SHARED" }),
+                    .child(super::tracked::label(
+                        if on { "THANK YOU" } else { "NOT SHARED" },
+                        1.,
+                    )),
             ),
         )
         .into_any_element()
@@ -1190,6 +1259,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
     ];
     let chip = |on: bool, icon: &str, label: &str| {
         div()
+            .id(SharedString::from(label.to_owned()))
             .h(px(34.))
             .pl(px(12.))
             .pr(px(10.))
@@ -1343,7 +1413,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
             }))
     };
     div()
-        .rotate(gpui::radians(0.035))
+        .rotate(gpui::radians(-3_f32.to_radians()))
         .relative()
         .w(px(320.))
         .min_h(px(200.))
@@ -1356,6 +1426,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -1370,10 +1441,11 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 )
                 .child(message),
         )
-        .child(div().w(px(1.)).bg(colors.separator))
+        .child(div().w(px(1.)).flex_none().bg(colors.separator))
         .child(
             div()
                 .w(px(96.))
+                .flex_none()
                 .pl(px(14.))
                 .flex()
                 .flex_col()
@@ -1381,12 +1453,10 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .items_end()
                 .child(
                     div()
-                        .p(px(4.))
-                        .border(px(1.5))
-                        .border_dashed()
-                        .border_color(colors.row_border)
-                        .rounded(px(3.))
-                        .child(img(crate::import::app_icon()).size(px(46.))),
+                        .relative()
+                        .p(px(5.5))
+                        .child(img(crate::import::app_icon()).size(px(46.)))
+                        .child(dashed_frame(57., 1.5, colors.row_border)),
                 )
                 .child(
                     div()
@@ -1403,6 +1473,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .right(px(50.))
                 .top(px(52.))
                 .size(px(44.))
+                .rotate(gpui::radians(-12_f32.to_radians()))
                 .rounded(px(22.))
                 .border(px(1.))
                 .border_color(colors.steps)

@@ -168,6 +168,7 @@ pub fn confirm_install(cx: &mut App) {
         answer(id, true, cx);
         let now = now(cx);
         with(cx, |s| s.service.after_install(&request.profile, now));
+        wake(cx);
         cx.refresh_windows();
         return;
     }

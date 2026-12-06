@@ -23,6 +23,15 @@ pub fn actions_due(active: bool, last_poll: f64, now: f64) -> bool {
     active && now - last_poll >= ACTION_POLL_MS
 }
 
+/// When the clock next has work: the service's next read or reconciliation, and the action poll while it runs.
+pub fn next_wake(service: Option<f64>, polling: bool, last_poll: f64) -> Option<f64> {
+    let poll = polling.then_some(last_poll + ACTION_POLL_MS);
+    match (service, poll) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// What's due now: profiles to read, and profiles whose search engines to reconcile.
 #[derive(Debug, Default, PartialEq)]
 pub struct Due {
@@ -108,6 +117,15 @@ impl Service {
         self.settling.push((first, profile.to_owned()));
         self.settling
             .push((first + INSTALL_SETTLE_LAST_MS, profile.to_owned()));
+    }
+
+    /// When the next read or reconciliation falls due, if any waits.
+    pub fn next_due(&self) -> Option<f64> {
+        self.waiting
+            .values()
+            .chain(self.settling.iter().map(|(at, _)| at))
+            .copied()
+            .reduce(f64::min)
     }
 
     /// What's due by `now`, taken off the clock.

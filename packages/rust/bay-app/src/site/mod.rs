@@ -6,6 +6,7 @@ mod address;
 mod controls;
 pub mod developer;
 mod fade;
+pub mod palette;
 pub mod popover;
 mod preview;
 mod selection;
@@ -25,9 +26,10 @@ use crate::capture::toast::{Toast, show};
 use crate::prompts::{ConfirmOptions, when_confirmed};
 use crate::window::BrowserWindow;
 
+pub(crate) use address::{copy_page_url, url_menu};
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
 pub use controls::sidebar_controls;
-pub use fade::fade_text;
+pub use fade::{fade_text, fade_text_over};
 pub use selection::{copy_link_to_selection, quoted};
 
 /// Every tab's site chrome.

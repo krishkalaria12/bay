@@ -6,7 +6,7 @@ use std::time::Duration;
 use bay_theme::Theme;
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
-    Render, Window, div, ease_out_quint, prelude::*, px,
+    Render, Window, div, prelude::*, px,
 };
 
 use crate::app::Shell;
@@ -126,6 +126,7 @@ impl Render for MediaPopover {
             self.focused = Some(panel.opening.clone());
             window.focus(&self.focus, cx);
         }
+        let right_origin = matches!(self.kind, Kind::Cast { .. });
         div()
             .absolute()
             .inset_0()
@@ -156,10 +157,15 @@ impl Render for MediaPopover {
                     )
                     .with_animation(
                         gpui::SharedString::from(format!("media-popover:{}", panel.opening)),
-                        Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint()),
+                        Animation::new(Duration::from_millis(170))
+                            .with_easing(|t| 1. - (1. - t).powi(3)),
                         move |d, t| {
                             d.opacity(t)
-                                .scale(0.96 + 0.04 * t)
+                                .scale(0.94 + 0.06 * t)
+                                .transform_origin(gpui::point(
+                                    if right_origin { 1. } else { 0. },
+                                    0.,
+                                ))
                                 .top(px(panel.top - 4. * (1. - t)))
                         },
                     ),

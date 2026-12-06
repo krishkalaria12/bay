@@ -25,6 +25,19 @@ fn script(source: &str, name: &str) -> String {
 
 fn main() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    println!("cargo:rerun-if-env-changed=SPARKLE_FRAMEWORK");
+    println!("cargo:rerun-if-env-changed=BAY_DISTRIBUTION");
+    let sparkle = std::env::var_os("SPARKLE_FRAMEWORK")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            manifest.join("../../../apps/browser/macos/Pods/Sparkle/Sparkle.framework")
+        });
+    if sparkle.join("Sparkle").is_file()
+        && let Some(parent) = sparkle.parent()
+    {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", parent.display());
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+    }
     let selection = manifest.join("../../../apps/browser/src/components/site/selection.ts");
     println!("cargo:rerun-if-changed={}", selection.display());
     let source = std::fs::read_to_string(&selection).expect("selection.ts");

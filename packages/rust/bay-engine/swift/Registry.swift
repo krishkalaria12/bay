@@ -1,7 +1,9 @@
 /// Every area's services, one line each.
 func registerMacServices() {
+  registerAccessibilityServices()
   registerTelemetryServices()
   registerSettingsServices()
+  registerCalendarUIServices()
   registerTabStripServices()
   registerTidyServices()
   registerLocalFileServices()
@@ -15,4 +17,7 @@ func registerMacServices() {
   registerPluginServices()
   registerImportServices()
   registerOnboardingServices()
+  registerPinnedTileServices()
+  registerUpdaterServices()
+  registerSwitcherServices()
 }

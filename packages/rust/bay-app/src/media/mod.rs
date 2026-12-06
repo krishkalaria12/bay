@@ -9,6 +9,7 @@
 mod badges;
 mod cast;
 mod kit;
+pub(crate) use kit::prompt_button;
 mod marquee;
 mod players;
 mod popover;
@@ -98,6 +99,7 @@ impl Media {
         state["sent"] = json!(self.sent);
         state["player"] = json!(self.player);
         state["testMode"] = json!(test_mode());
+        state["sessionAnchor"] = json!(self.state.session_list.as_ref().map(|l| l.anchor));
         state
     }
 
@@ -368,15 +370,13 @@ pub fn follow(shell: &mut Shell) {
     if !shell.media.started {
         start(shell);
     }
-    let tabs: HashSet<String> = shell.store.tabs.keys().cloned().collect();
-    shell.media.state.forget_gone(|id| tabs.contains(id));
-    shell.media.auto_pip_pages.retain(|id, _| tabs.contains(id));
-    shell.media.artwork.retain(|(id, _), _| tabs.contains(id));
-    shell
-        .media
-        .artwork_order
-        .retain(|(id, _)| tabs.contains(id));
-    shell.media.share_views.forget_gone(|id| tabs.contains(id));
+    let tabs = &shell.store.tabs;
+    let media = &mut shell.media;
+    media.state.forget_gone(|id| tabs.contains_key(id));
+    media.auto_pip_pages.retain(|id, _| tabs.contains_key(id));
+    media.artwork.retain(|(id, _), _| tabs.contains_key(id));
+    media.artwork_order.retain(|(id, _)| tabs.contains_key(id));
+    media.share_views.forget_gone(|id| tabs.contains_key(id));
     // A popover that closed goes, and the keyboard with it.
     let state = &shell.media.state;
     shell.media.popovers.retain(|kind, _| match kind {
@@ -448,11 +448,15 @@ fn follow_auto_pip(shell: &mut Shell) {
         engine::set_auto_pip_enabled(on && !test_mode());
     }
     let shown: HashSet<String> = bay_runtime::lifecycle::shown_tabs(&shell.store);
-    let ids: Vec<String> = shell.store.tabs.keys().cloned().collect();
+    // Only pages in memory can float their video: the loaded tabs, in the store's order.
+    let ids: Vec<String> = shell
+        .store
+        .tabs
+        .keys()
+        .filter(|id| shell.live(id).is_some())
+        .cloned()
+        .collect();
     for id in ids {
-        if shell.live(&id).is_none() {
-            continue;
-        }
         let wants = shell
             .media
             .state
@@ -843,6 +847,11 @@ pub fn dev(shell: &mut Shell, command: &Value, cx: &mut Context<Shell>) {
     }
     let number = |k: &str| command.get(k).and_then(Value::as_f64).unwrap_or(0.);
     match text("do").as_deref() {
+        Some("fixtureCast") if test_mode() => {
+            if let Ok(dialog) = serde_json::from_value(command["payload"].clone()) {
+                shell.media.state.casts.dialog(dialog, Some(&tab));
+            }
+        }
         Some("toggle") => send(shell, &tab, MediaCommand::Toggle),
         Some("next") => send(shell, &tab, MediaCommand::Next),
         Some("previous") => send(shell, &tab, MediaCommand::Previous),

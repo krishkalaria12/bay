@@ -295,7 +295,7 @@ impl Browser {
             .active_tab_id(window_id, None)
             .and_then(|id| self.tabs.get(&id))
             .map_or_else(|| "New Tab".to_owned(), |t| t.label());
-        let others = self.view_tab_ids(window_id, None).len().saturating_sub(1);
+        let others = self.view_tab_count(window_id, None).saturating_sub(1);
         match others {
             0 => format!("{space} — {label}"),
             1 => format!("{space} — {label} & 1 Tab"),

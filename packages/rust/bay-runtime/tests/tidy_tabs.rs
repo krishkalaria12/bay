@@ -450,3 +450,30 @@ fn the_wave_rises_travels_and_flattens() {
     assert!((wave.height(12.2) - 0.5).abs() < 1e-6);
     assert!(!wave.shown(12. + WAVE_RAMP_SECONDS));
 }
+
+#[test]
+fn reducing_motion_during_a_run_retains_its_full_wave_for_400_milliseconds() {
+    let mut divider = DividerWave::default();
+    divider.update(true, false, 0.);
+    assert_eq!(divider.update(true, true, 1.).unwrap().height(1.2), 1.);
+    assert!(divider.shown(1.399));
+    assert!(!divider.shown(1.401));
+    assert!(divider.update(true, true, 1.401).is_none());
+}
+
+#[test]
+fn a_run_started_with_reduced_motion_never_shows_a_wave() {
+    let mut divider = DividerWave::default();
+    assert!(divider.update(true, true, 1.).is_none());
+    assert!(!divider.shown(2.));
+}
+
+#[test]
+fn cancelling_the_reduced_motion_tail_keeps_the_wave_phase() {
+    let mut divider = DividerWave::default();
+    divider.update(true, false, 0.);
+    let before = divider.update(true, true, 1.).unwrap();
+    let resumed = divider.update(true, false, 1.2).unwrap();
+    assert_eq!(before.points(30., 1.25), resumed.points(30., 1.25));
+    assert!(divider.shown(2.));
+}

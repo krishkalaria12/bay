@@ -47,8 +47,6 @@ use pages::{drop_page, page_view};
 
 /// Where an extension page's events are told apart from the tabs': its views' tokens start here.
 const FIRST_TOKEN: u64 = 1 << 40;
-/// How often the clock is looked at (the service's delays, the action poll).
-const TICK: Duration = Duration::from_millis(250);
 
 /// What comes back from the engine to the app's queue.
 enum Msg {
@@ -155,6 +153,8 @@ pub struct ExtensionsState {
     /// Each window's panel as drawn, and the drag of its edge.
     drawn: HashMap<String, side_panel::Drawn>,
     resize: HashMap<String, side_panel::Resize>,
+    /// Wakes the clock: what it waits for may have changed.
+    clock: UnboundedSender<()>,
 }
 
 impl Global for ExtensionsState {}
@@ -166,6 +166,8 @@ thread_local! {
     static ANCHORS: RefCell<HashMap<String, Anchor>> = RefCell::new(HashMap::new());
     /// Icons decoded from their data: addresses.
     static IMAGES: RefCell<HashMap<String, Option<Arc<Image>>>> = RefCell::new(HashMap::new());
+    /// Whether the clock polled the actions when it last slept, for the checks.
+    static POLLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn set_anchor(key: String, anchor: Anchor) {
@@ -257,6 +259,7 @@ pub fn window_extensions(cx: &App, b: &Browser, window_id: &str) -> Vec<Extensio
 /// Starts the extensions: the engine's reports are listened to, and the clock runs (bridge.ts startExtensionsBridge).
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (sender, mut inbound) = unbounded::<Msg>();
+    let (clock, mut woken) = unbounded::<()>();
     let to = sender.clone();
     engine::on_event(move |name, json| {
         let _ = to.unbounded_send(Msg::Event(name.to_owned(), json.to_owned()));
@@ -281,16 +284,32 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         app_active: std::env::var("BAY_BACKGROUND").as_deref() != Ok("1"),
         drawn: HashMap::new(),
         resize: HashMap::new(),
+        clock,
     });
     cx.spawn(async move |cx| {
         while let Some(msg) = inbound.next().await {
-            cx.update(|cx| handle(msg, cx));
+            cx.update(|cx| {
+                handle(msg, cx);
+                wake(cx);
+            });
         }
     })
     .detach();
+    // The clock sleeps until its next read, reconciliation or poll, or until woken.
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(TICK).await;
+            match cx.update(|cx| next_wait(cx)) {
+                Some(wait) => {
+                    let timer = cx.background_executor().timer(wait);
+                    futures::future::select(timer, woken.next()).await;
+                }
+                None => {
+                    if woken.next().await.is_none() {
+                        return;
+                    }
+                }
+            }
+            while woken.try_recv().is_ok() {}
             cx.update(tick);
         }
     })
@@ -308,6 +327,41 @@ fn read_new_profiles(b: &Browser, cx: &mut App) {
 
 fn now(cx: &App) -> f64 {
     state(cx).map_or(0., |s| s.shell.read(cx).store.now())
+}
+
+/// Wakes the clock to look again at what it waits for.
+fn wake(cx: &App) {
+    if let Some(s) = state(cx) {
+        let _ = s.clock.unbounded_send(());
+    }
+}
+
+/// Whether the actions and panels are polled: the app is active and a window shows an action or a panel.
+fn polling(s: &ExtensionsState, b: &Browser) -> bool {
+    if !s.app_active {
+        return false;
+    }
+    if !s.panels.wanted().is_empty() {
+        return true;
+    }
+    b.window_order.iter().any(|w| {
+        let open = s
+            .popup
+            .as_ref()
+            .filter(|p| p.window_id == *w)
+            .map(|p| p.extension_id.as_str());
+        !model::action_ids(&model::window_extensions(&s.lists, b, w), open).is_empty()
+    })
+}
+
+/// How long the clock sleeps; None until woken.
+fn next_wait(cx: &App) -> Option<Duration> {
+    let s = state(cx)?;
+    let b = &s.shell.read(cx).store;
+    let polls = polling(s, b);
+    POLLING.set(polls);
+    let at = model::service::next_wake(s.service.next_due(), polls, s.last_poll)?;
+    Some(Duration::from_secs_f64((at - b.now()).max(0.) / 1000.) + Duration::from_millis(1))
 }
 
 /// The service's clock: reads and reconciliations due, and the actions and panels looked at again every 1.5 s (the
@@ -350,6 +404,7 @@ pub fn set_active(active: bool, cx: &mut App) {
         refresh_actions(cx);
         sync_panels(cx);
     }
+    wake(cx);
 }
 
 /// Follows the store (the shell's sync): new windows' profiles are read, a popup closes when its window shows another
@@ -411,6 +466,7 @@ pub fn follow(shell: &Shell, cx: &mut App) {
             cx.refresh_windows();
         });
     }
+    wake(cx);
 }
 
 // MARK: The engine's reports
@@ -923,6 +979,7 @@ pub fn open_side_panel(window_id: &str, extension_id: &str, cx: &mut App) {
     if with(cx, |s| s.panels.open(window_id, extension_id, shown_in)) == Some(true) {
         sync_panel(window_id, cx);
     }
+    wake(cx);
 }
 
 pub fn close_side_panel(window_id: &str, extension_id: Option<&str>, cx: &mut App) {
@@ -935,6 +992,7 @@ pub fn toggle_side_panel(window_id: &str, extension_id: &str, cx: &mut App) {
     if with(cx, |s| s.panels.toggle(window_id, extension_id, shown_in)) == Some(true) {
         sync_panel(window_id, cx);
     }
+    wake(cx);
     cx.refresh_windows();
 }
 
@@ -1005,6 +1063,7 @@ pub fn activate(
                 })
             });
             refresh_actions(cx);
+            wake(cx);
             cx.refresh_windows();
         }
         Activation::ClosePopup | Activation::Nothing => {}

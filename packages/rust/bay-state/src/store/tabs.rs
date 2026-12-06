@@ -1,13 +1,13 @@
 //! Opening, showing, closing and moving tabs (store/tabs.ts).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::groups::{leave_groups, order_sections, sync_group_order};
 use super::model::{TabList, is_incognito_space, most_recent, pinned_first, snapshot_tab, wake};
 use super::names::host_of;
 use super::splits::remove_from_splits;
 use super::{Browser, MAX_CLOSED_TABS, Panel, TabLive, keep_last};
-use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabSnapshot};
+use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabGroup, TabSnapshot};
 use crate::number::JsNumber;
 
 /// How `new_tab` opens a tab.
@@ -263,6 +263,15 @@ impl Browser {
         let mut closed: Vec<ClosedTab> = Vec::new();
         let keys: Vec<String> = self.tab_lists.keys().cloned().collect();
         let mut lists: Vec<TabList> = Vec::new();
+        // Each tab's group (the first holding it, as group_of), found once for the tabs recorded.
+        let mut groups: HashMap<&str, &TabGroup> = HashMap::new();
+        if record {
+            for g in self.groups.values() {
+                for id in g.tab_ids.iter().filter(|id| gone.contains(*id)) {
+                    groups.entry(id.as_str()).or_insert(g);
+                }
+            }
+        }
         for key in keys {
             let list = &self.tab_lists[&key];
             if !list.iter().any(|id| gone.contains(id)) {
@@ -274,7 +283,7 @@ impl Browser {
                     if !gone.contains(id) || (t.url.is_empty() && !t.pinned) {
                         continue;
                     }
-                    let group = self.group_of(id).map(|g| GroupRef {
+                    let group = groups.get(id.as_str()).map(|g| GroupRef {
                         id: g.id.clone(),
                         name: g.name.clone(),
                         icon: g.icon.clone(),
@@ -344,8 +353,9 @@ impl Browser {
         for (window_id, picks) in successors {
             self.set_window_successors(&window_id, picks);
         }
+        // One pass keeps the others' order, where a shift per tab would move them all each time.
+        self.tabs.retain(|id, _| !gone.contains(id));
         for id in &gone {
-            self.tabs.shift_remove(id);
             self.live.remove(id);
             self.find.remove(id);
         }
@@ -668,13 +678,14 @@ impl Browser {
             .filter(|id| !self.in_pinned_container(id))
             .cloned()
             .collect();
+        let closes: HashSet<&String> = closing.iter().collect();
         let windows: Vec<String> = self.windows.keys().cloned().collect();
         for w in windows {
             let view = self.view_tab_ids(&w, None);
-            if view.iter().any(|id| closing.contains(id))
+            if view.iter().any(|id| closes.contains(id))
                 && view
                     .iter()
-                    .all(|id| closing.contains(id) || self.tabs[id].is_unloaded())
+                    .all(|id| closes.contains(id) || self.tabs[id].is_unloaded())
             {
                 self.with_new_tab(&w, &NewTab::default());
             }

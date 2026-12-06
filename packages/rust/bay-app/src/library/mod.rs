@@ -45,7 +45,7 @@ pub struct LibraryState {
 impl Global for LibraryState {}
 
 fn data_dir() -> Option<DataDir> {
-    std::env::var_os("BAY_DATA_DIR").map(DataDir::new)
+    crate::app::data_dir()
 }
 
 /// Reads the documents the first time the Library shows (startLibrary).

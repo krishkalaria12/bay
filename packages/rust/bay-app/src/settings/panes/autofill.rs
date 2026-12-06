@@ -36,6 +36,17 @@ pub struct CardSheet {
     error: String,
 }
 
+pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
+    use gpui::Focusable;
+    match view.data.sheet.as_ref() {
+        Some(Sheet::Address(sheet)) => sheet
+            .fields
+            .iter()
+            .any(|(_, f)| f.focus_handle(cx).is_focused(window)),
+        _ => false,
+    }
+}
+
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
     if view.data.addresses.want(profile) {
         let key = profile.to_owned();
@@ -119,6 +130,11 @@ fn switch(
         on.is_none(),
         theme,
     )
+    .aria_label(if cards {
+        "Save and fill payment methods"
+    } else {
+        "Save and fill addresses"
+    })
     .when(on.is_some(), |t| {
         t.on_click(cx.listener(move |this, _, _, cx| {
             let key = key.clone();
@@ -252,9 +268,17 @@ pub(super) fn pane(
                 .into_iter()
                 .map(|a| {
                     let p = profile.clone();
-                    let icon = Icon::new("person.crop.circle")
-                        .size(15.)
-                        .color(color(&theme.icon))
+                    let icon = div()
+                        .size(px(22.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new("person.crop.circle")
+                                .size(15.)
+                                .color(color(&theme.icon)),
+                        )
                         .into_any_element();
                     let shown = icon_row(theme, icon, &a.title(), Some(&a.summary()), None);
                     kit::pressable_row(

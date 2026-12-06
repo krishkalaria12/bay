@@ -2,9 +2,13 @@
 //! in them, and the store (bay-state) is the React Native app's, read and written in place.
 
 #[cfg(target_os = "macos")]
+mod a11y;
+#[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
 mod ask;
+#[cfg(target_os = "macos")]
+mod bench;
 #[cfg(target_os = "macos")]
 mod boosts;
 #[cfg(target_os = "macos")]
@@ -13,6 +17,8 @@ mod calendar;
 mod capture;
 #[cfg(target_os = "macos")]
 mod card;
+#[cfg(target_os = "macos")]
+mod change_probe;
 #[cfg(target_os = "macos")]
 mod chrome_tabs;
 #[cfg(target_os = "macos")]
@@ -29,6 +35,8 @@ mod engine;
 mod extensions;
 #[cfg(target_os = "macos")]
 mod feedback;
+#[cfg(target_os = "macos")]
+mod frames;
 #[cfg(target_os = "macos")]
 mod icon_grid;
 #[cfg(target_os = "macos")]
@@ -54,9 +62,13 @@ mod new_tab;
 #[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
+mod overlay_probe;
+#[cfg(target_os = "macos")]
 mod page_engines;
 #[cfg(target_os = "macos")]
 mod pages;
+#[cfg(target_os = "macos")]
+mod peek;
 #[cfg(target_os = "macos")]
 mod plugins;
 #[cfg(target_os = "macos")]
@@ -92,7 +104,11 @@ mod toast;
 #[cfg(target_os = "macos")]
 mod tokens;
 #[cfg(target_os = "macos")]
+mod toolbar_actions;
+#[cfg(target_os = "macos")]
 mod translate;
+#[cfg(target_os = "macos")]
+mod updates;
 #[cfg(target_os = "macos")]
 mod window;
 

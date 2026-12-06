@@ -10,7 +10,7 @@ use bay_state::store::HistoryEntry;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
+use bay_widgets::{ListItem, MenuItem, color, show_menu, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -217,6 +217,15 @@ impl HistoryPage {
 impl Render for HistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
+        self.search.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_metrics(16., 0., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
         let (items, entries, profile) = {
@@ -280,7 +289,7 @@ impl Render for HistoryPage {
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(&theme.card))
+            .line_height(gpui::relative(1.2))
             .child(header);
         if items.is_empty() {
             let title = if query.trim().is_empty() {
@@ -403,10 +412,7 @@ fn history_row(
     });
     let icon = match favicon {
         Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-        None => Icon::new("globe")
-            .size(14.)
-            .color(color(&theme.text_secondary))
-            .into_any_element(),
+        None => crate::pages::favicon_fallback(&url, theme),
     };
     let title = if entry.title.is_empty() {
         entry.url.clone()
@@ -465,6 +471,7 @@ fn history_row(
                         selected,
                         theme,
                     )
+                    .aria_label(SharedString::from(format!("Select {}", entry.title)))
                     .on_click({
                         let toggle = toggle.clone();
                         move |_, _, cx| {
@@ -542,24 +549,18 @@ fn history_row(
                 ),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("history-more-{url}")))
-                .tooltip(bay_widgets::tooltip("More actions"))
-                .flex_none()
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .invisible()
-                .group_hover(group.clone(), |s| s.visible())
-                .hover(|d| d.bg(color(form.control_hover)))
-                .on_click(move |_, _, cx| menu(cx))
-                .child(
-                    Icon::new("ellipsis")
-                        .size(13.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            crate::pages::icon_button(
+                SharedString::from(format!("history-more-{url}")),
+                "ellipsis",
+                13.,
+                26.,
+                6.,
+                "More actions",
+                theme,
+            )
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .on_click(move |_, _, cx| menu(cx)),
         );
 
     centered()

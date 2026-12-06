@@ -10,11 +10,8 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::app::update_store;
-use crate::pages::{button, checkbox};
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{
-    group, pop_up_row, row, section_header, set_setting, setting_toggle, toggle,
-};
+use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
     ("12", "12 hours"),
@@ -85,6 +82,7 @@ pub(super) fn tabs(
                     None,
                     Some(
                         toggle("setting-newTabPosition", new_tabs_on_top, false, theme)
+                            .aria_label(new_tab_title)
                             .on_click({
                                 let shell = shell.clone();
                                 move |_, _, cx| {
@@ -147,7 +145,7 @@ pub(super) fn tabs(
                     theme,
                     "tidyTabTitles",
                     "Tidy tab titles when pinning",
-                    Some("When you pin a tab, suggest a shorter name (\u{201c}Inbox – Gmail\u{201d} becomes \u{201c}Gmail\u{201d}). The original title stays one click away as Reset Name."),
+                    Some("When you pin a tab, suggest a shorter name (\"Inbox – Gmail\" becomes \"Gmail\"). The original title stays one click away as Reset Name."),
                     cx,
                 ),
             ],
@@ -167,10 +165,12 @@ pub(super) fn tabs(
                 site,
                 None,
                 Some(
-                    button(
+                    crate::settings::controls::button(
                         SharedString::from(format!("awake-remove-{site}")),
                         "Remove",
-                        false,
+                        crate::settings::controls::ButtonKind::Link,
+                        None,
+                        true,
                         theme,
                     )
                     .on_click(move |_, _, cx| {
@@ -195,30 +195,30 @@ pub(super) fn tabs(
             )
         })
         .collect();
-    let form = form_colors(theme.dark);
+    let typed = !view.awake_field.read(cx).text().trim().is_empty();
     rows.push(
         div()
             .p(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))
+            .child(div().flex_1().child(crate::settings::controls::field_box(
+                theme,
+                &view.awake_field,
+                None,
+            )))
             .child(
-                div()
-                    .flex_1()
-                    .h(px(26.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.))
-                    .bg(color(form.field))
-                    .border(px(1.))
-                    .border_color(color(form.field_border))
-                    .text_size(px(13.))
-                    .child(div().flex_1().min_w_0().child(view.awake_field.clone())),
-            )
-            .child(
-                button("awake-add", "Add", false, theme)
-                    .on_click(cx.listener(|this, _, _, cx| this.add_awake_site(cx))),
+                crate::settings::controls::button(
+                    "awake-add",
+                    "Add",
+                    crate::settings::controls::ButtonKind::Default,
+                    None,
+                    typed,
+                    theme,
+                )
+                .when(typed, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.add_awake_site(cx)))
+                }),
             )
             .into_any_element(),
     );
@@ -275,7 +275,12 @@ pub(super) fn tabs(
                         set_setting(&shell, "cleanUpInactiveTabsAfterHours", next, cx);
                     }
                 })
-                .child(checkbox("cleanup-box", on, theme))
+                .role(gpui::Role::CheckBox)
+                .aria_label("Clean up tabs I haven't used in:")
+                .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                .focusable().tab_stop(true).keyboard_click_on_key_down()
+                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -283,18 +288,16 @@ pub(super) fn tabs(
                         .child("Clean up tabs I haven't used in:"),
                 );
             let shell = shell.clone();
-            let picker = pop_up_row(theme, "", None, &CLEAN_UP_CHOICES, &hours, 120., move |v, cx| {
+            let choices = CLEAN_UP_CHOICES
+                .iter()
+                .map(|(v, t)| super::parts::Choice::Option((*v).to_owned(), (*t).to_owned()))
+                .collect();
+            let picker = super::parts::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
                 if let Ok(n) = v.parse::<u32>() {
                     set_setting(&shell, "cleanUpInactiveTabsAfterHours", json!(n), cx);
                 }
             });
-            div()
-                .flex()
-                .items_center()
-                .pl(px(12.))
-                .child(check)
-                .child(div().flex_1().when(!on, |d| d.opacity(0.45)).child(picker))
-                .into_any_element()
+            super::parts::rich_row(theme, check, None, vec![picker])
         }]),
     ]);
     out
@@ -365,6 +368,17 @@ fn layout_choice(
     };
     div()
         .id(SharedString::from(format!("layout-{layout}")))
+        .role(gpui::Role::RadioButton)
+        .aria_label(SharedString::from(title.to_owned()))
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
         .flex_1()
         .flex()
         .flex_col()
@@ -392,7 +406,15 @@ fn layout_choice(
                 .items_center()
                 .gap(px(5.))
                 .when(selected, |d| {
-                    d.child(Icon::new("checkmark.circle.fill").size(12.).color(accent))
+                    d.child(
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
+                    )
                 })
                 .child(
                     div()

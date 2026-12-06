@@ -7,6 +7,8 @@
     "start": "bash scripts/run-app",
     "dev:app": "bash scripts/dev-app",
     "gpui": "bash scripts/gpui/run.sh",
+    "gpui:bench": "node scripts/gpui/bench.mjs",
+    "gpui:a11y": "node scripts/gpui/a11y-check.mjs",
     "dev": "turbo run dev --filter=@bay/browser",
     "macos": "pnpm --filter @bay/browser macos",
     "pods": "pnpm --filter @bay/browser pods",

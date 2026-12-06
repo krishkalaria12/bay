@@ -2,16 +2,14 @@
 //! rises from the footer, ⌘P's drops from the filter button; each has its title, its actions with their keycaps and
 //! checks, and a search field at its foot that keeps the keyboard.
 
-use std::time::Duration;
-
 use bay_runtime::downloads::FILTERS;
 use bay_runtime::palette_menu::{PaletteAction, by_hint, matching, step};
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Context, Entity, Focusable,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    KeyBinding, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, actions,
+    div, prelude::FluentBuilder, px,
 };
 
 use super::{DownloadsPanel, FIELD};
@@ -49,6 +47,7 @@ pub enum MenuKind {
 /// A menu open in the palette.
 pub struct PaletteMenu {
     kind: MenuKind,
+    pub(super) closing: bool,
     title: SharedString,
     actions: Vec<PaletteAction>,
     selected: usize,
@@ -83,6 +82,7 @@ impl DownloadsPanel {
         window.focus(&field.focus_handle(cx), cx);
         self.menu = Some(PaletteMenu {
             kind,
+            closing: false,
             title: title.into(),
             actions,
             selected: 0,
@@ -95,7 +95,9 @@ impl DownloadsPanel {
 
     /// Closed: the keyboard goes back to the palette's search.
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        if let Some(menu) = &mut self.menu {
+            menu.closing = true;
+        }
         window.focus(&self.field.focus_handle(cx), cx);
         cx.notify();
     }
@@ -171,7 +173,33 @@ impl DownloadsPanel {
         palette_height: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let closing = self.menu.as_ref()?.closing;
+        let progress = crate::new_tab::motion::timing(
+            &self.window_id,
+            "downloads-menu",
+            0.,
+            if closing { 0. } else { 1. },
+            if closing {
+                (0.11, 0., crate::new_tab::motion::QUAD_IN)
+            } else {
+                (0.17, 0., [1. / 3., 1., 2. / 3., 1.])
+            },
+            cx,
+        );
+        if closing && progress == 0. {
+            self.menu = None;
+            crate::new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
+            return None;
+        }
         let menu = self.menu.as_ref()?;
+        menu.field.update(cx, |field, cx| {
+            field.style(color(&theme.text_tertiary).into(), 13., cx);
+            field.set_ink(
+                color(&theme.text_primary).into(),
+                color(&theme.selection).into(),
+                cx,
+            );
+        });
         let kind = menu.kind;
         let filter = kind == MenuKind::Filter;
         let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);
@@ -331,22 +359,18 @@ impl DownloadsPanel {
             )
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(surface)
-            // It grows out of the button that opened it (useMenuPresence).
-            .with_animation(
-                SharedString::from(format!("palette-menu-in-{kind:?}")),
-                Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_out_quint()),
-                move |d, t| {
-                    let shift = (1. - t) * 4.;
-                    d.opacity(t)
-                        .scale(0.96 + 0.04 * t)
-                        .mt(px(if filter { -shift } else { shift }))
-                },
-            );
+            // useMenuPresence retains the menu through its 110 ms exit and reverses from the current frame.
+            .transform_origin(gpui::point(1., if filter { 0. } else { 1. }))
+            .opacity(progress)
+            .scale(0.94 + 0.06 * progress)
+            .mt(px((1. - progress) * if filter { -4. } else { 4. }))
+            .when(closing, |d| d.pointer_events_none());
         // A click elsewhere in the palette closes it.
         Some(
             div()
                 .absolute()
                 .inset_0()
+                .when(closing, |d| d.pointer_events_none())
                 .child(
                     div()
                         .id("palette-menu-scrim")
@@ -365,22 +389,22 @@ impl DownloadsPanel {
 }
 
 /// A key hint as keycaps (Keycaps.tsx): one cap per key.
-fn keycaps(theme: &bay_theme::Theme, hint: &str) -> AnyElement {
-    let fill = color(if theme.dark { "#FFFFFF14" } else { "#0000000D" });
+pub(super) fn keycaps(theme: &bay_theme::Theme, hint: &str) -> AnyElement {
+    let fill = color(if theme.dark { "#FFFFFF12" } else { "#00000009" });
     div()
         .flex()
         .gap(px(3.))
         .children(hint.chars().map(|key| {
             div()
                 .h(px(20.))
-                .min_w(px(20.))
+                .min_w(px(19.))
                 .px(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
                 .bg(fill)
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(key.to_string()))
         }))

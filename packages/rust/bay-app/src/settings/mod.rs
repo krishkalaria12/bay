@@ -3,11 +3,13 @@
 //! brings it back.
 
 pub(crate) mod controls;
+mod focus_ring;
+mod motion_probe;
 mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of, search};
 use bay_theme::Theme;
-use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
 use bay_widgets::{Icon, color};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
@@ -18,6 +20,7 @@ use gpui::{
 
 use crate::app::Shell;
 
+pub use panes::check_sync_sheet;
 pub use panes::open_sync_sheet;
 pub use panes::restore_app_icon;
 
@@ -39,24 +42,28 @@ const TOOLBAR_HEIGHT: f32 = 52.;
 pub struct SettingsWindow {
     shell: Entity<Shell>,
     focus: gpui::FocusHandle,
+    modal_focus: gpui::FocusHandle,
+    modal_active: bool,
+    background_focus: Option<gpui::FocusHandle>,
     pub nav: Nav,
+    rendered_pane: String,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
     awake_field: Entity<TextInput>,
     awake_error: Option<String>,
     /// Add Search Engine, or one being edited (Search's EngineSheet).
     engine_sheet: Option<EngineSheet>,
-    /// The space whose details show, and its name field (renamed as typed).
+    /// The space whose details show, and its draft name.
     space_name: Option<(String, Entity<TextInput>)>,
     /// Clear Browsing Data for a space, while it shows.
     clear: Option<Entity<crate::pages::clear_data::ClearData>>,
     /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
     scroll_to_mark: bool,
+    scroll_animation: Option<bay_runtime::motion::Tween>,
     marks: u64,
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
-    /// Where a space dragged in the Spaces pane would land.
-    pub space_drop: Option<usize>,
+    pub space_reorder: bay_runtime::settings_panes::reorder::Reorder,
     /// Advanced's web engine rows: Chromium's version, and Widevine's (None until asked; Some(None) when absent).
     pub chromium_version: Option<String>,
     pub widevine: Option<Option<String>>,
@@ -85,8 +92,8 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
                     view.nav.go(pane, space_id);
-                    view.scroll.set_offset(point(px(0.), px(0.)));
                     view.scroll_to_mark = false;
+                    view.scroll_animation = None;
                     view.pane_state.recording = None;
                     controls::set_mark(None);
                 }
@@ -97,15 +104,16 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     {
         return;
     }
-    let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+    // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
+    let bounds = Bounds::centered(None, size(px(820.), px(640.)), cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(18.))),
+            traffic_light_position: None,
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(680.), px(420.))),
+        window_min_size: Some(size(px(720.), px(480.))),
         ..WindowOptions::default()
     };
     let (shell_for_view, pane, space_id) = (
@@ -145,15 +153,47 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
         serde_json::json!({
             "pane": view.nav.pane,
             "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
-            "scrolling": view.scroll_to_mark,
+            "scrolling": view.scroll_to_mark || view.scroll_animation.is_some(),
             "scrollY": f32::from(view.scroll.offset().y),
             "sheet": view.data.sheet.is_some(),
+            "engineSheet": view.engine_sheet.is_some(),
+            "engineRule": view.pane_state.engine_rule.is_some(),
+            "liveSheet": view.pane_state.live_sheet.is_some(),
+            "pluginSheet": view.pane_state.plugin_sheet.is_some(),
+            "recording": view.pane_state.recording.is_some(),
+            "searchLength": view.search.read(cx).text().len(),
+            "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
+            "spaceNameDraft": view.space_name.as_ref().map(|(_, field)| field.read(cx).text().to_string()),
+            "geometry": controls::geometry(),
+            "motion": motion_probe::describe(),
         })
     })
 }
 
 /// Opens a searched setting through the same navigation and scroll path as the Settings search.
 pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+    if std::env::var("BAY_BACKGROUND").as_deref() == Ok("1") {
+        if let Some(id) = request["recordMotion"].as_str() {
+            motion_probe::start(id.to_owned());
+            return;
+        }
+        if let Some(reduced) = request["reduceMotion"].as_bool() {
+            cx.set_reduce_motion(reduced);
+            return;
+        }
+    }
+    // The DNS template sheets the Secure DNS pop-up opens, which the harness can't choose from its menu.
+    if let Some(kind @ ("dnsCustom" | "dnsNextdns")) =
+        request.get("sheet").and_then(serde_json::Value::as_str)
+    {
+        open(shell, Some("privacy"), None, cx);
+        if let Some(handle) = shell.read(cx).settings_window {
+            let _ = handle.update(cx, |view, window, cx| {
+                panes::open_dns_sheet(view, kind == "dnsNextdns", String::new(), window, cx);
+            });
+        }
+        return;
+    }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
         open(shell, Some("privacy"), None, cx);
         if let Some(handle) = shell.read(cx).settings_window {
@@ -182,18 +222,23 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
 impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;
-        let (to, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        let (to, mut changes) = futures::channel::mpsc::unbounded::<bool>();
         bay_engine::macos::swift::subscribe("settings", move |name, _| {
             if name == "settings.blockerChanged" {
-                let _ = to.unbounded_send(());
+                let _ = to.unbounded_send(true);
+            } else if name == "settings.colorsChanged" {
+                focus_ring::invalidate();
+                let _ = to.unbounded_send(false);
             }
         });
         bay_engine::macos::swift::call("settings.watch", &serde_json::json!({}), |_| ());
         cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
+            while let Some(blocker) = changes.next().await {
                 if this
                     .update(cx, |this, cx| {
-                        this.data.blocker.reset();
+                        if blocker {
+                            this.data.blocker.reset();
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -206,11 +251,30 @@ impl SettingsWindow {
     }
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        window.set_hover_suppression_on_keyboard(false);
+        // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
+        window
+            .observe_window_appearance(|window, _| window.refresh())
+            .detach();
         Self::follow_blocker(cx);
+        bay_runtime::settings_panes::set_local_grouping(|n| {
+            bay_engine::macos::swift::ask("settings.grouped", &serde_json::json!({ "n": n }))
+                .as_str()
+                .map(str::to_owned)
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| TextInput::new("Search", cx));
-        let awake_field = cx.new(|cx| TextInput::new("example.com", cx));
+        let search = cx.new(|cx| {
+            let mut field = TextInput::new("Search", cx);
+            field.set_accessibility_label("Search Settings", cx);
+            field
+        });
+        let awake_field = cx.new(|cx| {
+            let mut field = TextInput::new("example.com", cx);
+            field.set_accessibility_label("Always keep these sites awake", cx);
+            field
+        });
+        controls::remember_field(&awake_field);
         for field in [&search, &awake_field] {
             cx.subscribe_in(
                 field,
@@ -224,6 +288,12 @@ impl SettingsWindow {
             )
             .detach();
         }
+        cx.subscribe_in(
+            &awake_field,
+            window,
+            |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
+        )
+        .detach();
         cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
             .detach();
         // Closed, it's gone: ⌘, makes a new one.
@@ -235,8 +305,12 @@ impl SettingsWindow {
         });
         Self {
             shell,
+            modal_focus: cx.focus_handle().tab_stop(false),
+            modal_active: false,
+            background_focus: Some(focus.clone()),
             focus,
             nav: Nav::default(),
+            rendered_pane: String::new(),
             search,
             scroll: ScrollHandle::new(),
             awake_field,
@@ -245,9 +319,10 @@ impl SettingsWindow {
             space_name: None,
             clear: None,
             scroll_to_mark: false,
+            scroll_animation: None,
             marks: 0,
             icon_grid: None,
-            space_drop: None,
+            space_reorder: Default::default(),
             chromium_version: None,
             widevine: None,
             asked_engine: false,
@@ -262,17 +337,20 @@ impl SettingsWindow {
         editing: Option<String>,
         preset: bool,
         values: (&str, &str, &str),
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
             let value = value.to_owned();
-            cx.new(|cx| {
+            let field = cx.new(|cx| {
                 let mut f = TextInput::new(placeholder, cx);
+                f.set_text_size(13., cx);
                 f.set_text(value, cx);
                 f.move_to_end(cx);
                 f
-            })
+            });
+            controls::remember_field(&field);
+            field
         };
         let name = field("Wikipedia", values.0, cx);
         let keyword = field("w", values.1, cx);
@@ -281,7 +359,6 @@ impl SettingsWindow {
             values.2,
             cx,
         );
-        window.focus(&name.focus_handle(cx), cx);
         self.engine_sheet = Some(EngineSheet {
             editing,
             preset,
@@ -329,7 +406,34 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The details' name field follows the space shown; what's typed renames it (a blank name doesn't).
+    /// The details' draft commits on Return or blur (SpaceDetailsPane commitName).
+    fn commit_space_name(&mut self, id: &str, field: &Entity<TextInput>, cx: &mut Context<Self>) {
+        let name = field.read(cx).text().trim().to_owned();
+        if name.is_empty() {
+            let previous = self
+                .shell
+                .read(cx)
+                .store
+                .spaces
+                .get(id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            field.update(cx, |field, cx| field.set_text(previous, cx));
+        } else {
+            crate::app::update_store(&self.shell, cx, |b| {
+                b.update_space(
+                    id,
+                    bay_state::store::SpacePatch {
+                        name: Some(name),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        cx.notify();
+    }
+
+    /// The details' field follows the selected space, preserving the draft while it stays selected.
     fn follow_space_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = (self.nav.pane == "spaces")
             .then(|| self.nav.space_id.clone())
@@ -348,30 +452,27 @@ impl SettingsWindow {
                 .unwrap_or_default();
             let field = cx.new(|cx| {
                 let mut f = TextInput::new("Name", cx);
+                f.set_text_size(13., cx);
                 f.set_text(name, cx);
                 f.move_to_end(cx);
                 f
             });
+            controls::remember_field(&field);
             let space = id.clone();
             cx.subscribe_in(
                 &field,
                 window,
-                move |this: &mut Self, field, _: &TextChanged, _, cx| {
-                    let name = field.read(cx).text().trim().to_owned();
-                    if !name.is_empty() {
-                        let space = space.clone();
-                        crate::app::update_store(&this.shell, cx, |b| {
-                            b.update_space(
-                                &space,
-                                bay_state::store::SpacePatch {
-                                    name: Some(name),
-                                    ..Default::default()
-                                },
-                            )
-                        });
-                    }
+                move |this: &mut Self, field, _: &TextSubmitted, _, cx| {
+                    this.commit_space_name(&space, field, cx)
                 },
             )
+            .detach();
+            let (space, weak_field) = (id.clone(), field.downgrade());
+            cx.on_blur(&field.focus_handle(cx), window, move |this, _, cx| {
+                if let Some(field) = weak_field.upgrade() {
+                    this.commit_space_name(&space, &field, cx);
+                }
+            })
             .detach();
             (id, field)
         });
@@ -420,11 +521,28 @@ impl SettingsWindow {
                 let view = self.scroll.bounds();
                 let offset = self.scroll.offset();
                 let top = f32::from(row.top() - view.top() - offset.y);
-                self.scroll
-                    .set_offset(point(px(0.), px(-(top - 60.).max(0.))));
+                self.scroll_animation = Some(bay_runtime::settings_panes::scroll::to(
+                    f32::from(offset.y) as f64,
+                    -(top - 60.).max(0.) as f64,
+                    crate::motion::now(),
+                ));
                 cx.notify();
             }
             None => cx.on_next_frame(window, |_, _, cx| cx.notify()),
+        }
+    }
+
+    fn animate_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(motion) = self.scroll_animation else {
+            return;
+        };
+        let now = crate::motion::now();
+        self.scroll
+            .set_offset(point(px(0.), px(motion.value(now) as f32)));
+        if motion.done(now) {
+            self.scroll_animation = None;
+        } else {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
     }
 
@@ -545,7 +663,6 @@ impl SettingsWindow {
 
     fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let sheet = self.engine_sheet.as_ref()?;
-        let form = bay_theme::form::form_colors(theme.dark);
         let title = match (&sheet.editing, sheet.preset) {
             (Some(_), _) => "Edit Search Engine",
             (None, true) => "Customize Search Shortcut",
@@ -563,24 +680,15 @@ impl SettingsWindow {
                         .text_color(color(&theme.text_secondary))
                         .child(SharedString::from(label.to_owned())),
                 )
-                .child(
-                    div()
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .bg(color(form.field))
-                        .border(px(1.))
-                        .border_color(color(form.field_border))
-                        .text_size(px(13.))
-                        .child(div().flex_1().min_w_0().child(input.clone())),
-                )
+                .child(controls::field_box(theme, input, None))
         };
         let editing = sheet.editing.is_some();
         let panel = div()
             .id("engine-sheet")
+            .relative()
+            .child(controls::probe("sheet-search-engine"))
             .w(px(440.))
+            .max_h(gpui::relative(0.9))
             .p(px(20.))
             .flex()
             .flex_col()
@@ -588,7 +696,7 @@ impl SettingsWindow {
             .bg(color(&theme.panel))
             .border(px(0.5))
             .border_color(color(&theme.panel_border))
-            .shadow_lg()
+            .shadow(controls::sheet_shadow(theme))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
             .child(field("Name", &sheet.name))
@@ -606,7 +714,7 @@ impl SettingsWindow {
                     div()
                         .mt(px(10.))
                         .text_size(px(12.))
-                        .text_color(color(form.destructive))
+                        .text_color(color("#FF453A"))
                         .child(SharedString::from(error)),
                 )
             })
@@ -617,18 +725,17 @@ impl SettingsWindow {
                     .gap(px(8.))
                     .when(editing, |d| {
                         d.child(
-                            crate::pages::button("engine-delete", "Delete", false, theme)
-                                .text_color(color(form.destructive))
+                            controls::button("engine-delete", "Delete", controls::ButtonKind::Destructive, None, true, theme)
                                 .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
                         )
                     })
                     .child(div().flex_1())
                     .child(
-                        crate::pages::button("engine-cancel", "Cancel", false, theme)
+                        crate::settings::controls::push_button("engine-cancel", "Cancel", false, theme)
                             .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
                     )
                     .child(
-                        crate::pages::button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
+                        crate::settings::controls::push_button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
                             .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
                     ),
             );
@@ -663,6 +770,7 @@ impl SettingsWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
+            contrast: crate::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -684,7 +792,9 @@ impl SettingsWindow {
             .flatten();
         self.nav.go(pane, space.as_deref());
         self.pane_state.recording = None;
-        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.scroll_to_mark = false;
+        self.scroll_animation = None;
+        controls::set_mark(None);
         cx.notify();
     }
 
@@ -755,9 +865,17 @@ impl SettingsWindow {
                             "rgba(0,0,0,0.06)"
                         }))
                         .child(
-                            Icon::new("magnifyingglass")
-                                .size(12.)
-                                .color(color(&theme.text_secondary)),
+                            div()
+                                .size(px(14.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("magnifyingglass")
+                                        .size(12.)
+                                        .color(color(&theme.text_secondary)),
+                                ),
                         )
                         .child(
                             div()
@@ -799,6 +917,12 @@ impl SettingsWindow {
                                     .when(selected, |d| d.bg(selected_fill))
                                     .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
                                     .role(gpui::Role::Button)
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .keyboard_click_on_key_down()
+                                    .on_focus_visible_paint(crate::settings::focus_ring::painter(
+                                        theme.dark,
+                                    ))
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
@@ -861,6 +985,12 @@ impl SettingsWindow {
                                         .rounded(px(8.))
                                         .hover(move |d| d.bg(hover_fill))
                                         .role(gpui::Role::Button)
+                                        .focusable()
+                                        .tab_stop(true)
+                                        .keyboard_click_on_key_down()
+                                        .on_focus_visible_paint(
+                                            crate::settings::focus_ring::painter(theme.dark),
+                                        )
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
@@ -930,6 +1060,13 @@ impl SettingsWindow {
                 .items_center()
                 .justify_center()
                 .role(gpui::Role::Button)
+                .when(enabled, |d| {
+                    d.focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                        .active(|d| d.opacity(0.6))
+                })
                 .child(
                     Icon::new(icon)
                         .size(13.)
@@ -976,6 +1113,24 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
+        if self.rendered_pane != pane_key {
+            self.space_reorder.cancel_on_exit(crate::motion::now());
+            self.rendered_pane = pane_key;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            self.scroll_animation = None;
+            self.pane_state.recording = None;
+            self.pane_state.shortcut_query = None;
+            self.pane_state.shortcut_filter = Default::default();
+            self.pane_state.hovered_field = None;
+            self.awake_field
+                .update(cx, |field, cx| field.set_text("", cx));
+            self.awake_error = None;
+            self.data.password_search = None;
+            self.data.import_status.clear();
+            self.data.export_status.clear();
+            self.data.extension_link = None;
+        }
         let spaces = &self.shell.read(cx).store.spaces;
         self.data
             .space
@@ -992,7 +1147,29 @@ impl Render for SettingsWindow {
             self.clear = None;
         }
         crate::telemetry::settings(&self.nav.pane);
+        controls::prepare(
+            format!(
+                "{:?}:{}:{:?}",
+                cx.entity().entity_id(),
+                self.nav.pane,
+                self.nav.space_id
+            ),
+            cx.reduce_motion(),
+        );
         let theme = self.theme(window, cx);
+        // The sidebar's search and Keep awake's field at 13 points, their placeholders in the theme's greys.
+        let (placeholder, tertiary) = (
+            gpui::Hsla::from(color(&theme.placeholder)),
+            gpui::Hsla::from(color(&theme.text_tertiary)),
+        );
+        self.search.update(cx, |f, cx| {
+            f.style(placeholder, 13., cx);
+            f.set_selection_color(color(&theme.selection).into(), cx);
+            f.set_cursor_color(color(&theme.text_primary).into(), cx);
+            f.set_tab_navigation(true, cx);
+        });
+        self.awake_field
+            .update(cx, |f, cx| f.style(tertiary, 13., cx));
         let title = {
             let b = &self.shell.read(cx).store;
             match (&self.nav.space_id, self.nav.pane.as_str()) {
@@ -1005,11 +1182,60 @@ impl Render for SettingsWindow {
         };
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
+        self.animate_scroll(window, cx);
+        motion_probe::record(
+            "settings-scroll",
+            f32::from(self.scroll.offset().y),
+            0,
+            cx.reduce_motion(),
+        );
         self.ask_engine(cx);
         let data_sheet = panes::data::sheet(self, &theme, cx);
         let body = panes::pane(self, &theme, cx);
+        controls::style_fields(&theme, cx);
+        let drag_listeners = panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
+        let dialog = crate::prompts::dialog_overlay(crate::prompts::SETTINGS, cx);
+        let mut modal_layers: Vec<gpui::AnyElement> = sheet
+            .into_iter()
+            .chain(data_sheet)
+            .chain(pane_sheet)
+            .chain(dialog.map(|view| view.into_any_element()))
+            .chain(self.clear.clone().map(|view| view.into_any_element()))
+            .collect();
+        let has_modal = !modal_layers.is_empty();
+        if has_modal && !self.modal_active {
+            if let Some(focused) = window.focused(cx)
+                && self.focus.contains(&focused, window)
+            {
+                self.background_focus = Some(focused);
+            }
+            cx.on_next_frame(window, |this, window, cx| {
+                if this.modal_active && !this.modal_focus.contains_focused(window, cx) {
+                    window.focus_next_in(&this.modal_focus, false, cx);
+                }
+            });
+        } else if !has_modal {
+            if self.modal_active {
+                let restore = self
+                    .background_focus
+                    .as_ref()
+                    .filter(|focused| self.focus.contains(focused, window))
+                    .unwrap_or(&self.focus);
+                window.focus(restore, cx);
+            }
+            self.background_focus = window.focused(cx);
+        }
+        self.modal_active = has_modal;
+        // Only the top sheet participates when a confirmation covers another sheet.
+        let modal = modal_layers.pop().map(|top| {
+            div()
+                .absolute()
+                .inset_0()
+                .track_focus(&self.modal_focus)
+                .child(top)
+        });
         div()
             .track_focus(&self.focus)
             .relative()
@@ -1017,9 +1243,30 @@ impl Render for SettingsWindow {
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
-            .on_key_down(
-                cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| panes::sheet_key(this, e, cx)),
-            )
+            // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
+            .line_height(gpui::relative(1.23))
+            .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = e.keystroke.modifiers;
+                if e.keystroke.key == "tab"
+                    && !modifiers.platform
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.function
+                {
+                    if this.modal_active {
+                        window.focus_next_in(&this.modal_focus, modifiers.shift, cx);
+                    } else if modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                panes::sheet_key(this, e, window, cx)
+            }))
+            .children(drag_listeners)
             .child(self.sidebar(&theme, cx))
             .child(
                 div()
@@ -1052,6 +1299,10 @@ impl Render for SettingsWindow {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(|this, _, _, cx| {
+                                this.scroll_animation = None;
+                                cx.notify();
+                            }))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -1067,11 +1318,8 @@ impl Render for SettingsWindow {
                             ),
                     ),
             )
-            .children(sheet)
-            .children(data_sheet)
-            .children(pane_sheet)
-            .children(crate::prompts::dialog_overlay(crate::prompts::SETTINGS, cx))
-            .children(self.clear.clone())
+            .children(modal_layers)
+            .children(modal)
     }
 }
 

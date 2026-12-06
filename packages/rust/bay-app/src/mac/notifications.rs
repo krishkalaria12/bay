@@ -26,6 +26,8 @@ thread_local! {
     static POSTED_MEETINGS: RefCell<Vec<String>> = RefCell::default();
     /// Whether the app is active (meetingAlerts.ts appActive).
     static ACTIVE: Cell<bool> = const { Cell::new(true) };
+    /// When the tick last read live.json for the meeting alert.
+    static LOOKED: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
@@ -156,6 +158,18 @@ fn respond(shell: &Entity<Shell>, response: &Response, cx: &mut App) {
 /// The shell's tick: the due meeting's alert goes to Notification Center while the app is in the background, and a
 /// dismissed one's comes down.
 pub fn tick() {
+    // Nothing to post or take down, or looked at less than a second ago: live.json isn't read.
+    if crate::calendar::with(|c| c.alert.is_none()) && POSTED_MEETINGS.with_borrow(Vec::is_empty) {
+        return;
+    }
+    let now = std::time::Instant::now();
+    if LOOKED
+        .get()
+        .is_some_and(|at| now - at < std::time::Duration::from_secs(1))
+    {
+        return;
+    }
+    LOOKED.set(Some(now));
     let doc = crate::calendar::live_text();
     let settings = bay_runtime::live_doc::calendar(doc.as_deref());
     let alert = crate::calendar::with(|c| c.alert.clone());

@@ -42,7 +42,10 @@ use super::controls::not_yet;
 pub use app_icon::restore as restore_app_icon;
 pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
+pub use privacy::open_dns_sheet;
 pub use sheet_keys::on_key as sheet_key;
+pub use spaces::drag_events as space_drag_events;
+pub use sync::check_sheet as check_sync_sheet;
 pub use sync::open_sheet as open_sync_sheet;
 
 pub fn pane(
@@ -97,6 +100,11 @@ pub(super) fn choice_card(
         .items_center()
         .gap(px(7.))
         .role(gpui::Role::RadioButton)
+        .aria_label(SharedString::from(title.to_owned()))
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .aria_toggled(if selected {
             gpui::Toggled::True
         } else {
@@ -122,7 +130,15 @@ pub(super) fn choice_card(
                 .items_center()
                 .gap(px(5.))
                 .when(selected, |d| {
-                    d.child(Icon::new("checkmark.circle.fill").size(12.).color(accent))
+                    d.child(
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
+                    )
                 })
                 .child(
                     div()
@@ -177,16 +193,68 @@ pub(super) fn site_icon(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    match shell.update(cx, |shell, _| shell.engine.favicon("", url, None)) {
+    site_icon_size(shell, url, 16., theme, cx)
+}
+
+pub(super) fn site_icon_size(
+    shell: &gpui::Entity<crate::app::Shell>,
+    url: &str,
+    size: f32,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    match shell
+        .update(cx, |shell, _| shell.engine.favicon("", url, None))
+        .or_else(|| crate::engine::bundled::site_icon(url, theme.dark))
+    {
         Some(image) => gpui::img(image)
-            .size(px(16.))
-            .rounded(px(3.))
+            .size(px(size))
+            .rounded(px(if size > 18. { 4. } else { 3. }))
             .into_any_element(),
-        None => Icon::new("globe")
-            .size(14.)
-            .color(color(&theme.text_secondary))
-            .into_any_element(),
+        None => favicon_fallback(url, size, theme),
     }
+}
+
+/// A site's icon before its page's is known (FaviconFallback): the host's initial on a tile, else a globe.
+fn favicon_fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
+    let Some(initial) = bay_runtime::settings_panes::host_initial(url) else {
+        return div()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new("globe")
+                    .size(size - 3.)
+                    .color(color(&theme.text_secondary)),
+            )
+            .into_any_element();
+    };
+    let tile = (size * 14. / 16.).round();
+    div()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(tile))
+                .rounded(px(tile * 0.32))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color(if theme.dark {
+                    "rgba(247,245,255,0.2)"
+                } else {
+                    "rgba(0,0,0,0.13)"
+                }))
+                .text_size(px((tile * 0.64).round()))
+                .line_height(px(tile))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(initial)),
+        )
+        .into_any_element()
 }
 
 /// The sheet one of the later panes has open over the window (a link rule's editor, a plugin's details), if any.

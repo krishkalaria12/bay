@@ -26,8 +26,10 @@ use crate::settings::controls::{set_setting, setting_on};
 
 pub use dev::{describe, dev};
 
-/// How often the setting, the tab in use and the spaces are looked at.
-const TICK: Duration = Duration::from_millis(250);
+/// The setting, the tab in use and the spaces are looked at as the shell changes, a burst at a time, and this often
+/// besides (a push that failed goes again).
+const TICK: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_millis(100);
 const SETTING: &str = "cliControl";
 
 /// What comes back to the app's queue: the engine's reports and answers, the installer's lines.
@@ -103,7 +105,7 @@ fn installer(data: Option<PathBuf>) -> Installer {
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (sender, mut inbound) = unbounded::<Msg>();
-    let data = std::env::var_os("BAY_DATA_DIR").map(PathBuf::from);
+    let data = crate::app::data_dir().map(|dir| dir.root().to_path_buf());
     let installer = installer(data.clone());
     let saved = data.as_ref().and_then(|dir| {
         bay_state::DataDir::new(dir)
@@ -130,9 +132,17 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
+    let (kick, mut kicked) = unbounded::<()>();
+    cx.observe(shell, move |_, _| {
+        let _ = kick.unbounded_send(());
+    })
+    .detach();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(TICK).await;
+            let timer = cx.background_executor().timer(TICK);
+            futures::future::select(timer, kicked.next()).await;
+            cx.background_executor().timer(SETTLE).await;
+            while kicked.try_recv().is_ok() {}
             cx.update(tick);
         }
     })
@@ -231,11 +241,10 @@ fn handle(msg: Msg, cx: &mut App) {
         }
         Msg::Installed(result) => {
             let doc = with(cx, |s| s.install.finish(result));
-            if let (Some(doc), Some(dir)) = (doc, std::env::var_os("BAY_DATA_DIR")) {
-                let dir = bay_state::DataDir::new(dir);
-                if let Err(error) = dir.write(INSTALL_DOC, &doc) {
-                    eprintln!("bay: {INSTALL_DOC} couldn't be saved: {error}");
-                }
+            if let (Some(doc), Some(dir)) = (doc, crate::app::data_dir())
+                && let Err(error) = dir.write(INSTALL_DOC, &doc)
+            {
+                eprintln!("bay: {INSTALL_DOC} couldn't be saved: {error}");
             }
         }
         Msg::ScriptsChanged => scripts::schedule(cx),

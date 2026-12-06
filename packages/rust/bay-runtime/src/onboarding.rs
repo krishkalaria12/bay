@@ -1,11 +1,12 @@
 //! Set up Bay's decisions (components/onboarding: state.ts, steps.tsx, personalize.tsx, searchStep.tsx,
 //! privacyStep.tsx, sites.ts): the steps and their order, what's saved in onboarding.json so a relaunch picks up where
-//! you were, when it starts, what each step sets in the store, and the postcard's lines. This build has no intro
-//! (the music and the shader's power-up), so it starts at the first setup step, as a build without the intro does.
+//! you were, when it starts, what each step sets in the store, the intro's cues, and the postcard's lines.
 
 use bay_state::Browser;
 use bay_state::store::NewTab;
 use serde_json::{Map, Value, json};
+
+pub mod intro;
 
 /// The document the steps are saved in (ONBOARDING_DOC).
 pub const DOC: &str = "onboarding.json";

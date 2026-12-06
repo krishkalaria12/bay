@@ -748,8 +748,21 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Disables pointer events for this element and all descendants, while retaining drawing and layout.
+    fn pointer_events_none(mut self) -> Self {
+        self.style().pointer_events = Some(false);
+        self
+    }
+
+    /// Sets the scale and rotation pivot as fractions of this element's width and height.
+    /// For example, `point(0., 1.)` anchors the bottom-left corner.
+    fn transform_origin(mut self, origin: crate::Point<f32>) -> Self {
+        self.style().transform_origin = Some(origin);
+        self
+    }
+
     /// Scales how this element and its children are drawn and hit-tested
-    /// about the element's center, without changing layout.
+    /// about the element's transform origin, without changing layout.
     ///
     /// A scale, `scale_xy` or `rotate` set in a hover, drag-over or other
     /// interaction style only takes effect on an element with an id, which

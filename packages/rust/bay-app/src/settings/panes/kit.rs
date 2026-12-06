@@ -23,21 +23,12 @@ pub fn header(
     description: Option<&str>,
     action: Option<AnyElement>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_end()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(crate::settings::controls::section_header(
-                    theme,
-                    title,
-                    description,
-                )),
-        )
-        .when_some(action, |d, a| d.child(div().mb(px(8.)).child(a)))
-        .into_any_element()
+    crate::settings::controls::section_header_action(
+        theme,
+        title,
+        description.map(|text| SharedString::from(text.to_owned()).into_any_element()),
+        action,
+    )
 }
 
 /// A push button, primary, destructive or plain; one that's off is dimmed (and its caller leaves it without a click).
@@ -48,20 +39,23 @@ pub fn button(
     enabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
-    crate::pages::button(id, title, kind == Kind::Primary, theme)
-        .flex_none()
-        .when(kind == Kind::Destructive, |b| {
-            b.text_color(color(form.destructive))
-        })
-        .when(!enabled, |b| b.opacity(0.45))
+    use crate::settings::controls::ButtonKind;
+    let kind = match kind {
+        Kind::Plain => ButtonKind::Default,
+        Kind::Primary => ButtonKind::Primary,
+        Kind::Destructive => ButtonKind::Destructive,
+        Kind::Link => ButtonKind::Link,
+    };
+    crate::settings::controls::button(id, title, kind, None, enabled, theme)
 }
 
+/// A button's kind: `Plain` is React's "default", `Link` its "plain" (accent text without a box).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Plain,
     Primary,
     Destructive,
+    Link,
 }
 
 /// A row that opens something: its hover fill and the chevron at its end (Row's `onPress`).
@@ -78,12 +72,25 @@ pub fn pressable_row(
         .pr(px(12.))
         .hover(|d| d.bg(color(form.selected)))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .child(div().flex_1().min_w_0().child(row))
         .child(
-            Icon::new("chevron.right")
-                .size(11.)
-                .weight(600)
-                .color(color(&theme.text_tertiary)),
+            div()
+                .w(px(12.))
+                .h(px(14.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new("chevron.right")
+                        .size(11.)
+                        .weight(600)
+                        .color(color(&theme.text_tertiary)),
+                ),
         )
 }
 
@@ -94,7 +101,8 @@ pub fn icon_button(
     tip: &'static str,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let form = form_colors(theme.dark);
+    let hover = color(&theme.toolbar_hover);
+    let pressed = color(&theme.toolbar_pressed);
     div()
         .id(id.into())
         .flex_none()
@@ -103,15 +111,16 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .hover(|d| d.bg(color(form.control_hover)))
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
         .role(gpui::Role::Button)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
         .aria_label(tip)
         .tooltip(bay_widgets::tooltip(tip))
-        .child(
-            Icon::new(icon)
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
+        .child(Icon::new(icon).size(11.).color(color(&theme.icon)))
 }
 
 /// A pop-up of owned `options` (value, title), `current` chosen; `chosen` hears a different one.
@@ -128,7 +137,7 @@ pub fn pop_up(
         .find(|(v, _)| v == current)
         .map_or(String::new(), |(_, t)| t.clone());
     let current = current.to_owned();
-    crate::pages::pop_up(id, &shown, min_width, theme)
+    crate::settings::controls::pop_up(id, &shown, min_width, theme)
         .on_click(move |_, _, cx| {
             let items: Vec<MenuItem> = options
                 .iter()
@@ -234,8 +243,10 @@ pub fn sheet_frame(
 ) -> AnyElement {
     let panel = div()
         .id(SharedString::from(format!("{id}-panel")))
+        .relative()
+        .child(crate::settings::controls::probe(format!("sheet-{id}")))
         .w(px(width))
-        .max_h(px(600.))
+        .max_h(gpui::relative(0.9))
         .p(px(20.))
         .flex()
         .flex_col()
@@ -243,7 +254,7 @@ pub fn sheet_frame(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow_lg()
+        .shadow(crate::settings::controls::sheet_shadow(theme))
         .text_color(color(&theme.text_primary))
         .on_click(|_, _, cx| cx.stop_propagation())
         .children(body);
@@ -281,6 +292,7 @@ pub fn sheet_frame(
 pub fn sheet_title(text: &str) -> AnyElement {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(SharedString::from(text.to_owned()))
         .into_any_element()
@@ -297,21 +309,7 @@ pub fn note(text: &str, size: f32, ink: &str) -> Div {
 
 /// A text field's box (TextField), `width` wide or the row's.
 pub fn field(input: &Entity<TextInput>, width: Option<f32>, theme: &Theme) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .when_some(width, |d, w| d.w(px(w)).flex_none())
-        .when(width.is_none(), |d| d.w_full())
-        .h(px(26.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(input.clone()))
-        .into_any_element()
+    crate::settings::controls::field_box(theme, input, width)
 }
 
 /// A labelled field in a sheet: the label over the box.
@@ -320,7 +318,11 @@ pub fn labelled(label: &str, input: &Entity<TextInput>, theme: &Theme) -> AnyEle
         .mt(px(12.))
         .flex()
         .flex_col()
-        .child(note(label, 11.5, &theme.text_secondary).mb(px(5.)))
+        .child(
+            note(label, 11.5, &theme.text_secondary)
+                .line_height(px(13.))
+                .mb(px(5.)),
+        )
         .child(field(input, None, theme))
         .into_any_element()
 }
@@ -339,6 +341,7 @@ pub fn new_field(
         f.move_to_end(cx);
         f
     });
+    crate::settings::controls::remember_field(&input);
     cx.subscribe(
         &input,
         |_, _, _: &bay_widgets::text_input::TextChanged, cx| cx.notify(),
@@ -401,4 +404,53 @@ pub fn wide_icon_row(
                 )),
         )
         .into_any_element()
+}
+
+/// A space's round badge (SpaceBadge): its theme's first colour (else its colour's swatch), with its symbol in white
+/// at half the size, or its emoji, or its initial.
+pub fn space_badge(
+    name: &str,
+    color_id: &str,
+    theme_color: Option<&str>,
+    icon: Option<&str>,
+    size: f32,
+) -> AnyElement {
+    let swatch = theme_color.unwrap_or(bay_theme::space_color(color_id).swatch);
+    let badge = div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size / 2.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(color(swatch))
+        .when(size >= 22., |d| {
+            d.border(px(0.5)).border_color(color("rgba(0,0,0,0.12)"))
+        });
+    let badge = match icon.and_then(|i| i.strip_prefix("symbol:")) {
+        Some(symbol) => badge.child(
+            Icon::new(symbol)
+                .size(size * 0.5)
+                .weight(600)
+                .color(gpui::white().into()),
+        ),
+        None => {
+            let text = icon.map(str::to_owned).unwrap_or_else(|| {
+                name.trim()
+                    .chars()
+                    .next()
+                    .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
+            });
+            badge
+                .text_size(px(if icon.is_some() {
+                    size * 0.55
+                } else {
+                    size * 0.46
+                }))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(gpui::white())
+                .child(SharedString::from(text))
+        }
+    };
+    badge.into_any_element()
 }

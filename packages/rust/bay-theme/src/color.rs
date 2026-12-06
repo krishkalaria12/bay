@@ -31,15 +31,38 @@ pub fn parse_color(text: &str) -> Option<Rgba> {
         .strip_prefix("rgba(")
         .or_else(|| text.strip_prefix("rgb("))?
         .strip_suffix(')')?;
-    let parts: Vec<f32> = inner
-        .split(',')
-        .map(|p| p.trim().parse().ok())
-        .collect::<Option<_>>()?;
-    let (r, g, b) = (*parts.first()?, *parts.get(1)?, *parts.get(2)?);
+    // Up to four numbers, read in place (colours are parsed on every draw).
+    let mut parts = [0f32; 4];
+    let mut count = 0;
+    for part in inner.split(',') {
+        let value = part.trim().parse().ok()?;
+        if count < parts.len() {
+            parts[count] = value;
+        }
+        count += 1;
+    }
+    if count < 3 {
+        return None;
+    }
     Some(Rgba {
-        r: r / 255.0,
-        g: g / 255.0,
-        b: b / 255.0,
-        a: parts.get(3).copied().unwrap_or(1.0),
+        r: parts[0] / 255.0,
+        g: parts[1] / 255.0,
+        b: parts[2] / 255.0,
+        a: if count > 3 { parts[3] } else { 1.0 },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_rgb_and_rgba() {
+        let c = parse_color("rgba(255, 0, 51, 0.5)").unwrap();
+        assert_eq!((c.r, c.g, c.b, c.a), (1.0, 0.0, 0.2, 0.5));
+        assert_eq!(parse_color("rgb(0,0,0)").unwrap().a, 1.0);
+        assert!(parse_color("rgb(0,0)").is_none());
+        assert!(parse_color("rgba(0,0,0,x)").is_none());
+        assert!(parse_color("rgba(0,0,0,1,2)").is_some());
+    }
 }

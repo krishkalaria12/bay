@@ -61,9 +61,7 @@ fn checked<R>(f: impl FnOnce(&switches::Context) -> R) -> R {
 }
 
 fn data_dir() -> Option<bay_state::DataDir> {
-    std::env::var_os("BAY_DATA_DIR")
-        .filter(|d| !d.is_empty())
-        .map(bay_state::DataDir::new)
+    crate::app::data_dir()
 }
 
 /// Whether Bay turned `feature` off for this release (switchedOff).

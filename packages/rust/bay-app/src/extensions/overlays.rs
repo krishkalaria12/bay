@@ -79,7 +79,13 @@ fn action_popup(
         .h(px(frame.height))
         .rounded(px(POPUP_RADIUS))
         .bg(color(&theme.panel))
-        .shadow_lg()
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
+            offset: gpui::point(px(0.), px(6.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .occlude()
         // Not shown until the page says its size, then it fades in from just above.
         .opacity(if shown { 1. } else { 0. })
@@ -99,7 +105,7 @@ fn action_popup(
         card.with_animation(
             SharedString::from(format!("extension-popup-in:{}", popup.url)),
             gpui::Animation::new(std::time::Duration::from_millis(150))
-                .with_easing(gpui::ease_out_quint()),
+                .with_easing(|t| 1. - (1. - t).powi(3)),
             |d, t| d.opacity(t).mt(px((1. - t) * -4.)),
         )
         .into_any_element()
@@ -125,31 +131,7 @@ fn action_popup(
 // MARK: Dialogs
 
 fn dialog_button(id: &'static str, title: &str, primary: bool, theme: &Theme) -> Stateful<Div> {
-    let fill = match (primary, theme.dark) {
-        (true, _) => color(&theme.go_button),
-        (false, true) => rgba(0xffffff1a),
-        (false, false) => rgba(0x0000000f),
-    };
-    div()
-        .id(id)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .bg(fill)
-        .text_size(px(13.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if primary {
-            color(&theme.go_button_text)
-        } else {
-            color(&theme.text_primary)
-        })
-        .role(Role::Button)
-        .hover(|b| b.opacity(0.9))
-        .active(|b| b.opacity(0.8))
-        .child(SharedString::from(title.to_owned()))
+    crate::media::prompt_button(id, title, primary, theme)
 }
 
 /// A centred card over a dimmed window; a click on the dim dismisses it (when it may).
@@ -194,15 +176,28 @@ fn dialog(
                 .bg(color(&theme.panel))
                 .border(px(0.5))
                 .border_color(color(&theme.panel_border))
-                .shadow_lg()
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
+                    offset: gpui::point(px(0.), px(12.)),
+                    blur_radius: px(30.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .line_height(gpui::relative(16. / 13.))
                 .flex()
                 .flex_col()
-                .children(body),
+                .children(body)
+                .with_animation(
+                    SharedString::from(format!("{id}-card")),
+                    gpui::Animation::new(std::time::Duration::from_millis(170))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    |d, t| d.scale(0.96 + 0.04 * t),
+                ),
         )
         .with_animation(
             id,
             gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(gpui::ease_out_quint()),
+                .with_easing(|t| 1. - (1. - t).powi(3)),
             |d, t| d.opacity(t),
         )
         .into_any_element()
@@ -211,6 +206,7 @@ fn dialog(
 fn title(theme: &Theme, text: String) -> Div {
     div()
         .text_size(px(15.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color(&theme.text_primary))
         .child(SharedString::from(text))
@@ -220,6 +216,7 @@ fn line(theme: &Theme, text: String, size: f32, ink: &str) -> Div {
     let _ = theme;
     div()
         .text_size(px(size))
+        .line_height(px((size * 1.1777344).ceil()))
         .text_color(color(ink))
         .child(SharedString::from(text))
 }
@@ -410,8 +407,17 @@ fn pin_dialog(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindo
                         .gap(px(10.))
                         .py(px(6.))
                         .role(Role::CheckBox)
+                        .aria_toggled(if pinned {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                         .aria_label(SharedString::from(ext.name.clone()))
-                        .child(crate::pages::checkbox(
+                        .child(crate::pages::checkbox_mark(
                             SharedString::from(format!("pin-check:{}", ext.id)),
                             pinned,
                             theme,
