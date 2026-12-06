@@ -9,6 +9,7 @@
 #                libraries they need. It links nothing unless
 #                bay_gpui_runtime is set. Both labels exist in every configuration.
 import("//build/buildflag_header.gni")
+import("//build/config/sysroot.gni")
 import("//chrome/browser/bay/gpui/app/runtime.gni")
 
 assert(!bay_gpui_runtime || is_win || is_linux,
@@ -64,10 +65,16 @@ if (bay_gpui_runtime) {
         "pthread",
         "xcb",
         "xkbcommon",
-        "xkbcommon-x11",
         "rt",
         "util",
       ]
+      if (sysroot != "") {
+        # The pinned x64 sysroot has the runtime SONAME, but no unversioned
+        # libxkbcommon-x11.so development symlink. Link the pinned copy.
+        libs += [ "$sysroot/usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0" ]
+      } else {
+        libs += [ "xkbcommon-x11" ]
+      }
     }
   }
 }
