@@ -10,15 +10,16 @@ Status:
 
 - **wired**: the Rust adapter calls a host method whose dispatch `HostSession::Invoke` already serves (shared
   engine/browser services, `LibraryFiles`, window methods).
-- **extract**: the Rust adapter calls the right contract method, but today only the WebUI `NativeHost` dispatches it
-  (shell_ui, shell_files, notifications, local_files, default_browser, autostart_linux, platform_services_win,
-  updater_service_win, shared_folders, plugins, sync_ui...). Move that dispatch into `HostSession` (or a native
+- **parent**: `HostSession` dispatches the native operation, but the GPUI caller must supply its originating window.
+  Coordinators cannot borrow a last-active window for a picker or dialog. Explicit parent routing is being implemented.
+- **extract**: the Rust adapter calls the right contract method, but only the WebUI `NativeHost` dispatches it
+  (local_files, shared_folders, plugins and the remaining document adapters). Move that dispatch into `HostSession` (or a native
   session adapter) so a GPUI session reaches it without a WebUI document. No Rust change is needed afterwards.
 - **page**: needs a per-page host operation keyed by the hosted page's lease. The host worker exposes `PageView::call` for lease-bound operations. Rows marked **page** still need an additional page command or event adapter; failure is logged and value-returning adapters return None/false.
 - **unsupported**: no Windows/Linux equivalent. The adapter answers failure (null, false, None or `{error}`), never
   success, and `platform::capabilities::CURRENT` turns the control off.
 
-Transport assumptions (the parallel worker's `bay_engine::chromium::services`): `args` is the JSON positional array,
+Transport contract (`bay_engine::chromium::services`): `args` is the JSON positional array,
 `Ok` carries the unwrapped `value` of the host's `{value}` envelope, `Err` the `{error}` message, and
 `subscribe(module, handler)` hears the host session's `Emit(module, event, payload)` with multiple handlers per module. The host snapshots the handler list before dispatch so service consumers cannot overwrite window/page listeners.
 
@@ -30,31 +31,31 @@ routed verbs use `call`/`services::answer`.
 
 | Verb | Windows | Linux | Status / UI |
 | --- | --- | --- | --- |
-| notifications.start | no setup verb in HostSession | same | extract; returns null, never acknowledges a missing event sink |
-| notifications.permission / request | BayApp.notificationPermission / requestNotificationPermission | same (Linux: post/remove only, permission answers unavailable) | extract |
-| notifications.post / remove | BayApp.postNotification [options] / removeNotifications [ids] | same | extract |
-| notifications.openSettings | BayApp.openNotificationSettings → `true` | same | extract |
-| notifications.response (event) | BayApp onNotificationResponse | same | extract (event sink is NativeHost's) |
+| notifications.start | implicit HostSession startup | same | native owner connects after app-table installation; this legacy verb still returns null |
+| notifications.permission / request | BayApp.notificationPermission / requestNotificationPermission | same (Linux: post/remove only, permission answers unavailable) | wired |
+| notifications.post / remove | BayApp.postNotification [options] / removeNotifications [ids] | same | wired |
+| notifications.openSettings | BayApp.openNotificationSettings → `true` | same | wired |
+| notifications.response (event) | BayApp onNotificationResponse | same | wired through coordinator sessions |
 | notifications.standIn | none | none | unsupported (macOS test stand-in only) |
-| updater.state / start | BayApp.updaterState (updater_service_win) | BayApp.updaterState (app_services_linux: package-manager policy, `available: false`) | extract |
-| updater.action check / installPending / automaticChecks / automaticDownloads / channel | BayApp.checkForUpdates / installPendingUpdate / setAutomaticUpdateChecks / setAutomaticUpdateDownloads / setUpdateChannel, then updaterState | Linux answers failure → null | extract; setUpdateChannel has no Windows handler yet |
-| updater.changed (event) | BayApp onUpdatePending → refetch updaterState | same | extract |
+| updater.state / start | BayApp.updaterState (updater_service_win) | BayApp.updaterState (app_services_linux: package-manager policy, `available: false`) | wired |
+| updater.action check / installPending / automaticChecks / automaticDownloads / channel | BayApp.checkForUpdates / installPendingUpdate / setAutomaticUpdateChecks / setAutomaticUpdateDownloads / setUpdateChannel, then updaterState | Linux answers failure → null | wired except setUpdateChannel, which still has no Windows handler; Linux actions remain unavailable |
+| updater.changed (event) | BayApp onUpdatePending → refetch updaterState | same | wired |
 | updater.lastCheck / fixture / actions, updater.openUrls | none | none | unsupported; Settings shows "Not checked yet."; URL opens arrive as host app events |
 | localFiles.inspect / list / open | BayLocalFiles.inspect / list / open [root, relative] | same | extract |
 | localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | extract |
-| localFiles.drag | BayLocalFiles.startDrag [root, pinned] | same | extract |
+| localFiles.drag | BayLocalFiles.startDrag [root, relativePathOrNull] | same | extract |
 | localFiles.devDrop | BayLocalFiles.devDrop [window, paths] | same | extract (test harness) |
 | localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
-| sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | extract |
+| sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | parent |
 | sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | extract |
 | sharing.file / folder | none | none | unsupported (`share_sheet`): Share hidden |
-| sync.readPasswords | BaySync.readPasswords [profile] | same | extract (sync_ui) |
+| sync.readPasswords | BaySync.readPasswords [profile] | same | wired through shared native data dispatch |
 | syncKit.pdf / preview | none (BaySync.recoveryKitPreview / saveRecoveryKit have other shapes) | same | unsupported (`recovery_kit_pdf`) |
 | plugins.start / stop / post, plugins.message / exit | none (plugins.cc serves list/install/remove/reveal/fetch only) | same | unsupported (`plugin_processes`) |
 | translate.* | none (BayTranslate is in the contracts, not implemented) | same | unsupported (`on_device_translation`): `translate::available()` is false |
 | tidyTabs.*, tidyNames.*, askPage.* | none | none | unsupported (`on_device_model`): status parses as unavailable |
 | import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
-| import.chooseFile | BayImport.chooseImportFile [bookmarksHTML / passwordsCSV] → native path or null on cancel | same | adapted; shared import::choose_file helper feeds bookmarks and Settings password CSV reads |
+| import.chooseFile | BayImport.chooseImportFile [bookmarksHTML / passwordsCSV] → native path or null on cancel | same | parent; shared import::choose_file helper feeds bookmarks and Settings password CSV reads |
 | import.list / begin / read / write / unlock / forget / extensions / extension / debug | import/backend.rs owns jobs; BayImport.listBrowsers / importData / writeImported / unlockBrowser + isBrowserUnlocked / cancelImport + discardImported + forgetUnlockedKeys / listExtensions / writeExtension | same | adapted; native-session data dispatch is supplied by DesktopServices |
 | import.progress (event) | BayImport.onImportEvent → import.progress, with native read jobId | same | adapted; native event fanout is supplied by DesktopServices |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
@@ -88,20 +89,20 @@ extension discovery and preparation remain unavailable in this backend. macOS ke
 
 | Item | macOS | Windows / Linux | Status |
 | --- | --- | --- | --- |
-| choose_files(done) | shell::choose_files (sync, wrapped) | BayShell.pickFiles → file:// list | extract |
+| choose_files(done) | shell::choose_files (sync, wrapped) | BayShell.pickFiles → file:// list | parent |
 | choose_folder(done) | shell::choose_folder | BaySharedFolders.pick → granted folder | extract |
 | choose_folder_titled(prompt, message, done) | system::choose_folder | BayExtensions.chooseFolder (host title) | wired |
 | file_action(Exists) | shell::file_action | `Path::exists` in Rust | wired |
-| perform(Open / Reveal / Trash / Copy, done), file_action | shell::file_action | BaySystem.openFile / revealFile / moveToTrash / copyFile | extract; result-dependent UI uses completion callbacks; fire-and-forget calls log failure and never report pending as success |
-| file_icon(path, size) | shell::file_icon | BaySystem.fileIcon via `call`, cached by path/size; queued redraw on completion | extract; generic icon until native pixels arrive |
+| perform(Open / Reveal / Trash / Copy, done), file_action | shell::file_action | BaySystem.openFile / revealFile / moveToTrash / copyFile | wired; result-dependent UI uses completion callbacks; fire-and-forget calls log failure and never report pending as success |
+| file_icon(path, size) | shell::file_icon | BaySystem.fileIcon via `call`, cached by path/size; queued redraw on completion | wired; generic icon until native pixels arrive |
 
 ## Dialogs (`platform::dialogs`)
 
 | Item | macOS | Windows / Linux | Status |
 | --- | --- | --- | --- |
-| confirm(title, message, confirm, suppression, done) | shell::confirm | BayShell.confirm [{title, message, confirmTitle, suppression}] → {confirmed, suppressed} | extract |
-| confirm_destructive(..., done) | shell::confirm_destructive | BayShell.confirm with `destructive: true` | extract |
-| prompt(..., done) | shell::prompt | BayShell.prompt [{title, message, placeholder, confirmTitle}] | extract |
+| confirm(title, message, confirm, suppression, done) | shell::confirm | BayShell.confirm [{title, message, confirmTitle, suppression}] → {confirmed, suppressed} | parent |
+| confirm_destructive(..., done) | shell::confirm_destructive | BayShell.confirm with `destructive: true` | parent |
+| prompt(..., done) | shell::prompt | BayShell.prompt [{title, message, placeholder, confirmTitle}] | parent |
 | about_panel | shell::about_panel | none: the version is in Settings | unsupported; About command opens General Settings instead |
 
 ## HTTP (`platform::net`)
@@ -115,21 +116,21 @@ extension discovery and preparation remain unavailable in this backend. macOS ke
 
 | Item | macOS | Windows / Linux | Status |
 | --- | --- | --- | --- |
-| version() | Info.plist CFBundleShortVersionString | cached BayApp.systemInfo `appVersion` via `call`, else build-time `BAY_APP_VERSION` | extract |
-| release_notes_url() | Info.plist NNReleaseNotesURL | cached BayApp.systemInfo `releaseNotesURL`, validated HTTP(S); None if absent, matching the WebUI | extract; Changelog hidden until the host provides its page |
-| engine_info(done) | shell::engine_info | BayCEF.engineInfo via `call` | extract |
+| version() | Info.plist CFBundleShortVersionString | cached BayApp.systemInfo `appVersion` via `call`, else build-time `BAY_APP_VERSION` | wired |
+| release_notes_url() | Info.plist NNReleaseNotesURL | cached BayApp.systemInfo `releaseNotesURL`, validated HTTP(S); None if absent, matching the WebUI | wired; Changelog hidden until the host provides its page |
+| engine_info(done) | shell::engine_info | BayCEF.engineInfo via `call` | wired |
 | components(done) | shell::components | BayCEF.components | wired |
 
 ## Desktop integration (`platform::desktop`)
 
 | Item | macOS | Windows | Linux | Status / UI |
 | --- | --- | --- | --- | --- |
-| is_default_browser / set_default_browser | shell | BaySystem.isDefaultBrowser / setAsDefaultBrowser (default_browser) | same (xdg) | extract; cached status updates request a queued redraw |
-| login_item / set_login_item | shell (SMAppService) | BaySystem.launchAtLoginStatus / setLaunchAtLogin (platform_services_win) | autostart_linux | extract; set answers false until the host confirms |
-| set_appearance | shell | BayShell.setAppearance (shell_appearance) | same | extract |
+| is_default_browser / set_default_browser | shell | BaySystem.isDefaultBrowser / setAsDefaultBrowser (default_browser) | same (xdg) | wired; cached status updates request a queued redraw |
+| login_item / set_login_item | shell (SMAppService) | BaySystem.launchAtLoginStatus / setLaunchAtLogin (platform_services_win) | autostart_linux | wired; set answers false until the host confirms |
+| set_appearance | shell | BayShell.setAppearance (shell_appearance) | same | wired |
 | haptic | shell | none | none | unsupported (`haptics`): no-op |
 | set_app_icon, default_string, set_default_string | system | none | none | unsupported (`app_icon`): pane hidden |
-| open_url | system (NSWorkspace) | BayApp.openExternalURL | same | extract; completion callback reports the native result; feedback falls back to copying its draft on failure |
+| open_url | system (NSWorkspace) | BayApp.openExternalURL | same | wired; completion callback reports the native result; feedback falls back to copying its draft on failure |
 | key_code, set_little_bay_hot_key, set_little_bay_menu_bar | engine (Carbon hot key, status item) | none (LittleBayAccess is macOS-only) | none | unsupported (`little_bay_global`): controls hidden, status Off |
 
 ## Privacy (`platform::privacy`)
@@ -168,7 +169,7 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 
 | Item | Windows / Linux | Status |
 | --- | --- | --- |
-| copy_image / copy_png / copy_quote | BayShell.copyImage [base64, url?] (shell_clipboard), completion callback | extract; copy toasts follow the actual native result |
+| copy_image / copy_png / copy_quote | BayShell.copyImage [base64, url?] (shell_clipboard), completion callback | wired; copy toasts follow the actual native result |
 | page_image / page_screenshot | PageView.call captureImage [options] / captureScreenshot [] | wired through shared page_services, pending host integration |
 | backing_scale | fallback 1 | page; host scale snapshot still needed |
 | portrait / markup / quote_card / MarkupPreview | none (Core Graphics renderers) | unsupported (`capture_rendering`): portrait command disabled, quote and markup buttons hidden |

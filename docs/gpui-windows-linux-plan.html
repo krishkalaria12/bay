@@ -852,16 +852,17 @@
               work after cancelled quit. Sync pauses through beforeunload and closes only after committed host shutdown.
             </p>
             <p>
-              The integrated host baseline passed 1,227 Mac workspace tests with one ignored and strict Clippy with the Chromium test feature. The event
-              correction passes 14 focused engine tests; native input bookkeeping passes 11 tests under ASan/UBSan. C ABI and pinned Chromium parser checks
-              pass. Mac checks use the missing-NNCore configuration; the parser uses the documented temporary Aura guard overlay. Native linking, exported
-              symbol verification, actual Views/Viz scheduling and Windows/Linux IME execution remain Phase 5 work.
+              The reviewed host passed 1,228 Mac workspace unit tests with one ignored and strict Clippy with the Chromium test feature. Workspace doctests
+              passed on retry after a missing cached dependency artifact. Normal pre-push gates also passed. The event correction passes 14 focused engine
+              tests; native input bookkeeping passes 11 tests under ASan/UBSan. C ABI and pinned Chromium parser checks pass. Mac checks use the missing-NNCore
+              configuration; the parser uses the documented temporary Aura guard overlay. Native linking, exported symbol verification, actual Views/Viz
+              scheduling and Windows/Linux IME execution remain Phase 5 work.
             </p>
             <p>
-              Phase 1 remains in progress. Separate implementation worktrees are finishing portable import jobs, popup and external-launch adoption, exact
-              private-session transfers and passive page-pointer notifications. Browser-owned desktop services are integrated in Phase 2 below. Menus, remaining
-              service/page operations, renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state;
-              unexpected post-paint failure must detach the window. Compositor submission does not establish display presentation.
+              Phase 1 remains in progress. Separate implementation worktrees are finishing popup and external-launch adoption, exact private-session transfers
+              and passive page-pointer notifications. Browser-owned desktop services are integrated in Phase 2 below. Menus, remaining service/page operations,
+              renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state; unexpected post-paint failure must
+              detach the window. Compositor submission does not establish display presentation.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
@@ -924,8 +925,22 @@
               regression tests were added; the native test binaries have not run on Windows/Linux.
             </p>
             <p>
+              <strong>Portable import jobs integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/568a32cbc"><code>568a32cbc</code></a> retains single-use staged snapshots through successor
+              tokens and uses the existing verified extension writer.
+              <a href="https://github.com/krishkalaria12/bay/commit/286caab7d"><code>286caab7d</code></a> adapts shared import jobs, discovery, onboarding and
+              HTML/CSV picker paths to native services. <a href="https://github.com/krishkalaria12/bay/commit/6fa948817"><code>6fa948817</code></a> cancels
+              writes between native batches; <a href="https://github.com/krishkalaria12/bay/commit/1a8829f6b"><code>1a8829f6b</code></a> preserves staging after
+              destination rejection. The review correction in <a href="https://github.com/krishkalaria12/bay/commit/1c647bfa6"><code>1c647bfa6</code></a> loads
+              and registers validated destination profiles before token consumption, retaining the profile through completion.
+              <a href="https://github.com/krishkalaria12/bay/commit/ba06f6975"><code>ba06f6975</code></a> compiles the portable service runtime in Mac host
+              checks. Focused Rust checks and native staging/expiry/cancellation/extension fixtures passed on Mac; shared readers passed with two fixture roots.
+              Safari/Dia and unavailable protected-source or extension operations remain explicitly unsupported.
+            </p>
+            <p>
               Remaining native-service work includes HTTP, local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
-              recording, Little Bay/tray and document-dependent view/prompt adapters. Portable import jobs are being implemented in a separate worktree. Native
+              recording, Little Bay/tray and document-dependent view/prompt adapters. HTTP and explicit native window parenting for GPUI dialogs and pickers are
+              being implemented in separate worktrees. The native dialog backend exists, but coordinator calls must not borrow a last-active window. Native
               execution of the integrated services remains scheduled after implementation.
             </p>
             <p>
