@@ -795,6 +795,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_wgpu",
  "image",
  "raw-window-handle",
  "resvg",

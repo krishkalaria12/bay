@@ -43,6 +43,7 @@ bay-widgets = { path = "../bay-widgets" }
 raw-window-handle = "0.6"
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 gpui.workspace = true
+gpui_wgpu = { path = "../third_party/gpui/gpui_wgpu" }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 
 # Select each backend's real dependencies now; app startup remains macOS-only until native

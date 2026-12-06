@@ -8,6 +8,8 @@
 //! handling, then supply that exact root with no further override. On macOS, `BAY_DATA_DIR` names
 //! the document folder directly. Rust must not derive a new Windows/Linux profile path.
 
+pub mod hosted;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

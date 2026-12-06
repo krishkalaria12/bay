@@ -111,8 +111,7 @@ mod updates;
 #[cfg(target_os = "macos")]
 mod window;
 
-#[cfg(target_os = "macos")]
-mod platform;
+pub mod platform;
 
 /// Runs the app on the process's main thread and returns Chromium's exit code after shutdown.
 ///
