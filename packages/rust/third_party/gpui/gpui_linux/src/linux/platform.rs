@@ -1,18 +1,14 @@
 use std::{
     cell::RefCell,
     env,
+    os::fd::{AsFd, OwnedFd},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
-use std::{
-    ffi::OsString,
-    fs::File,
-    io::Read as _,
-    os::fd::{AsFd, AsRawFd},
-    time::Duration,
-};
+use std::{ffi::OsString, fs::File, io::Read as _, os::fd::AsRawFd, time::Duration};
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use anyhow::ensure;
@@ -34,6 +30,11 @@ use xkbcommon::xkb::{self, Keycode, Keysym, State};
 use crate::linux::{
     Backend, DisplayConnection, HeadlessConnection, LinuxDispatcher, PriorityQueueCalloopReceiver,
     select_backend,
+};
+use crate::linux::{
+    dispatcher::TimerAfter,
+    host::{AttachedLoop, LinuxHostStatus},
+    host_schedule::HOST_DISPATCH_LIMIT,
 };
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
@@ -125,7 +126,22 @@ impl LinuxCommon {
         PriorityQueueCalloopReceiver<RunnableVariant>,
         calloop::channel::Channel<SystemPowerEvent>,
     ) {
-        let (main_sender, main_receiver) = PriorityQueueCalloopReceiver::new();
+        Self::with_timer_sender(signal, None)
+    }
+
+    fn with_timer_sender(
+        signal: LoopSignal,
+        timer_sender: Option<Sender<TimerAfter>>,
+    ) -> (
+        Self,
+        PriorityQueueCalloopReceiver<RunnableVariant>,
+        calloop::channel::Channel<SystemPowerEvent>,
+    ) {
+        let (main_sender, main_receiver) = if timer_sender.is_some() {
+            PriorityQueueCalloopReceiver::with_dispatch_limit(HOST_DISPATCH_LIMIT)
+        } else {
+            PriorityQueueCalloopReceiver::new()
+        };
         let (power_sender, power_receiver) = calloop::channel::channel();
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -135,7 +151,12 @@ impl LinuxCommon {
 
         let callbacks = PlatformHandlers::default();
 
-        let dispatcher = Arc::new(LinuxDispatcher::new(main_sender));
+        let dispatcher = Arc::new(match timer_sender {
+            Some(timer_sender) => {
+                LinuxDispatcher::with_timer_sender(main_sender, Some(timer_sender))
+            }
+            None => LinuxDispatcher::new(main_sender),
+        });
 
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
 
@@ -189,13 +210,17 @@ impl LinuxCommon {
         loop_handle: &calloop::LoopHandle<'static, ()>,
         main_receiver: PriorityQueueCalloopReceiver<RunnableVariant>,
         power_receiver: calloop::channel::Channel<SystemPowerEvent>,
-    ) -> anyhow::Result<()> {
-        loop_handle
+    ) -> anyhow::Result<[calloop::RegistrationToken; 2]> {
+        let foreground_token = loop_handle
             .insert_source(main_receiver, {
-                let loop_handle = loop_handle.clone();
+                // A source must not keep its own loop alive after an attached session drops.
+                let loop_handle = loop_handle.downgrade();
                 let common = common.clone();
                 move |event, _, _| {
                     if let calloop::channel::Event::Msg(runnable) = event {
+                        let Some(loop_handle) = loop_handle.upgrade() else {
+                            return;
+                        };
                         let common = common.clone();
                         loop_handle.insert_idle(move |_| {
                             let location = runnable.metadata().location;
@@ -213,7 +238,7 @@ impl LinuxCommon {
                 }
             })
             .map_err(|error| anyhow!("failed to register foreground executor: {error}"))?;
-        loop_handle
+        let power_token = loop_handle
             .insert_source(power_receiver, {
                 let common = common.clone();
                 move |event, _, _| {
@@ -222,8 +247,11 @@ impl LinuxCommon {
                     }
                 }
             })
-            .map_err(|error| anyhow!("failed to register power listener: {error}"))?;
-        Ok(())
+            .map_err(|error| {
+                loop_handle.remove(foreground_token);
+                anyhow!("failed to register power listener: {error}")
+            })?;
+        Ok([foreground_token, power_token])
     }
 
     /// Runs the app's power callback, without `common` borrowed, since the callback
@@ -307,6 +335,8 @@ pub(crate) struct LinuxPlatform {
     /// A requested switch waiting for the event loop to apply it.
     pending_mode: RefCell<Option<WindowingRequest>>,
     transition_waiter: RefCell<Option<oneshot::Sender<anyhow::Result<()>>>>,
+    /// Present only when the process UI loop belongs to an external host.
+    pub(super) attached: Option<AttachedLoop>,
 }
 
 /// What a Wayland connection made at startup may use from this process's environment.
@@ -332,13 +362,44 @@ impl LinuxPlatform {
             #[cfg(feature = "wayland")]
             wayland_socket: crate::linux::take_wayland_socket_from_environment(),
         };
-        let event_loop = EventLoop::try_new().expect("failed to create Linux event loop");
-        let (common, main_receiver, power_receiver) = LinuxCommon::new(event_loop.get_signal());
-        let common = Rc::new(RefCell::new(common));
+        Self::with_loop(allowed_modes, startup, false).expect("failed to create Linux platform")
+    }
+
+    /// Skips startup environment handling entirely. Ozone owns those connections and tokens.
+    pub(super) fn new_attached() -> anyhow::Result<Self> {
+        Self::with_loop(
+            WindowingModes::HEADLESS,
+            StartupEnvironment::default(),
+            true,
+        )
+    }
+
+    fn with_loop(
+        allowed_modes: WindowingModes,
+        startup: StartupEnvironment,
+        attached: bool,
+    ) -> anyhow::Result<Self> {
+        let event_loop = EventLoop::try_new().context("failed to create Linux event loop")?;
         let loop_handle = event_loop.handle();
-        LinuxCommon::register_sources(&common, &loop_handle, main_receiver, power_receiver)
-            .expect("failed to register Linux event sources");
-        Self {
+        let (attached, timer_sender) = if attached {
+            let (attached, sender) = AttachedLoop::new(&loop_handle)?;
+            (Some(attached), Some(sender))
+        } else {
+            (None, None)
+        };
+        let (common, main_receiver, power_receiver) = match timer_sender {
+            Some(timer_sender) => {
+                LinuxCommon::with_timer_sender(event_loop.get_signal(), Some(timer_sender))
+            }
+            None => LinuxCommon::new(event_loop.get_signal()),
+        };
+        let common = Rc::new(RefCell::new(common));
+        let sources =
+            LinuxCommon::register_sources(&common, &loop_handle, main_receiver, power_receiver)?;
+        if let Some(attached) = &attached {
+            attached.sources.borrow_mut().extend(sources);
+        }
+        Ok(Self {
             common,
             event_loop: RefCell::new(Some(event_loop)),
             loop_handle,
@@ -348,7 +409,74 @@ impl LinuxPlatform {
             startup_environment: RefCell::new(Some(startup)),
             pending_mode: RefCell::new(None),
             transition_waiter: RefCell::new(None),
+            attached,
+        })
+    }
+
+    pub(super) fn duplicate_poll_fd(&self) -> anyhow::Result<OwnedFd> {
+        let event_loop = self.event_loop.borrow();
+        let event_loop = event_loop
+            .as_ref()
+            .context("Linux loop is already running standalone")?;
+        event_loop
+            .as_fd()
+            .try_clone_to_owned()
+            .context("failed to duplicate attached Linux poll FD")
+    }
+
+    pub(super) fn dispatch_attached(&self) -> anyhow::Result<LinuxHostStatus> {
+        let attached = self.attached.as_ref().context("Linux loop is standalone")?;
+        let _guard = attached.enter()?;
+        let status = attached.lifecycle.borrow().status();
+        anyhow::ensure!(
+            status != LinuxHostStatus::Created,
+            "launch the application before dispatching"
+        );
+        if status == LinuxHostStatus::Running {
+            // No nested main loop and no positive timeout on Chromium's UI thread.
+            self.event_loop
+                .borrow_mut()
+                .as_mut()
+                .context("attached Linux loop is unavailable")?
+                .dispatch(Some(std::time::Duration::ZERO), &mut ())?;
+            let due = attached
+                .deadlines
+                .borrow_mut()
+                .take_due(Instant::now(), HOST_DISPATCH_LIMIT);
+            for runnable in due {
+                if attached.lifecycle.borrow().status() != LinuxHostStatus::Running {
+                    break;
+                }
+                let location = runnable.metadata().location;
+                let spawned = runnable.metadata().spawned;
+                gpui::profiler::update_running_task(spawned, location);
+                runnable.run();
+                gpui::profiler::save_task_timing();
+            }
         }
+        if attached.lifecycle.borrow().status() == LinuxHostStatus::StopRequested {
+            let quit = self.with_common(|common| common.callbacks.quit.take());
+            let accepted = if let Some(mut quit) = quit {
+                if quit() {
+                    true
+                } else {
+                    // App::on_quit returns false when the host still has the app borrowed.
+                    // Retry on the next host turn after that borrow has been released.
+                    self.with_common(|common| {
+                        common.callbacks.quit.get_or_insert(quit);
+                        common.signal.wakeup();
+                    });
+                    false
+                }
+            } else {
+                true
+            };
+            if accepted {
+                attached.lifecycle.borrow_mut().finish_stop();
+                attached.remove_sources(&self.loop_handle);
+            }
+        }
+        Ok(attached.lifecycle.borrow().status())
     }
 
     /// Connects in the initial mode, before the app finishes launching.
@@ -559,9 +687,14 @@ impl LinuxPlatform {
 
 impl Drop for LinuxPlatform {
     fn drop(&mut self) {
+        if let Some(attached) = &self.attached {
+            attached.remove_sources(&self.loop_handle);
+        }
         self.replace_connection(DisplayConnection::Headless(HeadlessConnection::new()));
         #[cfg(feature = "x11")]
-        crate::linux::wait_for_clipboard_handovers();
+        if self.attached.is_none() {
+            crate::linux::wait_for_clipboard_handovers();
+        }
     }
 }
 
@@ -663,6 +796,16 @@ impl Platform for LinuxPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
+        if let Some(attached) = &self.attached {
+            let _guard = attached.enter().expect("attached Linux launch reentry");
+            assert!(
+                attached.lifecycle.borrow_mut().start(),
+                "attached Linux app already launched or stopped"
+            );
+            on_finish_launching();
+            self.common.borrow().signal.wakeup();
+            return;
+        }
         self.connect_initially();
         on_finish_launching();
 
@@ -684,10 +827,22 @@ impl Platform for LinuxPlatform {
     }
 
     fn quit(&self) {
+        if let Some(attached) = &self.attached {
+            attached.lifecycle.borrow_mut().request_stop();
+            self.common.borrow().signal.wakeup();
+            return;
+        }
         self.with_common(|common| common.signal.stop());
     }
 
     fn set_initial_windowing(&self, request: WindowingRequest) {
+        if self.attached.is_some() {
+            assert!(
+                matches!(request, WindowingRequest::Headless),
+                "attached Linux hosts cannot create display-server connections"
+            );
+            return;
+        }
         *self.initial_windowing.borrow_mut() = Some(request);
     }
 
@@ -810,7 +965,7 @@ impl Platform for LinuxPlatform {
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
         anyhow::ensure!(
             options.host_window.is_none(),
-            "only macOS can host a GPUI window in an existing window"
+            "Linux external host windows require renderer/window attachment; headless mode has no native surface"
         );
         self.connection.borrow().open_window(handle, options)
     }
