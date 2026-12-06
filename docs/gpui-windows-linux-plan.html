@@ -786,17 +786,30 @@
                 >,
                 <a href="https://github.com/krishkalaria12/bay/commit/8cd854281a5ed97f2619f587b7f8ed3c0f4f896b"><code>8cd8542</code></a>
               </li>
+              <li>
+                The shared hosted window accepts supplied platform windows, typed page attachments, pre-paint reservations and immutable hit-test snapshots. Its
+                production adapter reuses the WGPU renderer.
+                <a href="https://github.com/krishkalaria12/bay/commit/71e63e5fbcdbe68ecdafe25b4ae35eaac21e2aa2"><code>71e63e5</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/617788754faa6a3c2fe337a7f31b12560b843aa8"><code>6177887</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/25266272419d3c92584c0af560782274381ef598"><code>2526627</code></a>
+              </li>
+              <li>
+                Review fixes release unused reservations after callbacks produce no draw and retain presentation demand until submission succeeds. Regression
+                tests fail on the reviewed code and pass after the fixes, including a retry with default frame options.
+                <a href="https://github.com/krishkalaria12/bay/commit/35e2369ca5960eeb794ad7cb4ae9ef23a1233b7c"><code>35e2369</code></a>
+              </li>
             </ul>
             <p>
               Combined Mac validation passes with 1,196 workspace tests and one ignored, workspace Clippy with warnings denied, and Windows cross-target Clippy
-              for dispatch and the platform facade. Composition has 21 sanitized tests and C ABI checks. Native Windows/Linux builds and execution remain
-              scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
+              for dispatch and the platform facade. Focused Mac checks pass 11 hosted-window tests and 29 native-view regressions. Composition has 21 sanitized
+              tests and C ABI checks. Native Windows/Linux builds and execution remain scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
             </p>
             <p>
-              Phase 1 remains in progress. Next connect a shared hosted <code>PlatformWindow</code>, accepted-frame hit testing, browser mount and C ABI
-              callbacks, input/IME, coordinator startup and service transport. Capacity deferral must leave the accepted input state and pending frame callbacks
-              untouched. Once painting moves cached callbacks, a render or submission failure must detach the hosted window. Acceptance means compositor
-              submission, not display presentation. The complete app still needs these connections before native testing.
+              Phase 1 remains in progress. Wire the shared hosted <code>PlatformWindow</code> into the browser mount, C ABI callbacks, input/IME, coordinator
+              startup and service transport. Capacity deferral must leave the accepted input state and pending frame callbacks untouched. Once painting moves
+              cached callbacks, a render or submission failure must detach the hosted window. Acceptance means compositor submission, not display presentation.
+              The complete app still needs these connections before native testing.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
