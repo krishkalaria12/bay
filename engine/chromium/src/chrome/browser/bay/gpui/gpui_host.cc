@@ -388,13 +388,6 @@ void Host::StartLoaded(Profile* profile) {
   CHECK_EQ(bay_gpui_app_abi_version(), NNCORE_GPUI_HOST_ABI_VERSION);
   coordinator_ =
       std::make_unique<HostSession>(HostContext::ForCoordinator(*profile));
-  coordinator_->SetEventSink(base::BindRepeating(
-      [](base::WeakPtr<Host> self, const char* module, const char* event,
-         base::Value payload) {
-        if (self)
-          self->Emit(module, event, base::WriteJson(payload).value_or("null"));
-      },
-      GetWeakPtr()));
   WindowRegistry::Get().SetCoordinatorSessionProvider(base::BindRepeating(
       [](base::WeakPtr<Host> self) {
         return self && self->coordinator_ ? self->coordinator_->GetWeakPtr()
@@ -437,6 +430,14 @@ void Host::StartLoaded(Profile* profile) {
         return false;
       });
 #endif
+  // Initial snapshot requests do not retry initialization_failed. Keep the
+  // event sink disconnected until the app can receive queued notifications.
+  coordinator_->PrepareDesktopServices(
+      base::BindOnce(&Host::StartApp, GetWeakPtr()));
+}
+void Host::StartApp() {
+  if (stopping_ || app_ || !coordinator_)
+    return;
   const auto root = DocumentStore::DefaultDirectory().AsUTF8Unsafe();
   base::FilePath user_data;
   CHECK(base::PathService::Get(chrome::DIR_USER_DATA, &user_data));
@@ -452,6 +453,15 @@ void Host::StartLoaded(Profile* profile) {
   app_ = bay_gpui_app_start(&api_, &params);
   CHECK(app_ && app_->abi_version == NNCORE_GPUI_HOST_ABI_VERSION &&
         app_->struct_size >= sizeof(*app_));
+  // Rust has already queued launch. Service delivery queues behind it, after
+  // subscriptions are installed, even if connecting drains a response now.
+  coordinator_->SetEventSink(base::BindRepeating(
+      [](base::WeakPtr<Host> self, const char* module, const char* event,
+         base::Value payload) {
+        if (self)
+          self->Emit(module, event, base::WriteJson(payload).value_or("null"));
+      },
+      GetWeakPtr()));
   auto launch_windows = std::move(launch_windows_);
   for (const auto& window : launch_windows)
     if (window)

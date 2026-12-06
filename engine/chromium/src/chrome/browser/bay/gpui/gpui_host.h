@@ -62,6 +62,7 @@ class Host final {
   friend class base::NoDestructor<Host>;
   Host();
   void StartLoaded(Profile* profile);
+  void StartApp();
   ~Host();
   nncore_gpui_host_api api_{};
   const nncore_gpui_app_api* app_ = nullptr;
