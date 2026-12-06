@@ -734,6 +734,17 @@
               passed again in the integration worktree. Phase 0 and Phase 2 remain in progress pending the Chromium host companion, native service/menu
               extraction and page-operation wiring. Shared module enablement alone does not establish a Windows/Linux UI build or native run.
             </p>
+            <p>
+              <strong>Facade review corrections:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/16b63aa6c"><code>16b63aa6c</code></a> preserves pinned child-file paths in native drag
+              requests, including the empty relative path for a pinned root and null for an unpinned file.
+              <a href="https://github.com/krishkalaria12/bay/commit/87fb2dc38"><code>87fb2dc38</code></a> shares pending-menu completion between engine and file
+              actions, retaining failures and ignoring replies for a replaced or dismissed menu. Later UI acceptance must cover a refused Trash operation and a
+              reply arriving after another menu opens. The combined Mac tree passed formatting, strict Clippy, repository checks and 1,214 Rust tests with one
+              ignored. Cached fixture binaries no longer depend on removed worktrees after
+              <a href="https://github.com/krishkalaria12/bay/commit/d7793113b"><code>d7793113b</code></a
+              >; the same import-test binaries passed against two copied fixture roots. Native Windows/Linux execution remains deferred.
+            </p>
             <p class="deliverable">
               <strong>Deliverable:</strong> one shared app and widget implementation, with explicit macOS, Windows and Linux host modules and Cargo
               configuration.
