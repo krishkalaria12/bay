@@ -98,6 +98,7 @@ pub struct WindowsWindowState {
 pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
     hwnd_alive: Cell<bool>,
+    drop_target_registered: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
     drop_target_helper: IDropTargetHelper,
     pub(crate) state: WindowsWindowState,
@@ -259,6 +260,14 @@ impl WindowsWindowState {
 }
 
 impl WindowsWindowInner {
+    fn revoke_drag_drop(&self) {
+        if self.drop_target_registered.replace(false) {
+            // Only windows created by GPUI register this target. Revoke it while
+            // the HWND still belongs to us, including native WM_CLOSE teardown.
+            unsafe { RevokeDragDrop(self.hwnd) }.log_err();
+        }
+    }
+
     /// Whether the window is being presented: shown and not minimized. Windows
     /// has no notification for a window fully covered by other windows, so
     /// that case reports `Visible`.
@@ -288,6 +297,7 @@ impl WindowsWindowInner {
         Ok(Rc::new(Self {
             hwnd,
             hwnd_alive: Cell::new(true),
+            drop_target_registered: Cell::new(false),
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
@@ -638,10 +648,10 @@ impl Drop for WindowsWindow {
                 if !this.hwnd_alive.get() {
                     return;
                 }
-                let handle = this.hwnd;
-                unsafe {
-                    RevokeDragDrop(handle).log_err();
-                    DestroyWindow(handle).log_err();
+                this.revoke_drag_drop();
+                // OLE can pump messages while revoking the target.
+                if this.hwnd_alive.get() {
+                    unsafe { DestroyWindow(this.hwnd) }.log_err();
                 }
             })
             .detach();
@@ -1502,6 +1512,10 @@ unsafe extern "system" fn window_procedure(
     }
     let inner = unsafe { &*ptr };
     let result = if let Some(inner) = inner.upgrade() {
+        if msg == WM_DESTROY {
+            inner.hwnd_alive.set(false);
+            inner.revoke_drag_drop();
+        }
         if msg == WM_NCDESTROY {
             inner.hwnd_alive.set(false);
             inner.dialog_owner.close();
@@ -1558,6 +1572,7 @@ fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
         RegisterDragDrop(window_handle, &drag_drop_handler)
             .context("unable to register drag-drop event")?;
     }
+    window.drop_target_registered.set(true);
     Ok(())
 }
 
