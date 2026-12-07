@@ -21,6 +21,7 @@ use super::flow::ImportFlow;
 use crate::pages::pop_up;
 
 pub struct ImportWindow {
+    _closed: gpui::Subscription,
     pub flow: Entity<ImportFlow>,
     password: Entity<bay_widgets::text_input::TextInput>,
     last_step: Option<Step>,
@@ -57,10 +58,10 @@ impl ImportWindow {
         })
         .detach();
         let close_flow = flow.clone();
-        window.on_window_should_close(cx, move |_, cx| {
+        let id = window.window_handle().window_id();
+        let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
             close_flow.update(cx, |f, _| f.cancel());
-            super::closed(cx);
-            true
+            super::closed(id, cx);
         });
         let password = cx.new(|cx| {
             let mut field = bay_widgets::text_input::TextInput::new("Primary password", cx);
@@ -69,6 +70,7 @@ impl ImportWindow {
         });
         cx.observe(&password, |_, _, cx| cx.notify()).detach();
         Self {
+            _closed: closed,
             flow,
             password,
             last_step: None,
@@ -103,10 +105,7 @@ impl ImportWindow {
     }
 
     fn close() -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-        |_, window, cx| {
-            super::closed(cx);
-            window.remove_window();
-        }
+        |_, window, _| window.remove_window()
     }
 }
 
@@ -708,15 +707,10 @@ impl ImportWindow {
                 .children(rows)
                 .into_any_element(),
         ];
-        let flow = self.flow.clone();
         let footer = vec![
             spacer(),
             button("cancel", "Cancel", false, theme)
-                .on_click(move |_, window, cx| {
-                    flow.update(cx, |f, _| f.cancel());
-                    super::closed(cx);
-                    window.remove_window();
-                })
+                .on_click(Self::close())
                 .into_any_element(),
         ];
         (content, Some(footer))

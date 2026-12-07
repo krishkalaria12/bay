@@ -400,18 +400,24 @@ impl ImportFlow {
 
     /// Asks for a bookmarks HTML file, then imports it.
     pub fn choose_html(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let owner = window.window_handle();
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
             let parent = crate::platform::services::ServiceParent::from_window(window);
             let picked = super::choose_file(parent, "bookmarksHTML");
             cx.spawn(async move |this, cx| {
                 let picked = picked.await;
-                let _ = this.update(cx, |flow, cx| match picked {
-                    Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
-                    Ok(None) => {}
-                    Err(error) => {
-                        flow.error = Some(error);
-                        cx.notify();
+                let _ = this.update(cx, |flow, cx| {
+                    if !cx.windows().contains(&owner) {
+                        return;
+                    }
+                    match picked {
+                        Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
+                        Ok(None) => {}
+                        Err(error) => {
+                            flow.error = Some(error);
+                            cx.notify();
+                        }
                     }
                 });
             })
@@ -430,7 +436,11 @@ impl ImportFlow {
                 if let Ok(Ok(Some(paths))) = paths.await
                     && let Some(path) = paths.into_iter().next()
                 {
-                    let _ = this.update(cx, |flow, cx| flow.import_html(&path, cx));
+                    let _ = this.update(cx, |flow, cx| {
+                        if cx.windows().contains(&owner) {
+                            flow.import_html(&path, cx);
+                        }
+                    });
                 }
             })
             .detach();

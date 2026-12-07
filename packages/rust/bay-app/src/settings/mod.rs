@@ -40,6 +40,7 @@ pub fn bind_keys(cx: &mut App) {
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
+    _closed: gpui::Subscription,
     shell: Entity<Shell>,
     focus: gpui::FocusHandle,
     modal_focus: gpui::FocusHandle,
@@ -121,8 +122,11 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
         pane.map(str::to_owned),
         space_id.map(str::to_owned),
     );
-    let handle: Option<WindowHandle<SettingsWindow>> = cx
-        .open_window(options, move |window, cx| {
+    let handle: Option<WindowHandle<SettingsWindow>> = crate::platform::open_auxiliary_window(
+        cx,
+        crate::platform::AuxiliaryWindowKind::Settings,
+        options,
+        move |window, cx| {
             cx.new(|cx| {
                 let mut view = SettingsWindow::new(shell_for_view, window, cx);
                 if let Some(pane) = pane.as_deref() {
@@ -130,8 +134,9 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
                 }
                 view
             })
-        })
-        .ok();
+        },
+    )
+    .ok();
     shell.update(cx, |shell, _| shell.settings_window = handle);
 }
 
@@ -296,14 +301,17 @@ impl SettingsWindow {
         .detach();
         cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
             .detach();
-        // Closed, it's gone: ⌘, makes a new one.
         let shell_for_close = shell.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            shell_for_close.update(cx, |shell, _| shell.settings_window = None);
-            crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
-            true
+        let id = window.window_handle().window_id();
+        let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
+            let current = shell_for_close.read(cx).settings_window;
+            if current.is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id) {
+                shell_for_close.update(cx, |shell, _| shell.settings_window = None);
+                crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
+            }
         });
         Self {
+            _closed: closed,
             shell,
             modal_focus: cx.focus_handle().tab_stop(false),
             modal_active: false,

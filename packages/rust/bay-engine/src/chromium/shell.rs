@@ -42,6 +42,7 @@ pub struct ImeEdit {
 /// A listener must enqueue entity access; synchronous hit testing uses immutable state only.
 pub trait WindowListener {
     fn state(&self, state: ffi::WindowState);
+    fn close_requested(&self) {}
     fn frame(&self);
     fn frame_ready(&self);
     fn hit_test(&self, x: f32, y: f32) -> Option<u64>;
@@ -57,8 +58,16 @@ pub trait WindowListener {
     fn ime_edit(&self, edit: ImeEdit);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum AuxiliaryWindowKind {
+    Settings = 1,
+    Import = 2,
+}
+
 struct WindowInner {
     id: String,
+    auxiliary: bool,
     native: Cell<*mut ffi::Window>,
     release: unsafe extern "C" fn(*mut c_void, *mut ffi::Window),
     host_context: *mut c_void,
@@ -90,9 +99,57 @@ impl ChromeWindow {
         handoff_key: &str,
         adopt_id: &str,
     ) -> Option<Self> {
+        let params = ffi::WindowParams {
+            struct_size: size_of::<ffi::WindowParams>() as u32,
+            id: ffi::Str::new(id),
+            profile: ffi::Str::new(profile),
+            incognito: incognito.into(),
+            small: small.into(),
+            has_frame: 0,
+            frame: unsafe { std::mem::zeroed() },
+            title: ffi::Str::new("Bay"),
+            handoff_key: ffi::Str::new(handoff_key),
+            adopt_id: ffi::Str::new(adopt_id),
+            kind: 0,
+            min_width: 0.,
+            min_height: 0.,
+        };
+        Self::create(&params)
+    }
+    pub fn make_auxiliary(
+        id: &str,
+        kind: AuxiliaryWindowKind,
+        title: &str,
+        size: [f64; 2],
+        minimum: [f64; 2],
+    ) -> Option<Self> {
+        Self::create(&ffi::WindowParams {
+            struct_size: size_of::<ffi::WindowParams>() as u32,
+            id: ffi::Str::new(id),
+            profile: ffi::Str::new(""),
+            incognito: 0,
+            small: 0,
+            has_frame: 1,
+            frame: ffi::WindowFrame {
+                x: 0.,
+                y: 0.,
+                width: size[0],
+                height: size[1],
+                has_origin: 0,
+            },
+            title: ffi::Str::new(title),
+            handoff_key: ffi::Str::new(""),
+            adopt_id: ffi::Str::new(""),
+            kind: kind as u32,
+            min_width: minimum[0],
+            min_height: minimum[1],
+        })
+    }
+    fn create(params: &ffi::WindowParams) -> Option<Self> {
         let h = host()?;
         let inner = Rc::new(WindowInner {
-            id: id.into(),
+            id: unsafe { params.id.to_string() },
+            auxiliary: params.kind != 0,
             native: Cell::new(ptr::null_mut()),
             release: h.window_release.unwrap(),
             host_context: h.host,
@@ -122,19 +179,7 @@ impl ChromeWindow {
             key_dispatch: Some(key_dispatch),
             page_pointer: Some(page_pointer),
         };
-        let params = ffi::WindowParams {
-            struct_size: size_of::<ffi::WindowParams>() as u32,
-            id: ffi::Str::new(id),
-            profile: ffi::Str::new(profile),
-            incognito: incognito.into(),
-            small: small.into(),
-            has_frame: 0,
-            frame: unsafe { std::mem::zeroed() },
-            title: ffi::Str::new("Bay"),
-            handoff_key: ffi::Str::new(handoff_key),
-            adopt_id: ffi::Str::new(adopt_id),
-        };
-        let native = unsafe { h.window_create.unwrap()(h.host, &params, &delegate) };
+        let native = unsafe { h.window_create.unwrap()(h.host, params, &delegate) };
         if native.is_null() {
             if !inner.detached.get() {
                 unsafe { drop(Rc::from_raw(context.cast::<WindowInner>())) };
@@ -147,6 +192,9 @@ impl ChromeWindow {
             window.0.state.set(state);
         }
         Some(window)
+    }
+    pub fn is_auxiliary(&self) -> bool {
+        self.0.auxiliary
     }
     pub fn native(&self) -> *mut ffi::Window {
         self.0.native.get()
@@ -292,6 +340,14 @@ unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi:
     window.state.set(value);
     if let Some(l) = listener(&window) {
         l.state(value);
+    }
+    if window.auxiliary {
+        if events & ffi::WINDOW_EVENT_CLOSE_REQUEST != 0
+            && let Some(listener) = listener(&window)
+        {
+            listener.close_requested();
+        }
+        return;
     }
     let id = window.id.clone();
     defer(move || {

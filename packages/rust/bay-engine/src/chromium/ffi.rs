@@ -183,6 +183,9 @@ pub struct WindowParams {
     pub title: Str,
     pub handoff_key: Str,
     pub adopt_id: Str,
+    pub kind: u32,
+    pub min_width: f64,
+    pub min_height: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -362,8 +365,11 @@ const _: () = {
     assert!(size_of::<WindowState>() == 80);
     assert!(size_of::<FrameParams>() == 24);
     assert!(size_of::<KeyEvent>() == 48);
-    assert!(size_of::<WindowParams>() == 144);
+    assert!(size_of::<WindowParams>() == 168);
     assert!(std::mem::offset_of!(WindowParams, handoff_key) == 112);
+    assert!(std::mem::offset_of!(WindowParams, kind) == 144);
+    assert!(std::mem::offset_of!(WindowParams, min_width) == 152);
+    assert!(std::mem::offset_of!(WindowParams, min_height) == 160);
     assert!(size_of::<WindowDelegate>() == 136);
     assert!(std::mem::offset_of!(WindowDelegate, page_pointer) == 128);
     assert!(size_of::<TextInput>() == 80);

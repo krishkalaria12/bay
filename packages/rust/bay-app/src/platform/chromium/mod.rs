@@ -62,3 +62,50 @@ pub(crate) fn open_file(path: &str) {
 pub(crate) fn simulate_mouse(_window: &Window, _steps: &str) {
     eprintln!("bay: native mouse simulation is unavailable in the Chromium host");
 }
+
+pub(super) fn open_auxiliary_window<V: 'static + Render>(
+    cx: &mut App,
+    kind: super::AuxiliaryWindowKind,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> gpui::Result<WindowHandle<V>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_AUXILIARY: AtomicU64 = AtomicU64::new(0);
+    let kind = match kind {
+        super::AuxiliaryWindowKind::Settings => shell::AuxiliaryWindowKind::Settings,
+        super::AuxiliaryWindowKind::Import => shell::AuxiliaryWindowKind::Import,
+    };
+    let id = format!(
+        "gpui-aux-{}",
+        NEXT_AUXILIARY.fetch_add(1, Ordering::Relaxed)
+    );
+    let title = options.titlebar.as_ref().and_then(|bar| bar.title.as_ref());
+    let size = options
+        .window_bounds
+        .as_ref()
+        .map(|bounds| bounds.get_bounds().size)
+        .unwrap_or_else(|| gpui::size(gpui::px(800.), gpui::px(600.)));
+    let minimum = options.window_min_size.unwrap_or_default();
+    let chrome = shell::ChromeWindow::make_auxiliary(
+        &id,
+        kind,
+        title.map_or("Bay", |title| title.as_ref()),
+        [f64::from(size.width), f64::from(size.height)],
+        [f64::from(minimum.width), f64::from(minimum.height)],
+    )
+    .ok_or_else(|| anyhow::anyhow!("Chromium could not create auxiliary window"))?;
+    let show = options.show;
+    let focus = options.focus;
+    match open_window(cx, &chrome, options, build) {
+        Ok(handle) => {
+            if show {
+                chrome.show(focus);
+            }
+            Ok(handle)
+        }
+        Err(error) => {
+            chrome.close();
+            Err(error)
+        }
+    }
+}

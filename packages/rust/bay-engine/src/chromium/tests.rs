@@ -602,3 +602,174 @@ fn failed_private_adoption_preserves_the_page_before_unmount_and_queues_recovery
     drop(window);
     uninstall();
 }
+
+#[derive(Debug, PartialEq)]
+struct AuxiliaryParams {
+    kind: u32,
+    title: String,
+    size: [f64; 2],
+    minimum: [f64; 2],
+    has_origin: i32,
+}
+thread_local! {
+    static AUXILIARY_PARAMS: RefCell<Option<AuxiliaryParams>> = const { RefCell::new(None) };
+    static SHOW_FLAGS: Cell<u32> = const { Cell::new(0) };
+}
+unsafe extern "C" fn create_auxiliary(
+    context: *mut c_void,
+    params: *const ffi::WindowParams,
+    delegate: *const ffi::WindowDelegate,
+) -> *mut ffi::Window {
+    let value = unsafe { &*params };
+    assert_eq!(value.struct_size, 168);
+    assert_eq!(value.incognito, 0);
+    assert_eq!(value.small, 0);
+    assert_eq!(value.has_frame, 1);
+    assert!(unsafe { value.handoff_key.to_string() }.is_empty());
+    assert!(unsafe { value.adopt_id.to_string() }.is_empty());
+    AUXILIARY_PARAMS.with_borrow_mut(|slot| {
+        *slot = Some(AuxiliaryParams {
+            kind: value.kind,
+            title: unsafe { value.title.to_string() },
+            size: [value.frame.width, value.frame.height],
+            minimum: [value.min_width, value.min_height],
+            has_origin: value.frame.has_origin,
+        });
+    });
+    unsafe { create_window(context, params, delegate) }
+}
+unsafe extern "C" fn show_auxiliary(_: *mut c_void, _: *mut ffi::Window, flags: u32) {
+    SHOW_FLAGS.with(|value| value.set(flags));
+}
+#[test]
+fn auxiliary_creation_preserves_native_options_and_waits_for_first_frame() {
+    setup();
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_auxiliary);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+        api.window_show = Some(show_auxiliary);
+    });
+    for (kind, title, size, minimum, focus) in [
+        (
+            shell::AuxiliaryWindowKind::Settings,
+            "Settings",
+            [820., 640.],
+            [720., 480.],
+            true,
+        ),
+        (
+            shell::AuxiliaryWindowKind::Import,
+            "Import from Another Browser",
+            [640., 600.],
+            [640., 600.],
+            false,
+        ),
+    ] {
+        let window =
+            shell::ChromeWindow::make_auxiliary("utility", kind, title, size, minimum).unwrap();
+        assert!(window.is_auxiliary());
+        assert_eq!(
+            AUXILIARY_PARAMS.with_borrow_mut(Option::take).unwrap(),
+            AuxiliaryParams {
+                kind: kind as u32,
+                title: title.into(),
+                size,
+                minimum,
+                has_origin: 0,
+            }
+        );
+        window.show(focus);
+        assert_eq!(
+            SHOW_FLAGS.with(Cell::get),
+            ffi::SHOW_AFTER_FIRST_FRAME | if focus { ffi::SHOW_FOCUS } else { 0 }
+        );
+        let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+        unsafe { delegate.detached.unwrap()(delegate.context) };
+        drop(window);
+    }
+    uninstall();
+}
+
+#[derive(Default)]
+struct CloseListener(Cell<usize>);
+impl shell::WindowListener for CloseListener {
+    fn state(&self, _: ffi::WindowState) {}
+    fn close_requested(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+    fn frame(&self) {}
+    fn frame_ready(&self) {}
+    fn hit_test(&self, _: f32, _: f32) -> Option<u64> {
+        None
+    }
+    fn focused(&self, _: u64) {}
+    fn pointer(&self, _: ffi::PointerEvent) {}
+    fn page_pointer(&self, _: ffi::PointerEvent, _: u64) {}
+    fn wheel(&self, _: ffi::WheelEvent) {}
+    fn key(&self, _: shell::KeyEvent, _: Option<u64>) {}
+    fn dispatch_key(&self, _: shell::KeyEvent, _: u64) {}
+    fn composition(&self, _: String, _: Option<std::ops::Range<usize>>) {}
+    fn commit(&self, _: String) {}
+    fn detached(&self) {}
+    fn ime_edit(&self, _: shell::ImeEdit) {}
+}
+#[test]
+fn utility_events_bypass_browser_store_but_browser_close_keeps_its_route() {
+    setup();
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+    });
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    shell::on_window_event(move |event| recorded.borrow_mut().push(event));
+    for auxiliary in [true, false] {
+        let window = if auxiliary {
+            shell::ChromeWindow::make_auxiliary(
+                "settings",
+                shell::AuxiliaryWindowKind::Settings,
+                "Settings",
+                [820., 640.],
+                [720., 480.],
+            )
+            .unwrap()
+        } else {
+            shell::ChromeWindow::make("browser", "", true, false).unwrap()
+        };
+        let listener = Rc::new(CloseListener::default());
+        window.set_listener(listener.clone());
+        let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+        let state = window.state();
+        unsafe {
+            delegate.state.unwrap()(
+                delegate.context,
+                ffi::WINDOW_EVENT_FOCUS
+                    | ffi::WINDOW_EVENT_FRAME
+                    | ffi::WINDOW_EVENT_CLOSE_REQUEST
+                    | ffi::WINDOW_EVENT_CLOSED,
+                &state,
+            );
+        }
+        drain(true);
+        assert_eq!(listener.0.get(), usize::from(auxiliary));
+        if auxiliary {
+            assert!(events.borrow().is_empty());
+        } else {
+            let events = events.borrow();
+            assert_eq!(events.len(), 4);
+            assert!(events.iter().all(|event| event.window_id == "browser"));
+            assert!(
+                events
+                    .iter()
+                    .any(|event| event.kind == crate::host::WindowEventKind::CloseRequest)
+            );
+        }
+        unsafe { delegate.detached.unwrap()(delegate.context) };
+        drop(window);
+    }
+    uninstall();
+}

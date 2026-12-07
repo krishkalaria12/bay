@@ -205,18 +205,28 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         focus: may_focus(),
         ..WindowOptions::default()
     };
-    let handle = cx
-        .open_window(options, move |window, cx| {
+    let handle = crate::platform::open_auxiliary_window(
+        cx,
+        crate::platform::AuxiliaryWindowKind::Import,
+        options,
+        move |window, cx| {
             let flow = cx.new(|cx| flow::ImportFlow::new(shell, browser, cx));
             cx.new(|cx| ImportWindow::new(flow, window, cx))
-        })
-        .ok();
+        },
+    )
+    .ok();
     cx.default_global::<Imports>().window = handle;
 }
 
 /// The window closed: the next Import opens a new one.
-fn closed(cx: &mut App) {
-    cx.default_global::<Imports>().window = None;
+fn closed(id: gpui::WindowId, cx: &mut App) {
+    if cx
+        .default_global::<Imports>()
+        .window
+        .is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id)
+    {
+        cx.default_global::<Imports>().window = None;
+    }
 }
 
 /// The dev harness's `{"app": "import", …}`: `"do": "open"` opens the window; the rest go to its flow

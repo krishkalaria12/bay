@@ -131,3 +131,44 @@ pub(crate) fn recover_failed_page_mount(page: &shell::PageView, recover: bool) {
         let _ = (page, recover);
     }
 }
+
+/// Auxiliary windows share the hosted native backend without entering browser session state.
+#[derive(Clone, Copy)]
+pub(crate) enum AuxiliaryWindowKind {
+    Settings,
+    Import,
+}
+
+pub(crate) fn open_auxiliary_window<V: 'static + gpui::Render>(
+    cx: &mut gpui::App,
+    kind: AuxiliaryWindowKind,
+    options: gpui::WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V>,
+) -> gpui::Result<gpui::WindowHandle<V>> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = kind;
+        cx.open_window(options, build)
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        chromium::open_auxiliary_window(cx, kind, options, build)
+    }
+}
+
+/// Keep this subscription in the view so actual closure also cleans up forced removals.
+pub(crate) fn on_auxiliary_window_closed(
+    window: &gpui::Window,
+    cx: &gpui::App,
+    callback: impl FnOnce(&mut gpui::App) + 'static,
+) -> gpui::Subscription {
+    let id = window.window_handle().window_id();
+    let mut callback = Some(callback);
+    cx.on_window_closed(move |cx, closed| {
+        if closed == id
+            && let Some(callback) = callback.take()
+        {
+            callback(cx);
+        }
+    })
+}

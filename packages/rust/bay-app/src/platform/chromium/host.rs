@@ -33,6 +33,8 @@ pub(super) struct Adapter {
     pages: RefCell<HashMap<NativeViewId, shell::PageView>>,
     text_input: Cell<ffi::TextInput>,
     detached: Cell<bool>,
+    close_pending: Cell<bool>,
+    registration: Cell<Option<AnyWindowHandle>>,
 }
 impl Adapter {
     pub fn new(chrome: &shell::ChromeWindow) -> Rc<Self> {
@@ -48,21 +50,26 @@ impl Adapter {
             pages: RefCell::new(HashMap::new()),
             text_input: Cell::new(ffi::TextInput::default()),
             detached: Cell::new(false),
+            close_pending: Cell::new(false),
+            registration: Cell::new(None),
         })
     }
     pub fn backend(self: &Rc<Self>) -> gpui::Result<Box<dyn PlatformWindow>> {
-        let renderer = match super::super::hosted::WgpuHostedRenderer::new() {
+        let renderer = match crate::platform::hosted::WgpuHostedRenderer::new() {
             Ok(renderer) => renderer,
             Err(error) => {
                 self.chrome.clone().close();
                 return Err(error);
             }
         };
-        let (window, handle) = HostedWindow::new(
-            self.clone(),
-            Box::new(renderer),
-            hosted_state(self.chrome.state()),
-        )?;
+        self.backend_with_renderer(Box::new(renderer))
+    }
+    pub fn backend_with_renderer(
+        self: &Rc<Self>,
+        renderer: Box<dyn HostedRenderer>,
+    ) -> gpui::Result<Box<dyn PlatformWindow>> {
+        let (window, handle) =
+            HostedWindow::new(self.clone(), renderer, hosted_state(self.chrome.state()))?;
         *self.handle.borrow_mut() = Some(handle);
         self.chrome.set_listener(self.clone());
         Ok(Box::new(window))
@@ -382,14 +389,39 @@ impl HostedWindowHost for Adapter {
         eprintln!("bay hosted window {}: {error:#}", self.chrome.id());
     }
     fn detach(&self) {
-        if !self.detached.replace(true)
-            && let Some(h) = engine::host()
-        {
+        if let Some(window) = self.registration.take() {
+            WINDOWS.with_borrow_mut(|all| all.remove(&window));
+        }
+        if self.detached.replace(true) {
+            return;
+        }
+        if self.chrome.is_auxiliary() {
+            // This adapter owns the utility frame. Close before detaching composition.
+            self.chrome.clone().close();
+        } else if let Some(h) = engine::host() {
             unsafe { h.window_detach.unwrap()(h.host, self.chrome.native()) };
         }
     }
 }
 impl shell::WindowListener for Adapter {
+    fn close_requested(&self) {
+        if self.detached.get() || self.close_pending.replace(true) {
+            return;
+        }
+        let Some(handle) = self.handle() else {
+            self.close_pending.set(false);
+            return;
+        };
+        let weak = self.weak.clone();
+        handle.should_close(move |approved| {
+            if let Some(adapter) = weak.upgrade() {
+                adapter.close_pending.set(false);
+                if approved && !adapter.detached.get() {
+                    adapter.chrome.clone().close();
+                }
+            }
+        });
+    }
     fn state(&self, state: ffi::WindowState) {
         if let Some(h) = self.handle()
             && let Err(e) = h.update_state(hosted_state(state))
@@ -608,6 +640,10 @@ impl shell::WindowListener for Adapter {
         );
     }
     fn detached(&self) {
+        if self.chrome.is_auxiliary() {
+            // Native detach may follow a compositor failure while its frame still exists.
+            self.chrome.clone().close();
+        }
         self.detached.set(true);
         if let Some(h) = self.handle() {
             h.closed();
@@ -670,6 +706,7 @@ fn hosted_state(state: ffi::WindowState) -> HostedWindowState {
     }
 }
 pub(super) fn register(window: AnyWindowHandle, adapter: &Rc<Adapter>) {
+    adapter.registration.set(Some(window));
     WINDOWS.with_borrow_mut(|all| all.insert(window, Rc::downgrade(adapter)));
 }
 /// Only a currently registered, attached GPUI window may parent native UI.
