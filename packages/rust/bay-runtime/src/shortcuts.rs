@@ -199,10 +199,20 @@ pub fn effective_for(item: &MenuShortcut, overrides: &Overrides, macos: bool) ->
             modifiers: keys.iter().skip(1).cloned().collect(),
         },
         Some(keys) => crate::desktop_shortcuts::native_combo(keys),
-        None => Combo {
+        None if macos => Combo {
             key: item.default_key.clone(),
             modifiers: item.default_modifiers.clone(),
         },
+        None => {
+            if item.default_key.is_empty() {
+                Combo::default()
+            } else {
+                let mut keys = Vec::with_capacity(1 + item.default_modifiers.len());
+                keys.push(item.default_key.clone());
+                keys.extend(item.default_modifiers.iter().cloned());
+                crate::desktop_shortcuts::native_combo(&keys)
+            }
+        }
     }
 }
 
@@ -664,23 +674,23 @@ mod tests {
     #[test]
     fn formats_shortcuts_as_the_mac_writes_them() {
         assert_eq!(
-            format_shortcut(&Combo::new("t", &["shift", "command"])),
+            format_shortcut_for(&Combo::new("t", &["shift", "command"]), true),
             "⇧⌘T"
         );
         assert_eq!(
-            format_shortcut(&Combo::new("\u{F702}", &["command", "option"])),
+            format_shortcut_for(&Combo::new("\u{F702}", &["command", "option"]), true),
             "⌥⌘←"
         );
         assert_eq!(
-            format_shortcut(&Combo::new("\u{F708}", &["control"])),
+            format_shortcut_for(&Combo::new("\u{F708}", &["control"]), true),
             "⌃F5"
         );
         assert_eq!(
-            format_shortcut(&Combo::new("\u{8}", &["command", "shift"])),
+            format_shortcut_for(&Combo::new("\u{8}", &["command", "shift"]), true),
             "⇧⌘⌫"
         );
-        assert_eq!(format_shortcut(&Combo::new(" ", &[])), "Space");
-        assert_eq!(format_shortcut(&Combo::default()), "");
+        assert_eq!(format_shortcut_for(&Combo::new(" ", &[]), true), "Space");
+        assert_eq!(format_shortcut_for(&Combo::default(), true), "");
     }
 
     #[test]
@@ -710,7 +720,12 @@ mod tests {
         let list = shortcut_list(&bar());
         let none = Overrides::new();
         assert_eq!(shown(&list, &none, "tab", Filter::All).len(), 2);
-        assert_eq!(shown(&list, &none, "⌘F", Filter::All).len(), 1);
+        let find_query = if cfg!(target_os = "macos") {
+            "⌘F"
+        } else {
+            "Ctrl+F"
+        };
+        assert_eq!(shown(&list, &none, find_query, Filter::All).len(), 1);
         assert_eq!(shown(&list, &none, "file", Filter::All).len(), 3);
         let moved = with_shortcut(&none, "openSettings", Some(&Combo::new("t", &["command"])));
         assert_eq!(shown(&list, &moved, "", Filter::Customized).len(), 1);

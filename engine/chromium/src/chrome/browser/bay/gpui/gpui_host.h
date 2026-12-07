@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -73,7 +75,7 @@ class Host final {
                         const std::string& source_window = "");
   ~Host();
   nncore_gpui_host_api api_{};
-  const nncore_gpui_app_api* app_ = nullptr;
+  RAW_PTR_EXCLUSION const nncore_gpui_app_api* app_ = nullptr;
   std::unique_ptr<HostSession> coordinator_;
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
@@ -81,10 +83,10 @@ class Host final {
   std::vector<scoped_refptr<HostWindow>> windows_;
   std::vector<base::WeakPtr<BrowserWindowInterface>> launch_windows_;
   struct Reply {
-    HostWindow* window;
+    raw_ptr<HostWindow> window;
     uint64_t lease;
     nncore_gpui_reply_fn callback;
-    void* context;
+    RAW_PTR_EXCLUSION void* context;
   };
   std::map<uint64_t, Reply> replies_;
   uint64_t next_reply_ = 0;

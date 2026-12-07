@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ptr_exclusion.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -24,6 +25,7 @@
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/page_services.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
+#include "chrome/browser/bay/webui/window_placement.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
@@ -121,7 +123,7 @@ void Engine(void* host,
   // directories.
   struct ReplyContext {
     nncore_gpui_engine_reply_fn reply;
-    void* context;
+    RAW_PTR_EXCLUSION void* context;
   };
   Service(
       host, nullptr, Borrow("BayCEF"), Borrow("engineCall"), Borrow(arguments),
@@ -155,7 +157,7 @@ void Mount(void* host,
   auto* native = W(window);
   struct MountReply {
     nncore_gpui_mount_fn callback;
-    void* context;
+    RAW_PTR_EXCLUSION void* context;
   };
   const auto token = owner.AddReply(
       native, 0,
