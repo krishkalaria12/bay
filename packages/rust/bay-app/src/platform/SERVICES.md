@@ -11,7 +11,7 @@ Status:
 - **wired**: the Rust adapter calls a host method whose dispatch `HostSession::Invoke` already serves (shared
   engine/browser services, `LibraryFiles`, window methods).
 - **parent**: `HostSession` dispatches the native operation, but the GPUI caller must supply its originating window.
-  Callers capture the exact registered native window before async work; closed or unregistered parents cancel without a coordinator/last-active fallback. Settings and Import still need native utility hosting.
+  Callers capture the exact registered native window before async work; closed or unregistered parents cancel without a coordinator/last-active fallback. Settings and Import use the same registered native utility backend; logical Settings requests resolve its typed GPUI window rather than an active-window fallback.
 - **extract**: the Rust adapter calls the right contract method, but only the WebUI `NativeHost` dispatches it
   (plugins and the remaining document adapters). Move that dispatch into `HostSession` (or a native
   session adapter) so a GPUI session reaches it without a WebUI document. No Rust change is needed afterwards.
@@ -42,7 +42,7 @@ routed verbs use `call`/`services::answer`.
 | updater.changed (event) | BayApp onUpdatePending → refetch updaterState | same | wired |
 | updater.lastCheck / fixture / actions, updater.openUrls | none | none | unsupported; Settings shows "Not checked yet."; URL opens arrive as host app events |
 | localFiles.inspect / list / open | BayLocalFiles.inspect / list / open [root, relative] | same | wired |
-| localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | parent; desktop/files.rs::locate still needs to pass its captured ServiceParent |
+| localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | wired with captured ServiceParent; native descriptor/cancel/error replies are adapted without changing the saved root alias |
 | localFiles.drag | BayLocalFiles.startDrag [root, relativePathOrNull] | same | unsupported in native sessions; outgoing OS drag still requires the WebUI document and held gesture |
 | localFiles.devDrop | BayLocalFiles.devDrop [window, paths] | same | unsupported in native sessions; macOS test harness only |
 | localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
@@ -244,7 +244,7 @@ Remaining native-host work, grouped by app caller:
 | App caller / adapter | Remaining host work | Visible behavior until supplied |
 | --- | --- | --- |
 | commands::openFile; library::import_media; easel add images; platform::files/dialogs | Finish Settings/Import utility hosting and native picker acceptance; shared dispatch and captured-parent routing are integrated | Unregistered/closed parents cancel; generic file icons; failed open/copy operations show existing toasts |
-| sharing::folders; desktop::files; platform::services routes | Native acceptance for extracted grants/actions/watchers; route locate/reconnect through its captured ServiceParent; wire trusted OS drop ingress and document-free outgoing drag | Shared-folder pick uses captured parents; reconnect's generic coordinator call fails window_required; incoming native drops and outgoing native drags remain unavailable |
+| sharing::folders; desktop::files; platform::services routes | Native acceptance for extracted grants/actions/watchers and captured reconnect; wire trusted OS drop ingress and document-free outgoing drag | Shared-folder/reconnect pickers use captured parents; incoming native drops and outgoing native drags remain unavailable |
 | settings/panes/general; onboarding/steps; command_bar; platform::desktop | Extract default_browser, platform_services_win/autostart_linux, external URL opening | Status cache begins off; native failure leaves state unchanged; external-link callers receive false |
 | updates; platform::services | Extract updater_service_win/app_services_linux and events; implement Windows channel selection if offered | Default unavailable update state; no update success on null/error |
 | desktop::notifications; prompts notification permission | Extract notification sink/events, preserve page notification identifiers and page click/close delivery | No permission/post success on unavailable service; unresolved page action logs failure |
@@ -296,7 +296,7 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `localFiles.inspect` | `desktop/files.rs:173`, `desktop/files.rs:196`, `desktop/files.rs:85` | BayLocalFiles.inspect, wired |
 | `localFiles.list` | `desktop/files.rs:90` | BayLocalFiles.list, wired |
 | `localFiles.open` | `desktop/files.rs:153` | BayLocalFiles.open, wired |
-| `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, host parent dispatch extracted; caller still needs captured ServiceParent |
+| `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, captured parent dispatch and descriptor/cancel/error adaptation integrated |
 | `localFiles.watch` | `desktop/files.rs:68` | unsupported; see capability/UI policy above |
 | `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, extract |
 | `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, extract |

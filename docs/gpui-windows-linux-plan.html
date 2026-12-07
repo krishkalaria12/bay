@@ -939,24 +939,45 @@
             </p>
             <p>
               <strong>HTTP and captured dialog parents integrated:</strong>
-              <code>4b76ce1c3</code> adds HostSession-owned binary HTTP requests and real cancellation. It retains explicit body/header/pending limits;
-              disabled redirects return empty 3xx bodies and GET/HEAD uploads are rejected. The HTTP review found no introduced issues.
-              <code>0e9f94c76</code> and <code>da3f14bd0</code> capture exact picker/dialog parents before async work and reject closed or unregistered handles.
-              Their independent review found no introduced issues. Settings and Import still need registered native utility windows, now being implemented
-              in a separate worktree. No operation borrows the coordinator's last-active window.
+              <code>4b76ce1c3</code> adds HostSession-owned binary HTTP requests and real cancellation. It retains explicit body/header/pending limits; disabled
+              redirects return empty 3xx bodies and GET/HEAD uploads are rejected. The HTTP review found no introduced issues. <code>0e9f94c76</code> and
+              <code>da3f14bd0</code> capture exact picker/dialog parents before async work and reject closed or unregistered handles. Their independent review
+              found no introduced issues. No operation borrows the coordinator's last-active window.
             </p>
             <p>
               <strong>Original-page adoption integrated:</strong> <code>d385987c1</code> preserves WebContents, POST/opener state, exact private contexts and
               separate private-frame tab lists. <code>0ca790ab3</code> corrects reviewed failure paths: expired external offers cancel their provisional tab
-              without detaching the destination frame, and failed window creation releases offers and reconciles the store/window planner.
-              Follow-up cleanup checks that a retained tab still holds its tracked adoption token: closing a regular window unloads the tab but releases
-              the abandoned offer exactly once. Seventeen pure adoption regressions and C11 ABI checks pass on Mac. The combined workspace run reproduced
-              this new cancellation regression before its fix; the full suite will rerun after utility-window integration. Requested popup geometry still
-              uses the default GPUI frame. Native Windows/Linux acceptance remains scheduled after implementation.
+              without detaching the destination frame, and failed window creation releases offers and reconciles the store/window planner. Follow-up cleanup
+              checks that a retained tab still holds its tracked adoption token: closing a regular window unloads the tab but releases the abandoned offer
+              exactly once. Seventeen pure adoption regressions and C11 ABI checks pass on Mac. Requested popup geometry still uses the default GPUI frame.
+              Native Windows/Linux acceptance remains scheduled after implementation.
             </p>
             <p>
-              Remaining native-service work includes local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
-              recording, Little Bay/tray and document-dependent view/prompt adapters. Native menus and auxiliary-window lifecycle are still implementation gaps.
+              <strong>Auxiliary windows integrated:</strong> <code>4a8851046</code> and <code>31d3262aa</code> host Settings and Import through the existing
+              native Adapter and window registration, with exact owned-utility closure, close approval, forced-detach cleanup and singleton reuse.
+              <code>fc67acbd9</code> preserves independent width/height minimum constraints. Four production-adapter mock tests and 25 engine tests pass. Before
+              the menu migration, the combined Mac workspace including doc tests passes 1,294 tests with zero failures and one ignored; strict all-target
+              host-feature Clippy passes. Native window, focus, picker and sizing acceptance still needs Windows/Linux execution.
+            </p>
+            <p>
+              <strong>Folder and local-file backends integrated:</strong> <code>bbfbb2ca6</code> moves canonical actions, watchers/events, grants and reconnect
+              into native sessions. Trusted drop tokens are bound to the exact live session, expire after two minutes and consume once. Independent source
+              review found no introduced issues. Mac object/parser checks pass with their documented platform overlays; C++ test binaries have not run.
+              <code>af65d2bcf</code> captures the reconnect picker parent and adapts descriptor/cancel/error replies without changing the saved root alias; 28
+              routing/protocol tests and targeted Clippy pass. Native incoming drop-event injection and document-free outgoing drag remain unwired.
+            </p>
+            <p>
+              Remaining native-service work includes plugins/userscripts, Easel sharing/CLI, shortcut recording, Little Bay/tray and document-dependent
+              view/prompt adapters. Per-window native menu bars are being implemented in a separate worktree.
+              <strong>Popup menus integrated:</strong> <code>d2d30b948</code>, <code>414ce1969</code> and <code>007d1936a</code> add the queued popup API and
+              core browser continuations; <code>2ab8f7160</code>, <code>ec5582535</code> and <code>8d553b581</code> migrate the remaining 40 consumers;
+              <code>7d21678eb</code> shares the native popup model and cancellation. Review fixes: <code>5e66ad717</code> keeps an item whose shortcut has no
+              Control/Alt equivalent and drops only its hint; <code>0f7585689</code> rechecks shared-space tabs by their space and history by the window that
+              asked; <code>9864c0889</code> drops stale Sync pane choices; <code>eb83fafc8</code> compares split panes with their owner at open time;
+              <code>a4c9558d9</code> parents page menus on the clicked window. <code>effe6fac4</code> removes the blocking popup path. Five popup wire tests,
+              eighteen widget tests and strict Clippy with and without the host-test feature pass. A native popup review found that key handling never runs
+              while a Views menu is open and that Alt closes it on Windows; those C++ fixes are in progress. Real menu tracking, native bars, accelerators and
+              selector target dispatch still require implementation or native acceptance as applicable.
             </p>
             <p>
               Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and
