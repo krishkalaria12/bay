@@ -26,7 +26,7 @@ pub use menu::PopupParent;
 pub use menu::install_menu_backend;
 pub use menu::{
     MenuBackend, MenuItem, MenuState, describe_menu, describe_menu_bar, menu_backend_installed,
-    set_menu_bar, set_menu_choice, show_menu, take_menu_choice, update_menu_bar,
+    set_menu_bar, set_menu_choice, take_menu_choice, update_menu_bar,
 };
 pub use tooltip::{Tooltip, tooltip};
 pub use virtual_list::{VirtualList, virtual_list, virtual_list_laid_out, visible_range};

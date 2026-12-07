@@ -141,17 +141,6 @@ char *bay_menu_describe(const char *json) {
   }
 }
 
-// Shows the menu at the pointer and returns the chosen item's id (NULL when dismissed). Main thread; it returns once
-// the menu closes.
-char *bay_menu_show(const char *json) {
-  @autoreleasepool {
-    BayMenuChoice *target = [[BayMenuChoice alloc] init];
-    NSMenu *menu = Build(Parse(json), target);
-    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
-    return Copy(target.chosen);
-  }
-}
-
 // A capture has no GPUI references. Closing the exact parent cancels tracking, even in AppKit's nested loop.
 @interface BayPopupRequest : NSObject
 @property(nonatomic, weak) NSWindow *parent;

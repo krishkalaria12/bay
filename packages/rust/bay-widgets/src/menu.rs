@@ -4,11 +4,10 @@ use serde::Serialize;
 
 /// Native menu presentation for Windows/Linux hosts. Calls and callbacks run on the UI thread.
 ///
-/// `show` must run the host's modal menu tracking until selection or dismissal, including submenus, enabled state,
-/// icons and checkmarks. The backend owns menu-bar state, accelerators and dispatch of standard selectors through
-/// its host's responder/command handling. Descriptions must report the menu actually built by the backend.
+/// Popups are presented asynchronously by the app's platform adapter; this backend owns menu-bar state, accelerators
+/// and dispatch of standard selectors through its host's responder/command handling. Descriptions must report the menu
+/// actually built by the backend.
 pub trait MenuBackend {
-    fn show(&self, items: &[MenuItem]) -> Option<String>;
     fn describe(&self, items: &[MenuItem]) -> serde_json::Value;
     fn set_bar(&self, items: &[MenuItem], chosen: Box<dyn Fn(&str)>);
     fn update_bar(&self, states: &std::collections::BTreeMap<String, MenuState>);
@@ -193,7 +192,6 @@ mod native {
     use std::ptr::NonNull;
 
     unsafe extern "C" {
-        fn bay_menu_show(json: *const c_char) -> *mut c_char;
         fn bay_menu_popup_capture(view: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_capture_window(window: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_release(parent: *mut c_void);
@@ -353,10 +351,6 @@ mod native {
         }
     }
 
-    pub fn show(json: &str) -> Option<String> {
-        call(bay_menu_show, json)
-    }
-
     pub fn describe(json: &str) -> Option<String> {
         call(bay_menu_describe, json)
     }
@@ -394,25 +388,6 @@ pub fn take_menu_choice(items: &[MenuItem]) -> Option<Option<String>> {
 
 #[cfg(target_os = "macos")]
 pub use native::PopupParent;
-
-/// Shows the menu at the pointer; the chosen item's id, or None when it's dismissed. Main thread only: it returns once
-/// the menu closes. Windows/Linux hosts must install a backend first, otherwise this panics. A background instance
-/// (`BAY_BACKGROUND`) never shows one, as nobody could answer it: it notes the menu in its log and takes the harness's
-/// choice.
-pub fn show_menu(items: &[MenuItem]) -> Option<String> {
-    let json = serde_json::to_string(items).ok()?;
-    if std::env::var_os("BAY_BACKGROUND").is_some() {
-        eprintln!("bay-dev menu: {json}");
-        return DEV_CHOICE.take().filter(|id| offers(items, id));
-    }
-    #[cfg(target_os = "macos")]
-    return native::show(&json);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = json;
-        host::backend().show(items).filter(|id| offers(items, id))
-    }
-}
 
 /// The menu as the native backend built it, without showing it: each item's title, key, modifiers, state and children.
 pub fn describe_menu(items: &[MenuItem]) -> serde_json::Value {
@@ -476,15 +451,11 @@ mod host_tests {
     struct TestBackend;
 
     impl MenuBackend for TestBackend {
-        fn show(&self, _: &[MenuItem]) -> Option<String> {
+        fn describe(&self, items: &[MenuItem]) -> serde_json::Value {
             assert!(
                 host::installed(),
-                "native tracking can reenter the menu module"
+                "a native backend can reenter the menu module"
             );
-            Some("selected".to_owned())
-        }
-
-        fn describe(&self, items: &[MenuItem]) -> serde_json::Value {
             serde_json::to_value(items).unwrap()
         }
 
@@ -508,6 +479,6 @@ mod host_tests {
     #[test]
     fn native_backend_can_reenter_without_borrowing_its_registration() {
         host::install(TestBackend);
-        assert_eq!(host::backend().show(&[]).as_deref(), Some("selected"));
+        assert_eq!(host::backend().describe(&[]), serde_json::json!([]));
     }
 }
