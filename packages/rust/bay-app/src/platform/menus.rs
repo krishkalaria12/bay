@@ -3,6 +3,15 @@
 use bay_widgets::MenuItem;
 use gpui::{AnyWindowHandle, App, Window};
 
+mod wire;
+use wire::result_for_origin;
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+use wire::{decode, portable_items};
+
 pub(crate) type MenuResult = Result<Option<String>, String>;
 
 /// An owned exact GPUI/native parent captured before releasing the interaction's borrows.
@@ -24,7 +33,7 @@ impl MenuParent {
             Parent::AppKit(parent)
         };
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let parent = Parent::Chromium(super::chromium::registered_window(origin));
+        let parent = Parent::from_chromium_handle(origin);
         Some(Self { origin, parent })
     }
 
@@ -39,6 +48,8 @@ impl MenuParent {
 }
 
 /// Captures the originating native window and pointer now. Completion reacquires App later.
+// Direct Window consumers land in the adjacent migration commit.
+#[allow(dead_code)]
 pub(crate) fn show(
     window: &Window,
     items: Vec<MenuItem>,
@@ -48,28 +59,6 @@ pub(crate) fn show(
     let origin = window.window_handle();
     let parent = Parent::capture(window);
     present(origin, parent, items, cx, done);
-}
-
-/// For an owned continuation targeting an exact window, including a named browser window.
-pub(crate) fn show_for_handle(
-    origin: AnyWindowHandle,
-    items: Vec<MenuItem>,
-    cx: &mut App,
-    done: impl FnOnce(MenuResult, &mut App) + 'static,
-) {
-    match origin.update(cx, |_, window, _| Parent::capture(window)) {
-        Ok(parent) => present(origin, parent, items, cx, done),
-        Err(_) => {
-            // The exact window may be on GPUI's update stack. Retry after it is restored;
-            // native presentation is posted separately and cannot reenter App's borrow.
-            cx.defer(move |cx| {
-                let parent = origin
-                    .update(cx, |_, window, _| Parent::capture(window))
-                    .unwrap_or(Parent::Closed);
-                present(origin, parent, items, cx, done);
-            });
-        }
-    }
 }
 
 fn present(
@@ -84,25 +73,34 @@ fn present(
         |reply| parent.show(items, reply),
         move |answer, cx| {
             // A selection can already be queued when its originating GPUI window closes.
-            let answer = if cx.windows().contains(&origin) {
-                answer
-            } else {
-                Ok(None)
-            };
+            let answer = result_for_origin(cx.windows().contains(&origin), answer);
+            if let Err(error) = &answer {
+                eprintln!("bay: popup menu failed: {error}");
+            }
             done(answer, cx);
         },
     );
 }
 
 enum Parent {
+    #[allow(dead_code)]
     Closed,
     #[cfg(target_os = "macos")]
     AppKit(bay_widgets::PopupParent),
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    Chromium(Option<bay_engine::chromium::shell::ChromeWindow>),
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    #[cfg_attr(
+        all(target_os = "macos", feature = "chromium-host-tests"),
+        allow(dead_code)
+    )]
+    Chromium(Option<bay_engine::chromium::shell::ChromeWindow>, [f32; 2]),
 }
 
 impl Parent {
+    #[allow(dead_code)]
     fn capture(window: &Window) -> Self {
         #[cfg(target_os = "macos")]
         {
@@ -120,7 +118,28 @@ impl Parent {
             Self::Closed
         }
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        Self::Chromium(super::chromium::registered_window(window.window_handle()))
+        Self::from_chromium_handle(window.window_handle())
+    }
+
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    #[cfg_attr(
+        all(target_os = "macos", feature = "chromium-host-tests"),
+        allow(dead_code)
+    )]
+    fn from_chromium_handle(origin: AnyWindowHandle) -> Self {
+        let parent = super::chromium::registered_window(origin);
+        let anchor = parent
+            .as_ref()
+            .map(|window| {
+                let state = window.state();
+                [state.mouse_x, state.mouse_y]
+            })
+            .unwrap_or_default();
+        Self::Chromium(parent, anchor)
     }
 
     fn show(self, items: Vec<MenuItem>, done: Box<dyn FnOnce(MenuResult)>) {
@@ -129,8 +148,16 @@ impl Parent {
             Self::Closed => done(Ok(None)),
             #[cfg(target_os = "macos")]
             Self::AppKit(parent) => parent.show(items, done),
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            Self::Chromium(parent) => {
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            Self::Chromium(parent, anchor) => {
+                if bay_engine::chromium::host().is_none() {
+                    return done(Err("host stopped".into()));
+                }
+                let done = wire::PendingReply::new(done);
                 let items = portable_items(items);
                 let choice = items
                     .as_ref()
@@ -140,22 +167,25 @@ impl Parent {
                 bay_engine::chromium::defer(move || {
                     let items = match items {
                         Ok(items) => items,
-                        Err(error) => return done(Err(error)),
+                        Err(error) => return done.finish(Err(error)),
                     };
                     let Some(parent) = parent.filter(|parent| parent.is_live()) else {
-                        return done(Ok(None));
+                        return done.finish(Ok(None));
                     };
                     if let Some(choice) = choice {
-                        return done(Ok(choice));
+                        return done.finish(Ok(choice));
                     }
-                    let request = serde_json::json!([items]);
+                    if !anchor.iter().all(|value| value.is_finite()) {
+                        return done.finish(Err("invalid popup menu anchor".into()));
+                    }
+                    let request = serde_json::json!([items, anchor]);
                     bay_engine::chromium::services::call_parented(
                         Some(parent),
                         "BayShell",
                         "showMenu",
                         &request,
                         move |answer| {
-                            done(match answer {
+                            done.finish(match answer {
                                 Ok(value) => decode(value),
                                 Err(error) if error == "parent window closed" => Ok(None),
                                 Err(error) => Err(error),
@@ -165,75 +195,5 @@ impl Parent {
                 });
             }
         }
-    }
-}
-
-/// The app's Command shortcuts mean Control on these hosts. Reject ambiguous chords.
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
-fn portable_items(mut items: Vec<MenuItem>) -> Result<Vec<MenuItem>, String> {
-    for item in &mut items {
-        if item.modifiers.iter().any(|m| m == "command")
-            && item.modifiers.iter().any(|m| m == "control")
-        {
-            return Err("menu shortcut combines Command and Control".into());
-        }
-        for modifier in &mut item.modifiers {
-            match modifier.as_str() {
-                "command" => *modifier = "control".into(),
-                "option" => *modifier = "alt".into(),
-                "function" => return Err("Function menu shortcuts are unsupported".into()),
-                _ => {}
-            }
-        }
-        if let Some(children) = item.children.take() {
-            item.children = Some(portable_items(children)?);
-        }
-    }
-    Ok(items)
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
-fn decode(value: serde_json::Value) -> MenuResult {
-    match value {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::String(id) => Ok(Some(id)),
-        _ => Err("invalid popup menu reply".into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn portable_shortcuts_are_explicit_and_recursive() {
-        let items = portable_items(vec![MenuItem::submenu(
-            "More",
-            vec![MenuItem::action("open", "Open").shortcut("o", &["command", "option"])],
-        )])
-        .unwrap();
-        assert_eq!(
-            items[0].children.as_ref().unwrap()[0].modifiers,
-            ["control", "alt"]
-        );
-        assert!(
-            portable_items(vec![
-                MenuItem::action("open", "Open").shortcut("o", &["command", "control"])
-            ])
-            .is_err()
-        );
-        assert!(
-            portable_items(vec![
-                MenuItem::action("open", "Open").shortcut("o", &["function"])
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn replies_keep_dismissal_separate_from_invalid_protocol() {
-        assert_eq!(decode(serde_json::Value::Null), Ok(None));
-        assert_eq!(decode(serde_json::json!("open")), Ok(Some("open".into())));
-        assert!(decode(serde_json::json!({"id":"open"})).is_err());
     }
 }

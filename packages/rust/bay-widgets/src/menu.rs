@@ -384,9 +384,7 @@ fn offers(items: &[MenuItem], id: &str) -> bool {
 /// Captures a background harness answer now, before another menu can consume it.
 /// `None` means native presentation; `Some(None)` means harness cancellation.
 pub fn take_menu_choice(items: &[MenuItem]) -> Option<Option<String>> {
-    if std::env::var_os("BAY_BACKGROUND").is_none() {
-        return None;
-    }
+    std::env::var_os("BAY_BACKGROUND")?;
     eprintln!(
         "bay-dev menu: {}",
         serde_json::to_string(items).unwrap_or_default()
