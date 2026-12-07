@@ -70,5 +70,51 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # What the launch check can't say: how the app ends. Run it the check's way (open) and directly, and print the
+      # exit status, Gatekeeper's verdict, its entitlements and what the unified log says about it.
+      - name: Probe
+        run: |
+          set +e
+          app="$PWD/$DIST/export/Bay.app"
+          probe() {
+            local how="$1" port data pid i
+            data="$(mktemp -d "${TMPDIR}/probe.XXXXXX")"
+            port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+            echo "== $how: port $port, data $data"
+            if [ "$how" = open ]; then
+              open -g -n --stdout /tmp/probe.log --stderr /tmp/probe.log --env BAY_BACKGROUND=1 --env BAY_DATA_DIR="$data" \
+                --env BAY_REMOTE_DEBUGGING_PORT="$port" "$app"
+              sleep 3
+              pid="$(pgrep -f "$app/Contents/MacOS/Bay" | head -1)"
+            else
+              BAY_BACKGROUND=1 BAY_DATA_DIR="$data" BAY_REMOTE_DEBUGGING_PORT="$port" "$app/Contents/MacOS/Bay" >/tmp/probe.log 2>&1 &
+              pid=$!
+            fi
+            echo "pid=${pid:-none}"
+            for i in $(seq 1 8); do
+              [ -n "${pid:-}" ] || break
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 2
+            done
+            if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
+              echo "alive after 16 s"
+              curl -s -m 3 "http://127.0.0.1:$port/json/version" | head -2
+              kill -TERM "$pid" 2>/dev/null
+            else
+              echo "gone after ~${i} x 2 s"
+            fi
+            wait "$pid" 2>/dev/null
+            echo "exit=$?"
+            echo "--- its output"; cat /tmp/probe.log
+            sleep 2
+          }
+          probe open
+          probe exec
+          echo "== Gatekeeper"; spctl -a -vvv "$app" 2>&1 | head -5
+          echo "== Entitlements"; codesign -d --entitlements - --xml "$app" 2>/dev/null | head -60
+          echo "== Reports"; ls -lt "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports 2>/dev/null | head -20
+          echo "== Unified log"; log show --last 5m --style compact \
+            --predicate 'eventMessage CONTAINS "Bay.app" OR process == "taskgated" OR process == "amfid"' 2>/dev/null | tail -30
+          exit 0
       - name: Launch check
         run: scripts/release.sh "$VERSION" --channel "$CHANNEL" --phase check
