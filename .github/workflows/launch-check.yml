@@ -1,0 +1,74 @@
+name: Launch check
+
+# Temporary: runs the release's sign phase and launch check on a macos-26 runner against the build an existing run
+# produced, so the check is diagnosed in minutes instead of a whole release.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The release run whose build to sign and check
+        required: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      VERSION: 1.7.1
+      CHANNEL: stable
+      DRY_RUN: "false"
+      DIST: dist/1.7.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+          path: ${{ runner.temp }}/build-download
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - name: Unpack the build
+        run: |
+          /usr/bin/python3 -I .github/release/unpack-build.py "$RUNNER_TEMP/build-download/build.tar" "$RUNNER_TEMP/build-in" "$VERSION"
+          rm -rf "$RUNNER_TEMP/build-download"
+      - name: Sparkle's tools
+        run: |
+          tarball="$RUNNER_TEMP/Sparkle-2.9.6.tar.xz"
+          curl -fsSL --retry 3 -o "$tarball" https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
+          [ "$(shasum -a 256 "$tarball" | awk '{ print $1 }')" = 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192 ] \
+            || { echo "::error::Sparkle-2.9.6.tar.xz didn't match its pinned SHA-256"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar -xJf "$tarball" -C "$RUNNER_TEMP/sparkle" bin
+          echo "SPARKLE_BIN=$RUNNER_TEMP/sparkle/bin" >> "$GITHUB_ENV"
+      - name: Signing
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: .github/release/signing.sh setup
+      - name: Sign, notarize, package
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          export RELEASE_BUILD_INPUT="$RUNNER_TEMP/build-in"
+          scripts/release.sh "$VERSION" --channel "$CHANNEL" --phase sign
+      - if: always()
+        name: Remove signing
+        run: |
+          secrets="$RUNNER_TEMP/release-signing"
+          if [ -f "$secrets/release.keychain-db" ]; then security delete-keychain "$secrets/release.keychain-db" || true; fi
+          rm -rf "$secrets"
+          printf '%s=\n' RELEASE_PROVISIONING_PROFILE SPARKLE_KEY_FILE NOTARY_KEY >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Launch check
+        run: scripts/release.sh "$VERSION" --channel "$CHANNEL" --phase check
