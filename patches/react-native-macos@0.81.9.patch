@@ -19,7 +19,7 @@ index 18bbe64f657a36596563b3eb6d135284e28c674a..1b5cfe3d0f66aea53f0171e390670beb
    if (commandSelector == @selector(insertNewline:) || commandSelector == @selector(insertNewlineIgnoringFieldEditor:)) {
      [self textFieldDidEndEditingOnExit];
 diff --git a/Libraries/Text/TextInput/RCTBaseTextInputView.mm b/Libraries/Text/TextInput/RCTBaseTextInputView.mm
-index cac171e70c9fa225cdec45b205086342a0d50f06..3e63c9761e540e6450448b5241fe55b9980e64dc 100644
+index cac171e70c9fa225cdec45b205086342a0d50f06..409ed281bcc678fd4a9da2f0fc4b834b114e229a 100644
 --- a/Libraries/Text/TextInput/RCTBaseTextInputView.mm
 +++ b/Libraries/Text/TextInput/RCTBaseTextInputView.mm
 @@ -47,6 +47,10 @@ @implementation RCTBaseTextInputView {
@@ -106,7 +106,7 @@ index cac171e70c9fa225cdec45b205086342a0d50f06..3e63c9761e540e6450448b5241fe55b9
  
  - (void)reactBlur
 diff --git a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
-index 6f332dc..5dd8e99 100644
+index 6f332dc1701cada0aff0e9a2678fa7bdcea0ef85..462853ec8b76f004cd5b9e92291473bc673a7ed1 100644
 --- a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 +++ b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 @@ -14,6 +14,11 @@
@@ -122,19 +122,19 @@ index 6f332dc..5dd8e99 100644
  
  @property (nonatomic, assign) UIEdgeInsets textContainerInset;
 @@ -71,13 +76,53 @@ - (NSText *)setUpFieldEditorAttributes:(NSText *)textObj
-
+ 
  #pragma mark - RCTUISecureTextField
-
+ 
 -@implementation RCTUISecureTextField
 +@implementation RCTUISecureTextField {
 +  BOOL _showsIndicators;
 +}
-
+ 
  + (Class)cellClass
  {
    return RCTUISecureTextFieldCell.class;
  }
-
+ 
 +// NSSecureTextField answers NO here, which keeps Writing Tools out of its field editor; NSTextField's YES would offer
 +// them on the secret being typed.
 ++ (BOOL)allowsWritingTools
@@ -177,7 +177,7 @@ index 6f332dc..5dd8e99 100644
  
  #endif // TARGET_OS_OSX
 diff --git a/React/Base/macOS/RCTUIKit.m b/React/Base/macOS/RCTUIKit.m
-index a37a1c106a04752c1baeb6dd2170402ce5f34f71..c096a10720e76e449619a026d4b756ec1bb6907b 100644
+index a37a1c106a04752c1baeb6dd2170402ce5f34f71..f75757c78f01aabb1e36b0e28eeb350d12c69b87 100644
 --- a/React/Base/macOS/RCTUIKit.m
 +++ b/React/Base/macOS/RCTUIKit.m
 @@ -284,20 +284,53 @@ - (CATransform3D)transform3D
@@ -254,7 +254,7 @@ index a37a1c106a04752c1baeb6dd2170402ce5f34f71..c096a10720e76e449619a026d4b756ec
  
    if (_respondsToDisplayLayer) {
 diff --git a/React/CoreModules/RCTTiming.mm b/React/CoreModules/RCTTiming.mm
-index 3edcc9670a8ccb5eef44524e78445117d2416ed8..4aa0da5897e9ca7f1b21d374ad88d63be3fd3089 100644
+index 3edcc9670a8ccb5eef44524e78445117d2416ed8..4e0021ea84e68c165c5b2acbe8c9dd1bad4abdcf 100644
 --- a/React/CoreModules/RCTTiming.mm
 +++ b/React/CoreModules/RCTTiming.mm
 @@ -18,7 +18,9 @@
@@ -454,7 +454,7 @@ index 3edcc9670a8ccb5eef44524e78445117d2416ed8..4aa0da5897e9ca7f1b21d374ad88d63b
    if (sendIdleEvents) {
      [self startTimers];
 diff --git a/React/Views/RCTView.m b/React/Views/RCTView.m
-index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd311fc3329 100644
+index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..fb8cfb8f1d22a4e311f1f411ae960c0f3fa2ed81 100644
 --- a/React/Views/RCTView.m
 +++ b/React/Views/RCTView.m
 @@ -143,6 +143,9 @@ @implementation RCTView {
@@ -467,7 +467,32 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd3
  #endif // macOS]
    NSMutableDictionary<NSString *, NSDictionary *> *accessibilityActionsNameMap;
    NSMutableDictionary<NSString *, NSDictionary *> *accessibilityActionsLabelMap;
-@@ -784,17 +787,28 @@ - (void)viewDidMoveToWindow
+@@ -729,11 +732,23 @@ - (NSString *)description
+ }
+ 
+ #if TARGET_OS_OSX // [macOS
++- (void)dealloc
++{
++  if (_shadowColor != NULL) {
++    CGColorRelease(_shadowColor);
++  }
++}
++
+ - (void)setShadowColor:(CGColorRef)shadowColor
+ {
+     if (_shadowColor != shadowColor)
+     {
+-        _shadowColor = shadowColor;
++        // RCTConvert lends this color; later shadow updates still need it after the caller's pool drains.
++        CGColorRef retainedColor = shadowColor != NULL ? CGColorRetain(shadowColor) : NULL;
++        if (_shadowColor != NULL) {
++          CGColorRelease(_shadowColor);
++        }
++        _shadowColor = retainedColor;
+         [self didUpdateShadow];
+     }
+ }
+@@ -784,17 +799,28 @@ - (void)viewDidMoveToWindow
    // scroll event occurs either due to trackpad/gesture based scrolling or a scrollwheel event
    // both of which would not cause the mouseExited to be invoked.
  
@@ -500,7 +525,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd3
  
    [self reactViewDidMoveToWindow]; // [macOS] Github#1412
  
-@@ -1248,17 +1262,8 @@ - (void)displayLayer:(CALayer *)layer
+@@ -1248,17 +1274,8 @@ - (void)displayLayer:(CALayer *)layer
    RCTUIColor *backgroundColor = _backgroundColor;
  #endif // macOS]
  
@@ -520,7 +545,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd3
  
    if (useIOSBorderRendering) {
      layer.cornerRadius = cornerRadii.topLeftHorizontal;
-@@ -1536,8 +1541,42 @@ - (void)updateTrackingAreas
+@@ -1536,8 +1553,42 @@ - (void)updateTrackingAreas
    [super updateTrackingAreas];
  }
  
@@ -563,7 +588,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd3
    _hasMouseOver = YES;
    [self sendMouseEventWithBlock:self.onMouseEnter
                     locationInfo:[self locationInfoFromEvent:event]
-@@ -1547,6 +1586,11 @@ - (void)mouseEntered:(NSEvent *)event
+@@ -1547,6 +1598,11 @@ - (void)mouseEntered:(NSEvent *)event
  
  - (void)mouseExited:(NSEvent *)event
  {
@@ -576,7 +601,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..751d6a53f627a66a8199b7fa98cf2fd3
    [self sendMouseEventWithBlock:self.onMouseLeave
                     locationInfo:[self locationInfoFromEvent:event]
 diff --git a/React/Views/ScrollView/RCTScrollView.m b/React/Views/ScrollView/RCTScrollView.m
-index eb79ff32614392cb16e6eb3dbec6cc5b037fe27a..18b2f96cf65892c3db53b751d2878ecb5b05a71d 100644
+index eb79ff32614392cb16e6eb3dbec6cc5b037fe27a..afce15e6bf2f57b3c86174009c4a68e45e01b99f 100644
 --- a/React/Views/ScrollView/RCTScrollView.m
 +++ b/React/Views/ScrollView/RCTScrollView.m
 @@ -740,13 +740,23 @@ - (void)viewDidMoveToWindow
@@ -605,7 +630,7 @@ index eb79ff32614392cb16e6eb3dbec6cc5b037fe27a..18b2f96cf65892c3db53b751d2878ecb
      [defaultCenter addObserver:self
                        selector:@selector(scrollViewDocumentViewBoundsDidChange:)
 diff --git a/React/Views/UIView+React.m b/React/Views/UIView+React.m
-index 30c4f1e53e7b94016c8ed1b425587753fc80c2ce..b1c734080b05e4924a2034aae15b3f03bd071f88 100644
+index 30c4f1e53e7b94016c8ed1b425587753fc80c2ce..d65728e3fe1f0288e2e54db676a0329a3855b5e9 100644
 --- a/React/Views/UIView+React.m
 +++ b/React/Views/UIView+React.m
 @@ -306,7 +306,15 @@ static void updateTransform(RCTPlatformView *view) // [macOS]
