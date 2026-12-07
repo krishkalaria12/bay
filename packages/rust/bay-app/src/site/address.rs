@@ -9,7 +9,7 @@ use bay_runtime::site::selection::quote_available;
 use bay_runtime::site::zoom::{self, indicator_icon, indicator_shown};
 use bay_state::model::Tab;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, App, Context, Entity, MouseButton, SharedString, div, prelude::*, px};
 
 use super::{copy_text, toggle};
@@ -186,28 +186,51 @@ pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
         items.push(MenuItem::separator());
     }
     items.push(MenuItem::action("copy", "Copy URL").symbol("link"));
-    match show_menu(&items).as_deref() {
-        Some("copy") => {
-            if let Some(tab) = shell.read(cx).store.tabs.get(tab_id) {
-                copy_text(&bay_core::input::clean::clean_url(&tab.url), cx);
+    let Some(tab_state) = shell.read(cx).store.tabs.get(tab_id) else {
+        return;
+    };
+    let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
+    else {
+        return;
+    };
+    let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell
+            .read(cx)
+            .store
+            .tabs
+            .get(&tab_id)
+            .is_some_and(|t| t.window_id == window_id && t.url == original_url)
+        {
+            return;
+        };
+        let (shell, tab_id) = (&shell, tab_id.as_str());
+        match choice.as_deref() {
+            Some("copy") => {
+                if let Some(tab) = shell.read(cx).store.tabs.get(tab_id) {
+                    copy_text(&bay_core::input::clean::clean_url(&tab.url), cx);
+                }
             }
-        }
-        Some("paste") => {
-            if let Some(action) = paste {
-                crate::app::update_store(shell, cx, |b| {
-                    let url = match action {
-                        PasteAction::Go { url } => url,
-                        PasteAction::Search { query } => bay_core::input::engines::search_url(
-                            &b.settings.search_engine().url,
-                            &query,
-                        ),
-                    };
-                    b.navigate(tab_id, &url, true);
-                });
+            Some("paste") => {
+                if let Some(action) = paste {
+                    crate::app::update_store(shell, cx, |b| {
+                        let url = match action {
+                            PasteAction::Go { url } => url,
+                            PasteAction::Search { query } => bay_core::input::engines::search_url(
+                                &b.settings.search_engine().url,
+                                &query,
+                            ),
+                        };
+                        b.navigate(tab_id, &url, true);
+                    });
+                }
             }
+            _ => {}
         }
-        _ => {}
-    }
+    });
 }
 
 /// The toolbar field's room for these at its start and end.

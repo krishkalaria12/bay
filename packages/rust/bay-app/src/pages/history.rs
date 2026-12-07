@@ -10,7 +10,7 @@ use bay_state::store::HistoryEntry;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{ListItem, MenuItem, color, show_menu, virtual_list};
+use bay_widgets::{ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -192,25 +192,44 @@ impl HistoryPage {
             MenuItem::separator(),
             MenuItem::action("remove", "Remove from History"),
         ];
-        let mode = match show_menu(&items).as_deref() {
-            Some("tab") => OpenMode::Foreground,
-            Some("window") => OpenMode::Window,
-            Some("incognito") => OpenMode::Incognito,
-            Some("copy") => {
-                return bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
-            }
-            Some("more") => {
-                let site = host_label(url);
-                self.search.update(cx, |field, cx| {
-                    field.set_text(site, cx);
-                    field.move_to_end(cx);
-                });
-                return cx.notify();
-            }
-            Some("remove") => return self.remove(vec![url.to_owned()], cx),
-            _ => return,
+        let Some(origin) =
+            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window_id)
+        else {
+            return;
         };
-        open_from_page(&self.shell, &self.window_id, url, mode, cx);
+        let this = cx.weak_entity();
+        let url = url.to_owned();
+        let space = self.space_id(cx);
+        origin.show(items.into(), cx, move |answer, cx| {
+            let Ok(choice) = answer else { return };
+            let _ = this.update(cx, |this, cx| {
+                let url = url.as_str();
+                if this.space_id(cx) != space
+                    || !this.shell.read(cx).store.tabs.contains_key(&this.tab_id)
+                {
+                    return;
+                };
+                let mode = match choice.as_deref() {
+                    Some("tab") => OpenMode::Foreground,
+                    Some("window") => OpenMode::Window,
+                    Some("incognito") => OpenMode::Incognito,
+                    Some("copy") => {
+                        return bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
+                    }
+                    Some("more") => {
+                        let site = host_label(url);
+                        this.search.update(cx, |field, cx| {
+                            field.set_text(site, cx);
+                            field.move_to_end(cx);
+                        });
+                        return cx.notify();
+                    }
+                    Some("remove") => return this.remove(vec![url.to_owned()], cx),
+                    _ => return,
+                };
+                open_from_page(&this.shell, &this.window_id, url, mode, cx);
+            });
+        });
     }
 }
 

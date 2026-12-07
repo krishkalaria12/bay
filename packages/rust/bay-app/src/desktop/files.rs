@@ -12,7 +12,7 @@ use bay_runtime::local_files::{
 use bay_state::Browser;
 use bay_state::store::FileDescriptor;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
@@ -547,11 +547,37 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
                 drag_out(&drag.window_id, &path, Some(&dragged.relative));
             }
         })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
-            if has_menu && let Some(choice) = show_menu(&menu_items(is_folder, is_available)) {
-                run_menu(&menu, &pin, &choice, cx);
-            }
+            if !has_menu {
+                return;
+            };
+            let (weak, view, origin, window_id, pin) = (
+                menu.shell.downgrade(),
+                menu.view.clone(),
+                window.window_handle(),
+                menu.window_id.clone(),
+                pin.clone(),
+            );
+            crate::platform::menus::show(
+                window,
+                menu_items(is_folder, is_available),
+                cx,
+                move |answer, cx| {
+                    let Ok(Some(choice)) = answer else { return };
+                    let Some(shell) = weak.upgrade() else { return };
+                    if view.upgrade().is_none() || pin_path(&shell, &pin, cx).is_none() {
+                        return;
+                    };
+                    let place = Place {
+                        shell,
+                        view,
+                        window: origin,
+                        window_id,
+                    };
+                    run_menu(&place, &pin, &choice, cx);
+                },
+            );
         })
         .on_click(move |_, _, cx| {
             if !DRAGGED.replace(false) {

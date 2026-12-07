@@ -4,7 +4,7 @@
 use bay_runtime::page_engines::OfferAnswer;
 use bay_state::store::{CHROMIUM, WEBKIT, engine_name, engine_symbol, protected_video_site};
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::app::Shell;
@@ -200,7 +200,7 @@ pub fn engine_row(
             ))
             .acts(true)
             .build(theme)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 let mut items = vec![
                     MenuItem::action("reopen", super::reopen_title(&switch.other))
@@ -222,19 +222,41 @@ pub fn engine_row(
                         MenuItem::action("forget", "Remove Site Rule"),
                     ]);
                 }
-                let Some(choice) = show_menu(&items) else {
+                let Some((original_window, original_url)) = shell
+                    .read(cx)
+                    .store
+                    .tabs
+                    .get(&tab)
+                    .map(|t| (t.window_id.clone(), t.url.clone()))
+                else {
                     return;
                 };
-                crate::site::close(&tab, cx);
-                match choice.as_str() {
-                    "reopen" => super::reopen_in(&tab, &switch.other),
-                    "always:chromium" => super::always_open_in(&tab, CHROMIUM),
-                    "always:webkit" => super::always_open_in(&tab, WEBKIT),
-                    "forget" => crate::app::update_store(&shell, cx, |b| {
-                        b.set_site_rule(&switch.site, None, None)
-                    }),
-                    _ => {}
-                }
+                let (weak, tab, switch) = (shell.downgrade(), tab.clone(), switch.clone());
+                crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                    let Some(shell) = weak.upgrade() else { return };
+                    if !shell
+                        .read(cx)
+                        .store
+                        .tabs
+                        .get(&tab)
+                        .is_some_and(|t| t.window_id == original_window && t.url == original_url)
+                    {
+                        return;
+                    };
+                    let Ok(Some(choice)) = answer else {
+                        return;
+                    };
+                    crate::site::close(&tab, cx);
+                    match choice.as_str() {
+                        "reopen" => super::reopen_in(&tab, &switch.other),
+                        "always:chromium" => super::always_open_in(&tab, CHROMIUM),
+                        "always:webkit" => super::always_open_in(&tab, WEBKIT),
+                        "forget" => crate::app::update_store(&shell, cx, |b| {
+                            b.set_site_rule(&switch.site, None, None)
+                        }),
+                        _ => {}
+                    }
+                });
             })
             .into_any_element(),
     )

@@ -2,7 +2,7 @@
 //! a time range. History shows it (and ⇧⌘⌫), as does a space's details in Settings; it says when it's done.
 
 use bay_runtime::history_page::{CLEAR_RANGES, clear_failed, clear_plan};
-use bay_widgets::{MenuItem, color, show_menu};
+use bay_widgets::{MenuItem, color};
 use gpui::{
     Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
@@ -83,17 +83,24 @@ impl ClearData {
         cx.notify();
     }
 
-    fn pick_range(&mut self, cx: &mut Context<Self>) {
+    fn pick_range(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let items: Vec<MenuItem> = CLEAR_RANGES
             .iter()
             .map(|(id, title, _)| MenuItem::action(*id, *title).checked(*id == self.range))
             .collect();
-        if let Some(choice) = show_menu(&items)
-            && let Some((id, _, _)) = CLEAR_RANGES.iter().find(|(id, _, _)| *id == choice)
-        {
-            self.range = id;
-            cx.notify();
-        }
+        let this = cx.weak_entity();
+        crate::platform::menus::show(window, items, cx, move |answer, cx| {
+            if let Ok(Some(choice)) = answer
+                && let Some((id, _, _)) = CLEAR_RANGES.iter().find(|(id, _, _)| *id == choice)
+            {
+                let _ = this.update(cx, |this, cx| {
+                    if !this.busy {
+                        this.range = id;
+                        cx.notify();
+                    }
+                });
+            }
+        });
     }
 }
 
@@ -219,7 +226,7 @@ impl Render for ClearData {
                     )
                     .child(
                         pop_up("clear-range", range_title, 150., &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_range(cx))),
+                            .on_click(cx.listener(Self::pick_range)),
                     ),
             )
             .child(

@@ -2,7 +2,7 @@
 
 use bay_runtime::translate::Status;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, App, Entity, MouseButton, SharedString, div, prelude::*, px};
 use serde_json::json;
 
@@ -88,21 +88,62 @@ pub fn menu(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
                 .checked(super::never(shell.read(cx), tab)),
         ]);
     }
-    match show_menu(&items).as_deref() {
-        Some("toggle") => super::toggle(shell, tab, cx),
-        Some("choose") => choose(shell, tab, cx),
-        Some("never") => super::set_never(shell, tab, !super::never(shell.read(cx), tab), cx),
-        _ => {}
-    }
+    let Some(tab_state) = shell.read(cx).store.tabs.get(tab) else {
+        return;
+    };
+    let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
+    else {
+        return;
+    };
+    let (weak, tab) = (shell.downgrade(), tab.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell
+            .read(cx)
+            .store
+            .tabs
+            .get(&tab)
+            .is_some_and(|t| t.window_id == window_id && t.url == original_url)
+        {
+            return;
+        };
+        let (shell, tab) = (&shell, tab.as_str());
+        match choice.as_deref() {
+            Some("toggle") => super::toggle(shell, tab, cx),
+            Some("choose") => choose(shell, tab, cx),
+            Some("never") => super::set_never(shell, tab, !super::never(shell.read(cx), tab), cx),
+            _ => {}
+        }
+    });
 }
 
 pub fn choose(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
-    let (shell, tab) = (shell.clone(), tab.to_owned());
+    let Some(t) = shell.read(cx).store.tabs.get(tab) else {
+        return;
+    };
+    let (window_id, original_url) = (t.window_id.clone(), t.url.clone());
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
+    else {
+        return;
+    };
+    let (weak, tab) = (shell.downgrade(), tab.to_owned());
     cx.spawn(async move |cx| {
         let ids =
             super::strings(&crate::tidy::ask("translate.supportedLanguages", json!({})).await);
         let languages = bay_runtime::translate::language_options(&ids, super::language_name);
         cx.update(|cx| {
+            let Some(shell) = weak.upgrade() else { return };
+            if !shell
+                .read(cx)
+                .store
+                .tabs
+                .get(&tab)
+                .is_some_and(|t| t.window_id == window_id && t.url == original_url)
+            {
+                return;
+            };
             let target = super::state(&tab).target;
             let items: Vec<_> = languages
                 .into_iter()
@@ -111,9 +152,19 @@ pub fn choose(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
                     MenuItem::action(id, name).checked(checked)
                 })
                 .collect();
-            if let Some(choice) = show_menu(&items) {
-                super::translate(&shell, &tab, &choice, cx);
-            }
+            origin.show(items, cx, move |answer, cx| {
+                let Ok(Some(choice)) = answer else { return };
+                let Some(shell) = weak.upgrade() else { return };
+                if shell
+                    .read(cx)
+                    .store
+                    .tabs
+                    .get(&tab)
+                    .is_some_and(|t| t.window_id == window_id && t.url == original_url)
+                {
+                    super::translate(&shell, &tab, &choice, cx);
+                }
+            });
         });
     })
     .detach();

@@ -16,7 +16,7 @@ use bay_state::model::Download;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
+use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Image, ImageFormat, InteractiveElement,
     IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
@@ -121,51 +121,75 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         d.url.clone(),
         window_id.to_owned(),
     );
-    match show_menu(&items).as_deref() {
-        Some(command @ ("pause" | "resume" | "cancel")) => {
-            shell.update(cx, |shell, _| {
-                shell.engine.download_command(&shell.store, command, &id)
-            });
-        }
-        Some("whenDone") => shell.update(cx, |shell, _| {
-            if !shell.engine.open_when_done.remove(&id) {
-                shell.engine.open_when_done.insert(id.clone());
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell.read(cx).store.windows.contains_key(&w) {
+            return;
+        };
+        let Some(d) = shell
+            .read(cx)
+            .store
+            .downloads
+            .iter()
+            .find(|d| d.id == id && d.path == path && d.url == url)
+            .cloned()
+        else {
+            return;
+        };
+        let shell = &shell;
+        let d = &d;
+        match choice.as_deref() {
+            Some(command @ ("pause" | "resume" | "cancel")) => {
+                shell.update(cx, |shell, _| {
+                    shell.engine.download_command(&shell.store, command, &id)
+                });
             }
-        }),
-        Some("open") => {
-            file_action(FileAction::Open, &path);
-        }
-        Some("reveal") => {
-            file_action(FileAction::Reveal, &path);
-        }
-        Some("copyFile") => {
-            file_action(FileAction::Copy, &path);
-        }
-        Some("copyPath") => bay_widgets::copy_text(&path, cx),
-        Some("copy") => bay_widgets::copy_text(&url, cx),
-        Some("page") => update_store(shell, cx, |b| {
-            crate::commands::open_internal_page(b, &w, "downloads")
-        }),
-        Some("trash") => {
-            let shell = shell.clone();
-            crate::platform::answer(
-                cx,
-                |done| crate::platform::files::perform(FileAction::Trash, &path, done),
-                move |ok, cx| {
-                    if ok {
-                        update_store(&shell, cx, |b| b.remove_download(&id));
-                    }
-                },
-            );
-        }
-        Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
-        Some("tidy") => {
-            if let Some(t) = &tidy {
-                crate::tidy::downloads::rename_by_hand(shell, d, t, &w, cx);
+            Some("whenDone") => shell.update(cx, |shell, _| {
+                if !shell.engine.open_when_done.remove(&id) {
+                    shell.engine.open_when_done.insert(id.clone());
+                }
+            }),
+            Some("open") => {
+                file_action(FileAction::Open, &path);
             }
+            Some("reveal") => {
+                file_action(FileAction::Reveal, &path);
+            }
+            Some("copyFile") => {
+                file_action(FileAction::Copy, &path);
+            }
+            Some("copyPath") => bay_widgets::copy_text(&path, cx),
+            Some("copy") => bay_widgets::copy_text(&url, cx),
+            Some("page") => update_store(shell, cx, |b| {
+                crate::commands::open_internal_page(b, &w, "downloads")
+            }),
+            Some("trash") => {
+                let shell = shell.clone();
+                crate::platform::answer(
+                    cx,
+                    |done| crate::platform::files::perform(FileAction::Trash, &path, done),
+                    move |ok, cx| {
+                        if ok {
+                            update_store(&shell, cx, |b| b.remove_download(&id));
+                        }
+                    },
+                );
+            }
+            Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
+            Some("tidy") => {
+                if let Some(t) = &tidy {
+                    crate::tidy::downloads::rename_by_hand(shell, d, t, &w, cx);
+                }
+            }
+            _ => {}
         }
-        _ => {}
-    }
+    });
 }
 
 pub struct DownloadsPage {

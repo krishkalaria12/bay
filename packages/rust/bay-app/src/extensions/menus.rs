@@ -27,10 +27,31 @@ pub(super) fn menu_items(lines: &[MenuLine]) -> Vec<MenuItem> {
 /// An extension's menu (showExtensionMenu), shown at the pointer; the choice runs.
 pub fn extension_menu(window_id: &str, ext: &Extension, cx: &mut App) {
     let open = state(cx).is_some_and(|s| s.panels.wanted_in(window_id) == Some(ext.id.as_str()));
-    let choice = show_menu(&menu_items(&model::extension_menu(ext, open)));
-    if let Some(choice) = choice {
-        extension_menu_choice(window_id, ext, &choice, false, cx);
-    }
+    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
+        return;
+    };
+    let profile = model::extension_profile(&shell.read(cx).store, Some(window_id));
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let items = menu_items(&model::extension_menu(ext, open));
+    let (weak, window_id, extension_id) = (shell.downgrade(), window_id.to_owned(), ext.id.clone());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(Some(choice)) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell.read(cx).store.windows.contains_key(&window_id)
+            || model::extension_profile(&shell.read(cx).store, Some(&window_id)) != profile
+        {
+            return;
+        };
+        let ext = window_extensions(cx, &shell.read(cx).store, &window_id)
+            .into_iter()
+            .find(|e| e.id == extension_id);
+        if let Some(ext) = ext {
+            extension_menu_choice(&window_id, &ext, &choice, false, cx);
+        }
+    });
 }
 
 pub(super) fn extension_menu_choice(
@@ -68,10 +89,33 @@ pub fn overflow_menu(window_id: &str, cx: &mut App) {
         window_extensions(cx, &shell.read(cx).store, window_id)
     };
     let refs: Vec<&Extension> = shown.iter().collect();
-    let choice = show_menu(&menu_items(&model::overflow_menu(&refs)));
-    if let Some(choice) = choice {
-        overflow_choice(window_id, &choice, cx);
-    }
+    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
+        return;
+    };
+    let profile = model::extension_profile(&shell.read(cx).store, Some(window_id));
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let items = menu_items(&model::overflow_menu(&refs));
+    let (weak, window_id) = (shell.downgrade(), window_id.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(Some(choice)) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell.read(cx).store.windows.contains_key(&window_id)
+            || model::extension_profile(&shell.read(cx).store, Some(&window_id)) != profile
+        {
+            return;
+        };
+        if let Some(id) = choice.strip_prefix("open:")
+            && !window_extensions(cx, &shell.read(cx).store, &window_id)
+                .iter()
+                .any(|e| e.id == id)
+        {
+            return;
+        };
+        overflow_choice(&window_id, &choice, cx);
+    });
 }
 
 pub(super) fn overflow_choice(window_id: &str, choice: &str, cx: &mut App) {

@@ -14,7 +14,7 @@ use bay_runtime::site::controls::{
 use bay_runtime::site::{Popover, TabSite};
 use bay_state::store::NewTab;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div,
     img, prelude::*, px,
@@ -878,28 +878,46 @@ fn details(
             }
             let (shell, tab) = (shell.clone(), tab_id.to_owned());
             let current = settings.map(|s| s.value(p.kind).to_owned());
-            let button = value_button(
-                SharedString::from(format!("site-permission-{}", p.kind)),
-                theme,
-                permission_label(settings, p.kind),
-            )
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                // Not read yet, or a private window's, which the engine doesn't give.
-                let Some(current) = &current else {
-                    return;
-                };
-                let items: Vec<MenuItem> = p
-                    .choices
-                    .iter()
-                    .map(|v| {
-                        MenuItem::action(*v, model::choice_title(p.kind, v)).checked(current == v)
-                    })
-                    .collect();
-                if let Some(choice) = show_menu(&items) {
-                    super::set_permission(&shell, &tab, p.kind, &choice, cx);
-                }
-            });
+            let button =
+                value_button(
+                    SharedString::from(format!("site-permission-{}", p.kind)),
+                    theme,
+                    permission_label(settings, p.kind),
+                )
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    // Not read yet, or a private window's, which the engine doesn't give.
+                    let Some(current) = &current else {
+                        return;
+                    };
+                    let items: Vec<MenuItem> = p
+                        .choices
+                        .iter()
+                        .map(|v| {
+                            MenuItem::action(*v, model::choice_title(p.kind, v))
+                                .checked(current == v)
+                        })
+                        .collect();
+                    let Some((original_window, original_url)) = shell
+                        .read(cx)
+                        .store
+                        .tabs
+                        .get(&tab)
+                        .map(|t| (t.window_id.clone(), t.url.clone()))
+                    else {
+                        return;
+                    };
+                    let (weak, tab) = (shell.downgrade(), tab.clone());
+                    crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                        let Ok(Some(choice)) = answer else { return };
+                        let Some(shell) = weak.upgrade() else { return };
+                        if shell.read(cx).store.tabs.get(&tab).is_some_and(|t| {
+                            t.window_id == original_window && t.url == original_url
+                        }) {
+                            super::set_permission(&shell, &tab, p.kind, &choice, cx);
+                        }
+                    });
+                });
             col = col.child(
                 row(
                     SharedString::from(format!("site-permission-row-{}", p.kind)),
@@ -1119,9 +1137,32 @@ fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
             MenuItem::action("translate", title).symbol("translate"),
         );
     }
-    if let Some(choice) = show_menu(&items) {
-        run_more(shell, tab_id, &choice, cx);
-    }
+    let Some(tab_state) = shell.read(cx).store.tabs.get(tab_id) else {
+        return;
+    };
+    let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
+    else {
+        return;
+    };
+    let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell
+            .read(cx)
+            .store
+            .tabs
+            .get(&tab_id)
+            .is_some_and(|t| t.window_id == window_id && t.url == original_url)
+        {
+            return;
+        };
+        let (shell, tab_id) = (&shell, tab_id.as_str());
+        if let Some(choice) = choice {
+            run_more(shell, tab_id, &choice, cx);
+        }
+    });
 }
 
 /// A More menu item chosen.

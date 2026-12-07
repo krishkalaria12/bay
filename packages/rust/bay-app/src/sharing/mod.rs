@@ -58,7 +58,7 @@ pub fn share_collection(
 /// The pane's Split View menu (splitActions.ts): layout, ordering and the shared snapshot link.
 pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) {
     use bay_state::store::{MAX_SPLIT_PANES, OpenPane, SplitSide};
-    use bay_widgets::{MenuItem, show_menu};
+    use bay_widgets::MenuItem;
     let Some(split) = shell.read(cx).store.split_of(tab).cloned() else {
         return;
     };
@@ -133,35 +133,65 @@ pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) 
         MenuItem::separator(),
         MenuItem::action("close", "Close Pane"),
     ]);
-    let Some(choice) = show_menu(&items) else {
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window)
+    else {
         return;
     };
-    if choice == "share" {
-        return share_collection(shell, window, CollectionSource::Split(split.id), cx);
-    }
-    crate::app::update_store(shell, cx, |b| match choice.as_str() {
-        "add" | "bottom" => {
-            let side = match (horizontal, choice.as_str()) {
-                (true, "add") | (false, "bottom") => SplitSide::Right,
-                _ => SplitSide::Bottom,
-            };
-            let _ = b.open_split_pane(
-                window,
-                OpenPane {
-                    anchor_tab_id: Some(tab.to_owned()),
-                    side,
-                    ..Default::default()
-                },
-            );
+    let weak = shell.downgrade();
+    let (window, tab) = (window.to_owned(), tab.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window = window.as_str();
+        let tab = tab.as_str();
+        if !shell
+            .read(cx)
+            .store
+            .tabs
+            .get(tab)
+            .is_some_and(|t| t.window_id == window)
+        {
+            return;
+        };
+        if !shell
+            .read(cx)
+            .store
+            .split_of(tab)
+            .is_some_and(|s| s.id == split.id)
+        {
+            return;
+        };
+        let Some(choice) = choice else {
+            return;
+        };
+        if choice == "share" {
+            return share_collection(shell, window, CollectionSource::Split(split.id), cx);
         }
-        "left" => b.move_pane(tab, -1),
-        "right" => b.move_pane(tab, 1),
-        "flip" => b.flip_split(&split.id),
-        "convert" => b.toggle_split_orientation(&split.id),
-        "remove" => b.remove_tab_from_split(tab),
-        "separate" => b.separate_split(&split.id),
-        "close" => b.close_tab(tab),
-        _ => {}
+        crate::app::update_store(shell, cx, |b| match choice.as_str() {
+            "add" | "bottom" => {
+                let side = match (horizontal, choice.as_str()) {
+                    (true, "add") | (false, "bottom") => SplitSide::Right,
+                    _ => SplitSide::Bottom,
+                };
+                let _ = b.open_split_pane(
+                    window,
+                    OpenPane {
+                        anchor_tab_id: Some(tab.to_owned()),
+                        side,
+                        ..Default::default()
+                    },
+                );
+            }
+            "left" => b.move_pane(tab, -1),
+            "right" => b.move_pane(tab, 1),
+            "flip" => b.flip_split(&split.id),
+            "convert" => b.toggle_split_orientation(&split.id),
+            "remove" => b.remove_tab_from_split(tab),
+            "separate" => b.separate_split(&split.id),
+            "close" => b.close_tab(tab),
+            _ => {}
+        });
     });
 }
 

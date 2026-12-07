@@ -27,7 +27,7 @@ use bay_runtime::extensions::{
 use bay_runtime::settings_panes::extensions::remove_message;
 use bay_state::Browser;
 use bay_state::store::NewTab;
-use bay_widgets::{MenuItem, show_menu};
+use bay_widgets::MenuItem;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, BorrowAppContext, Entity, Global, Image, NativeView};

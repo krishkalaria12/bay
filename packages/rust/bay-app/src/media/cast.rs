@@ -4,7 +4,7 @@
 use bay_runtime::media::cast::CastSink;
 use bay_runtime::media::{CAPTURE_RED, CAST_PICKER_WIDTH};
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div, prelude::*, px,
     rgba,
@@ -194,21 +194,48 @@ fn sources_button(
                         .color(secondary),
                 ),
         )
-        .on_click(move |_, _, cx| {
-            let (shell, tab) = (shell.clone(), tab.clone());
-            // The menu runs AppKit's own loop: opened once this update is over.
-            cx.defer(move |cx| {
-                let items = [
-                    MenuItem::action("tab", "Cast Tab").checked(!screen),
-                    MenuItem::action("screen", "Cast Screen").checked(screen),
-                ];
-                if let Some(choice) = show_menu(&items) {
-                    shell.update(cx, |shell, cx| {
-                        let casts = &mut shell.media.state.casts;
-                        casts.set_screen(&tab, choice == "screen");
-                        shell.changed(cx);
-                    });
-                }
+        .on_click(move |_, window, cx| {
+            let items = vec![
+                MenuItem::action("tab", "Cast Tab").checked(!screen),
+                MenuItem::action("screen", "Cast Screen").checked(screen),
+            ];
+            let Some(original_window) = shell
+                .read(cx)
+                .store
+                .tabs
+                .get(&tab)
+                .map(|t| t.window_id.clone())
+            else {
+                return;
+            };
+            let dialog = shell
+                .read(cx)
+                .media
+                .state
+                .casts
+                .dialogs
+                .get(&tab)
+                .map(|d| d.id);
+            let (weak, tab) = (shell.downgrade(), tab.clone());
+            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                let Ok(Some(choice)) = answer else { return };
+                let Some(shell) = weak.upgrade() else { return };
+                if !shell
+                    .read(cx)
+                    .store
+                    .tabs
+                    .get(&tab)
+                    .is_some_and(|t| t.window_id == original_window)
+                {
+                    return;
+                };
+                shell.update(cx, |shell, cx| {
+                    if shell.media.state.casts.dialogs.get(&tab).map(|d| d.id) != dialog {
+                        return;
+                    };
+                    shell.media.state.casts.set_screen(&tab, choice == "screen");
+                    shell.changed(cx);
+                });
             });
         })
 }
@@ -391,25 +418,43 @@ pub fn cast_button(
                 shell.changed(cx);
             });
         })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |_, origin, cx| {
             cx.stop_propagation();
-            let (shell, window, routes) = (menu.clone(), menu_window.clone(), routes.clone());
-            cx.defer(move |cx| {
-                let mut items: Vec<MenuItem> = routes
-                    .iter()
-                    .map(|r| {
-                        let title = format!("Stop Casting to {}", r.sink);
-                        MenuItem::action(format!("stop:{}", r.id), title).symbol("stop.circle")
-                    })
-                    .collect();
-                items.push(MenuItem::separator());
-                items.push(MenuItem::action("open", "Cast…").symbol("tv.and.mediabox"));
-                let Some(choice) = show_menu(&items) else {
+            let profile =
+                bay_runtime::media::cast::cast_profile(&menu.read(cx).store, &menu_window);
+            let (weak, window) = (menu.downgrade(), menu_window.clone());
+            let mut items: Vec<MenuItem> = routes
+                .iter()
+                .map(|r| {
+                    let title = format!("Stop Casting to {}", r.sink);
+                    MenuItem::action(format!("stop:{}", r.id), title).symbol("stop.circle")
+                })
+                .collect();
+            items.push(MenuItem::separator());
+            items.push(MenuItem::action("open", "Cast…").symbol("tv.and.mediabox"));
+            crate::platform::menus::show(origin, items, cx, move |answer, cx| {
+                let Ok(Some(choice)) = answer else { return };
+                let Some(shell) = weak.upgrade() else { return };
+                if !shell.read(cx).store.windows.contains_key(&window)
+                    || bay_runtime::media::cast::cast_profile(&shell.read(cx).store, &window)
+                        != profile
+                {
                     return;
                 };
                 shell.update(cx, |shell, cx| {
                     match choice.strip_prefix("stop:") {
-                        Some(route) => super::stop_route(shell, route),
+                        Some(route) => {
+                            if shell
+                                .media
+                                .state
+                                .casts
+                                .routes_for(&shell.store, &window)
+                                .iter()
+                                .any(|r| r.id == route)
+                            {
+                                super::stop_route(shell, route);
+                            }
+                        }
                         None => super::toggle_cast(shell, Some(&window)),
                     }
                     shell.changed(cx);

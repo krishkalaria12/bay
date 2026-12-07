@@ -934,7 +934,7 @@ fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App
                     .active(|d| d.bg(color(&theme.tab_pressed)))
             })
             .child(div().truncate().child(SharedString::from(name)))
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 if private {
                     return;
                 }
@@ -949,9 +949,16 @@ fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App
                         })
                         .collect::<Vec<_>>()
                 };
-                if let Some(space) = bay_widgets::show_menu(&items) {
-                    update_store(&shell, cx, |b| b.switch_space(&id, &space));
-                }
+                let (weak, id) = (shell.downgrade(), id.clone());
+                crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                    let Ok(Some(space)) = answer else { return };
+                    let Some(shell) = weak.upgrade() else { return };
+                    if shell.read(cx).store.windows.contains_key(&id)
+                        && shell.read(cx).store.spaces.contains_key(&space)
+                    {
+                        update_store(&shell, cx, |b| b.switch_space(&id, &space));
+                    }
+                });
             })
     });
     let (shell, id) = (view.shell.clone(), view.id.clone());

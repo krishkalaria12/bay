@@ -16,7 +16,7 @@ use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, MenuItem, color, show_menu, virtual_list};
+use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
@@ -214,12 +214,28 @@ impl BookmarksPage {
             MenuItem::separator(),
             MenuItem::action("import", "Import Bookmarks…"),
         ];
-        match show_menu(&items).as_deref() {
-            Some("bookmark") => self.edit(None, false, cx),
-            Some("folder") => self.edit(None, true, cx),
-            Some("import") => crate::import::open(None, cx),
-            _ => {}
-        }
+        let Some(origin) =
+            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window_id)
+        else {
+            return;
+        };
+        let this = cx.weak_entity();
+        let space = self.space(cx);
+        let folder = self.folder.clone();
+        origin.show(items.into(), cx, move |answer, cx| {
+            let Ok(choice) = answer else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.space(cx) != space || this.folder != folder {
+                    return;
+                };
+                match choice.as_deref() {
+                    Some("bookmark") => this.edit(None, false, cx),
+                    Some("folder") => this.edit(None, true, cx),
+                    Some("import") => crate::import::open(None, cx),
+                    _ => {}
+                }
+            });
+        });
     }
 
     /// A row's menu (BookmarkRow menu).
@@ -260,51 +276,73 @@ impl BookmarksPage {
             BookmarkNode::Url { url, .. } => Some(url.clone()),
             BookmarkNode::Folder { .. } => None,
         };
-        let open = |mode| url.as_ref().map(|url| (url.clone(), mode));
-        let opening = match show_menu(&items).as_deref() {
-            Some("tab") => open(OpenMode::Foreground),
-            Some("window") => open(OpenMode::Window),
-            Some("incognito") => open(OpenMode::Incognito),
-            Some("split") => open(OpenMode::Split),
-            Some("copy") => {
-                if let Some(url) = &url {
-                    bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
-                }
-                None
-            }
-            Some("edit") => {
-                self.edit(Some(id), false, cx);
-                None
-            }
-            Some("openAll") => {
-                self.open_all(id, FolderMode::Tabs, cx);
-                None
-            }
-            Some("openAllWindow") => {
-                self.open_all(id, FolderMode::Window, cx);
-                None
-            }
-            Some("show") => {
-                if let Some(parent) = node.parent_id() {
-                    let parent = parent.to_owned();
-                    self.open_folder_view(&parent, cx);
-                }
-                None
-            }
-            Some("delete") => {
-                let ids = if self.selected.iter().any(|s| s == id) {
-                    self.selected.clone()
-                } else {
-                    vec![id.to_owned()]
-                };
-                self.remove(ids, cx);
-                None
-            }
-            _ => None,
+        let Some(origin) =
+            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window_id)
+        else {
+            return;
         };
-        if let Some((url, mode)) = opening {
-            open_from_page(&self.shell, &self.window_id, &url, mode, cx);
-        }
+        let this = cx.weak_entity();
+        let space = self.space(cx);
+        let folder = self.folder.clone();
+        let id = id.to_owned();
+        let selected = self.selected.clone();
+        origin.show(items, cx, move |answer, cx| {
+            let Ok(choice) = answer else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.space(cx) != space || this.folder != folder {
+                    return;
+                };
+                let id = id.as_str();
+                let Some(node) = this.shell.read(cx).store.bookmarks.nodes.get(id).cloned() else {
+                    return;
+                };
+                let open = |mode| url.as_ref().map(|url| (url.clone(), mode));
+                let opening = match choice.as_deref() {
+                    Some("tab") => open(OpenMode::Foreground),
+                    Some("window") => open(OpenMode::Window),
+                    Some("incognito") => open(OpenMode::Incognito),
+                    Some("split") => open(OpenMode::Split),
+                    Some("copy") => {
+                        if let Some(url) = &url {
+                            bay_widgets::copy_text(&bay_core::input::clean::clean_url(url), cx);
+                        }
+                        None
+                    }
+                    Some("edit") => {
+                        this.edit(Some(id), false, cx);
+                        None
+                    }
+                    Some("openAll") => {
+                        this.open_all(id, FolderMode::Tabs, cx);
+                        None
+                    }
+                    Some("openAllWindow") => {
+                        this.open_all(id, FolderMode::Window, cx);
+                        None
+                    }
+                    Some("show") => {
+                        if let Some(parent) = node.parent_id() {
+                            let parent = parent.to_owned();
+                            this.open_folder_view(&parent, cx);
+                        }
+                        None
+                    }
+                    Some("delete") => {
+                        let ids = if selected.iter().any(|s| s == id) {
+                            selected.clone()
+                        } else {
+                            vec![id.to_owned()]
+                        };
+                        this.remove(ids, cx);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some((url, mode)) = opening {
+                    open_from_page(&this.shell, &this.window_id, &url, mode, cx);
+                }
+            });
+        });
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, ids: &[String], cx: &mut Context<Self>) {
