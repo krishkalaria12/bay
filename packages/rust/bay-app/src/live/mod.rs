@@ -27,6 +27,7 @@ use bay_secrets::Secrets;
 use bay_state::Browser;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
@@ -41,11 +42,14 @@ const SAVE_AFTER: Duration = Duration::from_millis(800);
 /// closer together are looked at once.
 const WATCH_AFTER: Duration = Duration::from_millis(250);
 
+type SecretJob = Box<dyn FnOnce() + Send>;
+
 /// The live folders' state and what their refresh and connections keep.
 pub struct Model {
     pub state: LiveState,
     pub endpoints: Endpoints,
     secrets: Secrets,
+    secret_jobs: Option<UnboundedSender<SecretJob>>,
     /// The folders refreshing now: a second ask while one runs is the same refresh.
     running: HashSet<String>,
     refreshes: HashMap<String, AbortHandle>,
@@ -149,16 +153,6 @@ impl Model {
         format!("{prefix}-{:x}-{:x}", now(), self.next_id)
     }
 
-    /// An account's secret, from the secret store (a mock's apart from the real ones).
-    pub fn secret(&self, source: &str) -> Option<String> {
-        self.secrets.account(&self.endpoints.secret_account(source))
-    }
-
-    pub fn set_secret(&self, source: &str, secret: Option<&str>) -> bool {
-        self.secrets
-            .set_account(&self.endpoints.secret_account(source), secret)
-    }
-
     pub fn account_gen(&self, source: &str) -> u64 {
         self.account_gens.get(source).copied().unwrap_or(0)
     }
@@ -173,11 +167,13 @@ impl Model {
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mock = std::env::var("BAY_LIVE_MOCK").ok();
     let (wake, mut woken) = unbounded::<()>();
+    let (secret_tx, mut secret_rx) = unbounded::<SecretJob>();
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
             state: LiveState::load(read_doc().as_deref()),
             endpoints: Endpoints::with_mock(mock.as_deref()),
             secrets: Secrets::for_process(),
+            secret_jobs: Some(secret_tx),
             running: HashSet::new(),
             refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
@@ -192,6 +188,12 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             wake: Some(wake.clone()),
         })
     });
+    cx.spawn(async move |cx| {
+        while let Some(job) = secret_rx.next().await {
+            cx.background_executor().spawn(async move { job() }).await;
+        }
+    })
+    .detach();
     let mut seen = shell.read(cx).revision();
     cx.observe(shell, move |shell, cx| {
         let revision = shell.read(cx).revision();
@@ -368,30 +370,85 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
     }
 }
 
+/// Reads an account's secret off the UI thread through the FIFO secret queue.
+async fn read_secret(source: &str, cx: &AsyncApp) -> Option<String> {
+    let (secrets, account, tx) = with(|m| {
+        (
+            m.secrets.clone(),
+            m.endpoints.secret_account(source),
+            m.secret_jobs.clone(),
+        )
+    })?;
+    let (reply, answer) = oneshot::channel();
+    let job: SecretJob = Box::new(move || {
+        let _ = reply.send(secrets.account(&account));
+    });
+    if let Some(tx) = tx {
+        if tx.unbounded_send(job).is_ok() {
+            return answer.await.ok().flatten();
+        }
+        return None;
+    }
+    cx.background_executor().spawn(async move { job() }).await;
+    answer.await.ok().flatten()
+}
+
+/// Queues a secret-store write or delete off the UI thread in strict FIFO order.
+pub(super) fn queue_secret_write(
+    source: &str,
+    secret: Option<String>,
+    cx: &mut App,
+) -> Option<oneshot::Receiver<bool>> {
+    let (secrets, account, tx) = with(|m| {
+        (
+            m.secrets.clone(),
+            m.endpoints.secret_account(source),
+            m.secret_jobs.clone(),
+        )
+    })?;
+    let (reply, answer) = oneshot::channel();
+    let job: SecretJob = Box::new(move || {
+        let ok = secrets.set_account(&account, secret.as_deref());
+        let _ = reply.send(ok);
+    });
+    if let Some(tx) = tx {
+        let _ = tx.unbounded_send(job);
+    } else {
+        cx.background_executor()
+            .spawn(async move { job() })
+            .detach();
+    }
+    Some(answer)
+}
+
 /// What a source's fetch reaches: its secret, refreshed for Google Drive.
 async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> Option<String> {
-    let (secret, endpoints, client) = with(|m| {
+    let (generation, endpoints, client) = with(|m| {
         (
-            m.secret(source),
+            m.account_gen(source),
             m.endpoints.clone(),
             m.state.config.google_client_id.clone(),
         )
     })?;
-    let secret = secret?;
+    let secret = read_secret(source, cx).await?;
     if source != "gdrive" {
         return Some(secret);
     }
-    let generation = with(|m| m.account_gen(source))?;
+    if with(|m| m.account_gen(source)) != Some(generation) {
+        return None;
+    }
     match bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await {
         Ok((token, kept)) => {
             if let Some(kept) = kept {
-                cx.update(|_| {
-                    with(|m| {
-                        if m.account_gen(source) == generation {
-                            m.set_secret(source, Some(&kept));
-                        }
-                    })
+                let write = cx.update(|cx| {
+                    let current = with(|m| m.account_gen(source)) == Some(generation);
+                    current
+                        .then(|| queue_secret_write(source, Some(kept), cx))
+                        .flatten()
                 });
+                if let Some(write) = write {
+                    let _ = write.await;
+                }
             }
             Some(token)
         }

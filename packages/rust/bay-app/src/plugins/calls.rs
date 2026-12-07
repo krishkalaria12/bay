@@ -193,7 +193,7 @@ pub(super) async fn execute(
                 )
             }))
         }
-        Call::Settings => Ok(settings_of(manifest)),
+        Call::Settings => Ok(settings_of(manifest, cx).await),
         Call::StorageGet { key } => Ok(MODEL.with_borrow(|m| {
             m.saved
                 .storage

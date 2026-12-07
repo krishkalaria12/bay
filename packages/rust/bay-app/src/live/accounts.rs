@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bay_live::connect::{self, Connected, Poll};
 use bay_live::{LiveConfig, LiveError};
-use gpui::{App, ClipboardItem, Entity};
+use gpui::{App, AsyncApp, ClipboardItem, Entity};
 use serde_json::{Value, json};
 
 use super::http::{self, EngineHttp};
@@ -48,23 +48,42 @@ fn set_config(config: &mut LiveConfig, key: &str, value: String) {
 }
 
 /// Keeps what a connection gave back, unless the account was disconnected meanwhile.
-fn keep(source: &str, generation: u64, connected: Connected, cx: &mut App) -> Result<(), String> {
-    let kept = with(|m| {
-        if m.account_gen(source) != generation {
-            return Err(CANCELLED.to_owned());
-        }
-        if !m.set_secret(source, Some(&connected.secret)) {
-            return Err(format!("Couldn't write to {}", secret_store()));
-        }
-        for (key, value) in connected.config {
-            set_config(&mut m.state.config, key, value);
-        }
-        m.state.set_account(source, Some(connected.account));
-        Ok(())
+async fn keep(
+    source: &str,
+    generation: u64,
+    connected: Connected,
+    cx: &AsyncApp,
+) -> Result<(), String> {
+    let secret = connected.secret;
+    let config = connected.config;
+    let account = connected.account;
+    let write = cx.update(|cx| {
+        let current = with(|m| m.account_gen(source)) == Some(generation);
+        current
+            .then(|| super::queue_secret_write(source, Some(secret), cx))
+            .flatten()
+    });
+    let Some(write) = write else {
+        return Err(CANCELLED.to_owned());
+    };
+    if write.await != Ok(true) {
+        return Err(format!("Couldn't write to {}", secret_store()));
+    }
+    cx.update(|cx| {
+        let kept = with(|m| {
+            if m.account_gen(source) != generation {
+                return Err(CANCELLED.to_owned());
+            }
+            for (key, value) in config {
+                set_config(&mut m.state.config, key, value);
+            }
+            m.state.set_account(source, Some(account));
+            Ok(())
+        })
+        .unwrap_or_else(|| Err(CANCELLED.to_owned()));
+        super::change(cx, |_| ());
+        kept
     })
-    .unwrap_or_else(|| Err(CANCELLED.to_owned()));
-    super::change(cx, |_| ());
-    kept
 }
 
 fn secret_store() -> &'static str {
@@ -97,13 +116,11 @@ pub fn connect(
             }
             _ => Err(LiveError::other("Sign in with Google in its own sheet")),
         };
-        cx.update(|cx| {
-            let answer = match result {
-                Ok(connected) => keep(&source, generation, connected, cx),
-                Err(error) => Err(error.message),
-            };
-            done(answer, cx);
-        });
+        let answer = match result {
+            Ok(connected) => keep(&source, generation, connected, cx).await,
+            Err(error) => Err(error.message),
+        };
+        cx.update(|cx| done(answer, cx));
     })
     .detach();
 }
@@ -115,14 +132,20 @@ pub fn disconnect(source: &str, cx: &mut App) {
         if m.flow.as_ref().is_some_and(|f| f.source == source) {
             m.flow = None;
         }
-        if !m.set_secret(source, None) {
-            eprintln!(
-                "bay: couldn't reach {} to remove {source}'s secret",
-                secret_store()
-            );
-        }
         m.state.set_account(source, None);
     });
+    if let Some(write) = super::queue_secret_write(source, None, cx) {
+        let source = source.to_owned();
+        cx.spawn(async move |_| {
+            if write.await != Ok(true) {
+                eprintln!(
+                    "bay: couldn't reach {} to remove {source}'s secret",
+                    secret_store()
+                );
+            }
+        })
+        .detach();
+    }
     super::cancel_source_refreshes(source);
     http::cancel_source(source);
     super::change(cx, |_| ());
@@ -245,7 +268,7 @@ pub fn start_device_flow(shell: &Entity<Shell>, client_id: &str, cx: &mut App, d
                 Poll::Token(token) => {
                     let connected = connect::connect_github(&http, &endpoints, &token, now()).await;
                     break match connected {
-                        Ok(connected) => cx.update(|cx| keep("github", generation, connected, cx)),
+                        Ok(connected) => keep("github", generation, connected, cx).await,
                         Err(error) => Err(error.message),
                     };
                 }
@@ -331,7 +354,7 @@ pub fn sign_in_with_google(
                 )
                 .await
                 {
-                    Ok(connected) => cx.update(|cx| keep("gdrive", generation, connected, cx)),
+                    Ok(connected) => keep("gdrive", generation, connected, cx).await,
                     Err(error) => Err(error.message),
                 }
             }

@@ -11,7 +11,7 @@ pub mod panel;
 pub mod toolbar;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,7 @@ const NOTIFY_EVERY: Duration = Duration::from_secs(10);
 pub const HALTED: &str = "Bay turned plugins off for this release (Settings › Advanced says why)";
 
 type Answer = Result<Value, String>;
+type SecretJob = Box<dyn FnOnce() + Send>;
 
 /// A plugin in the plugins folder (PluginEntry).
 #[derive(Clone, Debug)]
@@ -79,6 +80,8 @@ struct Model {
     running: BTreeMap<String, Running>,
     generation: u64,
     halted: bool,
+    secret_jobs: Option<mpsc::UnboundedSender<SecretJob>>,
+    secret_gens: BTreeMap<(String, String), u64>,
 }
 
 thread_local! { static MODEL: RefCell<Model> = RefCell::default(); }
@@ -94,6 +97,17 @@ pub fn root() -> Option<PathBuf> {
 
 fn secret_account(plugin: &str, key: &str) -> String {
     format!("plugin:{plugin}:{key}")
+}
+
+fn enqueue_secret_job(job: SecretJob, cx: &mut App) {
+    let tx = MODEL.with_borrow(|m| m.secret_jobs.clone());
+    if let Some(tx) = tx {
+        let _ = tx.unbounded_send(job);
+    } else {
+        cx.background_executor()
+            .spawn(async move { job() })
+            .detach();
+    }
 }
 
 fn save(saved: &Saved) {
@@ -261,12 +275,20 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let saved = data_dir()
         .and_then(|d| d.read(host::DOC).ok().flatten())
         .map_or_else(Saved::default, |t| Saved::read(Some(&t)));
+    let (secret_tx, mut secret_rx) = mpsc::unbounded::<SecretJob>();
     MODEL.with_borrow_mut(|m| {
         m.shell = Some(shell.clone());
         m.saved = saved;
         m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
             || crate::kill_switches::off("plugins");
+        m.secret_jobs = Some(secret_tx);
     });
+    cx.spawn(async move |cx| {
+        while let Some(job) = secret_rx.next().await {
+            cx.background_executor().spawn(async move { job() }).await;
+        }
+    })
+    .detach();
     let (to, mut events) = mpsc::unbounded();
     services::subscribe("plugins", move |name, payload| {
         let _ = to.unbounded_send((name.to_owned(), payload));
@@ -384,8 +406,8 @@ fn on_message(id: &str, message: Message, cx: &mut App) {
 }
 
 /// A plugin's settings as it reads them: its defaults, what the person set, and its secrets (settingsOf).
-fn settings_of(manifest: &Manifest) -> Value {
-    let (mine, secrets) = MODEL.with_borrow(|m| {
+async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
+    let (mine, secrets, tx) = MODEL.with_borrow(|m| {
         (
             m.saved
                 .settings
@@ -397,16 +419,49 @@ fn settings_of(manifest: &Manifest) -> Value {
                 .get(&manifest.id)
                 .cloned()
                 .unwrap_or_default(),
+            m.secret_jobs.clone(),
         )
     });
-    let store = Secrets::for_process();
+    let secret_keys: Vec<(String, String)> = manifest
+        .settings
+        .iter()
+        .filter(|setting| setting.kind == "secret" && secrets.contains(&setting.key))
+        .map(|setting| {
+            (
+                setting.key.clone(),
+                secret_account(&manifest.id, &setting.key),
+            )
+        })
+        .collect();
+    let loaded_secrets: BTreeMap<String, String> = if secret_keys.is_empty() {
+        BTreeMap::new()
+    } else {
+        let store = Secrets::for_process();
+        let (reply, answer) = oneshot::channel();
+        let job: SecretJob = Box::new(move || {
+            let loaded = secret_keys
+                .into_iter()
+                .filter_map(|(key, account)| store.account(&account).map(|value| (key, value)))
+                .collect();
+            let _ = reply.send(loaded);
+        });
+        if let Some(tx) = tx {
+            if tx.unbounded_send(job).is_ok() {
+                answer.await.unwrap_or_default()
+            } else {
+                BTreeMap::new()
+            }
+        } else {
+            cx.background_executor().spawn(async move { job() }).await;
+            answer.await.unwrap_or_default()
+        }
+    };
     let mut values = Map::new();
     for setting in &manifest.settings {
         let value = if setting.kind == "secret" {
-            secrets
-                .contains(&setting.key)
-                .then(|| store.account(&secret_account(&manifest.id, &setting.key)))
-                .flatten()
+            loaded_secrets
+                .get(&setting.key)
+                .cloned()
                 .map_or(Value::Null, Value::String)
         } else {
             mine.get(&setting.key)
@@ -423,13 +478,20 @@ fn settings_changed(id: &str, cx: &mut App) {
         m.running
             .get(id)
             .filter(|p| p.ready)
-            .map(|p| p.manifest.clone())
+            .map(|p| (p.manifest.clone(), p.generation))
     });
-    if let Some(manifest) = live {
-        post(
-            id,
-            &json!({ "t": "event", "name": "settings", "data": settings_of(&manifest) }),
-        );
+    if let Some((manifest, generation)) = live {
+        let id = id.to_owned();
+        cx.spawn(async move |cx| {
+            let data = settings_of(&manifest, cx).await;
+            if current(&id, generation) {
+                post(
+                    &id,
+                    &json!({ "t": "event", "name": "settings", "data": data }),
+                );
+            }
+        })
+        .detach();
     }
     cx.refresh_windows();
 }
@@ -514,14 +576,41 @@ pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
 /// Removes a plugin, its files, settings, secrets and storage (deletePlugin).
 pub fn delete(id: &str, cx: &mut App) {
     stop_one(id, Status::Off, None);
-    let store = Secrets::for_process();
-    let saved = MODEL.with_borrow_mut(|m| {
-        for key in m.saved.secrets.get(id).into_iter().flatten() {
-            store.set_account(&secret_account(id, key), None);
+    let (accounts, saved) = MODEL.with_borrow_mut(|m| {
+        let mut keys: BTreeSet<String> = m
+            .saved
+            .secrets
+            .get(id)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        for (plugin_id, key) in m.secret_gens.keys() {
+            if plugin_id == id {
+                keys.insert(key.clone());
+            }
+        }
+        let mut accounts = Vec::with_capacity(keys.len());
+        for key in keys {
+            *m.secret_gens
+                .entry((id.to_owned(), key.clone()))
+                .or_default() += 1;
+            accounts.push(secret_account(id, &key));
         }
         m.saved.forget(id);
-        m.saved.clone()
+        (accounts, m.saved.clone())
     });
+    if !accounts.is_empty() {
+        let store = Secrets::for_process();
+        enqueue_secret_job(
+            Box::new(move || {
+                for account in accounts {
+                    store.set_account(&account, None);
+                }
+            }),
+            cx,
+        );
+    }
     save(&saved);
     if let Some(root) = root() {
         bay_plugins::files::remove(&root, id);
@@ -561,17 +650,47 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
     {
         return Err("No such secret".into());
     }
-    let secret = secret.filter(|s| !s.is_empty());
-    let stored = Secrets::for_process().set_account(&secret_account(id, key), secret);
-    if !stored {
-        return Err("Bay couldn't update the secret".into());
-    }
-    let saved = MODEL.with_borrow_mut(|m| {
-        m.saved.mark_secret(id, key, secret.is_some());
-        m.saved.clone()
+    let secret = secret.filter(|s| !s.is_empty()).map(str::to_owned);
+    let has_secret = secret.is_some();
+    let (id, key) = (id.to_owned(), key.to_owned());
+    let generation = MODEL.with_borrow_mut(|m| {
+        let slot = m.secret_gens.entry((id.clone(), key.clone())).or_default();
+        *slot += 1;
+        *slot
     });
-    save(&saved);
-    settings_changed(id, cx);
+    let account = secret_account(&id, &key);
+    let store = Secrets::for_process();
+    let (reply, answer) = oneshot::channel();
+    enqueue_secret_job(
+        Box::new(move || {
+            let stored = store.set_account(&account, secret.as_deref());
+            let _ = reply.send(stored);
+        }),
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if answer.await != Ok(true) {
+            eprintln!("bay: plugin {id}'s {key} wasn't kept: Bay couldn't update the secret");
+            cx.update(|cx| cx.refresh_windows());
+            return;
+        }
+        cx.update(|cx| {
+            let saved = MODEL.with_borrow_mut(|m| {
+                let current = m.secret_gens.get(&(id.clone(), key.clone())) == Some(&generation);
+                let exists = m.entries.iter().any(|e| e.manifest.id == id);
+                if !current || !exists {
+                    return None;
+                }
+                m.saved.mark_secret(&id, &key, has_secret);
+                Some(m.saved.clone())
+            });
+            if let Some(saved) = saved {
+                save(&saved);
+                settings_changed(&id, cx);
+            }
+        });
+    })
+    .detach();
     Ok(())
 }
 
