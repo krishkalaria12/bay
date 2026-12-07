@@ -323,6 +323,7 @@ pub struct Shell {
     pub store: Browser,
     windows: Windows,
     pages: Pages,
+    pending_offers: host::adoption::PendingOffers,
     saver: Option<Saver>,
     harness: Option<bay_dev::Harness>,
     /// When the harness last answered: it's polled quickly for a while after.
@@ -390,6 +391,7 @@ impl Shell {
             store,
             windows: Windows::default(),
             pages: Pages::default(),
+            pending_offers: Default::default(),
             saver: data
                 .as_ref()
                 .map(|dir| Saver::in_background(DataDir::new(dir))),
@@ -509,6 +511,10 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        for token in self.pending_offers.removed(&self.store) {
+            host::release_page_offer(&token);
+        }
+
         self.revision += 1;
         if self.sync_due {
             return;
@@ -1199,23 +1205,34 @@ impl Shell {
         );
         let Some(page) = page else {
             eprintln!("bay: the engine made no page for {}", spec.tab_id);
+            let tab = spec.tab_id;
+            let shell = cx.entity();
+            cx.defer(move |cx| {
+                shell.update(cx, |s, cx| {
+                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
+                        host::release_page_offer(&offer);
+                        s.changed(cx);
+                    }
+                });
+            });
             return;
         };
         host::recover_failed_page_mount(
             &page,
-            open.private_moves.iter().any(|m| m.tab == spec.tab_id),
+            open.private_moves.iter().any(|m| m.tab == spec.tab_id)
+                || self.pending_offers.contains(&spec.tab_id),
         );
         let native = open
             .handle
             .update(cx, |_, window, cx| host::attach_page(&page, window, cx));
-        match native {
+        let attached = match native {
             Ok(Ok(native)) => {
                 // Sites without a background of their own expect white (TabPageCard keeps the engine's canvas).
                 native.set_background(rgb(0xffffff), cx);
                 page.set_warm(spec.warm);
                 self.tokens.insert(token, spec.tab_id.clone());
                 self.live.insert(
-                    spec.tab_id,
+                    spec.tab_id.clone(),
                     Live {
                         page,
                         native,
@@ -1223,9 +1240,28 @@ impl Shell {
                         warm: spec.warm,
                     },
                 );
+                true
             }
-            Ok(Err(error)) => eprintln!("bay: the page view can't be shown: {error:#}"),
-            Err(error) => eprintln!("bay: the page's window is gone: {error:#}"),
+            Ok(Err(error)) => {
+                eprintln!("bay: the page view can't be shown: {error:#}");
+                false
+            }
+            Err(error) => {
+                eprintln!("bay: the page's window is gone: {error:#}");
+                false
+            }
+        };
+        if !attached {
+            let tab = spec.tab_id;
+            let shell = cx.entity();
+            cx.defer(move |cx| {
+                shell.update(cx, |s, cx| {
+                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
+                        host::release_page_offer(&offer);
+                        s.changed(cx);
+                    }
+                });
+            });
         }
     }
 
@@ -1494,13 +1530,20 @@ impl Shell {
                     if let Some(window) = self.store.tabs.get(&tab_id).map(|t| t.window_id.clone())
                     {
                         if name == "mountFailed" {
-                            if let Some(open) = self.open.get_mut(&window) {
+                            if let Some(offer) =
+                                self.pending_offers.reject(&mut self.store, &tab_id)
+                            {
+                                host::release_page_offer(&offer);
+                            } else if let Some(open) = self.open.get_mut(&window) {
                                 let moves = std::mem::take(&mut open.private_moves);
                                 host::adoption::restore(&mut self.store, &window, &moves);
                             }
                             self.changed(cx);
-                        } else if let Some(open) = self.open.get_mut(&window) {
-                            open.private_moves.retain(|m| m.tab != tab_id);
+                        } else {
+                            self.pending_offers.mounted(&tab_id);
+                            if let Some(open) = self.open.get_mut(&window) {
+                                open.private_moves.retain(|m| m.tab != tab_id);
+                            }
                         }
                     }
                     return;
@@ -1678,6 +1721,8 @@ impl Shell {
                     },
                 ) {
                     host::release_page_offer(&offer.adopt_id);
+                } else {
+                    self.pending_offers.track(&self.store, &offer.adopt_id);
                 }
             }
             Inbound::App(AppEvent::LittleBay) => {
@@ -2416,6 +2461,23 @@ struct Pending {
     private_moves: Vec<host::adoption::PrivateMove>,
 }
 
+fn failed_window(
+    shell: &Entity<Shell>,
+    id: &str,
+    moves: &[host::adoption::PrivateMove],
+    cx: &mut App,
+) {
+    shell.update(cx, |s, cx| {
+        for token in s
+            .pending_offers
+            .failed_window(&mut s.store, &mut s.windows, id, moves)
+        {
+            host::release_page_offer(&token);
+        }
+        s.changed(cx);
+    });
+}
+
 /// Opens the window outside the shell's update (GPUI draws its first frame, which reads the shell), then hands it to the
 /// shell, which makes its pages.
 fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
@@ -2442,12 +2504,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     };
     let Some(chrome) = chrome else {
         eprintln!("bay: the engine made no window for {}", spec.id);
-        if !private_moves.is_empty() {
-            shell.update(cx, |s, cx| {
-                host::adoption::restore(&mut s.store, &spec.id, &private_moves);
-                s.changed(cx);
-            });
-        }
+        failed_window(shell, &spec.id, &private_moves, cx);
         return;
     };
     chrome.place(spec.frame, spec.small.then_some(spec.small_size));
@@ -2467,12 +2524,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
             eprintln!("bay: GPUI couldn't draw in the engine's window: {error:#}");
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             chrome.close();
-            if !private_moves.is_empty() {
-                shell.update(cx, |s, cx| {
-                    host::adoption::restore(&mut s.store, &spec.id, &private_moves);
-                    s.changed(cx);
-                });
-            }
+            failed_window(shell, &spec.id, &private_moves, cx);
             return;
         }
     };

@@ -698,6 +698,11 @@ impl Browser {
         self.remove_tabs(&[id.to_owned()], true);
     }
 
+    /// Removes a provisional tab without offering a navigation that never opened for restore.
+    pub fn discard_tab(&mut self, id: &str) {
+        self.remove_tabs(&[id.to_owned()], false);
+    }
+
     /// Shows the tab: in `window_id`, else the window `window_for` picks.
     pub fn activate(&mut self, id: &str, window_id: Option<&str>) {
         let Some(tab) = self.tabs.get(id) else {

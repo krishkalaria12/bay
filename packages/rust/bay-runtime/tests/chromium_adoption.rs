@@ -336,3 +336,162 @@ fn external_open_into_an_existing_empty_private_frame_keeps_that_frame() {
     assert_eq!(tab.window_id, window);
     assert_eq!(b.windows.len(), 1);
 }
+
+#[test]
+fn expired_external_offer_preserves_the_existing_destination_and_other_pages() {
+    let mut b = browser();
+    let window = b.create_window(CreateWindow {
+        url: Some("https://working.test".into()),
+        ..Default::default()
+    });
+    let original = b.active_tab_id(&window, None).unwrap();
+    let mut windows = bay_runtime::Windows::default();
+    windows.plan(&b);
+    adoption::accept(
+        &mut b,
+        Offer {
+            source_window: Some(&window),
+            disposition: "foreground",
+            ..offer("expired")
+        },
+    );
+    let mut pending = adoption::PendingOffers::default();
+    pending.track(&b, "expired");
+    let tab = b
+        .tabs
+        .values()
+        .find(|t| t.adopt_id.as_deref() == Some("expired"))
+        .unwrap()
+        .id
+        .clone();
+    // This flag enables mount-failure reporting without detaching the adapter.
+    assert!(pending.contains(&tab));
+    assert_eq!(pending.reject(&mut b, &tab).as_deref(), Some("expired"));
+    assert!(pending.reject(&mut b, &tab).is_none());
+    assert!(b.tabs.contains_key(&original));
+    assert!(b.windows.contains_key(&window));
+    assert!(windows.is_open(&window));
+    assert!(b.closed_tabs.is_empty());
+}
+
+#[test]
+fn either_window_creation_failure_releases_all_offers_and_clears_the_planner() {
+    for private in [false, true] {
+        let mut b = browser();
+        let mut pending = adoption::PendingOffers::default();
+        adoption::accept(
+            &mut b,
+            Offer {
+                private,
+                ..offer("first")
+            },
+        );
+        pending.track(&b, "first");
+        adoption::accept(
+            &mut b,
+            Offer {
+                private,
+                source_offer: Some("first"),
+                disposition: "background",
+                ..offer("second")
+            },
+        );
+        pending.track(&b, "second");
+        let window = b
+            .tabs
+            .values()
+            .find(|t| t.adopt_id.as_deref() == Some("first"))
+            .unwrap()
+            .window_id
+            .clone();
+        let mut windows = bay_runtime::Windows::default();
+        windows.plan(&b);
+        assert!(windows.is_open(&window));
+        let mut released = pending.failed_window(&mut b, &mut windows, &window, &[]);
+        released.sort();
+        assert_eq!(released, ["first", "second"]);
+        assert!(!b.windows.contains_key(&window));
+        assert!(!windows.is_open(&window));
+        assert!(b.tabs.is_empty());
+        assert!(b.closed_tabs.is_empty());
+        assert!(windows.plan(&b).is_empty());
+        assert!(
+            pending
+                .failed_window(&mut b, &mut windows, &window, &[])
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn completed_or_removed_external_offers_have_one_terminal_owner() {
+    let mut b = browser();
+    let mut pending = adoption::PendingOffers::default();
+    adoption::accept(&mut b, offer("mounted"));
+    pending.track(&b, "mounted");
+    let tab = b
+        .tabs
+        .values()
+        .find(|t| t.adopt_id.as_deref() == Some("mounted"))
+        .unwrap()
+        .id
+        .clone();
+    pending.mounted(&tab);
+    b.remove_tab(&tab);
+    assert!(pending.removed(&b).is_empty());
+    adoption::accept(&mut b, offer("closed"));
+    pending.track(&b, "closed");
+    let tab = b
+        .tabs
+        .values()
+        .find(|t| t.adopt_id.as_deref() == Some("closed"))
+        .unwrap()
+        .id
+        .clone();
+    b.discard_tab(&tab);
+    assert_eq!(pending.removed(&b), ["closed"]);
+    assert!(pending.removed(&b).is_empty());
+}
+
+#[test]
+fn a_failed_private_popup_is_rejected_instead_of_restored_as_a_moved_tab() {
+    let mut b = browser();
+    let source = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://opener.test".into()),
+        ..Default::default()
+    });
+    let opener = b.active_tab_id(&source, None).unwrap();
+    adoption::accept(
+        &mut b,
+        Offer {
+            private: true,
+            source: Some(&opener),
+            disposition: "popup",
+            ..offer("popup")
+        },
+    );
+    let tab = b
+        .tabs
+        .values()
+        .find(|t| t.adopt_id.as_deref() == Some("popup"))
+        .unwrap()
+        .clone();
+    let mut pending = adoption::PendingOffers::default();
+    pending.track(&b, "popup");
+    let mut windows = bay_runtime::Windows::default();
+    windows.plan(&b);
+    let moves = [PrivateMove {
+        tab: tab.id.clone(),
+        source: source.clone(),
+        has_page: false,
+    }];
+    assert_eq!(
+        pending.failed_window(&mut b, &mut windows, &tab.window_id, &moves),
+        ["popup"]
+    );
+    assert!(b.tabs.contains_key(&opener));
+    assert!(!b.tabs.contains_key(&tab.id));
+    assert!(windows.is_open(&source));
+    assert!(!windows.is_open(&tab.window_id));
+}
