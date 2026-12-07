@@ -20,10 +20,11 @@ mod vault;
 mod worker;
 
 pub use adapters::SavedLogin;
+pub use bay_secrets::SecretError;
 pub use doc::{DataTypes, ProfileLink};
 pub use engine::{
-    Found, KeyStore, LOCKED, PhraseOutcome, RESET, RemoteProfile, RemoteTab, RemoteTabs, Setup,
-    SyncStatus, SyncUi, SyncedDevice,
+    Found, KEYRING_LOCKED, KEYRING_UNAVAILABLE, KeyStore, LOCKED, PhraseOutcome, RESET,
+    RemoteProfile, RemoteTab, RemoteTabs, Setup, SyncStatus, SyncUi, SyncedDevice,
 };
 pub use folder::{FolderInfo, Folders};
 pub use host::{Host, StoreWork, computer_name, is_local_relay, on_store};

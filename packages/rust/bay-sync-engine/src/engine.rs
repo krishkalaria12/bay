@@ -37,6 +37,10 @@ use crate::mirror::MirrorTransport;
 use crate::vault::{FolderTransport, Vault};
 
 pub const LOCKED: &str = "Enter your recovery phrase to keep syncing on this device.";
+pub const KEYRING_LOCKED: &str =
+    "Your secret store is locked. Unlock it to keep syncing on this device.";
+pub const KEYRING_UNAVAILABLE: &str =
+    "Your secret store is unavailable. Existing sync files have been preserved.";
 pub const RESET: &str = "This device is out of sync. Sync may have been reset from another device.";
 const METADATA: &str =
     "Couldn't read the saved sync metadata. Existing sync files have been preserved.";
@@ -129,14 +133,14 @@ pub enum PhraseOutcome {
 
 /// Where the chain's key is kept: the Keychain, or a test instance's data folder (SyncKeyStore).
 pub trait KeyStore: Send + Sync {
-    fn load(&self, account: &str) -> Option<Vec<u8>>;
+    fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError>;
     fn save(&self, account: &str, secret: &[u8]) -> bool;
     fn delete(&self, account: &str);
 }
 
 impl KeyStore for bay_secrets::Secrets {
-    fn load(&self, account: &str) -> Option<Vec<u8>> {
-        self.sync_key(account)
+    fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError> {
+        self.try_sync_key(account)
     }
 
     fn save(&self, account: &str, secret: &[u8]) -> bool {
@@ -276,8 +280,8 @@ impl Engine {
         let Some(device) = self.doc.device_id.clone() else {
             return false;
         };
-        if !self.unlock(&device) {
-            self.publish(Some(SyncStatus::Locked), Some(Some(LOCKED.into())));
+        if let Err(error) = self.unlock(&device) {
+            self.publish(Some(SyncStatus::Locked), Some(Some(error.into())));
             return false;
         }
         match self.load_state() {
@@ -316,14 +320,22 @@ impl Engine {
         }
     }
 
-    fn unlock(&mut self, account: &str) -> bool {
-        let entropy = self.setup.keys.load(account);
-        match entropy.and_then(|e| <[u8; 32]>::try_from(e.as_slice()).ok()) {
-            Some(entropy) => {
-                self.keys = Some(Arc::new(SyncKeys::new(entropy)));
-                true
+    fn unlock(&mut self, account: &str) -> Result<(), &'static str> {
+        match self.setup.keys.load(account) {
+            Ok(Some(mut bytes)) => {
+                let entropy = <[u8; 32]>::try_from(bytes.as_slice());
+                zeroize::Zeroize::zeroize(&mut bytes);
+                match entropy {
+                    Ok(entropy) => {
+                        self.keys = Some(Arc::new(SyncKeys::new(entropy)));
+                        Ok(())
+                    }
+                    Err(_) => Err(LOCKED),
+                }
             }
-            None => false,
+            Ok(None) | Err(bay_secrets::SecretError::Invalid) => Err(LOCKED),
+            Err(bay_secrets::SecretError::Locked) => Err(KEYRING_LOCKED),
+            Err(bay_secrets::SecretError::Unavailable) => Err(KEYRING_UNAVAILABLE),
         }
     }
 

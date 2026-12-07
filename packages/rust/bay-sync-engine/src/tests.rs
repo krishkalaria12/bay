@@ -11,9 +11,13 @@ use serde_json::{Value, json};
 
 use crate::adapters::SavedLogin;
 use crate::doc::{JOURNAL_FILE, STATE_FILE, SYNC_DOC, SyncDoc};
-use crate::engine::{Engine, KeyStore, LOCKED, PhraseOutcome, RESET, Setup, SyncStatus, SyncUi};
+use crate::engine::{
+    Engine, KEYRING_LOCKED, KEYRING_UNAVAILABLE, KeyStore, LOCKED, PhraseOutcome, RESET, Setup,
+    SyncStatus, SyncUi,
+};
 use crate::folder::Folders;
 use crate::host::{Host, StoreWork};
+use bay_secrets::SecretError;
 
 struct TestHost {
     store: Mutex<Browser>,
@@ -63,15 +67,22 @@ impl Host for TestHost {
 }
 
 #[derive(Default)]
-struct MemoryKeys(Mutex<HashMap<String, Vec<u8>>>);
+struct MemoryKeys {
+    keys: Mutex<HashMap<String, Vec<u8>>>,
+    load_error: Mutex<Option<SecretError>>,
+    deletes: Mutex<Vec<String>>,
+}
 
 impl KeyStore for MemoryKeys {
-    fn load(&self, account: &str) -> Option<Vec<u8>> {
-        self.0.lock().unwrap().get(account).cloned()
+    fn load(&self, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+        if let Some(error) = *self.load_error.lock().unwrap() {
+            return Err(error);
+        }
+        Ok(self.keys.lock().unwrap().get(account).cloned())
     }
 
     fn save(&self, account: &str, secret: &[u8]) -> bool {
-        self.0
+        self.keys
             .lock()
             .unwrap()
             .insert(account.into(), secret.to_vec());
@@ -79,7 +90,8 @@ impl KeyStore for MemoryKeys {
     }
 
     fn delete(&self, account: &str) {
-        self.0.lock().unwrap().remove(account);
+        self.deletes.lock().unwrap().push(account.into());
+        self.keys.lock().unwrap().remove(account);
     }
 }
 
@@ -282,7 +294,7 @@ fn without_its_key_a_device_is_locked_until_the_phrase_is_entered() {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, folder) = pair(root.path());
     let words = a.words();
-    a.keys.0.lock().unwrap().clear();
+    a.keys.keys.lock().unwrap().clear();
     assert!(!a.restart(root.path()));
     assert_eq!(a.ui().status, SyncStatus::Locked);
     assert_eq!(a.ui().error.as_deref(), Some(LOCKED));
@@ -322,7 +334,7 @@ fn leaving_and_deleting_the_data_resets_the_other_device() {
     assert!(!b.ui().enabled);
     // Leaving keeps the folder and what syncs.
     assert_eq!(b.ui().folder.as_deref(), Some(folder.as_str()));
-    assert!(b.keys.0.lock().unwrap().is_empty());
+    assert!(b.keys.keys.lock().unwrap().is_empty());
     a.cycle();
     assert_eq!(a.ui().status, SyncStatus::Reset);
     assert_eq!(a.ui().error.as_deref(), Some(RESET));
@@ -426,7 +438,7 @@ fn a_test_instance_cant_use_icloud_drive() {
         .join("Library/Mobile Documents/com~apple~CloudDocs/Bay Sync");
     assert!(a.engine.turn_on(&icloud.to_string_lossy()).is_err());
     assert!(!icloud.exists());
-    assert!(a.keys.0.lock().unwrap().is_empty());
+    assert!(a.keys.keys.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -479,4 +491,86 @@ fn a_phone_joins_by_comparing_digits_and_receives_the_same_chain_key() {
         Poll::Joined(entropy) => assert_eq!(Some(*entropy), device.engine.entropy()),
         other => panic!("phone did not join: {other:?}"),
     }
+}
+
+#[test]
+fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    let saved_doc = a.file(SYNC_DOC);
+    let saved_state = a.file(STATE_FILE);
+    let saved_journal = a.file(JOURNAL_FILE);
+    let saved_keys = a.keys.keys.lock().unwrap().clone();
+    assert!(!saved_keys.is_empty());
+
+    *a.keys.load_error.lock().unwrap() = Some(SecretError::Locked);
+    assert!(!a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Locked);
+    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_LOCKED));
+    assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
+
+    // A transient locked keyring must never overwrite sync files or delete the key.
+    a.engine.save();
+    a.cycle();
+    a.engine.prepare_quit().unwrap();
+    assert_eq!(a.file(SYNC_DOC), saved_doc);
+    assert_eq!(a.file(STATE_FILE), saved_state);
+    assert_eq!(a.file(JOURNAL_FILE), saved_journal);
+    assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
+    assert!(a.keys.deletes.lock().unwrap().is_empty());
+
+    // Once the keyring is unlocked, sync resumes with the preserved state.
+    *a.keys.load_error.lock().unwrap() = None;
+    assert!(a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Starting);
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    assert_eq!(a.ui().devices.len(), 2);
+}
+
+#[test]
+fn an_unavailable_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    let saved_doc = a.file(SYNC_DOC);
+    let saved_state = a.file(STATE_FILE);
+    let saved_journal = a.file(JOURNAL_FILE);
+    let saved_keys = a.keys.keys.lock().unwrap().clone();
+
+    *a.keys.load_error.lock().unwrap() = Some(SecretError::Unavailable);
+    assert!(!a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Locked);
+    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_UNAVAILABLE));
+    assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
+
+    a.engine.save();
+    a.cycle();
+    a.engine.prepare_quit().unwrap();
+    assert_eq!(a.file(SYNC_DOC), saved_doc);
+    assert_eq!(a.file(STATE_FILE), saved_state);
+    assert_eq!(a.file(JOURNAL_FILE), saved_journal);
+    assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
+    assert!(a.keys.deletes.lock().unwrap().is_empty());
+
+    // Once the store becomes available again, sync resumes cleanly.
+    *a.keys.load_error.lock().unwrap() = None;
+    assert!(a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Starting);
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    assert_eq!(a.ui().devices.len(), 2);
+}
+
+#[test]
+fn an_invalid_stored_key_locks_for_recovery_without_overwriting_state() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, _, _) = pair(root.path());
+    let saved_state = a.file(STATE_FILE);
+
+    *a.keys.load_error.lock().unwrap() = Some(SecretError::Invalid);
+    assert!(!a.restart(root.path()));
+    assert_eq!(a.ui().status, SyncStatus::Locked);
+    assert_eq!(a.ui().error.as_deref(), Some(LOCKED));
+    a.engine.save();
+    assert_eq!(a.file(STATE_FILE), saved_state);
 }
