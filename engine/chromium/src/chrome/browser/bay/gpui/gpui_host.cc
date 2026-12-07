@@ -2,6 +2,7 @@
 #include "chrome/browser/bay/gpui/gpui_host.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "base/check.h"
@@ -540,7 +541,43 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
   // A regular frame hosts pages from several profiles through BrowserFor.
   // Mount loads each page's exact profile; frame creation never blocks on it.
   options.Set("profile", params.incognito ? Text(params.profile) : "");
-  options.Set("kind", params.small ? "small" : "browser");
+  const uint32_t kind =
+      params.struct_size >= offsetof(nncore_gpui_window_params, kind) +
+                                sizeof(params.kind)
+          ? params.kind
+          : NNCORE_GPUI_WINDOW_KIND_BROWSER;
+  const char* native_kind = nullptr;
+  switch (kind) {
+    case NNCORE_GPUI_WINDOW_KIND_BROWSER:
+      native_kind = params.small ? "small" : "browser";
+      break;
+    case NNCORE_GPUI_WINDOW_KIND_SETTINGS:
+      native_kind = "settings";
+      break;
+    case NNCORE_GPUI_WINDOW_KIND_IMPORT:
+      native_kind = "import";
+      break;
+    default:
+      return nullptr;
+  }
+  if (kind != NNCORE_GPUI_WINDOW_KIND_BROWSER &&
+      (params.incognito || params.small ||
+       (params.struct_size >= offsetof(nncore_gpui_window_params, adopt_id) +
+                                  sizeof(params.adopt_id) &&
+        (!Text(params.handoff_key).empty() || !Text(params.adopt_id).empty()))))
+    return nullptr;
+  double min_width = 0;
+  double min_height = 0;
+  if (params.struct_size >= offsetof(nncore_gpui_window_params, min_height) +
+                                sizeof(params.min_height)) {
+    min_width = params.min_width;
+    min_height = params.min_height;
+    if (!std::isfinite(min_width) || !std::isfinite(min_height) ||
+        min_width < 0 || min_height < 0 || min_width > 100000 ||
+        min_height > 100000)
+      return nullptr;
+  }
+  options.Set("kind", native_kind);
   options.Set("incognito", !!params.incognito);
   options.Set("focus", false);
   options.Set("title", Text(params.title));
@@ -571,8 +608,13 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
     native->Close();
     return nullptr;
   }
-  if (params.has_frame)
-    native->Place(&params.frame, 0, 0);
+  native->SetMinimumSize(min_width, min_height);
+  if (params.has_frame) {
+    if (kind != NNCORE_GPUI_WINDOW_KIND_BROWSER && !params.frame.has_origin)
+      native->Place(nullptr, params.frame.width, params.frame.height);
+    else
+      native->Place(&params.frame, 0, 0);
+  }
   return native.get();
 }
 uint64_t Host::AddReply(HostWindow* window,

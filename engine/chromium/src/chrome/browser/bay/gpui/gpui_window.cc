@@ -67,6 +67,10 @@ class InputView final : public views::Textfield {
     SetBackground(nullptr);
     SetAccessibleName(u"Bay");
   }
+  gfx::Size GetMinimumSize() const override {
+    return owner_->minimum_size_.IsEmpty() ? views::Textfield::GetMinimumSize()
+                                          : owner_->minimum_size_;
+  }
   void OnPaint(gfx::Canvas*) override {}
   void OnBoundsChanged(const gfx::Rect&) override {
     owner_->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
@@ -375,6 +379,7 @@ HostWindow::~HostWindow() {
   Detach();
 }
 bool HostWindow::Initialize(BrowserWindowInterface* browser) {
+  close_target_ = browser ? browser->GetWeakPtr() : nullptr;
   auto* shell = WebUIBrowserWindow::FromBrowser(browser);
   if (!shell || !shell->widget())
     return false;
@@ -461,13 +466,28 @@ void HostWindow::Detach() {
   delegate_.detached(delegate_.context);
 }
 void HostWindow::Close() {
-  if (detached_)
+  if (closing_)
     return;
   closing_ = true;
-  auto browser = browser_;
+  auto browser = close_target_;
+  close_target_ = {};
   Detach();
-  if (browser)
+  // IDs can be reused after native destruction. Never close a replacement.
+  if (browser && WindowRegistry::Get().Find(id_) == browser.get())
     WindowRegistry::Get().Close(id_);
+}
+void HostWindow::SetMinimumSize(double width, double height) {
+  if (!widget_ || (width <= 0 && height <= 0))
+    return;
+  minimum_size_ = gfx::Size(static_cast<int>(std::ceil(width)),
+                            static_cast<int>(std::ceil(height)));
+  auto* parent = widget_->GetClientContentsView();
+  // The native frame queries ClientView -> contents -> InputView minimum size.
+  auto layout = std::make_unique<views::FillLayout>();
+  layout->SetMinimumSizeEnabled(true);
+  parent->SetLayoutManager(std::move(layout));
+  parent->PreferredSizeChanged();
+  widget_->OnSizeConstraintsChanged();
 }
 bool HostWindow::Matches(BrowserWindowInterface* browser) const {
   return browser_.get() == browser;
@@ -643,6 +663,8 @@ void HostWindow::Notify(uint32_t events) {
   delegate_.state(delegate_.context, events, &state);
 }
 void HostWindow::OnWidgetDestroying(views::Widget*) {
+  closing_ = true;
+  close_target_ = {};
   Notify(NNCORE_GPUI_WINDOW_EVENT_CLOSED);
   Detach();
 }

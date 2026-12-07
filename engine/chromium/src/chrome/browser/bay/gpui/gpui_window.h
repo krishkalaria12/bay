@@ -18,6 +18,7 @@
 #include "ui/compositor/compositor_animation_observer.h"
 #include "ui/events/event_handler.h"
 #include "ui/events/event_rewriter.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/widget/widget_observer.h"
 
 class BrowserWindowInterface;
@@ -61,6 +62,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   nncore_gpui_window_state State() const;
   bool Command(uint32_t command);
   void SetTitle(const std::string& title);
+  void SetMinimumSize(double width, double height);
   void SetOpacity(float opacity);
   void SetTextInput(const nncore_gpui_text_input& input);
   void RequestFrame();
@@ -113,6 +115,9 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   const std::string id_;
   nncore_gpui_window_delegate delegate_;
   base::WeakPtr<BrowserWindowInterface> browser_;
+  // Composition detach must not lose an owned utility's exact native close target.
+  base::WeakPtr<BrowserWindowInterface> close_target_;
+  gfx::Size minimum_size_;
   raw_ptr<views::Widget> widget_ = nullptr;
   raw_ptr<InputView> root_ = nullptr;
   raw_ptr<ui::EventSource> event_source_ = nullptr;

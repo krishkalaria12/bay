@@ -343,6 +343,13 @@ typedef struct nncore_gpui_window_delegate {
                        uint64_t generation);
 } nncore_gpui_window_delegate;
 
+// Classification only. The host still supplies the creation authority.
+enum {
+  NNCORE_GPUI_WINDOW_KIND_BROWSER = 0,  // legacy browser/small behavior
+  NNCORE_GPUI_WINDOW_KIND_SETTINGS = 1,
+  NNCORE_GPUI_WINDOW_KIND_IMPORT = 2,
+};
+
 typedef struct nncore_gpui_window_params {
   uint32_t struct_size;
   nncore_gpui_str id;       // the app's window id
@@ -356,6 +363,10 @@ typedef struct nncore_gpui_window_params {
   // profile. Empty strings create a fresh isolated private context.
   nncore_gpui_str handoff_key;
   nncore_gpui_str adopt_id;
+  // Optional utility tail after the supported 112- and 144-byte prefixes.
+  uint32_t kind;
+  double min_width;   // native minimum content size in DIPs; zero is unspecified
+  double min_height;
 } nncore_gpui_window_params;
 
 enum {
