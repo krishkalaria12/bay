@@ -316,7 +316,15 @@ mod tests {
             }
         ));
         let window2 = b2.windows.values().next().unwrap();
-        assert_eq!(window2.frame.map(|f| [f[2].0, f[3].0]), Some([500., 360.]));
+        assert_eq!(window2.frame, None);
+        assert_eq!(window2.size.map(|s| s.map(|n| n.0)), Some([500., 360.]));
+        let mut windows = bay_runtime::Windows::default();
+        let ops = windows.plan(&b2);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            bay_runtime::WindowOp::Open(spec)
+                if spec.frame.is_none() && spec.size == Some([500., 360.])
+        )));
     }
 
     #[test]

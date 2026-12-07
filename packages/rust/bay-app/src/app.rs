@@ -2654,7 +2654,14 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         failed_window(shell, &spec.id, &private_moves, cx);
         return;
     };
-    chrome.place(spec.frame, spec.small.then_some(spec.small_size));
+    let centered = if spec.small {
+        Some(spec.small_size)
+    } else if spec.frame.is_none() {
+        spec.size.map(Some)
+    } else {
+        None
+    };
+    chrome.place(spec.frame, centered);
     chrome.set_title(&spec.title);
     if let Some((profile, neighbours)) = &profile {
         chrome.set_profile(profile, neighbours);

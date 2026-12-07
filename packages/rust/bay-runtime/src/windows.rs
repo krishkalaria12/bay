@@ -15,6 +15,8 @@ pub struct WindowSpec {
     pub small_size: Option<[f64; 2]>,
     /// macOS's global frame (origin bottom-left); none for a window to cascade from the frontmost one.
     pub frame: Option<[f64; 4]>,
+    /// Requested content/window size when no origin frame is supplied (e.g. size-only popups).
+    pub size: Option<[f64; 2]>,
     pub title: String,
     /// Made key once it shows.
     pub focus: bool,
@@ -124,6 +126,7 @@ impl Windows {
                         small,
                         small_size: small.then(|| little_bay_size(b)).flatten(),
                         frame: placement(w),
+                        size: window_size(w),
                         title: title.clone(),
                         focus: Some(id) == focused.as_ref(),
                     }));
@@ -222,6 +225,12 @@ fn placement(w: &bay_state::model::BrowserWindow) -> Option<[f64; 4]> {
     w.frame
         .map(|f| f.map(|v| v.0))
         .filter(|f| f[2] > 0.0 && f[3] > 0.0)
+}
+
+fn window_size(w: &bay_state::model::BrowserWindow) -> Option<[f64; 2]> {
+    w.size
+        .map(|s| s.map(|v| v.0))
+        .filter(|s| s[0] > 0.0 && s[1] > 0.0)
 }
 
 fn little_bay_size(b: &Browser) -> Option<[f64; 2]> {
