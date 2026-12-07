@@ -182,6 +182,15 @@ impl Windows {
             b.close_window(id);
         }
     }
+
+    /// The native host detached unexpectedly (e.g. GPU reset): drop the open host record while leaving the store's
+    /// window intact so the next [`Self::plan`] reopens it cleanly.
+    pub fn detached(&mut self, id: &str) {
+        self.open.retain(|w| w.id != id);
+        if self.focused.as_deref() == Some(id) {
+            self.focused = None;
+        }
+    }
 }
 
 /// The window's profile, and its neighbours' (the spaces before and after its own) for a swipe (WindowProfile.tsx).
@@ -357,5 +366,28 @@ mod pointer_tests {
         assert_eq!(window_under_pointer(&b, &source, 500., 21.), None);
         b.windows.get_mut(&target).unwrap().incognito = true;
         assert_eq!(window_under_pointer(&b, &source, 820., 21.), None);
+    }
+
+    #[test]
+    fn detached_window_keeps_store_state_and_plans_reopen() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let id = b.create_window(CreateWindow::default());
+        let mut windows = Windows::default();
+        assert!(
+            windows
+                .plan(&b)
+                .iter()
+                .any(|op| matches!(op, WindowOp::Open(spec) if spec.id == id))
+        );
+        assert!(windows.is_open(&id));
+        windows.detached(&id);
+        assert!(!windows.is_open(&id));
+        assert!(b.windows.contains_key(&id));
+        assert!(
+            windows
+                .plan(&b)
+                .iter()
+                .any(|op| matches!(op, WindowOp::Open(spec) if spec.id == id))
+        );
     }
 }

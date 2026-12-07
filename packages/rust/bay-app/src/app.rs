@@ -358,6 +358,7 @@ pub struct Shell {
     windows: Windows,
     pages: Pages,
     pending_offers: host::adoption::PendingOffers,
+    renderer_recovery: host::adoption::RendererRecovery,
     saver: Option<Saver>,
     harness: Option<bay_dev::Harness>,
     /// When the harness last answered: it's polled quickly for a while after.
@@ -426,6 +427,7 @@ impl Shell {
             windows: Windows::default(),
             pages: Pages::default(),
             pending_offers: Default::default(),
+            renderer_recovery: Default::default(),
             saver: data
                 .as_ref()
                 .map(|dir| Saver::in_background(DataDir::new(dir))),
@@ -1185,6 +1187,7 @@ impl Shell {
             self.page_op(op, cx);
         }
         for id in closes {
+            self.renderer_recovery.forget(&id);
             if let Some(open) = self.open.remove(&id) {
                 self.lights.remove(&id);
                 let _ = open
@@ -1824,6 +1827,8 @@ impl Shell {
                         source_offer: offer.source_offer.as_deref(),
                         source_window: offer.source_window.as_deref(),
                         disposition: &offer.disposition,
+                        frame: offer.frame,
+                        size: offer.size,
                     },
                 ) {
                     host::release_page_offer(&offer.adopt_id);
@@ -1896,6 +1901,7 @@ impl Shell {
             }
             WindowEventKind::Frame => self.windows.moved(&mut self.store, &id, event.frame),
             WindowEventKind::Close => {
+                self.renderer_recovery.forget(&id);
                 // Its pages close with it (the store unloads its tabs); its GPUI window goes now.
                 if let Some(open) = self.open.remove(&id) {
                     self.lights.remove(&id);
@@ -1904,6 +1910,41 @@ impl Shell {
                         .update(cx, |_, window, _| window.remove_window());
                 }
                 self.windows.closed(&mut self.store, &id, self.quitting);
+            }
+            WindowEventKind::RendererLost => {
+                // Only recover a window that is still open in the app; intentional closes remove
+                // `self.open` first. Park live pages so their Chromium WebContents survive the
+                // fresh host/renderer creation, up to a bounded retry budget.
+                let Some(open) = self.open.remove(&id) else {
+                    return;
+                };
+                self.lights.remove(&id);
+                let recover = !self.quitting
+                    && self.store.windows.contains_key(&id)
+                    && self.renderer_recovery.allow(&id, std::time::Instant::now());
+                if recover {
+                    let tabs: Vec<String> = self
+                        .live
+                        .keys()
+                        .filter(|tab_id| self.pages.window_of(tab_id) == Some(id.as_str()))
+                        .cloned()
+                        .collect();
+                    for tab_id in &tabs {
+                        host::prepare_transfer(tab_id);
+                    }
+                    let _ = open
+                        .handle
+                        .update(cx, |_, window, _| window.remove_window());
+                    open.chrome.close();
+                    self.windows.detached(&id);
+                } else {
+                    self.renderer_recovery.forget(&id);
+                    let _ = open
+                        .handle
+                        .update(cx, |_, window, _| window.remove_window());
+                    open.chrome.close();
+                    self.windows.closed(&mut self.store, &id, self.quitting);
+                }
             }
             // Its close button: a private window with tabs asks first (lib/windowClose.ts requestClose).
             WindowEventKind::CloseRequest => {

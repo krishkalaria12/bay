@@ -398,8 +398,11 @@ impl HostedWindowHost for Adapter {
         if self.chrome.is_auxiliary() {
             // This adapter owns the utility frame. Close before detaching composition.
             self.chrome.clone().close();
-        } else if let Some(h) = engine::host() {
-            unsafe { h.window_detach.unwrap()(h.host, self.chrome.native()) };
+        } else {
+            self.chrome.emit_renderer_lost();
+            if let Some(h) = engine::host() {
+                unsafe { h.window_detach.unwrap()(h.host, self.chrome.native()) };
+            }
         }
     }
 }
@@ -467,6 +470,20 @@ impl shell::WindowListener for Adapter {
             // expected when a frame is accepted before the queued task runs.
             handle.observe_native_pointer(generation, input, |_| {});
         }
+    }
+    fn file_drop(&self, event: shell::FileDrop) {
+        let position = point(px(event.x), px(event.y));
+        let drop = match event.kind {
+            ffi::FILE_DROP_ENTERED => FileDropEvent::Entered {
+                position,
+                paths: ExternalPaths(event.paths.into()),
+            },
+            ffi::FILE_DROP_PENDING => FileDropEvent::Pending { position },
+            ffi::FILE_DROP_SUBMIT => FileDropEvent::Submit { position },
+            ffi::FILE_DROP_EXITED => FileDropEvent::Exited,
+            _ => return,
+        };
+        self.input(PlatformInput::FileDrop(drop));
     }
     fn wheel(&self, e: ffi::WheelEvent) {
         let delta = if e.unit == ffi::WHEEL_PIXELS {
@@ -643,6 +660,9 @@ impl shell::WindowListener for Adapter {
         if self.chrome.is_auxiliary() {
             // Native detach may follow a compositor failure while its frame still exists.
             self.chrome.clone().close();
+        } else if !self.detached.get() {
+            // Host-initiated detach (e.g. compositor shutdown) before GPUI detached.
+            self.chrome.emit_renderer_lost();
         }
         self.detached.set(true);
         if let Some(h) = self.handle() {

@@ -14,7 +14,7 @@ pub type WindowFrame = [f64; 4];
 pub type WindowSize = [f64; 2];
 
 /// What the app hears from the native host.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AppEvent {
     /// A quit was requested. Save before answering with the host's quit reply.
     Quit,
@@ -38,7 +38,7 @@ pub enum AppEvent {
 }
 
 /// A Chrome-created page. `adopt_id` preserves the WebContents, opener and POST body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PageOffer {
     pub adopt_id: String,
     pub url: String,
@@ -50,6 +50,10 @@ pub struct PageOffer {
     pub source_offer: Option<String>,
     pub source_window: Option<String>,
     pub disposition: String,
+    /// Requested popup frame `[x, y, width, height]` in bottom-left DIPs, when known.
+    pub frame: Option<WindowFrame>,
+    /// Requested popup size `[width, height]` in DIPs when screen origin is unavailable.
+    pub size: Option<WindowSize>,
 }
 impl PageOffer {
     pub fn decode(json: &str) -> Option<Self> {
@@ -65,6 +69,25 @@ impl PageOffer {
         {
             return None;
         }
+        let frame = value["frame"].as_array().and_then(|arr| {
+            if arr.len() != 4 {
+                return None;
+            }
+            let rect = [
+                arr[0].as_f64()?,
+                arr[1].as_f64()?,
+                arr[2].as_f64()?,
+                arr[3].as_f64()?,
+            ];
+            (rect.iter().all(|v| v.is_finite()) && rect[2] > 0. && rect[3] > 0.).then_some(rect)
+        });
+        let size = value["size"].as_array().and_then(|arr| {
+            if arr.len() != 2 {
+                return None;
+            }
+            let dims = [arr[0].as_f64()?, arr[1].as_f64()?];
+            (dims.iter().all(|v| v.is_finite()) && dims[0] > 0. && dims[1] > 0.).then_some(dims)
+        });
         Some(Self {
             adopt_id: adopt_id.to_owned(),
             url: value["url"].as_str()?.to_owned(),
@@ -83,6 +106,8 @@ impl PageOffer {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
             disposition: disposition.to_owned(),
+            frame,
+            size,
         })
     }
 }
@@ -133,6 +158,8 @@ pub enum WindowEventKind {
     CloseRequest,
     FullscreenEntered,
     FullscreenExited,
+    /// The hosted GPUI renderer or compositor detached unexpectedly; the app may recover the window.
+    RendererLost,
 }
 
 /// A window report, with the host's native frame converted to [`WindowFrame`].
@@ -366,5 +393,28 @@ mod page_offer_tests {
         ] {
             assert_eq!(PageOffer::decode(json), None);
         }
+    }
+    #[test]
+    fn offers_decode_valid_popup_frame_and_size_and_ignore_invalid_geometry() {
+        let with_frame = PageOffer::decode(
+            r#"{"adoptId":"bay-tab:f1","url":"https://example.test","profile":"","incognito":false,"disposition":"popup","frame":[10,20,640,480]}"#,
+        )
+        .unwrap();
+        assert_eq!(with_frame.frame, Some([10., 20., 640., 480.]));
+        assert_eq!(with_frame.size, None);
+
+        let with_size = PageOffer::decode(
+            r#"{"adoptId":"bay-tab:s1","url":"https://example.test","profile":"","incognito":false,"disposition":"popup","size":[500,360]}"#,
+        )
+        .unwrap();
+        assert_eq!(with_size.frame, None);
+        assert_eq!(with_size.size, Some([500., 360.]));
+
+        let invalid_geo = PageOffer::decode(
+            r#"{"adoptId":"bay-tab:b1","url":"https://example.test","profile":"","incognito":false,"disposition":"popup","frame":[0,0,0,480],"size":[-10,200]}"#,
+        )
+        .unwrap();
+        assert_eq!(invalid_geo.frame, None);
+        assert_eq!(invalid_geo.size, None);
     }
 }

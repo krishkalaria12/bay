@@ -21,6 +21,8 @@ fn offer(id: &str) -> Offer<'_> {
         source_offer: None,
         source_window: None,
         disposition: "window",
+        frame: None,
+        size: None,
     }
 }
 #[test]

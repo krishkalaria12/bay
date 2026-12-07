@@ -150,6 +150,16 @@ pub struct AppEvent {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct FileDropEvent {
+    pub struct_size: u32,
+    pub kind: u32,
+    pub x: f32,
+    pub y: f32,
+    pub paths: *const Str,
+    pub path_count: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct WindowDelegate {
     pub abi_version: u32,
     pub struct_size: u32,
@@ -169,6 +179,7 @@ pub struct WindowDelegate {
     pub ime_edit: Option<unsafe extern "C" fn(*mut c_void, *const ImeEdit)>,
     pub key_dispatch: Option<unsafe extern "C" fn(*mut c_void, *const KeyEvent, u64)>,
     pub page_pointer: Option<unsafe extern "C" fn(*mut c_void, *const PointerEvent, u64)>,
+    pub file_drop: Option<unsafe extern "C" fn(*mut c_void, *const FileDropEvent)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -318,6 +329,10 @@ pub const IME_SELECT: u32 = 1;
 pub const IME_REPLACE: u32 = 2;
 pub const IME_MARK: u32 = 3;
 pub const IME_UNMARK: u32 = 4;
+pub const FILE_DROP_ENTERED: u32 = 1;
+pub const FILE_DROP_PENDING: u32 = 2;
+pub const FILE_DROP_SUBMIT: u32 = 3;
+pub const FILE_DROP_EXITED: u32 = 4;
 pub const APP_QUIT: u32 = 1;
 pub const APP_REOPEN: u32 = 2;
 pub const APP_ACTIVE: u32 = 3;
@@ -370,8 +385,10 @@ const _: () = {
     assert!(std::mem::offset_of!(WindowParams, kind) == 144);
     assert!(std::mem::offset_of!(WindowParams, min_width) == 152);
     assert!(std::mem::offset_of!(WindowParams, min_height) == 160);
-    assert!(size_of::<WindowDelegate>() == 136);
+    assert!(size_of::<FileDropEvent>() == 32);
+    assert!(size_of::<WindowDelegate>() == 144);
     assert!(std::mem::offset_of!(WindowDelegate, page_pointer) == 128);
+    assert!(std::mem::offset_of!(WindowDelegate, file_drop) == 136);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
     assert!(size_of::<HostApi>() == 272);

@@ -39,6 +39,14 @@ pub struct ImeEdit {
     pub selection: Option<std::ops::Range<usize>>,
     pub text: String,
 }
+/// A native OS file drag/drop event copied out of the ABI's borrowed strings.
+#[derive(Clone, Debug)]
+pub struct FileDrop {
+    pub kind: u32,
+    pub x: f32,
+    pub y: f32,
+    pub paths: Vec<std::path::PathBuf>,
+}
 /// A listener must enqueue entity access; synchronous hit testing uses immutable state only.
 pub trait WindowListener {
     fn state(&self, state: ffi::WindowState);
@@ -49,6 +57,7 @@ pub trait WindowListener {
     fn focused(&self, id: u64);
     fn pointer(&self, event: ffi::PointerEvent);
     fn page_pointer(&self, event: ffi::PointerEvent, generation: u64);
+    fn file_drop(&self, _event: FileDrop) {}
     fn wheel(&self, event: ffi::WheelEvent);
     fn key(&self, event: KeyEvent, reply: Option<u64>);
     fn dispatch_key(&self, event: KeyEvent, token: u64);
@@ -178,6 +187,7 @@ impl ChromeWindow {
             ime_edit: Some(ime_edit),
             key_dispatch: Some(key_dispatch),
             page_pointer: Some(page_pointer),
+            file_drop: Some(file_drop),
         };
         let native = unsafe { h.window_create.unwrap()(h.host, params, &delegate) };
         if native.is_null() {
@@ -303,6 +313,23 @@ impl ChromeWindow {
             unsafe { h.reply_key.unwrap()(h.host, self.native(), token, handled.into()) };
         }
     }
+    /// Reports an unexpected renderer/composition detach so the app can recover this window.
+    pub fn emit_renderer_lost(&self) {
+        if self.0.auxiliary {
+            return;
+        }
+        let id = self.0.id.clone();
+        let frame = self.frame();
+        defer(move || {
+            if let Some(sink) = WINDOW_SINK.with_borrow(Clone::clone) {
+                sink(WindowEvent {
+                    window_id: id,
+                    kind: WindowEventKind::RendererLost,
+                    frame,
+                });
+            }
+        });
+    }
     pub fn set_profile(&self, _profile: &str, _neighbours: &[String]) {
         // Each page mount loads and retains its exact Chrome profile through WindowRegistry.
     }
@@ -407,6 +434,28 @@ unsafe extern "C" fn focused(c: *mut c_void, id: u64) {
 unsafe extern "C" fn page_pointer(c: *mut c_void, e: *const ffi::PointerEvent, generation: u64) {
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
         l.page_pointer(unsafe { *e }, generation);
+    }
+}
+unsafe extern "C" fn file_drop(c: *mut c_void, e: *const ffi::FileDropEvent) {
+    if e.is_null() || unsafe { *e.cast::<u32>() } < size_of::<ffi::FileDropEvent>() as u32 {
+        return;
+    }
+    let e = unsafe { *e };
+    let paths = if e.paths.is_null() || e.path_count == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(e.paths, e.path_count) }
+            .iter()
+            .map(|path| std::path::PathBuf::from(unsafe { path.to_string() }))
+            .collect()
+    };
+    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
+        l.file_drop(FileDrop {
+            kind: e.kind,
+            x: e.x,
+            y: e.y,
+            paths,
+        });
     }
 }
 unsafe extern "C" fn pointer(c: *mut c_void, e: *const ffi::PointerEvent) {
@@ -677,6 +726,32 @@ impl PageView {
                 host.page_unmount.unwrap()(host.host, window.native(), lease);
             }
         }
+    }
+    /// Activates this page's tab in its owning Chrome browser window.
+    pub fn activate(&self) -> bool {
+        let mount = self
+            .0
+            .mount
+            .borrow()
+            .as_ref()
+            .map(|(w, _, lease)| (w.clone(), *lease));
+        let Some((w, lease)) = mount else {
+            return false;
+        };
+        let Some(h) = host() else {
+            return false;
+        };
+        unsafe { h.page_activate.unwrap()(h.host, w.native(), lease) != 0 }
+    }
+    /// The device scale factor of the window hosting this page, or 1.0 until attached.
+    pub fn backing_scale(&self) -> f64 {
+        self.0
+            .mount
+            .borrow()
+            .as_ref()
+            .map(|(w, _, _)| f64::from(w.state().scale_factor))
+            .filter(|scale| scale.is_finite() && *scale > 0.)
+            .unwrap_or(1.)
     }
     pub fn call(
         &self,

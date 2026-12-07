@@ -1,8 +1,10 @@
 //! Store changes for pages Chrome already owns. No navigation is replayed here.
 use bay_state::{
-    Browser,
+    Browser, JsNumber,
     store::{CreateWindow, DEFAULT_SPACE_ID, NewTab},
 };
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub(crate) struct Offer<'a> {
     pub id: &'a str,
@@ -13,6 +15,8 @@ pub(crate) struct Offer<'a> {
     pub source_offer: Option<&'a str>,
     pub source_window: Option<&'a str>,
     pub disposition: &'a str,
+    pub frame: Option<[f64; 4]>,
+    pub size: Option<[f64; 2]>,
 }
 
 /// Accepts the token into the exact source context, or a new matching window.
@@ -86,6 +90,14 @@ pub(crate) fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
             id
         }))
     };
+    let frame = offer
+        .frame
+        .filter(|f| f.iter().all(|v| v.is_finite()) && f[2] > 0. && f[3] > 0.)
+        .map(|f| f.map(JsNumber));
+    let size = offer
+        .size
+        .filter(|s| s.iter().all(|v| v.is_finite()) && s[0] > 0. && s[1] > 0.)
+        .map(|s| s.map(JsNumber));
     b.create_window(CreateWindow {
         space_id: space,
         incognito: offer.private,
@@ -95,6 +107,8 @@ pub(crate) fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
             .map(|w| w.space_id.clone()),
         url: Some(offer.url.into()),
         adopt_id: Some(offer.id.into()),
+        frame,
+        size,
         background: offer.disposition == "background",
         ..Default::default()
     });
@@ -223,5 +237,98 @@ impl PendingOffers {
             }
         });
         tokens
+    }
+}
+
+/// Bounded per-window recovery budget after GPU or compositor detach.
+#[derive(Default)]
+pub(crate) struct RendererRecovery {
+    attempts: HashMap<String, (Instant, u8)>,
+}
+
+impl RendererRecovery {
+    const WINDOW: Duration = Duration::from_secs(30);
+    const MAX_ATTEMPTS: u8 = 3;
+
+    pub(crate) fn allow(&mut self, window_id: &str, now: Instant) -> bool {
+        let entry = self
+            .attempts
+            .entry(window_id.to_owned())
+            .or_insert((now, 0));
+        if now.saturating_duration_since(entry.0) >= Self::WINDOW {
+            *entry = (now, 1);
+            return true;
+        }
+        if entry.1 >= Self::MAX_ATTEMPTS {
+            return false;
+        }
+        entry.1 += 1;
+        true
+    }
+
+    pub(crate) fn forget(&mut self, window_id: &str) {
+        self.attempts.remove(window_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_offer_preserves_requested_frame_and_size() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        assert!(accept(
+            &mut b,
+            Offer {
+                id: "bay-tab:p1",
+                url: "https://example.com/popup",
+                profile: "",
+                private: false,
+                source: None,
+                source_offer: None,
+                source_window: None,
+                disposition: "popup",
+                frame: Some([120., 80., 640., 480.]),
+                size: None,
+            }
+        ));
+        let window = b.windows.values().next().unwrap();
+        assert_eq!(
+            window.frame.map(|f| f.map(|n| n.0)),
+            Some([120., 80., 640., 480.])
+        );
+
+        let mut b2 = Browser::new(bay_state::store::resolve_typed);
+        assert!(accept(
+            &mut b2,
+            Offer {
+                id: "bay-tab:p2",
+                url: "https://example.com/popup2",
+                profile: "",
+                private: false,
+                source: None,
+                source_offer: None,
+                source_window: None,
+                disposition: "popup",
+                frame: None,
+                size: Some([500., 360.]),
+            }
+        ));
+        let window2 = b2.windows.values().next().unwrap();
+        assert_eq!(window2.frame.map(|f| [f[2].0, f[3].0]), Some([500., 360.]));
+    }
+
+    #[test]
+    fn renderer_recovery_bounds_retries_within_window_and_resets_after_cooldown() {
+        let mut recovery = RendererRecovery::default();
+        let start = Instant::now();
+        assert!(recovery.allow("w1", start));
+        assert!(recovery.allow("w1", start + Duration::from_secs(1)));
+        assert!(recovery.allow("w1", start + Duration::from_secs(2)));
+        assert!(!recovery.allow("w1", start + Duration::from_secs(3)));
+        assert!(recovery.allow("w1", start + Duration::from_secs(31)));
+        recovery.forget("w1");
+        assert!(recovery.allow("w1", start + Duration::from_secs(31)));
     }
 }

@@ -46,8 +46,8 @@ mod chromium {
         });
     }
 
-    pub(crate) fn backing_scale(_page: &PageView) -> f64 {
-        1.
+    pub(crate) fn backing_scale(page: &PageView) -> f64 {
+        page.backing_scale()
     }
 
     fn file_base64(path: &str) -> Option<String> {
