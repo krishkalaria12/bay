@@ -86,6 +86,11 @@ fn answered<T: Send + 'static>(
 }
 
 /// Shows a sheet; the ones that draw the key ask for it.
+/// A queued menu choice still matches the pane it was offered on: Sync on or off as it was, and no sheet opened since.
+fn still_offered(view: &SettingsWindow, enabled: bool) -> bool {
+    view.pane_state.sync_sheet.is_none() && crate::sync::ui().enabled == enabled
+}
+
 pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWindow>) {
     probe::clear();
     let sheet = match name {
@@ -393,10 +398,16 @@ fn off(
                             cx,
                             move |answer, cx| {
                                 let Ok(choice) = answer else { return };
-                                let _ = this.update(cx, |view, cx| match choice.as_deref() {
-                                    Some("new") => turn_on(view, cx),
-                                    Some("phrase") => show(view, "phrase", cx),
-                                    _ => {}
+                                let _ = this.update(cx, |view, cx| {
+                                    // The menu waited; act only while Sync is still off with no sheet up.
+                                    if !still_offered(view, false) {
+                                        return;
+                                    }
+                                    match choice.as_deref() {
+                                        Some("new") => turn_on(view, cx),
+                                        Some("phrase") => show(view, "phrase", cx),
+                                        _ => {}
+                                    }
                                 });
                             },
                         );
@@ -496,6 +507,8 @@ fn advanced(info_exists: bool, window: &Window, cx: &mut Context<SettingsWindow>
     crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
         let _ = this.update(cx, |view, cx| match choice.as_deref() {
+            // The menu waited; act only while Sync is still on with no sheet up.
+            _ if !still_offered(view, true) => {}
             Some("kit") => show(view, "kit", cx),
             Some("copy") => crate::sync::kit::copy_words(cx),
             Some("now") => {
