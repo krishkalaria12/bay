@@ -2775,7 +2775,6 @@ try {
     // A → B, then the tab goes with its window, or by itself from Chrome's side, at once; reopened, Back reaches A.
     // Its Chrome TabRestoreService entry has to carry the app's key before the close starts (nn_tab_restore_tag on
     // attach and each new NavigationEntry), not from the app's teardown that comes after.
-    const shell = "globalThis.expo.modules.BayShell";
     const s = (expr) => evalApp(`const s = nn.store.getState(); return ${expr}`);
 
     const toB = async (tabId, tag) => {
@@ -2848,6 +2847,16 @@ try {
       return evalApp(`return globalThis.expo.modules.BayCEF.devWindow(${number}, "close-button")`);
     };
 
+    // The in-window dialog a window is showing (Dia's, not the system's): its title, or null.
+    const dialogOf = (windowId) =>
+      evalApp(`return nn.dialogs.getState().requests.find((r) => r.windowId === ${JSON.stringify(windowId)})?.options.title ?? null`);
+
+    // Its action button: the dialog is dequeued as its host does, then the close goes on.
+    const answerDialog = (windowId) =>
+      evalApp(
+        `const s = nn.dialogs.getState(); const r = s.requests.find((r) => r.windowId === ${JSON.stringify(windowId)}); if (!r) return null; nn.dialogs.setState((x) => ({ requests: x.requests.filter((y) => y.id !== r.id) })); r.resolve({ confirmed: true, suppressed: false }); return true`,
+      );
+
     const warn = await s(`s.settings.warnBeforeClosingWindow`);
     const results = {};
 
@@ -2855,15 +2864,12 @@ try {
       results.appCommand = await windowCase("r1", (w) => evalApp(`nn.store.getState().closeWindow("${w}"); return true`));
       // Closing a main window doesn't warn, however many tabs it shows: they're its space's and stay. A private window's go.
       await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: true }); return true`);
-      await evalApp(
-        `globalThis.__nnConfirm = ${shell}.confirm; ${shell}.confirm = (o) => { globalThis.__nnAsked = o.title; return Promise.resolve({ confirmed: true, suppressed: false }); }; return true`,
-      );
       results.noCloseWarning = await windowCase("r2", async (w, tabId) => {
         await evalApp(`nn.store.getState().newTab("${w}", { url: "${base}/c?r2", background: true }); return true`);
         await sleep(300);
         await closeButton(tabId);
       });
-      const asked = await evalApp(`return globalThis.__nnAsked ?? null`);
+      const asked = await evalApp(`return nn.dialogs.getState().requests.length`);
 
       if (asked) throw new Error(`closing a main window asked: ${asked}`);
       const secret = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/a?private-close" })`);
@@ -2872,9 +2878,11 @@ try {
       await until("its view", () => evalApp(`return !!nn.webviews.get("${secretTab}") || null`), 15000);
       await sleep(500);
       await closeButton(secretTab);
-      await until("the private window's close warning", () => evalApp(`return globalThis.__nnAsked ?? null`), 5000);
+      const warning = await until("the private window's close warning", () => dialogOf(secret), 5000);
+
+      if (warning !== "Close 2 tabs?") throw new Error(`the private close warning says "${warning}"`);
+      await answerDialog(secret);
       await until("the private window closed", async () => !(await s(`!!s.windows["${secret}"]`)), 10000);
-      await evalApp(`${shell}.confirm = globalThis.__nnConfirm; return true`);
       results.nativeClose = await windowCase("r3", async (w, tabId) => {
         await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: false }); return true`);
         await sleep(300);
@@ -2944,9 +2952,9 @@ try {
         }
       })();
     } finally {
-      await evalApp(
-        `if (globalThis.__nnConfirm) ${shell}.confirm = globalThis.__nnConfirm; nn.store.getState().updateSettings({ warnBeforeClosingWindow: ${warn} }); nn.actions.switchToTab("${first.id}"); return true`,
-      ).catch(() => null);
+      await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: ${warn} }); nn.actions.switchToTab("${first.id}"); return true`).catch(
+        () => null,
+      );
     }
 
     const failed = Object.entries(results).filter(([, r]) => !r.canGoBack || !r.back?.startsWith("/a?"));
