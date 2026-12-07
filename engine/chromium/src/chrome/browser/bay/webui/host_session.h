@@ -16,6 +16,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "bay/core/nn_shell_menu_types.h"
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 
@@ -106,6 +107,10 @@ class HostSession final {
                              const base::ListValue& args,
                              Response& response);
   DesktopServices& desktop_services();
+  using MenuActionFactory =
+      base::RepeatingCallback<nncore::ShellMenuActions(const HostContext&)>;
+  void SetMenuActionFactory(MenuActionFactory factory);
+  void CancelMenu();
   // Trusted browser/native-window drop ingress. Retains only this session's
   // latest OS paths for a single acceptDrop within two minutes. No document is
   // required; service JSON cannot create a grant. False for an expired parent.
@@ -138,6 +143,7 @@ class HostSession final {
   base::RepeatingClosure host_info_changed_;
   base::WeakPtr<content::WebContents> document_;
   std::unique_ptr<DesktopServices> desktop_services_;
+  MenuActionFactory menu_action_factory_;
   std::unique_ptr<HttpService> http_service_;
   std::set<uint64_t> page_leases_;
   std::unique_ptr<BrowserServices> browser_services_;

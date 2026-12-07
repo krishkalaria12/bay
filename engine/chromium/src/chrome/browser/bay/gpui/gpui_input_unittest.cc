@@ -128,6 +128,25 @@ TEST(GpuiInputTest, HandledKeysDropTheirCharsButNotKeyUps) {
   EXPECT_FALSE(keys.Follow({"later"}));
 }
 
+TEST(GpuiInputTest, AMenuConsumedKeyDropsItsCharsUntilTheNextKey) {
+  HeldKeys<Key> keys;
+  const auto alt_f = keys.Offer({"alt-f"});
+  keys.Follow({"f-char"});
+  keys.Follow({"f-up", true});
+  const auto next = keys.Offer({"g"});
+  keys.Follow({"g-char"});
+  EXPECT_TRUE(keys.Answer(alt_f, false));
+  EXPECT_TRUE(keys.Answer(next, false));
+  // GPUI declined Alt+F; the bar took it after Pop returned it for the page.
+  auto first = keys.Pop([](const Key& key) { return key.up; });
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->first.name, "alt-f");
+  EXPECT_TRUE(first->second);
+  keys.ConsumeFollowers();
+  EXPECT_EQ(Drain(keys), (std::vector<std::pair<std::string, bool>>{
+                             {"f-up", true}, {"g", true}, {"g-char", true}}));
+}
+
 TEST(GpuiInputTest, LateDuplicateAndClearedAnswersAreRejected) {
   HeldKeys<Key> keys;
   const auto token = keys.Offer({"x"});

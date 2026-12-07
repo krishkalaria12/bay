@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -15,7 +16,9 @@
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/composition_host.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
+#include "chrome/browser/bay/gpui/native_menu_bar.h"
 #include "chrome/browser/bay/webui/host_session.h"
+#include "chrome/browser/bay/webui/shell_ui_options.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_placement.h"
 #include "chrome/browser/bay/webui/window_registry.h"
@@ -26,6 +29,7 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/aura/client/focus_client.h"
 #include "ui/aura/window.h"
@@ -38,6 +42,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
 
@@ -53,6 +58,46 @@ double PrimaryHeight() {
   auto* screen = display::Screen::Get();
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
 }
+
+// Preserve FillLayout's per-axis minimum sizing while reserving native menu
+// height above GPUI. Composition, hit testing and pointer conversion all use
+// the resulting content view bounds, including the non-global Wayland path.
+class MenuContentLayout final : public views::FillLayout {
+ public:
+  MenuContentLayout(views::View* content, views::View* menu)
+      : content_(content), menu_(menu) {
+    SetMinimumSizeEnabled(true);
+  }
+  gfx::Size GetMinimumSize(const views::View* host) const override {
+    auto size = content_->GetMinimumSize();
+    size.Enlarge(host->GetInsets().width(),
+                 host->GetInsets().height() + MenuHeight());
+    return size;
+  }
+
+ private:
+  int MenuHeight() const {
+    return menu_ && menu_->GetVisible()
+               ? menu_->GetPreferredSize({}).height()
+               : 0;
+  }
+  views::ProposedLayout CalculateProposedLayout(
+      const views::SizeBounds& bounds) const override {
+    auto layout = views::FillLayout::CalculateProposedLayout(bounds);
+    const int height = MenuHeight();
+    for (auto& child : layout.child_layouts) {
+      if (child.child_view == content_) {
+        child.bounds.Inset(gfx::Insets::TLBR(height, 0, 0, 0));
+      } else if (child.child_view == menu_) {
+        child.bounds.set_height(height);
+      }
+      child.available_size = views::SizeBounds(child.bounds.size());
+    }
+    return layout;
+  }
+  raw_ptr<views::View> content_;
+  raw_ptr<views::View> menu_;
+};
 }  // namespace
 
 // Textfield supplies the platform's TextInputClient registration and native IME
@@ -394,10 +439,17 @@ bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   event_source_ = widget_->GetNativeWindow()->GetHost()->GetEventSource();
   event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
-  parent->SetLayoutManager(std::make_unique<views::FillLayout>());
   root_ = parent->AddChildView(std::make_unique<InputView>(*this));
-  root_->SetBoundsRect(parent->GetLocalBounds());
+  LayoutContent();
   session_ = std::make_unique<HostSession>(HostContext::ForWindow(*browser));
+  // Popups from this window's ShellUI share the bar's standard actions.
+  session_->SetMenuActionFactory(base::BindRepeating(
+      [](base::WeakPtr<HostWindow> self, const HostContext& context) {
+        return self && self->Matches(context.window())
+                   ? self->MenuActions()
+                   : nncore::ShellMenuActions();
+      },
+      weak_factory_.GetWeakPtr()));
   session_->SetEventSink(base::BindRepeating(
       [](base::WeakPtr<Host> host, const char* module, const char* event,
          base::Value value) {
@@ -457,7 +509,12 @@ void HostWindow::Detach() {
   composition_.reset();
   keys_.Clear();
   pages_.clear();
+  if (session_)
+    session_->CancelMenu();
   session_.reset();
+  RemoveMenuBar();
+  if (root_ && root_->parent())
+    root_->parent()->SetLayoutManager(std::make_unique<views::FillLayout>());
   auto removed = root_ && root_->parent()
                      ? root_->parent()->RemoveChildViewT(root_.get())
                      : nullptr;
@@ -484,16 +541,222 @@ void HostWindow::SetMinimumSize(double width, double height) {
     return;
   minimum_size_ = gfx::Size(static_cast<int>(std::ceil(width)),
                             static_cast<int>(std::ceil(height)));
-  auto* parent = widget_->GetClientContentsView();
   // The native frame queries ClientView -> contents -> InputView minimum size.
-  auto layout = std::make_unique<views::FillLayout>();
-  layout->SetMinimumSizeEnabled(true);
-  parent->SetLayoutManager(std::move(layout));
-  parent->PreferredSizeChanged();
-  widget_->OnSizeConstraintsChanged();
+  LayoutContent();
 }
 bool HostWindow::Matches(BrowserWindowInterface* browser) const {
   return browser_.get() == browser;
+}
+void HostWindow::LayoutContent() {
+  if (!widget_ || !root_)
+    return;
+  auto* parent = widget_->GetClientContentsView();
+  parent->SetLayoutManager(
+      std::make_unique<MenuContentLayout>(root_, menu_bar_));
+  // The frame asks ClientView -> contents for the minimum size again.
+  parent->InvalidateLayout();
+  parent->DeprecatedLayoutImmediately();
+  widget_->OnSizeConstraintsChanged();
+}
+void HostWindow::RemoveMenuBar() {
+  menu_generation_.clear();
+  if (!menu_bar_)
+    return;
+  // Clear the raw pointer before the view is destroyed.
+  auto removed = menu_bar_->parent()->RemoveChildViewT(menu_bar_.get());
+  menu_bar_ = nullptr;
+}
+// BayShell's per-window bar: setMenuBar [items, generation],
+// updateMenuBar [states, generation], removeMenuBar [generation] and
+// describeMenuBar []. Each answers {value}. A stale generation is refused.
+std::optional<std::string> HostWindow::MenuService(const std::string& method,
+                                                   const std::string& json) {
+  if (method != "setMenuBar" && method != "updateMenuBar" &&
+      method != "removeMenuBar" && method != "describeMenuBar")
+    return std::nullopt;
+  auto reply = [](base::Value value) {
+    return base::WriteJson(base::DictValue().Set("value", std::move(value)))
+        .value();
+  };
+  const auto args = base::JSONReader::ReadList(json, base::JSON_PARSE_RFC);
+  if (!args || detached_ || !widget_ || !browser_ ||
+      WindowRegistry::Get().Find(id_) != browser_.get())
+    return reply(base::Value(false));
+  if (method == "describeMenuBar")
+    return reply(base::Value(menu_bar_ ? menu_bar_->Describe()
+                                       : base::ListValue()));
+  if (method == "setMenuBar") {
+    if (args->size() != 2 || !(*args)[0].is_list() || !(*args)[1].is_string())
+      return reply(base::Value(false));
+    auto items =
+        ParseShellMenuArgs(base::ListValue().Append((*args)[0].Clone()));
+    if (!items)
+      return reply(base::Value(false));
+    RemoveMenuBar();
+    menu_generation_ = (*args)[1].GetString();
+    auto weak = weak_factory_.GetWeakPtr();
+    menu_bar_ = widget_->GetClientContentsView()->AddChildView(
+        std::make_unique<NativeMenuBar>(
+            *items,
+            base::BindRepeating(
+                [](base::WeakPtr<HostWindow> self) {
+                  return self ? self->MenuActions()
+                              : nncore::ShellMenuActions();
+                },
+                weak),
+            base::BindRepeating(&HostWindow::MenuChosen, weak,
+                                menu_generation_),
+            base::BindRepeating(
+                [](base::WeakPtr<HostWindow> self) {
+                  return self ? self->SaveMenuFocus() : base::OnceClosure();
+                },
+                weak)));
+    menu_bar_->SetFullscreen(widget_->IsFullscreen());
+  } else {
+    const size_t at = method == "removeMenuBar" ? 0 : 1;
+    if (args->size() != at + 1 || !(*args)[at].is_string() ||
+        (*args)[at].GetString() != menu_generation_)
+      return reply(base::Value(false));
+    if (method == "updateMenuBar") {
+      if (!menu_bar_ || !(*args)[0].is_dict())
+        return reply(base::Value(false));
+      menu_bar_->Update((*args)[0].GetDict());
+      return reply(base::Value(true));
+    }
+    RemoveMenuBar();
+  }
+  LayoutContent();
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | NNCORE_GPUI_WINDOW_EVENT_FRAME);
+  return reply(base::Value(true));
+}
+// A command chosen from this window's bar. Rust queues it and runs it in this
+// window only while the same bar and windows are still current.
+void HostWindow::MenuChosen(const std::string& generation,
+                            nncore::ShellMenuSelection selection) {
+  if (!widget_ || !widget_->IsActive() || generation != menu_generation_ ||
+      !browser_ || WindowRegistry::Get().Find(id_) != browser_.get())
+    return;
+  host_->Emit("BayShell", "onMenuBarCommand",
+              base::WriteJson(base::DictValue()
+                                  .Set("window", id_)
+                                  .Set("generation", generation)
+                                  .Set("id", selection.id))
+                  .value());
+}
+base::OnceClosure HostWindow::SaveMenuFocus() {
+  for (const auto& [view, lease] : pages_) {
+    auto* page = session_->PageForLease(lease);
+    auto* native = page ? page->GetRenderWidgetHostView() : nullptr;
+    if (native && native->HasFocus()) {
+      return base::BindOnce(
+          [](base::WeakPtr<HostWindow> self, uint64_t lease,
+             base::WeakPtr<content::WebContents> page) {
+            if (self && self->session_ && self->widget_->IsActive() && page &&
+                self->session_->PageForLease(lease) == page.get())
+              page->Focus();
+          },
+          weak_factory_.GetWeakPtr(), lease, page->GetWeakPtr());
+    }
+  }
+  return base::BindOnce(
+      [](base::WeakPtr<HostWindow> self, uint64_t token) {
+        if (self && self->root_ && self->widget_->IsActive() &&
+            token == self->text_focus_token_)
+          self->root_->RequestFocus();
+      },
+      weak_factory_.GetWeakPtr(), text_focus_token_);
+}
+// What a standard action acts on, captured when the menu or key was offered.
+struct HostWindow::MenuTarget {
+  uint64_t epoch = 0;
+  base::WeakPtr<content::WebContents> page;
+  content::GlobalRenderFrameHostId frame;
+  uint64_t lease = 0;
+};
+// A cached availability snapshot for the exact focus now. Never calls Rust.
+// GPUI's own fields have no queued edit bridge yet, so with GPUI focused the
+// editing selectors are unavailable and the model disables them.
+nncore::ShellMenuActions HostWindow::MenuActions() {
+  nncore::ShellMenuActions actions;
+  actions.event_flags = menu_event_flags_;
+  if (!widget_ || !widget_->IsActive() || !session_ || detached_)
+    return actions;
+  ObserveKeyFocus();
+  MenuTarget target{.epoch = key_focus_.epoch()};
+  for (const auto& [view, lease] : pages_) {
+    auto* page = session_->PageForLease(lease);
+    auto* native = page ? page->GetRenderWidgetHostView() : nullptr;
+    auto* focused = page ? page->GetFocusedFrame() : nullptr;
+    if (!native || !native->HasFocus() || !focused)
+      continue;
+    target.page = page->GetWeakPtr();
+    target.frame = focused->GetGlobalId();
+    target.lease = lease;
+    const bool editable = page->IsFocusedElementEditable();
+    const bool selection = !native->GetSelectedText().empty();
+    actions.available.insert("selectAll:");
+    if (selection)
+      actions.available.insert("copy:");
+    if (editable) {
+      actions.available.insert(
+          {"paste:", "pasteAsPlainText:", "undo:", "redo:"});
+      if (selection)
+        actions.available.insert({"cut:", "delete:"});
+    }
+    break;
+  }
+  actions.available.insert(
+      {"performMiniaturize:", "performZoom:", "toggleFullScreen:"});
+  actions.dispatch = base::BindRepeating(
+      [](base::WeakPtr<HostWindow> self, const MenuTarget& target,
+         std::string selector) {
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(&HostWindow::RunMenuAction, self, target,
+                                      std::move(selector)));
+      },
+      weak_factory_.GetWeakPtr(), std::move(target));
+  return actions;
+}
+// Runs on its own task, after the menu closed, while the captured focus,
+// window and page are all still the ones it was offered for.
+void HostWindow::RunMenuAction(const MenuTarget& target,
+                               const std::string& selector) {
+  if (!widget_ || !session_ ||
+      !key_focus_.CanResume(target.epoch, widget_->IsActive()) || !browser_ ||
+      WindowRegistry::Get().Find(id_) != browser_.get())
+    return;
+  if (selector == "performMiniaturize:" || selector == "performZoom:" ||
+      selector == "toggleFullScreen:") {
+    Command(selector == "performMiniaturize:" ? NNCORE_GPUI_COMMAND_MINIMIZE
+            : selector == "performZoom:"
+                ? NNCORE_GPUI_COMMAND_TOGGLE_MAXIMIZE
+                : NNCORE_GPUI_COMMAND_TOGGLE_FULLSCREEN);
+    return;
+  }
+  auto* page = target.page.get();
+  if (!page || session_->PageForLease(target.lease) != page)
+    return;
+  auto* native = page->GetRenderWidgetHostView();
+  auto* focused = page->GetFocusedFrame();
+  if (!native || !native->HasFocus() || !focused ||
+      focused->GetGlobalId() != target.frame)
+    return;
+  if (selector == "copy:")
+    page->Copy();
+  else if (selector == "cut:")
+    page->Cut();
+  else if (selector == "paste:")
+    page->Paste();
+  else if (selector == "pasteAsPlainText:")
+    page->PasteAndMatchStyle();
+  else if (selector == "delete:")
+    page->Delete();
+  else if (selector == "selectAll:")
+    page->SelectAll();
+  else if (selector == "undo:")
+    page->Undo();
+  else if (selector == "redo:")
+    page->Redo();
 }
 bool HostWindow::RequestClose() {
   if (closing_ || detached_)
@@ -662,6 +925,11 @@ void HostWindow::Notify(uint32_t events) {
     events |= fullscreen ? NNCORE_GPUI_WINDOW_EVENT_FULLSCREEN_ENTERED
                          : NNCORE_GPUI_WINDOW_EVENT_FULLSCREEN_EXITED;
     fullscreen_ = fullscreen;
+    if (menu_bar_) {
+      menu_bar_->SetFullscreen(fullscreen);
+      LayoutContent();
+      state = State();
+    }
   }
   delegate_.state(delegate_.context, events, &state);
 }
@@ -677,6 +945,8 @@ void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
 }
 void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) {
   key_focus_.Invalidate();
+  if (!active && menu_bar_)
+    menu_bar_->Cancel();
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE |
          (active ? NNCORE_GPUI_WINDOW_EVENT_FOCUS : 0));
 }
@@ -817,6 +1087,14 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
     return SendEvent(continuation, &event);
   ObserveKeyFocus();
   const auto& key = *event.AsKeyEvent();
+  menu_event_flags_ = key.flags();
+  // While the bar holds Views focus (Alt, F10 or a mnemonic), it owns the
+  // keyboard: GPUI is not focused, so it gets no first refusal.
+  if (menu_bar_ && menu_bar_->entered()) {
+    if (!key.is_char() && menu_bar_->HandleKey(key))
+      return DiscardEvent(continuation);
+    return SendEvent(continuation, &event);
+  }
   if (key.is_char()) {
     if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation,
                      key_focus_.epoch()}))
@@ -921,6 +1199,12 @@ bool HostWindow::ReplyKey(uint64_t token, bool handled) {
   })) {
     if (next->second && widget_ &&
         key_focus_.CanResume(next->first.focus_epoch, widget_->IsActive())) {
+      // The bar takes keys, never their chars: those follow or drop with them.
+      if (menu_bar_ && !next->first.event->is_char() &&
+          menu_bar_->HandleKey(*next->first.event)) {
+        keys_.ConsumeFollowers();
+        continue;
+      }
       const auto details =
           SendEvent(next->first.continuation, next->first.event.get());
       if (details.dispatcher_destroyed || detached_)

@@ -97,6 +97,17 @@ void RefreshNotifications() {
 #endif
 }  // namespace
 
+void DesktopServices::SetMenuActionFactory(MenuActionFactory factory) {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  shell_ui_->SetMenuActionFactory(std::move(factory));
+#endif
+}
+void DesktopServices::CancelMenu() {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  shell_ui_->CancelMenu();
+#endif
+}
+
 DesktopServices::DesktopServices(HostContext context,
                                  EventSink events,
                                  base::RepeatingClosure changed)

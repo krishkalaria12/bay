@@ -11,6 +11,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "bay/core/nn_shell_menu_types.h"
 #include "bay/core/public/nncore_gpui_host.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "ui/aura/client/focus_change_observer.h"
@@ -40,6 +41,7 @@ namespace bay::gpui {
 class CompositionHost;
 class Host;
 class InputView;
+class NativeMenuBar;
 
 // The app's reference keeps this handle alive after the native widget closes.
 // All methods, references and delegate callbacks are confined to the UI thread.
@@ -78,6 +80,8 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   bool UnmountPage(uint64_t lease);
   bool live() const { return !!widget_; }
   bool Matches(BrowserWindowInterface* browser) const;
+  std::optional<std::string> MenuService(const std::string& method,
+                                        const std::string& args);
   const std::string& id() const { return id_; }
   HostSession* session() const { return session_.get(); }
   const nncore_gpui_window_delegate& delegate() const { return delegate_; }
@@ -102,6 +106,14 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void OnWidgetThemeChanged(views::Widget* widget) override;
   void OnWindowFocused(aura::Window* gained, aura::Window* lost) override;
   void ObserveKeyFocus();
+  struct MenuTarget;
+  nncore::ShellMenuActions MenuActions();
+  void RunMenuAction(const MenuTarget& target, const std::string& selector);
+  void MenuChosen(const std::string& generation,
+                  nncore::ShellMenuSelection selection);
+  base::OnceClosure SaveMenuFocus();
+  void RemoveMenuBar();
+  void LayoutContent();
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
@@ -120,6 +132,9 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   gfx::Size minimum_size_;
   raw_ptr<views::Widget> widget_ = nullptr;
   raw_ptr<InputView> root_ = nullptr;
+  raw_ptr<NativeMenuBar> menu_bar_ = nullptr;
+  std::string menu_generation_;
+  int menu_event_flags_ = 0;
   raw_ptr<ui::EventSource> event_source_ = nullptr;
   raw_ptr<ui::Compositor> observing_compositor_ = nullptr;
   std::unique_ptr<HostSession> session_;

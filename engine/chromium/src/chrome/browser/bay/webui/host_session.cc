@@ -385,6 +385,7 @@ DesktopServices& HostSession::desktop_services() {
     desktop_services_ = std::make_unique<DesktopServices>(
         context_, base::BindRepeating(&HostSession::Emit, GetWeakPtr()),
         base::BindRepeating(&HostSession::PublishHostInfo, GetWeakPtr()));
+    desktop_services_->SetMenuActionFactory(menu_action_factory_);
     desktop_services_->Prepare({});
     // Connecting notifications can synchronously drain a response through a
     // sink that destroys this session. Do it after returning the new owner.
@@ -398,6 +399,15 @@ DesktopServices& HostSession::desktop_services() {
                        GetWeakPtr()));
   }
   return *desktop_services_;
+}
+void HostSession::SetMenuActionFactory(MenuActionFactory factory) {
+  menu_action_factory_ = std::move(factory);
+  if (desktop_services_)
+    desktop_services_->SetMenuActionFactory(menu_action_factory_);
+}
+void HostSession::CancelMenu() {
+  if (desktop_services_)
+    desktop_services_->CancelMenu();
 }
 void HostSession::PrepareDesktopServices(base::OnceClosure ready) {
   desktop_services().Prepare(std::move(ready));

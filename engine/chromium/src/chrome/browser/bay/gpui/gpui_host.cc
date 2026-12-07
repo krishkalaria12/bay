@@ -75,6 +75,12 @@ void Service(void* host,
     owner.Complete(token, Error("The host session closed"));
     return;
   }
+  if (native && Text(module) == "BayShell") {
+    if (auto result = native->MenuService(Text(method), Text(args))) {
+      owner.Complete(token, *result);
+      return;
+    }
+  }
   if (Text(module) == "BayCEF" && Text(method) == "prepareTransfer") {
     auto values = base::JSONReader::ReadList(Text(args), base::JSON_PARSE_RFC);
     if (values && values->size() == 1 && (*values)[0].is_string())

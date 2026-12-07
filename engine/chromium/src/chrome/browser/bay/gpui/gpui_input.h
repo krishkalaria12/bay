@@ -101,6 +101,9 @@ class HeldKeys {
     return std::nullopt;
   }
   bool empty() const { return queue_.empty(); }
+  // A native menu consumed a key after GPUI declined it. Its character
+  // followers must be dropped by the same queue, just like a GPUI binding.
+  void ConsumeFollowers() { dropping_ = true; }
   // The page or window went away: nothing held is delivered.
   void Clear() {
     queue_.clear();

@@ -65,6 +65,24 @@ source_set("hooks") {
 }
 
 if (is_win || is_linux) {
+  source_set("native_menu_bar") {
+    sources = [
+      "menu_navigation.h",
+      "native_menu_bar.cc",
+      "native_menu_bar.h",
+    ]
+    public_deps = [
+      "//base",
+      "//bay/core:portable",
+      "//ui/base",
+      "//ui/views",
+    ]
+    deps = [
+      "//ui/accessibility",
+      "//ui/events",
+    ]
+  }
+
   source_set("host") {
     sources = [
       "gpui_host.cc",
@@ -78,6 +96,7 @@ if (is_win || is_linux) {
       ":composition",
       ":hooks",
       ":host_abi",
+      ":native_menu_bar",
       "//base",
       "//chrome/browser/bay/gpui/app:buildflags",
       "//chrome/browser/bay/gpui/app:rust_app",
@@ -109,6 +128,8 @@ test("input_unittests") {
     "gpui_input.cc",
     "gpui_input.h",
     "gpui_input_unittest.cc",
+    "menu_navigation.h",
+    "menu_navigation_unittest.cc",
   ]
   deps = [
     ":host_abi",

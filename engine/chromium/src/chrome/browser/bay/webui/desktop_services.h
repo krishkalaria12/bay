@@ -12,6 +12,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "bay/core/nn_shell_menu_types.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/host_context.h"
 
@@ -50,6 +51,11 @@ class DesktopServices final {
   void Prepare(base::OnceClosure ready);
   bool ready() const;
   void SetConnected(bool connected);
+  using MenuActionFactory =
+      base::RepeatingCallback<nncore::ShellMenuActions(const HostContext&)>;
+  // Forwarded to ShellUI, which may be created later, for its popups.
+  void SetMenuActionFactory(MenuActionFactory factory);
+  void CancelMenu();
   // Browser-only ingress. The native window adapter supplies paths from its
   // actual OS drop, never a renderer/service request or another window.
   bool RecordFileDrop(std::vector<base::FilePath> files);
