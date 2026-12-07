@@ -168,7 +168,7 @@ pub fn start(cx: &mut App) {
                     });
                 }
                 if changed {
-                    let _ = cx.update(|cx| cx.refresh_windows());
+                    cx.update(|cx| cx.refresh_windows());
                 }
             }
         })

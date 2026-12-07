@@ -799,6 +799,7 @@ pub struct AppFacts<'a> {
 }
 
 /// Each id's state, in `ids`' order.
+#[cfg(target_os = "macos")]
 pub fn states(b: &Browser, app: &AppFacts, ids: &[String]) -> Vec<MenuState> {
     states_in(b, app, ids, window_of(b))
 }

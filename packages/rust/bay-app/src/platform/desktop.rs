@@ -47,10 +47,10 @@ mod chromium {
 
     fn refresh_default_browser() {
         host::call("BaySystem", "isDefaultBrowser", &json!([]), |answer| {
-            if let Ok(value) = answer {
-                if DEFAULT_BROWSER.replace(value == true) != (value == true) {
-                    crate::app::refresh_later();
-                }
+            if let Ok(value) = answer
+                && DEFAULT_BROWSER.replace(value == true) != (value == true)
+            {
+                crate::app::refresh_later();
             }
         });
     }

@@ -135,9 +135,11 @@ impl ScriptFolder {
     /// Changes with every publication, whatever the generation says.
     fn token(&self) -> String {
         let text = |path: PathBuf| fs::read_to_string(path).unwrap_or_else(|_| "-".to_owned());
-        let folder = fs::symlink_metadata(&self.dir).map_or_else(|_| "-".to_owned(), metadata_id);
+        let folder =
+            fs::symlink_metadata(&self.dir).map_or_else(|_| "-".to_owned(), |m| metadata_id(&m));
         let extension = self.extension();
-        let node = fs::symlink_metadata(&extension).map_or_else(|_| "-".to_owned(), metadata_node);
+        let node =
+            fs::symlink_metadata(&extension).map_or_else(|_| "-".to_owned(), |m| metadata_node(&m));
         let generation = text(self.dir.join("generation"));
         let inner = text(extension.join("generation"));
         format!("{folder}|{generation}|{inner}|{node}")
@@ -148,7 +150,7 @@ impl ScriptFolder {
         let generation =
             fs::read_to_string(self.dir.join("generation")).unwrap_or_else(|_| "-".to_owned());
         let extension = fs::symlink_metadata(self.extension())
-            .map_or_else(|_| "-".to_owned(), metadata_signature);
+            .map_or_else(|_| "-".to_owned(), |m| metadata_signature(&m));
         format!("{generation}|{extension}")
     }
 
@@ -220,7 +222,7 @@ impl ScriptFolder {
     }
 }
 
-fn metadata_id(m: Metadata) -> String {
+fn metadata_id(m: &Metadata) -> String {
     #[cfg(unix)]
     {
         format!("{}.{}:{}", m.mtime(), m.mtime_nsec(), m.ino())
@@ -236,7 +238,7 @@ fn metadata_id(m: Metadata) -> String {
     }
 }
 
-fn metadata_node(m: Metadata) -> String {
+fn metadata_node(m: &Metadata) -> String {
     #[cfg(unix)]
     {
         m.ino().to_string()
@@ -247,7 +249,7 @@ fn metadata_node(m: Metadata) -> String {
     }
 }
 
-fn metadata_signature(m: Metadata) -> String {
+fn metadata_signature(m: &Metadata) -> String {
     #[cfg(unix)]
     {
         format!("{}:{}", m.ino(), m.mode())

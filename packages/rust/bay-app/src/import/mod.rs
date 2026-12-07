@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
 use bay_import::browsers::Places;
 use gpui::{
     App, AppContext, Bounds, Entity, Global, Image, ImageFormat, TitlebarOptions, WindowBounds,
@@ -29,6 +30,7 @@ impl Global for Imports {}
 /// Where the importer looks. BAY_IMPORT_ROOT (an Application Support folder) and BAY_IMPORT_APPS (Applications
 /// folders, ':' between) point it at stand-in profiles; a test instance (BAY_BACKGROUND) without them reads none, so a
 /// check never opens the person's own browsers' data.
+#[cfg(target_os = "macos")]
 pub fn places() -> Option<Places> {
     if let Some(root) = std::env::var_os("BAY_IMPORT_ROOT").filter(|r| !r.is_empty()) {
         let applications = std::env::var("BAY_IMPORT_APPS")

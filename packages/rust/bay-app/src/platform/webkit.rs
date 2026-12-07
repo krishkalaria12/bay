@@ -9,6 +9,7 @@ pub(crate) use unsupported::*;
 /// Windows and Linux have Chromium pages only (capabilities::webkit_pages): no id is WebKit's, nothing is reported,
 /// and every request answers as WebKit's stand-in does (null, or nothing to change).
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+#[allow(dead_code)]
 mod unsupported {
     use serde_json::Value;
 
