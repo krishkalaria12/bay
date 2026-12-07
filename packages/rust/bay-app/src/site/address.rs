@@ -164,7 +164,7 @@ fn page_title(tab: &Tab) -> &str {
 }
 
 /// Copy URL and the clipboard's Paste and Go/Search action (commandBar/paste.ts showUrlBarMenu).
-pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, window: &gpui::Window, cx: &mut App) {
     use bay_core::input::url::{PasteAction, classify_paste};
     let text = match std::env::var_os("BAY_DEV_CLIPBOARD") {
         Some(path) => std::fs::read_to_string(path).ok().and_then(|s| {
@@ -189,11 +189,9 @@ pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let Some(tab_state) = shell.read(cx).store.tabs.get(tab_id) else {
         return;
     };
+    // Parent on the clicked window; the stale check stays the tab's owner and URL.
     let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
-    else {
-        return;
-    };
+    let origin = crate::platform::menus::MenuParent::capture(window);
     let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
@@ -436,9 +434,9 @@ pub fn label(view: &BrowserWindow, theme: &Theme, tab: &Tab, cx: &App) -> AnyEle
     let (shell, id) = (view.shell.clone(), tab.id.clone());
     div()
         .id(SharedString::from(format!("address-label:{}", tab.id)))
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
-            url_menu(&shell, &id, cx);
+            url_menu(&shell, &id, window, cx);
         })
         .size_full()
         .flex()

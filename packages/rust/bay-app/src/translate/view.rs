@@ -44,9 +44,9 @@ pub fn button(shell: &Entity<Shell>, theme: &Theme, tab: &str) -> Option<AnyElem
                 cx.stop_propagation();
                 super::toggle(&shell1, &tab1, cx);
             })
-            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 cx.stop_propagation();
-                menu(&shell2, &tab2, cx);
+                menu(&shell2, &tab2, window, cx);
             })
             .child(Icon::new("translate").size(13.).color(color(if translated {
                 &theme.accent
@@ -57,7 +57,7 @@ pub fn button(shell: &Entity<Shell>, theme: &Theme, tab: &str) -> Option<AnyElem
     )
 }
 
-pub fn menu(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
+pub fn menu(shell: &Entity<Shell>, tab: &str, window: &gpui::Window, cx: &mut App) {
     let translated = super::state(tab).status != Status::Idle;
     let Some(t) = shell.read(cx).store.tabs.get(tab) else {
         return;
@@ -91,11 +91,11 @@ pub fn menu(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
     let Some(tab_state) = shell.read(cx).store.tabs.get(tab) else {
         return;
     };
+    // Parent on the clicked window; the stale check stays the tab's owner and URL.
     let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
-    else {
-        return;
-    };
+    let origin = crate::platform::menus::MenuParent::capture(window);
+    // "Choose Another Language…" shows its list on the same window once the languages arrive.
+    let follow_up = crate::platform::menus::MenuParent::capture(window);
     let (weak, tab) = (shell.downgrade(), tab.to_owned());
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
@@ -112,22 +112,23 @@ pub fn menu(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
         let (shell, tab) = (&shell, tab.as_str());
         match choice.as_deref() {
             Some("toggle") => super::toggle(shell, tab, cx),
-            Some("choose") => choose(shell, tab, cx),
+            Some("choose") => choose(shell, tab, follow_up, cx),
             Some("never") => super::set_never(shell, tab, !super::never(shell.read(cx), tab), cx),
             _ => {}
         }
     });
 }
 
-pub fn choose(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
+pub fn choose(
+    shell: &Entity<Shell>,
+    tab: &str,
+    origin: crate::platform::menus::MenuParent,
+    cx: &mut App,
+) {
     let Some(t) = shell.read(cx).store.tabs.get(tab) else {
         return;
     };
     let (window_id, original_url) = (t.window_id.clone(), t.url.clone());
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
-    else {
-        return;
-    };
     let (weak, tab) = (shell.downgrade(), tab.to_owned());
     cx.spawn(async move |cx| {
         let ids =
@@ -212,9 +213,10 @@ pub fn rows(shell: &Entity<Shell>, theme: &Theme, tab: &str, cx: &App) -> Vec<An
                 .icon("globe")
                 .acts(true)
                 .build(theme)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
+                    let origin = crate::platform::menus::MenuParent::capture(window);
                     crate::site::close(&tab2, cx);
-                    choose(&shell2, &tab2, cx);
+                    choose(&shell2, &tab2, origin, cx);
                 })
                 .into_any_element(),
         );

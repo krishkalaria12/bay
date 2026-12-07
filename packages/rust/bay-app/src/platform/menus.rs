@@ -37,6 +37,14 @@ impl MenuParent {
         Some(Self { origin, parent })
     }
 
+    /// The window that was clicked, captured now, for a menu that shows after async work or a first menu.
+    pub(crate) fn capture(window: &Window) -> Self {
+        Self {
+            origin: window.window_handle(),
+            parent: Parent::capture(window),
+        }
+    }
+
     pub(crate) fn show(
         self,
         items: Vec<MenuItem>,
@@ -48,8 +56,6 @@ impl MenuParent {
 }
 
 /// Captures the originating native window and pointer now. Completion reacquires App later.
-// Direct Window consumers land in the adjacent migration commit.
-#[allow(dead_code)]
 pub(crate) fn show(
     window: &Window,
     items: Vec<MenuItem>,
@@ -100,7 +106,6 @@ enum Parent {
 }
 
 impl Parent {
-    #[allow(dead_code)]
     fn capture(window: &Window) -> Self {
         #[cfg(target_os = "macos")]
         {

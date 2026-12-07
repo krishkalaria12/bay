@@ -283,10 +283,10 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         .on_mouse_down(MouseButton::Right, {
             let shell = shell.clone();
             let tab = tab.as_ref().map(|t| t.id.clone());
-            move |_, _, cx| {
+            move |_, window, cx| {
                 cx.stop_propagation();
                 if let Some(tab) = &tab {
-                    crate::site::url_menu(&shell, tab, cx);
+                    crate::site::url_menu(&shell, tab, window, cx);
                 }
             }
         })

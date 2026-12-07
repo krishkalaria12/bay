@@ -320,9 +320,9 @@ fn panel(
                     .hover(|s| s.bg(color(&theme.toolbar_hover)))
                     .aria_label("More site controls")
                     .tooltip(bay_widgets::tooltip("More Site Controls"))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        more(&s2, &t2, cx);
+                        more(&s2, &t2, window, cx);
                     })
                     .child(
                         Icon::new("ellipsis")
@@ -1091,7 +1091,7 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
 }
 
 /// The More menu, as a native menu.
-fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+fn more(shell: &Entity<Shell>, tab_id: &str, window: &gpui::Window, cx: &mut App) {
     let Some(url) = shell.read(cx).store.tabs.get(tab_id).map(|t| t.url.clone()) else {
         return;
     };
@@ -1140,11 +1140,9 @@ fn more(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let Some(tab_state) = shell.read(cx).store.tabs.get(tab_id) else {
         return;
     };
+    // Parent on the clicked window; the stale check stays the tab's owner and URL.
     let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), &window_id)
-    else {
-        return;
-    };
+    let origin = crate::platform::menus::MenuParent::capture(window);
     let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
