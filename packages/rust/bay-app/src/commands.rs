@@ -942,7 +942,7 @@ pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
 
 /// ⇧⌘M: the spaces to switch to, and New Space and Edit Theme (spaces/SpaceIndicator.tsx).
 fn space_menu(shell: &mut Shell, window_id: &str) {
-    use bay_widgets::{MenuItem, show_menu};
+    use bay_widgets::MenuItem;
     let b = &shell.store;
     let current = b
         .windows
@@ -964,23 +964,12 @@ fn space_menu(shell: &mut Shell, window_id: &str) {
             .symbol("paintpalette")
             .enabled(b.spaces.contains_key(&current)),
     );
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    match choice.as_str() {
-        "new" => shell.edit_space = Some((window_id.to_owned(), String::new(), false)),
-        "theme" => shell.edit_space = Some((window_id.to_owned(), current, true)),
-        other => {
-            if let Some(space) = other.strip_prefix("space:") {
-                shell.store.switch_space(window_id, space);
-            }
-        }
-    }
+    queue_popup(shell, window_id, items, PopupAction::Space { current });
 }
 
 /// Change Icon… (sidebar/IconPicker.tsx, as a menu): an emoji or a symbol for the tab, or its page's own back.
 fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
-    use bay_widgets::{MenuItem, show_menu};
+    use bay_widgets::MenuItem;
     const SYMBOLS: [&str; 16] = [
         "star",
         "heart",
@@ -1020,21 +1009,127 @@ fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
         items.push(MenuItem::separator());
         items.push(MenuItem::action("reset", "Reset Icon").symbol("arrow.counterclockwise"));
     }
-    let Some(choice) = show_menu(&items) else {
+    queue_popup(
+        shell,
+        window_id,
+        items,
+        PopupAction::Icon {
+            tab: tab_id.to_owned(),
+        },
+    );
+}
+
+enum PopupAction {
+    Space { current: String },
+    Icon { tab: String },
+}
+
+/// An owned continuation from a command that currently borrows Shell.
+pub struct PopupRequest {
+    parent: crate::platform::menus::MenuParent,
+    origin: gpui::AnyWindowHandle,
+    window: String,
+    items: Vec<bay_widgets::MenuItem>,
+    action: PopupAction,
+}
+
+pub struct PopupReply {
+    origin: gpui::AnyWindowHandle,
+    window: String,
+    action: PopupAction,
+    choice: String,
+}
+
+fn queue_popup(
+    shell: &Shell,
+    window: &str,
+    items: Vec<bay_widgets::MenuItem>,
+    action: PopupAction,
+) {
+    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell, window) else {
         return;
     };
-    let icon = choice.strip_prefix("icon:").map(str::to_owned);
-    let tab = tab_id.to_owned();
-    shell.store.record_sidebar_edit(Some(window_id), |b| {
-        b.update_tab(
-            &tab,
-            bay_state::store::TabPatch {
-                custom_icon: Some(icon),
-                ..Default::default()
+    let Some(origin) = shell.window_handle(window) else {
+        return;
+    };
+    let _ = shell
+        .queue()
+        .unbounded_send(crate::app::Inbound::Popup(PopupRequest {
+            parent,
+            origin,
+            window: window.to_owned(),
+            items,
+            action,
+        }));
+}
+
+impl PopupRequest {
+    pub(crate) fn show(self, shell: &Shell, cx: &mut gpui::App) {
+        if shell.window_handle(&self.window) != Some(self.origin) {
+            return;
+        }
+        let to = shell.queue();
+        self.parent.show(self.items, cx, move |answer, _| {
+            if let Ok(Some(choice)) = answer {
+                let _ = to.unbounded_send(crate::app::Inbound::PopupChosen(PopupReply {
+                    origin: self.origin,
+                    window: self.window,
+                    action: self.action,
+                    choice,
+                }));
+            }
+        });
+    }
+}
+
+impl PopupReply {
+    pub(crate) fn apply(self, shell: &mut Shell) {
+        if shell.window_handle(&self.window) != Some(self.origin)
+            || !shell.store.windows.contains_key(&self.window)
+        {
+            return;
+        }
+        match self.action {
+            PopupAction::Space { current } => match self.choice.as_str() {
+                "new" => shell.edit_space = Some((self.window, String::new(), false)),
+                "theme" if shell.store.spaces.contains_key(&current) => {
+                    shell.edit_space = Some((self.window, current, true));
+                }
+                other => {
+                    if let Some(space) = other.strip_prefix("space:")
+                        && shell.store.spaces.contains_key(space)
+                    {
+                        shell.store.switch_space(&self.window, space);
+                    }
+                }
             },
-            None,
-        )
-    });
+            PopupAction::Icon { tab } => {
+                if !shell
+                    .store
+                    .tabs
+                    .get(&tab)
+                    .is_some_and(|tab| tab.window_id == self.window)
+                {
+                    return;
+                }
+                let icon = match self.choice.as_str() {
+                    "reset" => None,
+                    value if value.starts_with("icon:") => Some(value[5..].to_owned()),
+                    _ => return,
+                };
+                shell.store.record_sidebar_edit(Some(&self.window), |b| {
+                    b.update_tab(
+                        &tab,
+                        bay_state::store::TabPatch {
+                            custom_icon: Some(icon),
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                });
+            }
+        }
+    }
 }
 
 /// Back and Forward as historyMenu.ts has them: Back past the first page opened from a New Tab page shows that New Tab

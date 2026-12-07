@@ -4,7 +4,7 @@
 use bay_runtime::sidebar_overflow::{
     Entry, deleted_groups, plural, recently_cleaned, recently_closed,
 };
-use bay_widgets::{MenuItem, show_menu};
+use bay_widgets::MenuItem;
 use gpui::{App, Entity};
 use serde_json::json;
 
@@ -129,10 +129,37 @@ pub fn open(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         (items, muted, daily)
     };
     let (items, muted, daily) = items;
-    let Some(choice) = show_menu(&items) else {
+    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
         return;
     };
-    run(shell, window_id, &choice, muted, daily, cx);
+    let Some(origin) = shell.read(cx).window_handle(window_id) else {
+        return;
+    };
+    let space = shell
+        .read(cx)
+        .store
+        .windows
+        .get(window_id)
+        .map(|window| window.space_id.clone());
+    let window_id = window_id.to_owned();
+    let weak = shell.downgrade();
+    parent.show(items, cx, move |answer, cx| {
+        let Ok(Some(choice)) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let current = shell.read(cx);
+        if current.window_handle(&window_id) != Some(origin)
+            || current
+                .store
+                .windows
+                .get(&window_id)
+                .map(|window| &window.space_id)
+                != space.as_ref()
+        {
+            return;
+        }
+        run(&shell, &window_id, &choice, muted, daily, cx);
+    });
 }
 
 fn run(

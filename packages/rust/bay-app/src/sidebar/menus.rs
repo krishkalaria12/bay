@@ -4,12 +4,53 @@
 
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, GroupPatch, OpenPane, TabPlacement};
-use bay_widgets::{MenuItem, show_menu};
+use bay_widgets::MenuItem;
 use gpui::{App, Entity};
 
 use super::tab_title;
 use crate::app::{Shell, update_store};
 use crate::tokens::GROUP_COLORS;
+
+/// Resolve only the captured browser and revalidate its current space before applying a stale choice.
+fn open_popup(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    items: Vec<MenuItem>,
+    cx: &mut App,
+    done: impl FnOnce(&Entity<Shell>, &str, String, &mut App) + 'static,
+) {
+    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let Some(origin) = shell.read(cx).window_handle(window_id) else {
+        return;
+    };
+    let space = shell
+        .read(cx)
+        .store
+        .windows
+        .get(window_id)
+        .map(|window| window.space_id.clone());
+    let window_id = window_id.to_owned();
+    let weak = shell.downgrade();
+    parent.show(items, cx, move |answer, cx| {
+        let Ok(Some(choice)) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let current = shell.read(cx);
+        if current.window_handle(&window_id) != Some(origin)
+            || current
+                .store
+                .windows
+                .get(&window_id)
+                .map(|window| &window.space_id)
+                != space.as_ref()
+        {
+            return;
+        }
+        done(&shell, &window_id, choice, cx);
+    });
+}
 
 fn item(id: &str, title: &str, symbol: &str) -> MenuItem {
     MenuItem::action(id, title).symbol(symbol)
@@ -299,172 +340,189 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         items.push(item("closeBelow", "Close Tabs Below", "arrow.down").enabled(below));
         items
     };
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    let tab = tab_id.to_owned();
-    let from_menu = crate::plugins::Source::TabMenu;
-    if crate::plugins::run_choice(window_id, &choice, from_menu, Some(&tab), cx) {
-        return;
-    }
-    match choice.as_str() {
-        "rename" => {
-            let key = format!("t:{tab}");
-            return begin_rename_in(shell, window_id, &key, cx);
-        }
-        "copy" | "copyMd" => {
-            let b = &shell.read(cx).store;
-            let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
-            return crate::site::copy_text(text.trim_start_matches("- "), cx);
-        }
-        "siteControls" => {
-            let (window, id) = (window_id.to_owned(), tab.clone());
-            update_store(shell, cx, |b| b.activate(&id, Some(&window)));
-            return crate::site::open_controls(shell, &tab, cx);
-        }
-        "shareSplit" => {
-            let split = shell.read(cx).store.split_of(&tab).map(|s| s.id.clone());
-            if let Some(split) = split {
-                crate::sharing::share_collection(
-                    shell,
-                    window_id,
-                    bay_runtime::sharing::collections::CollectionSource::Split(split),
-                    cx,
-                );
+    let tab_id = tab_id.to_owned();
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            let tab_id = tab_id.as_str();
+            if !(shell
+                .read(cx)
+                .store
+                .tabs
+                .get(tab_id)
+                .is_some_and(|tab| tab.window_id == window_id))
+            {
+                return;
             }
-            return;
-        }
-        "sleep" => {
-            return shell.update(cx, |shell, cx| {
-                shell.put_to_sleep(&tab);
-                shell.changed(cx);
-            });
-        }
-        _ => {}
-    }
-    if let Some(space) = choice.strip_prefix("space:") {
-        return crate::prompts::move_tab_to_space(&tab, space, window_id, cx);
-    }
-    edit(shell, window_id, cx, |b, w| {
-        let ids = vec![tab.clone()];
-        match choice.as_str() {
-            "backToPin" => b.return_to_pinned_url(&tab),
-            "replacePin" => {
-                let url = b.tabs.get(&tab).map(|t| t.url.clone());
-                b.set_pinned_url(&tab, url.as_deref());
+
+            let tab = tab_id.to_owned();
+            let from_menu = crate::plugins::Source::TabMenu;
+            if crate::plugins::run_choice(window_id, &choice, from_menu, Some(&tab), cx) {
+                return;
             }
-            "pinRow" => {
-                let row = b.tabs.get(&tab).is_some_and(|t| t.is_row());
-                b.pin_rows(&ids, !row);
-            }
-            "essential" => b.toggle_pin(&tab),
-            "leaveFolder" => {
-                let parent = b
-                    .tabs
-                    .get(&tab)
-                    .and_then(|t| t.folder_id.clone())
-                    .and_then(|f| b.pinned_folders.get(&f))
-                    .and_then(|f| f.parent_id.clone());
-                b.place_tabs(
-                    &ids,
-                    TabPlacement {
-                        row: Some(true),
-                        folder_id: parent,
-                        ..Default::default()
-                    },
-                );
-            }
-            "keep" => {
-                let kept = b.tabs.get(&tab).is_some_and(|t| t.kept == Some(true));
-                b.update_tab(
-                    &tab,
-                    bay_state::store::TabPatch {
-                        kept: Some((!kept).then_some(true)),
-                        ..Default::default()
-                    },
-                    None,
-                );
-            }
-            "resetName" => b.update_tab(
-                &tab,
-                bay_state::store::TabPatch {
-                    custom_title: Some(None),
-                    ..Default::default()
-                },
-                None,
-            ),
-            "resetIcon" => b.update_tab(
-                &tab,
-                bay_state::store::TabPatch {
-                    custom_icon: Some(None),
-                    ..Default::default()
-                },
-                None,
-            ),
-            "mute" => {
-                let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
-                b.set_muted(&ids, !muted);
-            }
-            "ungroup" => b.remove_tabs_from_group(&ids),
-            "newGroup" => {
-                b.create_group(&ids, None, None, None);
-            }
-            "window:new" => {
-                b.move_tabs_to_window(&ids, None);
-            }
-            "copyToWindow" => {
-                if let Some(t) = b.tabs.get(&tab).cloned() {
-                    let private = bay_state::store::is_incognito_space(&t.space_id);
-                    b.create_window(CreateWindow {
-                        incognito: private,
-                        space_id: (!private).then_some(t.space_id),
-                        url: Some(t.url),
-                        ..Default::default()
+            match choice.as_str() {
+                "rename" => {
+                    let key = format!("t:{tab}");
+                    return begin_rename_in(shell, window_id, &key, cx);
+                }
+                "copy" | "copyMd" => {
+                    let b = &shell.read(cx).store;
+                    let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
+                    return crate::site::copy_text(text.trim_start_matches("- "), cx);
+                }
+                "siteControls" => {
+                    let (window, id) = (window_id.to_owned(), tab.clone());
+                    update_store(shell, cx, |b| b.activate(&id, Some(&window)));
+                    return crate::site::open_controls(shell, &tab, cx);
+                }
+                "shareSplit" => {
+                    let split = shell.read(cx).store.split_of(&tab).map(|s| s.id.clone());
+                    if let Some(split) = split {
+                        crate::sharing::share_collection(
+                            shell,
+                            window_id,
+                            bay_runtime::sharing::collections::CollectionSource::Split(split),
+                            cx,
+                        );
+                    }
+                    return;
+                }
+                "sleep" => {
+                    return shell.update(cx, |shell, cx| {
+                        shell.put_to_sleep(&tab);
+                        shell.changed(cx);
                     });
                 }
+                _ => {}
             }
-            "closeOthers" | "closeAbove" | "closeBelow" => {
-                let view = b.view_tab_ids(w, None);
-                let list: Vec<String> = view
-                    .into_iter()
-                    .filter(|id| b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
-                    .collect();
-                let at = list.iter().position(|id| *id == tab).unwrap_or(0);
-                let closing: Vec<String> = match choice.as_str() {
-                    "closeAbove" => list[..at].to_vec(),
-                    "closeBelow" => list
-                        .get(at + 1..)
-                        .map(<[String]>::to_vec)
-                        .unwrap_or_default(),
-                    _ => list.into_iter().filter(|id| *id != tab).collect(),
-                };
-                b.close_tabs(&closing);
+            if let Some(space) = choice.strip_prefix("space:") {
+                return crate::prompts::move_tab_to_space(&tab, space, window_id, cx);
             }
-            "duplicate" => {
-                b.duplicate_tab(&tab);
-            }
-            "split" => {
-                let _ = b.open_split_pane(
-                    w,
-                    OpenPane {
-                        tab_id: Some(tab.clone()),
-                        ..Default::default()
-                    },
-                );
-            }
-            "unsplit" => b.remove_tab_from_split(&tab),
-            "close" => b.close_tab(&tab),
-            other => {
-                if let Some(group) = other.strip_prefix("group:") {
-                    b.add_tabs_to_group(group, &ids);
-                } else if let Some(target) = other.strip_prefix("window:") {
-                    b.move_tabs_to_window(&ids, Some(target));
-                } else if let Some(folder) = other.strip_prefix("folder:") {
-                    into_folder(b, w, &ids, folder);
+            edit(shell, window_id, cx, |b, w| {
+                let ids = vec![tab.clone()];
+                match choice.as_str() {
+                    "backToPin" => b.return_to_pinned_url(&tab),
+                    "replacePin" => {
+                        let url = b.tabs.get(&tab).map(|t| t.url.clone());
+                        b.set_pinned_url(&tab, url.as_deref());
+                    }
+                    "pinRow" => {
+                        let row = b.tabs.get(&tab).is_some_and(|t| t.is_row());
+                        b.pin_rows(&ids, !row);
+                    }
+                    "essential" => b.toggle_pin(&tab),
+                    "leaveFolder" => {
+                        let parent = b
+                            .tabs
+                            .get(&tab)
+                            .and_then(|t| t.folder_id.clone())
+                            .and_then(|f| b.pinned_folders.get(&f))
+                            .and_then(|f| f.parent_id.clone());
+                        b.place_tabs(
+                            &ids,
+                            TabPlacement {
+                                row: Some(true),
+                                folder_id: parent,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "keep" => {
+                        let kept = b.tabs.get(&tab).is_some_and(|t| t.kept == Some(true));
+                        b.update_tab(
+                            &tab,
+                            bay_state::store::TabPatch {
+                                kept: Some((!kept).then_some(true)),
+                                ..Default::default()
+                            },
+                            None,
+                        );
+                    }
+                    "resetName" => b.update_tab(
+                        &tab,
+                        bay_state::store::TabPatch {
+                            custom_title: Some(None),
+                            ..Default::default()
+                        },
+                        None,
+                    ),
+                    "resetIcon" => b.update_tab(
+                        &tab,
+                        bay_state::store::TabPatch {
+                            custom_icon: Some(None),
+                            ..Default::default()
+                        },
+                        None,
+                    ),
+                    "mute" => {
+                        let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
+                        b.set_muted(&ids, !muted);
+                    }
+                    "ungroup" => b.remove_tabs_from_group(&ids),
+                    "newGroup" => {
+                        b.create_group(&ids, None, None, None);
+                    }
+                    "window:new" => {
+                        b.move_tabs_to_window(&ids, None);
+                    }
+                    "copyToWindow" => {
+                        if let Some(t) = b.tabs.get(&tab).cloned() {
+                            let private = bay_state::store::is_incognito_space(&t.space_id);
+                            b.create_window(CreateWindow {
+                                incognito: private,
+                                space_id: (!private).then_some(t.space_id),
+                                url: Some(t.url),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    "closeOthers" | "closeAbove" | "closeBelow" => {
+                        let view = b.view_tab_ids(w, None);
+                        let list: Vec<String> = view
+                            .into_iter()
+                            .filter(|id| b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
+                            .collect();
+                        let at = list.iter().position(|id| *id == tab).unwrap_or(0);
+                        let closing: Vec<String> = match choice.as_str() {
+                            "closeAbove" => list[..at].to_vec(),
+                            "closeBelow" => list
+                                .get(at + 1..)
+                                .map(<[String]>::to_vec)
+                                .unwrap_or_default(),
+                            _ => list.into_iter().filter(|id| *id != tab).collect(),
+                        };
+                        b.close_tabs(&closing);
+                    }
+                    "duplicate" => {
+                        b.duplicate_tab(&tab);
+                    }
+                    "split" => {
+                        let _ = b.open_split_pane(
+                            w,
+                            OpenPane {
+                                tab_id: Some(tab.clone()),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "unsplit" => b.remove_tab_from_split(&tab),
+                    "close" => b.close_tab(&tab),
+                    other => {
+                        if let Some(group) = other.strip_prefix("group:") {
+                            b.add_tabs_to_group(group, &ids);
+                        } else if let Some(target) = other.strip_prefix("window:") {
+                            b.move_tabs_to_window(&ids, Some(target));
+                        } else if let Some(folder) = other.strip_prefix("folder:") {
+                            into_folder(b, w, &ids, folder);
+                        }
+                    }
                 }
-            }
-        }
-    });
+            });
+        },
+    );
 }
 
 /// Rows into a folder, or a new one made for them (named "New Folder").
@@ -509,45 +567,61 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
     if !private {
         items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
     }
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    if choice == "copy" {
-        let text = links(&shell.read(cx).store, &ids, false);
-        return crate::site::copy_text(&text, cx);
-    }
-    if choice == "share" {
-        return crate::sharing::share_collection(
-            shell,
-            window_id,
-            bay_runtime::sharing::collections::CollectionSource::Selection(ids),
-            cx,
-        );
-    }
-    edit(shell, window_id, cx, |b, w| {
-        match choice.as_str() {
-            "group" => {
-                b.create_group(&ids, None, None, None);
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            if !(ids.iter().all(|id| {
+                shell
+                    .read(cx)
+                    .store
+                    .tabs
+                    .get(id)
+                    .is_some_and(|tab| tab.window_id == window_id)
+            })) {
+                return;
             }
-            "pinRows" => b.pin_rows(&ids, true),
-            "split" => {
-                if let Some(split) = b.create_split(&ids, "horizontal")
-                    && let Some(first) = b
-                        .splits
-                        .get(&split)
-                        .and_then(|s| s.tab_ids.first().cloned())
-                {
-                    b.activate(&first, Some(w));
+
+            if choice == "copy" {
+                let text = links(&shell.read(cx).store, &ids, false);
+                return crate::site::copy_text(&text, cx);
+            }
+            if choice == "share" {
+                return crate::sharing::share_collection(
+                    shell,
+                    window_id,
+                    bay_runtime::sharing::collections::CollectionSource::Selection(ids),
+                    cx,
+                );
+            }
+            edit(shell, window_id, cx, |b, w| {
+                match choice.as_str() {
+                    "group" => {
+                        b.create_group(&ids, None, None, None);
+                    }
+                    "pinRows" => b.pin_rows(&ids, true),
+                    "split" => {
+                        if let Some(split) = b.create_split(&ids, "horizontal")
+                            && let Some(first) = b
+                                .splits
+                                .get(&split)
+                                .and_then(|s| s.tab_ids.first().cloned())
+                        {
+                            b.activate(&first, Some(w));
+                        }
+                    }
+                    "window" => {
+                        b.move_tabs_to_window(&ids, None);
+                    }
+                    "close" => b.close_tabs(&ids),
+                    _ => {}
                 }
-            }
-            "window" => {
-                b.move_tabs_to_window(&ids, None);
-            }
-            "close" => b.close_tabs(&ids),
-            _ => {}
-        }
-        b.set_selection(w, &[]);
-    });
+                b.set_selection(w, &[]);
+            });
+        },
+    );
 }
 
 /// A group's menu (openGroupMenu).
@@ -603,63 +677,87 @@ pub fn group_menu(shell: &Entity<Shell>, window_id: &str, group_id: &str, cx: &m
             item("delete", "Delete Group", "trash"),
         ]
     };
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    let group = group_id.to_owned();
-    match choice.as_str() {
-        "rename" => return begin_rename_in(shell, window_id, &format!("g:{group}"), cx),
-        "copy" | "copyMd" => {
-            let b = &shell.read(cx).store;
-            let ids = b
+    let group_id = group_id.to_owned();
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            let group_id = group_id.as_str();
+            if !(shell
+                .read(cx)
+                .store
                 .groups
-                .get(&group)
-                .map(|g| g.tab_ids.clone())
-                .unwrap_or_default();
-            let text = links(b, &ids, choice == "copyMd");
-            return crate::site::copy_text(&text, cx);
-        }
-        "newTab" => {
-            let w = window_id.to_owned();
-            return update_store(shell, cx, |b| b.open_new_tab_panel(&w, Some(&group)));
-        }
-        _ => {}
-    }
-    edit(shell, window_id, cx, |b, _| {
-        let g = b.groups.get(&group).cloned();
-        match choice.as_str() {
-            "pin" => b.update_group(
-                &group,
-                GroupPatch {
-                    pinned: Some(!g.as_ref().is_some_and(|g| g.pinned)),
-                    ..Default::default()
-                },
-            ),
-            "collapse" => b.update_group(
-                &group,
-                GroupPatch {
-                    collapsed: Some(!g.as_ref().is_some_and(|g| g.collapsed)),
-                    ..Default::default()
-                },
-            ),
-            "ungroup" => b.ungroup(&group),
-            "bookmarkBar" => b.move_group_to_bookmarks_bar(&group),
-            "close" => b.close_group(&group),
-            "delete" => b.delete_group(&group),
-            other => {
-                if let Some(color) = other.strip_prefix("color:") {
-                    let color = (!color.is_empty()).then(|| color.to_owned());
-                    b.update_group(
+                .get(group_id)
+                .is_some_and(|group| {
+                    shell
+                        .read(cx)
+                        .store
+                        .windows
+                        .get(window_id)
+                        .is_some_and(|window| window.space_id == group.space_id)
+                }))
+            {
+                return;
+            }
+
+            let group = group_id.to_owned();
+            match choice.as_str() {
+                "rename" => return begin_rename_in(shell, window_id, &format!("g:{group}"), cx),
+                "copy" | "copyMd" => {
+                    let b = &shell.read(cx).store;
+                    let ids = b
+                        .groups
+                        .get(&group)
+                        .map(|g| g.tab_ids.clone())
+                        .unwrap_or_default();
+                    let text = links(b, &ids, choice == "copyMd");
+                    return crate::site::copy_text(&text, cx);
+                }
+                "newTab" => {
+                    let w = window_id.to_owned();
+                    return update_store(shell, cx, |b| b.open_new_tab_panel(&w, Some(&group)));
+                }
+                _ => {}
+            }
+            edit(shell, window_id, cx, |b, _| {
+                let g = b.groups.get(&group).cloned();
+                match choice.as_str() {
+                    "pin" => b.update_group(
                         &group,
                         GroupPatch {
-                            color: Some(color),
+                            pinned: Some(!g.as_ref().is_some_and(|g| g.pinned)),
                             ..Default::default()
                         },
-                    );
+                    ),
+                    "collapse" => b.update_group(
+                        &group,
+                        GroupPatch {
+                            collapsed: Some(!g.as_ref().is_some_and(|g| g.collapsed)),
+                            ..Default::default()
+                        },
+                    ),
+                    "ungroup" => b.ungroup(&group),
+                    "bookmarkBar" => b.move_group_to_bookmarks_bar(&group),
+                    "close" => b.close_group(&group),
+                    "delete" => b.delete_group(&group),
+                    other => {
+                        if let Some(color) = other.strip_prefix("color:") {
+                            let color = (!color.is_empty()).then(|| color.to_owned());
+                            b.update_group(
+                                &group,
+                                GroupPatch {
+                                    color: Some(color),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
                 }
-            }
-        }
-    });
+            });
+        },
+    );
 }
 
 /// A folder's menu (openFolderMenu).
@@ -720,63 +818,89 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
         items.push(item("delete", "Remove Folder", "trash"));
         items
     };
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    let folder = folder_id.to_owned();
-    match choice.as_str() {
-        "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
-        "share" => {
-            return crate::sharing::share_collection(
-                shell,
-                window_id,
-                bay_runtime::sharing::collections::CollectionSource::Folder(folder),
-                cx,
-            );
-        }
-        shared if shared.starts_with("shared:") => {
-            return crate::sharing::folders::run_menu(shell, window_id, &folder, shared, cx);
-        }
-        "copy" | "copyMd" => {
-            let b = &shell.read(cx).store;
-            let text = links(b, &b.folder_tab_ids(&folder, true), choice == "copyMd");
-            return crate::site::copy_text(&text, cx);
-        }
-        _ => {}
-    }
-    edit(shell, window_id, cx, |b, w| {
-        let f = b.pinned_folders.get(&folder).cloned();
-        match choice.as_str() {
-            "collapse" => b.update_pinned_folder(
-                &folder,
-                None,
-                None,
-                Some(!f.as_ref().is_some_and(|f| f.collapsed)),
-            ),
-            "resetIcon" => b.update_pinned_folder(&folder, None, Some(None), None),
-            "newFolder" => {
-                b.new_pinned_folder(w, &[], "New Folder", Some(&folder), None, None);
+    let folder_id = folder_id.to_owned();
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            let folder_id = folder_id.as_str();
+            if !(shell
+                .read(cx)
+                .store
+                .pinned_folders
+                .get(folder_id)
+                .is_some_and(|folder| {
+                    shell
+                        .read(cx)
+                        .store
+                        .windows
+                        .get(window_id)
+                        .is_some_and(|window| window.space_id == folder.space_id)
+                }))
+            {
+                return;
             }
-            "moveOut" => {
-                let grand = f
-                    .and_then(|f| f.parent_id)
-                    .and_then(|p| b.pinned_folders.get(&p))
-                    .and_then(|p| p.parent_id.clone());
-                b.move_pinned_folder(&folder, None, Some(grand.as_deref()));
-            }
-            "delete" => b.delete_pinned_folder(&folder),
-            other => {
-                if let Some(target) = other.strip_prefix("folder:") {
-                    let parent = if target == "new" {
-                        b.new_pinned_folder(w, &[], "New Folder", None, None, None)
-                    } else {
-                        Some(target.to_owned())
-                    };
-                    b.move_pinned_folder(&folder, None, Some(parent.as_deref()));
+
+            let folder = folder_id.to_owned();
+            match choice.as_str() {
+                "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
+                "share" => {
+                    return crate::sharing::share_collection(
+                        shell,
+                        window_id,
+                        bay_runtime::sharing::collections::CollectionSource::Folder(folder),
+                        cx,
+                    );
                 }
+                shared if shared.starts_with("shared:") => {
+                    return crate::sharing::folders::run_menu(
+                        shell, window_id, &folder, shared, cx,
+                    );
+                }
+                "copy" | "copyMd" => {
+                    let b = &shell.read(cx).store;
+                    let text = links(b, &b.folder_tab_ids(&folder, true), choice == "copyMd");
+                    return crate::site::copy_text(&text, cx);
+                }
+                _ => {}
             }
-        }
-    });
+            edit(shell, window_id, cx, |b, w| {
+                let f = b.pinned_folders.get(&folder).cloned();
+                match choice.as_str() {
+                    "collapse" => b.update_pinned_folder(
+                        &folder,
+                        None,
+                        None,
+                        Some(!f.as_ref().is_some_and(|f| f.collapsed)),
+                    ),
+                    "resetIcon" => b.update_pinned_folder(&folder, None, Some(None), None),
+                    "newFolder" => {
+                        b.new_pinned_folder(w, &[], "New Folder", Some(&folder), None, None);
+                    }
+                    "moveOut" => {
+                        let grand = f
+                            .and_then(|f| f.parent_id)
+                            .and_then(|p| b.pinned_folders.get(&p))
+                            .and_then(|p| p.parent_id.clone());
+                        b.move_pinned_folder(&folder, None, Some(grand.as_deref()));
+                    }
+                    "delete" => b.delete_pinned_folder(&folder),
+                    other => {
+                        if let Some(target) = other.strip_prefix("folder:") {
+                            let parent = if target == "new" {
+                                b.new_pinned_folder(w, &[], "New Folder", None, None, None)
+                            } else {
+                                Some(target.to_owned())
+                            };
+                            b.move_pinned_folder(&folder, None, Some(parent.as_deref()));
+                        }
+                    }
+                }
+            });
+        },
+    );
 }
 
 /// The space's menu (SpaceSwitcher.tsx, its title's ellipsis).
@@ -801,37 +925,50 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
         item("settings", "Settings…", "gearshape"),
         item("delete", "Delete Space…", "trash").enabled(more_than_one),
     ];
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    let space = space_id.to_owned();
-    if choice.starts_with("export:") {
-        return crate::library::export_pinned(shell, window_id, space_id, &choice, cx);
-    }
-    if choice.starts_with("live:") {
-        update_store(shell, cx, |b| b.switch_space(window_id, space_id));
-        crate::live::menus::run_new_folder(shell, window_id, &choice, cx);
-        return;
-    }
-    match choice.as_str() {
-        "settings" => return crate::settings::open(shell, Some("spaces"), Some(space_id), cx),
-        "icon" => return crate::space_panel::open_icon(shell, window_id, space_id, cx),
-        "rename" | "look" => {
-            let w = window_id.to_owned();
-            return shell.update(cx, |shell, cx| {
-                shell.edit_space = Some((w, space, choice == "look"));
-                shell.changed(cx);
+    let space_id = space_id.to_owned();
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            let space_id = space_id.as_str();
+            if !(shell.read(cx).store.spaces.contains_key(space_id)) {
+                return;
+            }
+
+            let space = space_id.to_owned();
+            if choice.starts_with("export:") {
+                return crate::library::export_pinned(shell, window_id, space_id, &choice, cx);
+            }
+            if choice.starts_with("live:") {
+                update_store(shell, cx, |b| b.switch_space(window_id, space_id));
+                crate::live::menus::run_new_folder(shell, window_id, &choice, cx);
+                return;
+            }
+            match choice.as_str() {
+                "settings" => {
+                    return crate::settings::open(shell, Some("spaces"), Some(space_id), cx);
+                }
+                "icon" => return crate::space_panel::open_icon(shell, window_id, space_id, cx),
+                "rename" | "look" => {
+                    let w = window_id.to_owned();
+                    return shell.update(cx, |shell, cx| {
+                        shell.edit_space = Some((w, space, choice == "look"));
+                        shell.changed(cx);
+                    });
+                }
+                "delete" => return crate::prompts::delete_space(shell, window_id, &space, cx),
+                _ => {}
+            }
+            edit(shell, window_id, cx, |b, w| {
+                if choice == "newFolder" {
+                    b.switch_space(w, &space);
+                    b.new_pinned_folder(w, &[], "New Folder", None, Some(&space), None);
+                }
             });
-        }
-        "delete" => return crate::prompts::delete_space(shell, window_id, &space, cx),
-        _ => {}
-    }
-    edit(shell, window_id, cx, |b, w| {
-        if choice == "newFolder" {
-            b.switch_space(w, &space);
-            b.new_pinned_folder(w, &[], "New Folder", None, Some(&space), None);
-        }
-    });
+        },
+    );
 }
 
 /// The sidebar's own menu, on its empty room (openSidebarMenu).
@@ -870,43 +1007,48 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
     if let Some(synced) = crate::sync::menu::for_window(shell, window_id, cx) {
         items.insert(1, synced);
     }
-    let Some(choice) = show_menu(&items) else {
-        return;
-    };
-    if crate::sync::menu::open(shell, window_id, &choice, cx) {
-        return;
-    }
-    if crate::live::menus::run_new_folder(shell, window_id, &choice, cx) {
-        return;
-    }
-    if choice == "newTab" {
-        let w = window_id.to_owned();
-        return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));
-    }
-    if choice == "tidy" {
-        return crate::tidy::tidy_tabs(window_id, cx);
-    }
-    edit(shell, window_id, cx, |b, w| match choice.as_str() {
-        "clean" => {
-            b.clean_up_tabs(w, None, None);
-        }
-        "mute" => {
-            let view = b.view_tab_ids(w, None);
-            b.set_muted(&view, !muted);
-        }
-        "closeAll" => {
-            let all: Vec<String> = b
-                .view_tab_ids(w, None)
-                .into_iter()
-                .filter(|id| !b.in_pinned_container(id))
-                .collect();
-            b.close_tabs(&all);
-        }
-        "newFolder" => {
-            b.new_pinned_folder(w, &[], "New Folder", None, None, None);
-        }
-        _ => {}
-    });
+    open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| {
+            if crate::sync::menu::open(shell, window_id, &choice, cx) {
+                return;
+            }
+            if crate::live::menus::run_new_folder(shell, window_id, &choice, cx) {
+                return;
+            }
+            if choice == "newTab" {
+                let w = window_id.to_owned();
+                return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));
+            }
+            if choice == "tidy" {
+                return crate::tidy::tidy_tabs(window_id, cx);
+            }
+            edit(shell, window_id, cx, |b, w| match choice.as_str() {
+                "clean" => {
+                    b.clean_up_tabs(w, None, None);
+                }
+                "mute" => {
+                    let view = b.view_tab_ids(w, None);
+                    b.set_muted(&view, !muted);
+                }
+                "closeAll" => {
+                    let all: Vec<String> = b
+                        .view_tab_ids(w, None)
+                        .into_iter()
+                        .filter(|id| !b.in_pinned_container(id))
+                        .collect();
+                    b.close_tabs(&all);
+                }
+                "newFolder" => {
+                    b.new_pinned_folder(w, &[], "New Folder", None, None, None);
+                }
+                _ => {}
+            });
+        },
+    );
 }
 
 /// The footer's + (sidebar/NewMenu.tsx): a space, a folder, a split, a tab.

@@ -85,11 +85,14 @@ pub enum Inbound {
         json: String,
     },
     Menu(String),
+    Popup(crate::commands::PopupRequest),
+    PopupChosen(crate::commands::PopupReply),
     /// A check's menu command, run with this window in front (test instances never make a window key).
     MenuIn(String, String),
     App(AppEvent),
     /// The page's history for Back's or Forward's list.
     HistoryMenu {
+        request: HistoryPopup,
         tab_id: String,
         back: bool,
         json: Option<String>,
@@ -103,6 +106,8 @@ pub enum Inbound {
     },
     /// An entry chosen from Back's or Forward's list.
     History {
+        origin: gpui::AnyWindowHandle,
+        window_id: String,
         tab_id: String,
         step: bay_runtime::history::HistoryStep,
     },
@@ -110,6 +115,13 @@ pub enum Inbound {
     Capture(crate::capture::Reply),
     /// The engine's answer for media, and its cast reports.
     Media(crate::media::Reply),
+}
+
+/// A history request keeps the exact parent from the triggering interaction through page/icon reads.
+pub struct HistoryPopup {
+    parent: crate::platform::menus::MenuParent,
+    origin: gpui::AnyWindowHandle,
+    window_id: String,
 }
 
 /// The most page reports taken in one update, so a flood can't hold the app's other work back.
@@ -814,9 +826,29 @@ impl Shell {
         let Some(live) = self.live.get(tab_id) else {
             return;
         };
+        let Some(tab) = self.store.tabs.get(tab_id) else {
+            return;
+        };
+        let window_id = tab.window_id.clone();
+        let Some(parent) = crate::platform::menus::MenuParent::for_browser(self, &window_id) else {
+            return;
+        };
+        let Some(origin) = self.window_handle(&window_id) else {
+            return;
+        };
+        let request = HistoryPopup {
+            parent,
+            origin,
+            window_id,
+        };
         let (to, tab_id) = (self.queue(), tab_id.to_owned());
         live.page.history(move |json| {
-            let _ = to.unbounded_send(Inbound::HistoryMenu { tab_id, back, json });
+            let _ = to.unbounded_send(Inbound::HistoryMenu {
+                request,
+                tab_id,
+                back,
+                json,
+            });
         });
     }
 
@@ -824,6 +856,7 @@ impl Shell {
     /// (HistoryPopover's useHistoryFavicons).
     fn history_read(
         &mut self,
+        request: HistoryPopup,
         tab_id: &str,
         back: bool,
         json: Option<&str>,
@@ -833,6 +866,11 @@ impl Shell {
         let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
+        if self.window_handle(&request.window_id) != Some(request.origin)
+            || tab.window_id != request.window_id
+        {
+            return;
+        }
         let kept = tab
             .new_tab_history
             .as_ref()
@@ -880,16 +918,27 @@ impl Shell {
                     .collect();
                 let to = shell.queue();
                 let kept = kept.is_some();
-                // Shown once this update is over: the menu holds the main thread while it's open.
-                cx.defer(move |_| {
-                    let Some(item) = bay_widgets::show_menu(&menu)
-                        .and_then(|choice| choice.parse::<usize>().ok())
-                        .and_then(|i| items.get(i))
-                    else {
+                if shell.window_handle(&request.window_id) != Some(request.origin)
+                    || !shell
+                        .store
+                        .tabs
+                        .get(&tab)
+                        .is_some_and(|tab| tab.window_id == request.window_id)
+                {
+                    return;
+                }
+                request.parent.show(menu, cx, move |answer, _| {
+                    let Ok(Some(choice)) = answer else { return };
+                    let Some(item) = choice.parse::<usize>().ok().and_then(|i| items.get(i)) else {
                         return;
                     };
                     let step = bay_runtime::history::choose(&entries, item, kept);
-                    let _ = to.unbounded_send(Inbound::History { tab_id: tab, step });
+                    let _ = to.unbounded_send(Inbound::History {
+                        origin: request.origin,
+                        window_id: request.window_id,
+                        tab_id: tab,
+                        step,
+                    });
                 });
             });
         })
@@ -1636,19 +1685,39 @@ impl Shell {
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
+            Inbound::Popup(request) => request.show(self, cx),
+            Inbound::PopupChosen(reply) => reply.apply(self),
             Inbound::MenuIn(window, id) => {
                 if self.store.windows.contains_key(&window) {
                     self.store.set_focused_window(&window);
                 }
                 crate::commands::run(self, &id, cx)
             }
-            Inbound::History { tab_id, step } => self.history_step(&tab_id, step),
+            Inbound::History {
+                origin,
+                window_id,
+                tab_id,
+                step,
+            } => {
+                if self.window_handle(&window_id) == Some(origin)
+                    && self
+                        .store
+                        .tabs
+                        .get(&tab_id)
+                        .is_some_and(|tab| tab.window_id == window_id)
+                {
+                    self.history_step(&tab_id, step);
+                }
+            }
             Inbound::ToolbarHistory(reply) => self.toolbar_history_read(reply),
             Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
             Inbound::Media(reply) => crate::media::reply(self, reply, cx),
-            Inbound::HistoryMenu { tab_id, back, json } => {
-                self.history_read(&tab_id, back, json.as_deref(), cx)
-            }
+            Inbound::HistoryMenu {
+                request,
+                tab_id,
+                back,
+                json,
+            } => self.history_read(request, &tab_id, back, json.as_deref(), cx),
             Inbound::SwipeList {
                 tab_id,
                 generation,
