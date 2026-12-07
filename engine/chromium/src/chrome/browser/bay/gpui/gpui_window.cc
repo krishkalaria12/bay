@@ -854,6 +854,7 @@ void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
     value.modifiers = ModifiersFromEventFlags(event->flags());
     value.x = point.x();
     value.y = point.y();
+    const auto generation = composition_->generation();
     // Observation only. Chrome receives this event unchanged. Defer app work
     // until native dispatch unwinds and discard observations of moved pages.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -861,17 +862,18 @@ void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
         base::BindOnce(
             [](base::WeakPtr<HostWindow> self, uint64_t view, uint64_t lease,
                base::WeakPtr<content::WebContents> page,
-               nncore_gpui_pointer_event value) {
+               nncore_gpui_pointer_event value, uint64_t generation) {
               if (!self || self->detached_ || !self->session_ || !page)
                 return;
               const auto current = self->pages_.find(view);
               if (current == self->pages_.end() || current->second != lease ||
                   self->session_->PageForLease(lease) != page.get())
                 return;
-              self->delegate_.pointer(self->delegate_.context, &value);
+              self->delegate_.page_pointer(self->delegate_.context, &value,
+                                           generation);
             },
-            weak_factory_.GetWeakPtr(), view, lease, page->GetWeakPtr(),
-            value));
+            weak_factory_.GetWeakPtr(), view, lease, page->GetWeakPtr(), value,
+            generation));
     return;
   }
 }

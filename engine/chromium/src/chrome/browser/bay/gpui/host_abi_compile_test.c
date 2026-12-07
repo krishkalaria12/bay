@@ -38,9 +38,11 @@ _Static_assert(offsetof(nncore_gpui_window_params, title) == 96,
                "params title");
 _Static_assert(sizeof(nncore_gpui_text_input) == 80, "text input snapshot ABI");
 _Static_assert(sizeof(nncore_gpui_ime_edit) == 56, "text edit ABI");
-_Static_assert(sizeof(nncore_gpui_window_delegate) == 128, "64-bit delegate");
+_Static_assert(sizeof(nncore_gpui_window_delegate) == 136, "64-bit delegate");
 _Static_assert(offsetof(nncore_gpui_window_delegate, detached) == 104,
                "delegate tail");
+_Static_assert(offsetof(nncore_gpui_window_delegate, page_pointer) == 128,
+               "passive input tail");
 _Static_assert(sizeof(nncore_gpui_host_api) == 264, "64-bit host table");
 _Static_assert(offsetof(nncore_gpui_host_api, page_command) == 248,
                "host table tail");

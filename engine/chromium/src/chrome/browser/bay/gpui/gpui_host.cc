@@ -506,7 +506,7 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
       !delegate.page_focused || !delegate.pointer || !delegate.wheel ||
       !delegate.key || !delegate.key_before_page || !delegate.ime_composition ||
       !delegate.ime_commit || !delegate.detached || !delegate.ime_edit ||
-      !delegate.key_dispatch)
+      !delegate.key_dispatch || !delegate.page_pointer)
     return nullptr;
   const auto id = Text(params.id);
   if (WindowRegistry::Get().Find(id))

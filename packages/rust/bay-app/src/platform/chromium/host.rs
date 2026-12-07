@@ -423,34 +423,17 @@ impl shell::WindowListener for Adapter {
         }
     }
     fn pointer(&self, e: ffi::PointerEvent) {
-        let position = point(px(e.x), px(e.y));
-        let modifiers = modifiers(e.modifiers);
-        let button = button(e.button);
-        match e.kind {
-            ffi::POINTER_DOWN => self.input(PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                modifiers,
-                button: button.unwrap_or_default(),
-                click_count: e.click_count as usize,
-                first_mouse: e.first_mouse != 0,
-            })),
-            ffi::POINTER_UP => self.input(PlatformInput::MouseUp(MouseUpEvent {
-                position,
-                modifiers,
-                button: button.unwrap_or_default(),
-                click_count: e.click_count as usize,
-            })),
-            ffi::POINTER_MOVE => self.input(PlatformInput::MouseMove(MouseMoveEvent {
-                position,
-                modifiers,
-                pressed_button: button,
-            })),
-            ffi::POINTER_EXIT => self.input(PlatformInput::MouseExited(MouseExitEvent {
-                position,
-                modifiers,
-                pressed_button: button,
-            })),
-            _ => {}
+        if let Some(input) = pointer_input(e) {
+            self.input(input);
+        }
+    }
+    fn page_pointer(&self, e: ffi::PointerEvent, generation: u64) {
+        if let Some(handle) = self.handle()
+            && let Some(input) = pointer_input(e)
+        {
+            // Its result cannot consume Chrome's event. Stale observations are
+            // expected when a frame is accepted before the queued task runs.
+            handle.observe_native_pointer(generation, input, |_| {});
         }
     }
     fn wheel(&self, e: ffi::WheelEvent) {
@@ -736,4 +719,36 @@ pub(super) fn attach_page(
             view,
         }))
     })
+}
+
+fn pointer_input(e: ffi::PointerEvent) -> Option<PlatformInput> {
+    let position = point(px(e.x), px(e.y));
+    let modifiers = modifiers(e.modifiers);
+    let button = button(e.button);
+    match e.kind {
+        ffi::POINTER_DOWN => Some(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            modifiers,
+            button: button.unwrap_or_default(),
+            click_count: e.click_count as usize,
+            first_mouse: e.first_mouse != 0,
+        })),
+        ffi::POINTER_UP => Some(PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            modifiers,
+            button: button.unwrap_or_default(),
+            click_count: e.click_count as usize,
+        })),
+        ffi::POINTER_MOVE => Some(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            modifiers,
+            pressed_button: button,
+        })),
+        ffi::POINTER_EXIT => Some(PlatformInput::MouseExited(MouseExitEvent {
+            position,
+            modifiers,
+            pressed_button: button,
+        })),
+        _ => None,
+    }
 }

@@ -47,6 +47,7 @@ pub trait WindowListener {
     fn hit_test(&self, x: f32, y: f32) -> Option<u64>;
     fn focused(&self, id: u64);
     fn pointer(&self, event: ffi::PointerEvent);
+    fn page_pointer(&self, event: ffi::PointerEvent, generation: u64);
     fn wheel(&self, event: ffi::WheelEvent);
     fn key(&self, event: KeyEvent, reply: Option<u64>);
     fn dispatch_key(&self, event: KeyEvent, token: u64);
@@ -108,6 +109,7 @@ impl ChromeWindow {
             detached: Some(detached),
             ime_edit: Some(ime_edit),
             key_dispatch: Some(key_dispatch),
+            page_pointer: Some(page_pointer),
         };
         let params = ffi::WindowParams {
             struct_size: size_of::<ffi::WindowParams>() as u32,
@@ -331,6 +333,11 @@ unsafe extern "C" fn hit_test(c: *mut c_void, x: f32, y: f32, out: *mut u64) -> 
 unsafe extern "C" fn focused(c: *mut c_void, id: u64) {
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
         l.focused(id);
+    }
+}
+unsafe extern "C" fn page_pointer(c: *mut c_void, e: *const ffi::PointerEvent, generation: u64) {
+    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
+        l.page_pointer(unsafe { *e }, generation);
     }
 }
 unsafe extern "C" fn pointer(c: *mut c_void, e: *const ffi::PointerEvent) {

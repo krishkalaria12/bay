@@ -483,11 +483,45 @@ impl HostedWindowHandle {
         input: PlatformInput,
         reply: impl FnOnce(Result<DispatchEventResult>) + 'static,
     ) {
+        self.dispatch_input_at_generation(input, None, reply);
+    }
+
+    /// Observes a pointer event Chrome already delivered to a native page.
+    /// An intervening accepted frame discards it before any GPUI callback runs.
+    pub fn observe_native_pointer(
+        &self,
+        generation: u64,
+        input: PlatformInput,
+        reply: impl FnOnce(Result<DispatchEventResult>) + 'static,
+    ) {
+        if !matches!(
+            input,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::MouseMove(_)
+                | PlatformInput::MouseExited(_)
+        ) {
+            reply(Err(anyhow!("native observation requires pointer input")));
+            return;
+        }
+        self.dispatch_input_at_generation(input, Some(generation), reply);
+    }
+
+    fn dispatch_input_at_generation(
+        &self,
+        input: PlatformInput,
+        generation: Option<u64>,
+        reply: impl FnOnce(Result<DispatchEventResult>) + 'static,
+    ) {
         self.query(
             move |inner| {
                 ensure!(
                     inner.generation.get() != 0,
                     "hosted window has no accepted frame"
+                );
+                ensure!(
+                    generation.is_none_or(|expected| expected == inner.generation.get()),
+                    "stale native pointer observation"
                 );
                 inner
                     .callbacks

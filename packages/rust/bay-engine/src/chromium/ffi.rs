@@ -168,6 +168,7 @@ pub struct WindowDelegate {
     pub detached: Option<unsafe extern "C" fn(*mut c_void)>,
     pub ime_edit: Option<unsafe extern "C" fn(*mut c_void, *const ImeEdit)>,
     pub key_dispatch: Option<unsafe extern "C" fn(*mut c_void, *const KeyEvent, u64)>,
+    pub page_pointer: Option<unsafe extern "C" fn(*mut c_void, *const PointerEvent, u64)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -358,7 +359,8 @@ const _: () = {
     assert!(size_of::<FrameParams>() == 24);
     assert!(size_of::<KeyEvent>() == 48);
     assert!(size_of::<WindowParams>() == 112);
-    assert!(size_of::<WindowDelegate>() == 128);
+    assert!(size_of::<WindowDelegate>() == 136);
+    assert!(std::mem::offset_of!(WindowDelegate, page_pointer) == 128);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
     assert!(size_of::<HostApi>() == 264);

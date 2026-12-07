@@ -332,6 +332,11 @@ typedef struct nncore_gpui_window_delegate {
   // GPUI dispatches bindings only; declined keys continue once through IME,
   // which delivers text using ime_edit. No raw-key text insertion occurs here.
   void (*key_dispatch)(void* context, const nncore_gpui_key_event* event, uint64_t token);
+  // Passive page input. Validate generation again inside GPUI's queued input
+  // execution. It must never run against an overlay accepted after this event.
+  void (*page_pointer)(void* context,
+                       const nncore_gpui_pointer_event* event,
+                       uint64_t generation);
 } nncore_gpui_window_delegate;
 
 typedef struct nncore_gpui_window_params {
