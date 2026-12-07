@@ -25,7 +25,6 @@
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/views/controls/native/native_view_host.h"
-#include "ui/views/controls/webview/native_hosted_contents.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view.h"
 #include "ui/views/view_targeter.h"
@@ -307,7 +306,6 @@ SubmitResult CompositionHost::SubmitWithLease(
     auto* contents = page_lookup_.Run(placement.id);
     if (!contents || contents->IsBeingDestroyed() ||
         !contents->GetNativeView() ||
-        views::NativeHostedContents::IsMarked(contents) ||
         !used_contents.insert(contents).second) {
       return SubmitResult::kPageUnavailable;
     }

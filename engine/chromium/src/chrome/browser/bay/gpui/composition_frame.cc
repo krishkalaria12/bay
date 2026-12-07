@@ -220,7 +220,7 @@ ReserveResult FrameReservations::Reserve(const FrameParams& params,
       params.generation <= last_generation) {
     return {};
   }
-  auto lease = budget_.TryAcquire();
+  auto lease = budget_->TryAcquire();
   if (!lease) {
     return {ReserveStatus::kDeferred, 0};
   }

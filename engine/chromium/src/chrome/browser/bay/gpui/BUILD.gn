@@ -13,6 +13,7 @@ source_set("composition_frame") {
     "composition_frame.cc",
     "composition_frame.h",
   ]
+  public_deps = [ "//base" ]
 }
 
 if (is_win || is_linux) {

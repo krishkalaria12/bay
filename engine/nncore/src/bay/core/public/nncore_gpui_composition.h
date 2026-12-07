@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define NNCORE_GPUI_COMPOSITION_ABI_VERSION 1u
 
 typedef struct nncore_gpui_rect {
@@ -59,5 +63,9 @@ typedef int (*nncore_gpui_hit_test_fn)(void* context,
                                        float y_dip,
                                        uint64_t* out_id);
 typedef void (*nncore_gpui_focused_fn)(void* context, uint64_t id);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif
 
 #endif  // BAY_CORE_PUBLIC_NNCORE_GPUI_COMPOSITION_H_

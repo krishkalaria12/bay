@@ -226,9 +226,18 @@ pub fn little_bay_description(
     if taken {
         return format!("{keys} is taken by another app or by macOS. Choose another.");
     }
+    let target = if cfg!(target_os = "macos") {
+        combo_id(shortcut)
+    } else if shortcut.key.is_empty() {
+        String::new()
+    } else {
+        let mut raw = Vec::with_capacity(1 + shortcut.modifiers.len());
+        raw.push(shortcut.key.clone());
+        raw.extend(shortcut.modifiers.iter().cloned());
+        combo_id(&crate::desktop_shortcuts::native_combo(&raw))
+    };
     let clash = items.iter().find(|item| {
-        item.title != "New Little Bay Window"
-            && combo_id(&effective(item, overrides)) == combo_id(shortcut)
+        item.title != "New Little Bay Window" && combo_id(&effective(item, overrides)) == target
     });
     match clash {
         Some(item) => format!(
@@ -381,9 +390,10 @@ mod tests {
             Some(default_little_bay_shortcut())
         );
         let combo = little_bay_combo(Some(&default_little_bay_shortcut())).unwrap();
+        let label = crate::shortcuts::format_shortcut(&combo);
         assert_eq!(
             little_bay_description(Some(&combo), false, &[], &Overrides::new()),
-            "⌥⌘N opens Little Bay ready to type, from any app."
+            format!("{label} opens Little Bay ready to type, from any app.")
         );
         let item = MenuShortcut {
             id: "newWindow".into(),
@@ -395,11 +405,11 @@ mod tests {
         };
         assert_eq!(
             little_bay_description(Some(&combo), false, &[item], &Overrides::new()),
-            "Also Bay's New Window: in Bay, ⌥⌘N opens Little Bay instead."
+            format!("Also Bay's New Window: in Bay, {label} opens Little Bay instead.")
         );
         assert_eq!(
             little_bay_description(Some(&combo), true, &[], &Overrides::new()),
-            "⌥⌘N is taken by another app or by macOS. Choose another."
+            format!("{label} is taken by another app or by macOS. Choose another.")
         );
     }
 }
