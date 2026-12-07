@@ -968,16 +968,27 @@
             </p>
             <p>
               Remaining native-service work includes plugins/userscripts, Easel sharing/CLI, shortcut recording, Little Bay/tray and document-dependent
-              view/prompt adapters. Per-window native menu bars are being implemented in a separate worktree.
+              view/prompt adapters.
               <strong>Popup menus integrated:</strong> <code>d2d30b948</code>, <code>414ce1969</code> and <code>007d1936a</code> add the queued popup API and
               core browser continuations; <code>2ab8f7160</code>, <code>ec5582535</code> and <code>8d553b581</code> migrate the remaining 40 consumers;
               <code>7d21678eb</code> shares the native popup model and cancellation. Review fixes: <code>5e66ad717</code> keeps an item whose shortcut has no
               Control/Alt equivalent and drops only its hint; <code>0f7585689</code> rechecks shared-space tabs by their space and history by the window that
               asked; <code>9864c0889</code> drops stale Sync pane choices; <code>eb83fafc8</code> compares split panes with their owner at open time;
-              <code>a4c9558d9</code> parents page menus on the clicked window. <code>effe6fac4</code> removes the blocking popup path. Five popup wire tests,
-              eighteen widget tests and strict Clippy with and without the host-test feature pass. A native popup review found that key handling never runs
-              while a Views menu is open and that Alt closes it on Windows; those C++ fixes are in progress. Real menu tracking, native bars, accelerators and
-              selector target dispatch still require implementation or native acceptance as applicable.
+              <code>a4c9558d9</code> parents page menus on the clicked window. <code>effe6fac4</code> removes the blocking popup path. Native C++ popup review
+              fixes are also integrated: <code>1dca28f71</code> reveals alternates by the Alt/Shift modifiers they add; <code>39c92dd10</code> watches popup
+              keys ahead of the running Views menu and toggles alternate visibility in place; <code>124c659f0</code> keeps Windows popups open on Alt when Alt
+              reveals alternates; <code>82d4ddc69</code> keeps a single copy of subtrees and decoded images; <code>96c4598d9</code> adds Shift to uppercase key
+              equivalents; <code>874ea6b1f</code> documents hidden title updates; <code>a065a1995</code> ignores Windows char events and normalizes Wayland
+              pre-event modifier transitions. <strong>Native menu bars integrated:</strong> <code>cd43faf14</code> shares
+              <code>desktop-shortcuts.json</code> and its override-first rules between TypeScript and <code>bay-runtime</code>; <code>804ca6e62</code> hosts
+              per-window Views <code>NativeMenuBar</code> controls with keyboard/mnemonic navigation, accelerator registration, cached page standard actions and
+              popup forwarding; <code>e73a5e4bf</code> drives each window's native bar from its own state with exact-window commands and generation-checked
+              replies; <code>729cde236</code> clears menu raw pointers before teardown and preserves open-menu keyboard ownership. Combined Mac checks pass Rust
+              fmt, strict Clippy (plain and <code>chromium-host-tests</code>), <code>bay-runtime</code>/<code>bay-app</code> tests,
+              <code>@bay/platform</code> (108) and <code>@bay/browser</code> (1,541) JS tests, <code>pnpm lint</code>/<code>typecheck</code>/<code>slop</code>,
+              <code>gn format</code> and Linux/Aura C++ syntax checks. Native Windows/Linux builds, linking/running <code>bay_core_unittests</code> and
+              <code>shell_menu_keys_unittests</code>, live menu/bar/fullscreen/Wayland acceptance, a GPUI text-field edit bridge and minor bar polish (Settings
+              › Shortcuts defaults, underlined mnemonics, Little Bay bar filtering) remain open for Phase 5.
             </p>
             <p>
               Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and
