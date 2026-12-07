@@ -60,7 +60,7 @@ routed verbs use `call`/`services::answer`.
 | import.progress (event) | BayImport.onImportEvent → import.progress, with native read jobId | same | adapted; native event fanout is supplied by DesktopServices |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting, feedback draft) | none | none | unsupported (`mac_integration`) |
-| accessibility.start / changed | none | none | unsupported (`accessibility_state`): app assumes no screen reader running |
+| accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
 | telemetry.id / info | none (BayApp.systemInfo differs) | same | unsupported: no telemetry id, nothing is sent |
 | settings.watch / grouped / focusRing / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
 | pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
@@ -235,13 +235,12 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 
 ## Integration and unresolved work
 
-Phase 0, Phase 1, and Phase 2 Mac-side implementation are complete: the Chromium host companion (`HostSession`, `DesktopServices`, `HostWindow`, `CompositionHost`, `NativeMenuBar`, `ShellMenuKeys`), browser-wide event bridges, per-page operations, OS file-drop ingress, popup geometry, renderer recovery, and Linux secrets/sync-key hardening are all wired and verified on macOS. Native Windows/Linux builds and runtime acceptance remain deferred to Phase 5.
+Phase 0, Phase 1, Phase 2, and Phase 3 Mac-side implementation are complete: the Chromium host companion (`HostSession`, `DesktopServices`, `HostWindow`, `CompositionHost`, `NativeMenuBar`, `ShellMenuKeys`, `ShellAccessibility`, `GpuiA11y`), browser-wide event bridges, per-page operations, OS file-drop ingress, popup geometry, renderer recovery, Linux secrets/sync-key hardening, native window chrome/move/system-menu/caption controls, GPUI text-field edit bridge, cross-platform keybindings and shortcut formatting, typography/Lucide icons/materials parity, system `reduceMotion`/`increaseContrast` observation, and AccessKit-to-Views `AXVirtualView` bridging are all wired and verified on macOS. Native Windows/Linux builds and runtime acceptance remain deferred to Phase 5.
 
 Remaining non-Phase-5 gaps:
 
 - **Outgoing OS file drag** (`BayLocalFiles.startDrag`) still requires a document-free native drag source adapter.
 - **Windows update channel switching** (`BayApp.setUpdateChannel`) is intentionally unsupported because `UpdaterServiceWin` pins channel and feed URL in the signed executable's embedded resource.
-- **Phase 3 UI/platform polish**: Windows caption hit-testing/snap/system menu, Linux decoration/button preferences, GPUI text-field edit bridge, `Settings › Shortcuts` Windows defaults, minor menu-bar polish, and accessibility/high-contrast/reduced-motion hooks.
 - **Apple-only features** remain capability-disabled while preserving stored preferences: WebKit, EventKit, on-device Translation, Foundation Models, plugin WebKit processes, Handoff/Dock/Spotlight/scripting, app icons, global Little Bay controls, native share sheets, Apple Passwords export, Dock onboarding, Core Graphics capture portrait/quote/markup rendering, and recovery-kit PDF.
 
 ## Literal service and event call sites
@@ -250,7 +249,7 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 
 | Verb or event | App call sites | Windows / Linux backend and status |
 | --- | --- | --- |
-| `accessibility.start` | `a11y.rs:34`, `a11y.rs:57` | unsupported; see capability/UI policy above |
+| `accessibility.start` | `a11y.rs:34`, `a11y.rs:57` | BayShell.accessibilityPreferences + BayShell.onAppEvent (`type: "accessibility"`), wired |
 | `askPage.ask` | `ask.rs:171` | unsupported; see capability/UI policy above |
 | `askPage.status` | `ask.rs:62` | unsupported; see capability/UI policy above |
 | `calendar.shortDate` | `calendar/mod.rs:125` | unsupported; see capability/UI policy above |

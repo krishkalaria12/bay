@@ -1046,6 +1046,25 @@
               Inventory Apple-specific calls for WebKit, EventKit, translation and Finder integration. Reuse existing Windows/Linux equivalents where available
               and expose accurate capabilities for OS-specific behavior. Preserve stored preferences.
             </p>
+            <p>
+              <strong>Mac-side implementation complete:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/b4dcec38a"><code>b4dcec38a</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/41d1277dd"><code>41d1277dd</code></a> wire interactive window move loops, native system
+              menus, Windows snap/maximize caption sync and auto-reveal, Linux button-layout preferences, GPUI text-field standard edit bridging
+              (<code>Undo</code>/<code>Redo</code>/cut/copy/paste/select-all), menu-bar mnemonic underline/deferred rebuild polish, Little Bay menu filtering,
+              and desktop shortcut defaults/formatting. <a href="https://github.com/krishkalaria12/bay/commit/ea0cb1f5b"><code>ea0cb1f5b</code></a> migrates all
+              GPUI keybindings and shortcut hints to platform-aware specs/labels.
+              <a href="https://github.com/krishkalaria12/bay/commit/59dde930b"><code>59dde930b</code></a> completes platform UI/monospace font helpers, missing
+              Lucide icon vectors with ISC attribution, non-macOS material/glass fallbacks, and macOS-copy parity.
+              <a href="https://github.com/krishkalaria12/bay/commit/53b55a7df"><code>53b55a7df</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/6f7bba6d9"><code>6f7bba6d9</code></a> expose Windows/Linux <code>reduceMotion</code> and
+              <code>increaseContrast</code> preferences via <code>ShellAccessibility</code> and bridge GPUI AccessKit trees and assistive-tech actions onto
+              Chromium Views <code>AXVirtualView</code> (<code>GpuiA11y</code>), with cleanup in
+              <a href="https://github.com/krishkalaria12/bay/commit/29b391b9b"><code>29b391b9b</code></a
+              >. C11 ABI checks, GN formatting, Linux/Aura C++23 syntax checks, full Rust workspace formatting/strict Clippy (plain and
+              <code>chromium-host-tests</code>)/tests, and repository lint/typecheck/slop/contracts checks all pass on Mac; Windows/Linux native builds and
+              runtime acceptance remain deferred to Phase 5.
+            </p>
             <p class="deliverable">
               <strong>Deliverable:</strong> the full Windows/Linux app is implemented, with icons, controls, feature services and OS behavior connected.
             </p>
