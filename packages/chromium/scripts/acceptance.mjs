@@ -3250,7 +3250,9 @@ try {
 
   await check("private-release", async () => {
     // A private window's profile goes when its last window closes (releaseProfile): a new private window starts
-    // without the old one's cookies.
+    // without the old one's cookies. Chrome destroys the profile in its own time, and until it has, a private window
+    // opening is handed the same one (as Chrome does): open one until it starts clean, which a profile that stays
+    // fails.
     const a = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/cookie?private1" })`);
     await until(
       "the private cookie set",
@@ -3265,30 +3267,35 @@ try {
     );
     await sleep(500);
     await evalApp(`nn.store.getState().closeWindow("${a}"); return true`);
-    await sleep(2000);
-    const b = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/b?private2" })`);
+    const deadline = Date.now() + 30000;
 
-    try {
-      await until(
-        "the second private window's page",
-        async () => {
-          const tabs = await evalApp(
-            `const s = nn.store.getState(); const w = s.windows["${b}"]; return (s.tabLists[w?.spaceId] ?? []).map((i) => s.tabs[i]?.title)`,
-          );
+    while (Date.now() < deadline) {
+      const b = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/b?private2" })`);
 
-          return tabs.includes("Page B") ? true : null;
-        },
-        10000,
-      );
-      const pt = await pageTarget(`${base}/b?private2`);
-      const cookie = (await cdp(pt, "Runtime.evaluate", { expression: "document.cookie", returnByValue: true })).result.value;
+      try {
+        await until(
+          "the next private window's page",
+          async () => {
+            const tabs = await evalApp(
+              `const s = nn.store.getState(); const w = s.windows["${b}"]; return (s.tabLists[w?.spaceId] ?? []).map((i) => s.tabs[i]?.title)`,
+            );
 
-      if (cookie.includes("private1")) throw new Error(`the first private window's cookie survived: ${cookie}`);
+            return tabs.includes("Page B") ? true : null;
+          },
+          10000,
+        );
+        const pt = await pageTarget(`${base}/b?private2`);
+        const cookie = (await cdp(pt, "Runtime.evaluate", { expression: "document.cookie", returnByValue: true })).result.value ?? "";
 
-      return { cookie: cookie || "(none)" };
-    } finally {
-      await evalApp(`nn.store.getState().closeWindow("${b}"); return true`);
+        if (!cookie.includes("private1")) return { cookie: cookie || "(none)" };
+      } finally {
+        await evalApp(`nn.store.getState().closeWindow("${b}"); return true`);
+      }
+
+      await sleep(1000);
     }
+
+    throw new Error("the first private window's cookie outlived every private window: its profile was never released");
   });
 
   await check("private-churn", async () => {
@@ -6921,8 +6928,8 @@ try {
     // fetchFavicon with no tab (restored and unloaded tabs, bookmarks, history) goes through Chrome's network stack
     // with the profile's own loader, as Chrome fetches icons: plain http to any host (App Transport Security exempts
     // only 127.0.0.1, so NSURLSession failed *.localhost and the web), no cookies or credentials, redirects followed,
-    // 200 only, at most 2 MB, Chrome's favicon types only, and a time-out. A private window fetches through its own
-    // profile and never one it would have to make.
+    // 200 only, at most 2 MB, only what it sniffs as a favicon whatever the server calls it (an .ico, a PNG, an SVG),
+    // and a time-out. A private window fetches through its own profile and never one it would have to make.
     const png = (side, rgb) => {
       const chunk = (type, body) => {
         const out = Buffer.alloc(12 + body.length);
@@ -7036,6 +7043,8 @@ try {
         png: await fetchIcon(`${favBase}/icon.png?cookie`),
         ico: await fetchIcon(`${favBase}/icon.ico`),
         svg: await fetchIcon(`${favBase}/icon.svg`),
+        // Sniffed from its bytes like an .ico, whatever type the server calls it (IsSvgBody).
+        svgAsText: await fetchIcon(`${favBase}/svg-as-text`),
         redirect: await fetchIcon(`${favBase}/redirect`),
         https: await fetchIcon("https://github.githubassets.com/favicons/favicon.svg"),
       };
@@ -7045,7 +7054,6 @@ try {
         auth: await fetchIcon(`${favBase}/auth`),
         oversized: await fetchIcon(`${favBase}/oversized`),
         tiff: await fetchIcon(`${favBase}/icon.tiff`),
-        svgAsText: await fetchIcon(`${favBase}/svg-as-text`),
         noHost: await fetchIcon("http://nnfav-nowhere.invalid/favicon.ico"),
         notHttp: await fetchIcon("file:///System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns"),
       };
