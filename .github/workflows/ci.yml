@@ -18,7 +18,7 @@ jobs:
   checks:
     name: Format, lint, types and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -66,10 +66,11 @@ jobs:
       - name: Install GPUI Rust build dependencies
         run: bash scripts/linux/install-gpui-rust-deps.sh
       - name: Desktop Rust library
+        working-directory: packages/rust
         run: |
-          cargo fmt --check --all --manifest-path packages/rust/Cargo.toml
-          cargo clippy --locked --workspace --all-targets --manifest-path packages/rust/Cargo.toml -- -D warnings
-          cargo test --locked --workspace --manifest-path packages/rust/Cargo.toml
+          cargo fmt --check --all
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
 
   content-blocker-native:
     name: Native content blocker

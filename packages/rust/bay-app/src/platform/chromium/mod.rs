@@ -2,7 +2,7 @@
 mod entry;
 mod host;
 
-pub(super) use host::registered_window;
+pub(crate) use host::registered_window;
 pub(crate) use host::set_edit_handler;
 
 use bay_engine::chromium as engine;
