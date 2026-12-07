@@ -55,6 +55,13 @@ pub enum Reply {
     ShareEnded { tab_id: String },
     /// An open share picker's screens are due again.
     Sources { tab_id: String, request_id: String },
+    /// A tab's capture source id came back asynchronously (Windows/Linux).
+    CaptureSource {
+        tab_id: String,
+        request_id: String,
+        shared_tab: String,
+        source: Option<String>,
+    },
 }
 
 /// Artworks kept, in memory only (artwork.ts ARTWORK_CACHE_ENTRIES): a private tab's never reach the disk.
@@ -328,6 +335,22 @@ pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
                 shares.refreshed(&tab_id, &request_id, sources);
             }
             sources_later(shell, &tab_id, &request_id, cx);
+        }
+        Reply::CaptureSource {
+            tab_id,
+            request_id,
+            shared_tab,
+            source,
+        } => {
+            if let Some(answer) =
+                shell
+                    .media
+                    .state
+                    .shares
+                    .share_tab(&tab_id, &request_id, &shared_tab, source)
+            {
+                resolve(shell, answer);
+            }
         }
     }
 }
@@ -676,16 +699,50 @@ pub fn answer_share(shell: &mut Shell, tab_id: &str, choice: Option<&str>) {
     let shared_tab = choice.and_then(|c| c.strip_prefix(bay_runtime::media::share::TAB_CHOICE));
     let answer = match shared_tab {
         Some(shared) => {
-            // The capture id is read just before it's used: a renderer change replaces it.
-            let source = shell
-                .live(shared)
-                .and_then(|l| engine::capture_source_id(l.page()));
-            let source = source.or_else(|| test_mode().then(|| format!("test-capture:{shared}")));
-            shell
-                .media
-                .state
-                .shares
-                .share_tab(tab_id, &request_id, shared, source)
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                if test_mode() {
+                    shell.media.state.shares.share_tab(
+                        tab_id,
+                        &request_id,
+                        shared,
+                        Some(format!("test-capture:{shared}")),
+                    )
+                } else if let Some(live) = shell.live(shared) {
+                    let queue = shell.queue();
+                    let (tab, request, shared_tab) =
+                        (tab_id.to_owned(), request_id, shared.to_owned());
+                    engine::fetch_capture_source_id(live.page(), move |source| {
+                        let _ = queue.unbounded_send(Inbound::Media(Reply::CaptureSource {
+                            tab_id: tab,
+                            request_id: request,
+                            shared_tab,
+                            source,
+                        }));
+                    });
+                    return;
+                } else {
+                    shell
+                        .media
+                        .state
+                        .shares
+                        .share_tab(tab_id, &request_id, shared, None)
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                // The capture id is read just before it's used: a renderer change replaces it.
+                let source = shell
+                    .live(shared)
+                    .and_then(|l| engine::capture_source_id(l.page()));
+                let source =
+                    source.or_else(|| test_mode().then(|| format!("test-capture:{shared}")));
+                shell
+                    .media
+                    .state
+                    .shares
+                    .share_tab(tab_id, &request_id, shared, source)
+            }
         }
         None => shell
             .media

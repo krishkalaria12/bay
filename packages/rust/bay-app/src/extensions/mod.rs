@@ -1031,14 +1031,92 @@ pub fn activate(
         Some(_) => return,
         None => {}
     }
-    let (result, browser_id, tab_id) = {
-        let shell = shell.read(cx);
-        let tab = shell.store.active_tab_id(window_id, None);
-        let page = tab.as_ref().and_then(|t| shell.live(t));
-        let result = page.and_then(|live| engine::execute_action(live.page(), extension_id));
-        let browser_id = tab.as_ref().map_or(0, |t| shell.page_facts(t).browser_id);
-        (result, browser_id, tab)
-    };
+    #[cfg(target_os = "macos")]
+    {
+        let (result, browser_id, tab_id) = {
+            let shell = shell.read(cx);
+            let tab = shell.store.active_tab_id(window_id, None);
+            let page = tab.as_ref().and_then(|t| shell.live(t));
+            let result = page.and_then(|live| engine::execute_action(live.page(), extension_id));
+            let browser_id = tab.as_ref().map_or(0, |t| shell.page_facts(t).browser_id);
+            (result, browser_id, tab)
+        };
+        finish_activate(
+            window_id,
+            extension_id,
+            anchor,
+            state_given,
+            result,
+            browser_id,
+            tab_id,
+            ext,
+            shell,
+            cx,
+        );
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let (page, browser_id, tab_id) = {
+            let shell = shell.read(cx);
+            let tab = shell.store.active_tab_id(window_id, None);
+            let page = tab
+                .as_ref()
+                .and_then(|t| shell.live(t))
+                .map(|live| live.page().clone());
+            let browser_id = tab.as_ref().map_or(0, |t| shell.page_facts(t).browser_id);
+            (page, browser_id, tab)
+        };
+        let Some(page) = page else {
+            finish_activate(
+                window_id,
+                extension_id,
+                anchor,
+                state_given,
+                None,
+                browser_id,
+                tab_id,
+                ext,
+                shell,
+                cx,
+            );
+            return;
+        };
+        let (window_id, extension_id) = (window_id.to_owned(), extension_id.to_owned());
+        let id_for_call = extension_id.clone();
+        crate::platform::answer(
+            cx,
+            move |done| engine::execute_action_async(&page, &id_for_call, done),
+            move |result, cx| {
+                finish_activate(
+                    &window_id,
+                    &extension_id,
+                    anchor,
+                    state_given,
+                    result,
+                    browser_id,
+                    tab_id,
+                    ext,
+                    shell,
+                    cx,
+                );
+            },
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_activate(
+    window_id: &str,
+    extension_id: &str,
+    anchor: Anchor,
+    state_given: Option<ActionState>,
+    result: Option<String>,
+    browser_id: i64,
+    tab_id: Option<String>,
+    ext: Extension,
+    shell: Entity<Shell>,
+    cx: &mut App,
+) {
     let mut tab_state = state_given;
     if model::needs_state(result.as_deref(), tab_state.as_ref(), browser_id) {
         tab_state = engine::action_states(browser_id, &[extension_id.to_owned()])

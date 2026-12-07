@@ -8,15 +8,29 @@ pub(crate) use chromium::*;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod chromium {
+    use std::rc::Rc;
+
     use bay_engine::chromium::services as host;
     use serde_json::{Value, json};
 
-    use crate::platform::page_host::{page_unsupported, send};
+    use crate::platform::page_host::send;
     use crate::platform::shell::PageView;
 
-    /// The host's prompt events reach the app through the hosted pages' event stream (platform::shell); there is no
-    /// separate prompt channel here.
-    pub(crate) fn on_host_event(_handler: impl Fn(&str, &str) + 'static) {}
+    /// Prompt events raised by HostSession: permissions (BayCEF) and device choosers (BayChromeUI).
+    pub(crate) fn on_host_event(handler: impl Fn(&str, &str) + 'static) {
+        let handler = Rc::new(handler);
+        let cef = handler.clone();
+        host::subscribe("BayCEF", move |event, payload| match event {
+            "onPermission" => cef("permission", &payload.to_string()),
+            "onPermissionDismissed" => cef("permissionDismissed", &payload.to_string()),
+            _ => {}
+        });
+        host::subscribe("BayChromeUI", move |event, payload| {
+            if event == "onDeviceChooser" {
+                handler("deviceChooser", &payload.to_string());
+            }
+        });
+    }
 
     pub(crate) fn resolve_permission(id: &str, result: &str, remember: bool) {
         send("BayCEF", "resolvePermission", json!([id, result, remember]));
@@ -68,7 +82,7 @@ mod chromium {
     }
 
     pub(crate) fn make_active(_page: &PageView) -> bool {
-        page_unsupported("prompts::make_active");
+        // TODO(root): call `page.activate()` once exposed on `bay_engine::chromium::shell::PageView`.
         false
     }
 

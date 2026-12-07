@@ -28,14 +28,21 @@ mod chromium {
     use bay_engine::chromium::services as host;
     use serde_json::{Value, json};
 
-    use crate::platform::page_host::{page_unsupported, send};
+    use crate::platform::page_host::{send, send_page};
     use crate::platform::services::routes;
     use crate::platform::shell::PageView;
 
-    /// The host's extension events ("onChanged", "onInstallPrompt"), with their JSON.
+    /// The host's extension events ("onChanged", "onInstallPrompt"), mapped to bay-app's event names.
     pub(crate) fn on_event(handler: impl Fn(&str, &str) + 'static) {
         host::subscribe("BayExtensions", move |event, payload| {
-            handler(event, &payload.to_string())
+            let name = match event {
+                "onChanged" => "changed",
+                "onInstallPrompt" => "installPrompt",
+                "onTabs" => "tabs",
+                "onSidePanel" => "sidePanel",
+                _ => event,
+            };
+            handler(name, &payload.to_string())
         });
     }
 
@@ -103,12 +110,19 @@ mod chromium {
         .and_then(|v| v.as_str().map(str::to_owned))
     }
 
-    pub(crate) fn set_host(_page: &PageView, _kind: &str) {
-        page_unsupported("extensions::set_host");
+    pub(crate) fn set_host(page: &PageView, kind: &str) {
+        send_page(page, "setExtensionHost", json!([kind]));
     }
 
-    pub(crate) fn execute_action(_page: &PageView, _extension_id: &str) -> Option<String> {
-        page_unsupported("extensions::execute_action");
-        None
+    pub(crate) fn execute_action_async(
+        page: &PageView,
+        extension_id: &str,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        page.call(
+            "executeExtensionAction",
+            &json!([extension_id]),
+            move |answer| done(answer.ok().and_then(|v| v.as_str().map(str::to_owned))),
+        );
     }
 }

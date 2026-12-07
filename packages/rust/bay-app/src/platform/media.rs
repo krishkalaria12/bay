@@ -14,12 +14,12 @@ mod chromium {
     use crate::platform::page_host::send;
     use crate::platform::shell::PageView;
 
-    /// Cast route changes ("routes", their JSON) from the host's BayChromeUI events.
+    /// Cast dialog and route changes ("castDialog", "castRoutes") from the host's BayChromeUI events.
     pub(crate) fn on_cast_event(handler: impl Fn(&str, &str) + 'static) {
-        host::subscribe("BayChromeUI", move |event, payload| {
-            if event == "onCastRoutes" {
-                handler("routes", &payload.to_string());
-            }
+        host::subscribe("BayChromeUI", move |event, payload| match event {
+            "onCastDialog" => handler("castDialog", &payload.to_string()),
+            "onCastRoutes" => handler("castRoutes", &payload.to_string()),
+            _ => {}
         });
     }
 
@@ -51,8 +51,18 @@ mod chromium {
             json!([request_id, source_id]),
         );
     }
-    pub(crate) fn capture_source_id(_page: &PageView) -> Option<String> {
-        None
+    pub(crate) fn fetch_capture_source_id(
+        page: &PageView,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        page.call("mediaCaptureSourceId", &json!([]), move |answer| {
+            done(
+                answer
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .filter(|s| !s.is_empty()),
+            )
+        });
     }
     pub(crate) fn download_image(
         page: &PageView,

@@ -24,8 +24,7 @@ pub fn page_view(
     })?;
     let page = PageView::new(token, false, profile, Some(url), None, "", false)?;
     engine::set_host(&page, host);
-    // SAFETY: a fresh NNCoreWebView in no hierarchy, on the main thread; GPUI owns its frame and order from here on.
-    let native = unsafe { NativeView::new(page.view(), window, cx) }.ok()?;
+    let native = crate::platform::attach_page(&page, window, cx).ok()?;
     native.set_background(gpui::rgb(0xffffff), cx);
     page.set_visible(true);
     with(cx, |s| {
