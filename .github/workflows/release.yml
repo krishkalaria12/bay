@@ -190,13 +190,13 @@ jobs:
           bun-version: 1.3.14
       - name: Tree is clean
         run: |
-          # BayNNCore's podspec reads a path under this checkout, so its checksum in Podfile.lock differs here: that
-          # alone isn't a change.
+          # These native podspecs include checkout paths for their headers and Rust modules, so their checksums in
+          # Podfile.lock differ on the runner. Only those checksum lines may change.
           lock=apps/browser/macos/Podfile.lock
-          if [ -n "$(git diff -U0 -- "$lock" | grep '^[-+] ' | grep -v '^[-+]  BayNNCore: [0-9a-f]\{40\}$' || true)" ]; then
+          if [ -n "$(git diff -U0 -- "$lock" | grep '^[-+] ' | grep -Ev '^[-+]  Bay(Import|NNCore|Sync): [0-9a-f]{40}$' || true)" ]; then
             git diff -- "$lock" | head -50
           elif ! git diff --quiet -- "$lock"; then
-            echo "::notice::pod install only rehashed BayNNCore's podspec (its checksum includes this checkout's path)"
+            echo "::notice::pod install only rehashed the native podspecs whose checksums include this checkout's path"
             git update-index --assume-unchanged "$lock"
           fi
           dirty="$(git status --porcelain -- apps/browser apps/cli packages engine | grep -v ' apps/browser/build' || true)"
