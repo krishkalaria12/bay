@@ -86,6 +86,10 @@ struct CompositionHost::Page {
   raw_ptr<PageTargeter, DisableDanglingPtrDetection> targeter = nullptr;
   base::CallbackListSubscription focused;
   CompositionMask mask;
+  gfx::Rect last_bounds;
+  gfx::Size last_layout_size;
+  float last_opacity = -1.0f;
+  bool visible = false;
   base::WeakPtrFactory<Page> weak_factory{this};
 };
 
@@ -320,6 +324,7 @@ SubmitResult CompositionHost::SubmitWithLease(
   for (const auto& plan : planned) {
     visible.insert(plan.id);
   }
+  bool stacking_dirty = false;
   for (auto it = pages_.begin(); it != pages_.end();) {
     if (!visible.contains(it->first)) {
       auto& page = it->second;
@@ -328,6 +333,7 @@ SubmitResult CompositionHost::SubmitWithLease(
       auto removed = parent_->RemoveChildViewT(page->view.get());
       page->view = nullptr;
       it = pages_.erase(it);
+      stacking_dirty = true;
     } else {
       ++it;
     }
@@ -341,10 +347,14 @@ SubmitResult CompositionHost::SubmitWithLease(
       existing->second->view->SetWebContents(nullptr);
     }
   }
+  gfx::Point parent_origin;
+  views::View::ConvertPointToWidget(parent_, &parent_origin);
   size_t index = 0;
   for (const auto& plan : planned) {
     auto& page = pages_[plan.id];
-    if (!page) {
+    const bool is_new = !page;
+    if (is_new) {
+      stacking_dirty = true;
       page = std::make_unique<Page>();
       auto test = base::BindRepeating(
           [](base::WeakPtr<CompositionHost> host, uint64_t id,
@@ -376,17 +386,38 @@ SubmitResult CompositionHost::SubmitWithLease(
               weak_factory_.GetWeakPtr(), page->weak_factory.GetWeakPtr(),
               plan.id));
     }
-    // SetWebContents observes destruction and never takes ownership.
-    page->view->SetWebContents(plan.contents);
+    bool layout_dirty = is_new;
+    if (page->view->web_contents() != plan.contents) {
+      // SetWebContents observes destruction and never takes ownership.
+      page->view->SetWebContents(plan.contents);
+      layout_dirty = true;
+      stacking_dirty = true;
+    }
     const auto& geometry = plan.geometry;
-    page->view->SetBoundsRect(
-        gfx::ToEnclosingRect(ToRectF(geometry.display_dip)));
-    page->view->holder()->SetNativeViewSize(gfx::ToRoundedSize(
-        gfx::SizeF(geometry.layout_width_dip, geometry.layout_height_dip)));
-    page->view->SetVisible(true);
-    // Flush native bounds, transforms and clips in this generation, rather
-    // than letting an asynchronous Views layout show the old page geometry.
-    page->view->DeprecatedLayoutImmediately();
+    const gfx::Rect target_bounds =
+        gfx::ToEnclosingRect(ToRectF(geometry.display_dip));
+    if (layout_dirty || page->last_bounds != target_bounds) {
+      page->view->SetBoundsRect(target_bounds);
+      page->last_bounds = target_bounds;
+      layout_dirty = true;
+    }
+    const gfx::Size target_layout_size = gfx::ToRoundedSize(
+        gfx::SizeF(geometry.layout_width_dip, geometry.layout_height_dip));
+    if (layout_dirty || page->last_layout_size != target_layout_size) {
+      page->view->holder()->SetNativeViewSize(target_layout_size);
+      page->last_layout_size = target_layout_size;
+      layout_dirty = true;
+    }
+    if (!page->visible) {
+      page->view->SetVisible(true);
+      page->visible = true;
+      layout_dirty = true;
+    }
+    if (layout_dirty) {
+      // Flush native bounds, transforms and clips in this generation, rather
+      // than letting an asynchronous Views layout show the old page geometry.
+      page->view->DeprecatedLayoutImmediately();
+    }
     auto* container = page->view->holder()->GetNativeViewContainer();
     if (container && container->targeter() != page->targeter) {
       auto targeter = std::make_unique<PageTargeter>(base::BindRepeating(
@@ -398,31 +429,43 @@ SubmitResult CompositionHost::SubmitWithLease(
       page->targeter = targeter.get();
       container->SetEventTargeter(std::move(targeter));
     }
-    parent_->ReorderChildView(page->view, index++);
+    if (parent_->GetIndexOf(page->view) != index) {
+      parent_->ReorderChildView(page->view, index);
+      stacking_dirty = true;
+    }
+    index++;
     // Aura dispatches children in stacking order, independent of Views' layer
     // order. Keep both in scene order without replacing the compositor root.
     if (container && container->parent()) {
-      gfx::Point parent_origin;
-      views::View::ConvertPointToWidget(parent_, &parent_origin);
       page->mask.Update(
           container->layer(), geometry,
           gfx::Vector2dF(parent_origin.x() - container->bounds().x(),
                          parent_origin.y() - container->bounds().y()));
-      container->layer()->SetOpacity(geometry.opacity);
-      container->parent()->StackChildAtTop(container);
+      if (page->last_opacity != geometry.opacity) {
+        container->layer()->SetOpacity(geometry.opacity);
+        page->last_opacity = geometry.opacity;
+      }
+      if (stacking_dirty || container->parent()->children().back() != container) {
+        container->parent()->StackChildAtTop(container);
+      }
     }
   }
   const gfx::Size dip_size =
       gfx::ToCeiledSize(gfx::SizeF(owned.pixel_width / owned.scale_factor,
                                    owned.pixel_height / owned.scale_factor));
-  gfx::Point origin;
-  views::View::ConvertPointToWidget(parent_, &origin);
-  texture_->SetBounds(gfx::Rect(origin, dip_size));
+  const gfx::Rect texture_bounds(parent_origin, dip_size);
+  if (texture_->bounds() != texture_bounds) {
+    texture_->SetBounds(texture_bounds);
+  }
   texture_->SetTransferableResource(uploaded->resource,
                                     std::move(uploaded->release), dip_size);
   // Replacing a texture at the same size does not invalidate Chromium's layer.
   texture_->SchedulePaint(gfx::Rect(dip_size));
-  parent_->GetWidget()->GetNativeView()->layer()->StackAtTop(texture_.get());
+  auto* root_layer = parent_->GetWidget()->GetNativeView()->layer();
+  if (root_layer->children().empty() ||
+      root_layer->children().back() != texture_.get()) {
+    root_layer->StackAtTop(texture_.get());
+  }
   generation_ = owned.generation;
   SyncTextureVisibility();
   return SubmitResult::kAccepted;

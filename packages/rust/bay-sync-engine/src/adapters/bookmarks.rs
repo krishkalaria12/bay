@@ -228,10 +228,7 @@ fn merged(b: &Bookmarks, roots: &Roots, visible: &IndexMap<String, Value>) -> Bo
             *children = children_of(root);
         }
     }
-    Bookmarks {
-        nodes,
-        roots: b.roots.clone(),
-    }
+    Bookmarks::from_parts(nodes, b.roots.clone())
 }
 
 impl Adapter for BookmarksAdapter {

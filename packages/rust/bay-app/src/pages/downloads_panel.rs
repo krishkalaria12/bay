@@ -156,7 +156,8 @@ impl DownloadsPanel {
     /// Opened: it starts over, with the keyboard in the field, and asks the engine for the save setting.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_open(cx);
-        if open && !self.shown {
+        let was_shown = self.shown;
+        if open && !was_shown {
             self.opened += 1;
             self.menu = None;
             crate::new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
@@ -167,7 +168,9 @@ impl DownloadsPanel {
             self.read_ask_where(cx);
         }
         self.shown = open;
-        cx.notify();
+        if open || was_shown {
+            cx.notify();
+        }
     }
 
     fn profile(&self, cx: &App) -> String {

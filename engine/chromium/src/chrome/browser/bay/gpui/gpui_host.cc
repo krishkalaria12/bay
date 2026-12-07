@@ -869,10 +869,14 @@ void Host::RunTask(uint64_t token, bool run) {
 void Host::DispatchWatch(int fd, int64_t delay_us) {
   dispatch_timer_.Stop();
 #if BUILDFLAG(IS_LINUX)
-  dispatch_watch_.reset();
-  if (fd >= 0)
-    dispatch_watch_ = base::FileDescriptorWatcher::WatchReadable(
-        fd, base::BindRepeating(&Host::Dispatch, GetWeakPtr()));
+  if (fd != watched_fd_) {
+    dispatch_watch_.reset();
+    watched_fd_ = fd;
+    if (fd >= 0) {
+      dispatch_watch_ = base::FileDescriptorWatcher::WatchReadable(
+          fd, base::BindRepeating(&Host::Dispatch, GetWeakPtr()));
+    }
+  }
 #endif
   if (fd >= 0 && delay_us >= 0)
     dispatch_timer_.Start(FROM_HERE, base::Microseconds(delay_us),

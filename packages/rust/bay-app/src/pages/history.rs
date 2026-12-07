@@ -384,7 +384,7 @@ struct RowContext {
     shell: Entity<Shell>,
     window_id: String,
     profile: String,
-    theme: Theme,
+    theme: Rc<Theme>,
     selected: HashSet<String>,
     urls: Rc<Vec<String>>,
 }

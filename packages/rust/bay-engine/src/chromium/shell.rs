@@ -385,6 +385,15 @@ unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi:
         }
         return;
     }
+    const FORWARDED_EVENTS: u32 = ffi::WINDOW_EVENT_FOCUS
+        | ffi::WINDOW_EVENT_FRAME
+        | ffi::WINDOW_EVENT_CLOSE_REQUEST
+        | ffi::WINDOW_EVENT_CLOSED
+        | ffi::WINDOW_EVENT_FULLSCREEN_ENTERED
+        | ffi::WINDOW_EVENT_FULLSCREEN_EXITED;
+    if events & FORWARDED_EVENTS == 0 {
+        return;
+    }
     let id = window.id.clone();
     defer(move || {
         for (flag, kind) in [

@@ -130,15 +130,28 @@ impl Motion {
         }
     }
     pub fn gap(&self, kind: &str, key: &str, now: f64) -> f64 {
+        if self.gaps.is_empty() {
+            return 0.;
+        }
         self.gaps
             .get(&format!("{kind}|{key}"))
             .map_or(0., |v| v.sample(now))
             .max(0.)
     }
     pub fn size(&self, key: &str, now: f64) -> f64 {
+        if self.sizes.is_empty() {
+            return 0.;
+        }
         self.sizes.get(key).map_or(0., |v| v.sample(now))
     }
     pub fn cell(&self, key: &str, natural: f64, now: f64) -> Cell {
+        if self.sizes.is_empty() && self.gaps.is_empty() && self.tiles.is_empty() {
+            return Cell {
+                width: natural.max(0.),
+                lead: 0.,
+                source: false,
+            };
+        }
         Cell {
             width: self
                 .sizes
@@ -162,7 +175,13 @@ impl Motion {
             .chain(self.gaps.values())
             .any(|v| v.moving(now))
     }
+    pub fn is_idle(&self) -> bool {
+        self.sizes.is_empty() && self.gaps.is_empty() && self.landing.is_none()
+    }
     pub fn apply(&self, frames: &mut [Frame], now: f64) {
+        if self.sizes.is_empty() && self.gaps.is_empty() && self.landing.is_none() {
+            return;
+        }
         for frame in frames {
             let before = frame.children.iter().map(|c| c.height + c.gap).sum::<f64>();
             let ratio = if before > 0. {

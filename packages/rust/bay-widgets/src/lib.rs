@@ -29,7 +29,9 @@ pub use menu::{
     set_menu_bar, set_menu_choice, take_menu_choice, update_menu_bar,
 };
 pub use tooltip::{Tooltip, tooltip};
-pub use virtual_list::{VirtualList, virtual_list, virtual_list_laid_out, visible_range};
+pub use virtual_list::{
+    VirtualList, virtual_list, virtual_list_laid_out, virtual_list_shared, visible_range,
+};
 
 /// Attribution for the bundled desktop icons, including Lucide's ISC and inherited Feather MIT notices.
 pub const LUCIDE_LICENSE: &str = include_str!("../assets/LICENSE.lucide");
@@ -49,6 +51,7 @@ pub fn copy_text(text: &str, cx: &mut gpui::App) {
 }
 
 /// A theme colour ("#RRGGBBAA", "rgba(…)") as GPUI's; transparent for text that isn't a colour.
+#[inline]
 pub fn color(text: &str) -> gpui::Rgba {
     bay_theme::parse_color(text).map_or(
         gpui::Rgba {

@@ -52,6 +52,13 @@ fn most_recent_first<'a, 'b>(tabs: &'b [&'a Tab]) -> Option<&'b &'a Tab> {
     best
 }
 
+fn is_tidy_url(url: &str) -> bool {
+    let b = url.as_bytes();
+    (b.len() >= 5
+        && (b[..5].eq_ignore_ascii_case(b"http:") || b[..5].eq_ignore_ascii_case(b"file:")))
+        || (b.len() >= 6 && b[..6].eq_ignore_ascii_case(b"https:"))
+}
+
 impl Browser {
     /// The space asked for, else the one the window shows.
     fn space_or_shown(&self, window_id: &str, space_id: Option<&str>) -> String {
@@ -162,15 +169,7 @@ impl Browser {
         now: f64,
         space_id: Option<&str>,
     ) -> bool {
-        let view = self.view_tab_ids(window_id, space_id);
-        self.visit_clean_up(
-            &view,
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            &mut |_| true,
-        )
+        self.visit_clean_up_iter(window_id, inactive_for_ms, now, space_id, &mut |_| true)
     }
 
     /// Whether Clear would put a tab away: the window's space has a tab besides the protected ones.
@@ -188,9 +187,58 @@ impl Browser {
         space_id: Option<&str>,
         visit: &mut dyn FnMut(&str) -> bool,
     ) -> bool {
-        if view.is_empty() {
+        self.visit_clean_up_slice(
+            view.iter().map(String::as_str),
+            window_id,
+            inactive_for_ms,
+            now,
+            space_id,
+            visit,
+        )
+    }
+
+    fn visit_clean_up_iter(
+        &self,
+        window_id: &str,
+        inactive_for_ms: f64,
+        now: f64,
+        space_id: Option<&str>,
+        visit: &mut dyn FnMut(&str) -> bool,
+    ) -> bool {
+        let Some(w) = self.windows.get(window_id) else {
+            return false;
+        };
+        let space = if w.is_small() {
+            w.space_id.as_str()
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        let key = if w.is_small() { w.id.as_str() } else { space };
+        let ids = self.list_ids(key);
+        if ids.is_empty() {
             return false;
         }
+        self.visit_clean_up_slice(
+            ids.iter()
+                .map(String::as_str)
+                .filter(|id| self.tabs.get(*id).is_some_and(|t| t.space_id == space)),
+            window_id,
+            inactive_for_ms,
+            now,
+            space_id,
+            visit,
+        )
+    }
+
+    fn visit_clean_up_slice<'a>(
+        &'a self,
+        view: impl Iterator<Item = &'a str> + Clone,
+        window_id: &str,
+        inactive_for_ms: f64,
+        now: f64,
+        space_id: Option<&str>,
+        visit: &mut dyn FnMut(&str) -> bool,
+    ) -> bool {
         // The tab any window shows for the space stays.
         let space = self.space_or_shown(window_id, space_id);
         let shown: HashSet<String> = self
@@ -199,33 +247,39 @@ impl Browser {
             .filter_map(|w| self.active_tab_id(w, Some(&space)))
             .collect();
         let active = self.active_tab_id(window_id, space_id);
-        let in_split = |id: &str| self.split_of(id).is_some();
+        let grouped: HashSet<&str> = self
+            .groups
+            .values()
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
+        let in_splits: HashSet<&str> = self
+            .splits
+            .values()
+            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
+            .collect();
         let keep = |t: &Tab| {
             shown.contains(&t.id)
                 || t.pinned_page()
                 || t.kept == Some(true)
                 || self.live.get(&t.id).is_some_and(|l| l.playing_audio)
         };
-        for id in view {
+        for id in view.clone() {
             let t = &self.tabs[id];
-            if keep(t) || self.group_of(id).is_some() || in_split(id) {
+            if keep(t) || grouped.contains(id) || in_splits.contains(id) {
                 continue;
             }
             if now - t.last_active_at.0 >= inactive_for_ms && visit(id) {
                 return true;
             }
         }
-        let mut by_page: Vec<(&str, Vec<&Tab>)> = Vec::new();
+        let mut by_page: indexmap::IndexMap<&str, Vec<&Tab>> = indexmap::IndexMap::new();
         for id in view {
             let t = &self.tabs[id];
             if t.url.is_empty() {
                 continue;
             }
             let key = t.url.split('#').next().unwrap_or(&t.url);
-            match by_page.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, same)) => same.push(t),
-                None => by_page.push((key, vec![t])),
-            }
+            by_page.entry(key).or_default().push(t);
         }
         for (_, same) in by_page {
             if same.len() < 2 {
@@ -236,10 +290,14 @@ impl Browser {
                 .find(|t| t.pinned_page())
                 .or_else(|| same.iter().find(|t| Some(&t.id) == active.as_ref()))
                 .or_else(|| most_recent_first(&same))
-                .map(|t| t.id.clone());
+                .map(|t| t.id.as_str());
             // Being in a group protects an unused tab, but not a duplicate.
             for t in &same {
-                if Some(&t.id) != keeper.as_ref() && !keep(t) && !in_split(&t.id) && visit(&t.id) {
+                if Some(t.id.as_str()) != keeper
+                    && !keep(t)
+                    && !in_splits.contains(t.id.as_str())
+                    && visit(&t.id)
+                {
                     return true;
                 }
             }
@@ -581,26 +639,125 @@ impl Browser {
 
     /// The tabs Tidy may sort in the window's space, in sidebar order: loose web pages.
     pub fn tidy_candidates(&self, window_id: &str, space_id: Option<&str>) -> Vec<String> {
-        self.view_tab_ids(window_id, space_id)
-            .into_iter()
+        let Some(w) = self.windows.get(window_id) else {
+            return Vec::new();
+        };
+        let space = if w.is_small() {
+            w.space_id.as_str()
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        let key = if w.is_small() { w.id.as_str() } else { space };
+        let grouped: HashSet<&str> = self
+            .groups
+            .values()
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
+        let in_splits: HashSet<&str> = self
+            .splits
+            .values()
+            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
+            .collect();
+        self.list_ids(key)
+            .iter()
             .filter(|id| {
-                let url = self.tabs[id].url.to_ascii_lowercase();
-                self.loose(id)
-                    && (url.starts_with("http:")
-                        || url.starts_with("https:")
-                        || url.starts_with("file:"))
+                self.tabs.get(*id).is_some_and(|t| {
+                    t.space_id == space
+                        && !t.pinned_page()
+                        && is_tidy_url(&t.url)
+                        && !grouped.contains(id.as_str())
+                        && !in_splits.contains(id.as_str())
+                })
             })
+            .cloned()
             .collect()
     }
 
     /// What the divider's Tidy goes by: the list's unpinned tabs, and the loose ones among them.
     pub fn tidy_tab_counts(&self, window_id: &str, space_id: Option<&str>) -> (usize, Vec<String>) {
-        let count = self
-            .view_tab_ids(window_id, space_id)
-            .iter()
-            .filter(|id| self.tabs.get(*id).is_some_and(|t| !t.pinned_page()))
-            .count();
-        (count, self.tidy_candidates(window_id, space_id))
+        let Some(w) = self.windows.get(window_id) else {
+            return (0, Vec::new());
+        };
+        let space = if w.is_small() {
+            w.space_id.as_str()
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        let key = if w.is_small() { w.id.as_str() } else { space };
+        let grouped: HashSet<&str> = self
+            .groups
+            .values()
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
+        let in_splits: HashSet<&str> = self
+            .splits
+            .values()
+            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
+            .collect();
+        let mut count = 0usize;
+        let mut loose = Vec::new();
+        for id in self.list_ids(key) {
+            let Some(t) = self.tabs.get(id).filter(|t| t.space_id == space) else {
+                continue;
+            };
+            if t.pinned_page() {
+                continue;
+            }
+            count += 1;
+            if is_tidy_url(&t.url)
+                && !grouped.contains(id.as_str())
+                && !in_splits.contains(id.as_str())
+            {
+                loose.push(id.clone());
+            }
+        }
+        (count, loose)
+    }
+
+    /// Short-circuiting check for whether Tidy is offered (min unpinned tabs and at least one unseen loose web tab).
+    pub fn has_tidy_offer(
+        &self,
+        window_id: &str,
+        space_id: Option<&str>,
+        min_tabs: usize,
+        tidied: Option<&HashSet<String>>,
+    ) -> bool {
+        let Some(w) = self.windows.get(window_id) else {
+            return false;
+        };
+        let space = if w.is_small() {
+            w.space_id.as_str()
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        let key = if w.is_small() { w.id.as_str() } else { space };
+        let ids = self.list_ids(key);
+        if ids.len() < min_tabs {
+            return false;
+        }
+        let mut unpinned = 0usize;
+        let mut found_loose = false;
+        for id in ids {
+            let Some(t) = self.tabs.get(id).filter(|t| t.space_id == space) else {
+                continue;
+            };
+            if t.pinned_page() {
+                continue;
+            }
+            unpinned += 1;
+            if !found_loose
+                && is_tidy_url(&t.url)
+                && tidied.is_none_or(|seen| !seen.contains(id))
+                && self.group_of(id).is_none()
+                && self.split_of(id).is_none()
+            {
+                found_loose = true;
+            }
+            if unpinned >= min_tabs && found_loose {
+                return true;
+            }
+        }
+        false
     }
 
     /// The grouping that needs no model: a group per site with two or more tabs, the rest under "Other".

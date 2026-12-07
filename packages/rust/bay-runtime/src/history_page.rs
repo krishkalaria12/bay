@@ -70,6 +70,12 @@ pub fn day_start(ms: f64) -> i64 {
 
 /// "Today – Saturday, November 29, 2026", "Yesterday – …", or the date (dayLabel).
 pub fn day_label(start: i64, now: f64) -> String {
+    let today = day_start(now);
+    let yesterday = day_start(today as f64 - 1.);
+    day_label_with(start, today, yesterday)
+}
+
+fn day_label_with(start: i64, today: i64, yesterday: i64) -> String {
     let d = local(start as f64);
     let full = format!(
         "{}, {} {}, {}",
@@ -78,10 +84,9 @@ pub fn day_label(start: i64, now: f64) -> String {
         d.day(),
         d.year()
     );
-    let today = day_start(now);
     if start == today {
         format!("Today \u{2013} {full}")
-    } else if start == day_start(today as f64 - 1.) {
+    } else if start == yesterday {
         format!("Yesterday \u{2013} {full}")
     } else {
         full
@@ -158,57 +163,173 @@ pub fn favicon_initial(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Whether every word of the search is in one of the fields, Punycode hosts also as shown (matchesQuery).
-pub fn matches_query(query: &str, fields: &[&str]) -> bool {
-    let words: Vec<String> = query
-        .to_lowercase()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    if words.is_empty() {
+fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
         return true;
     }
-    let hay = fields
-        .iter()
-        .map(|f| {
-            if f.to_ascii_lowercase().contains("xn--") {
-                format!("{f} {}", bay_core::input::url::url_for_display(f))
-            } else {
-                (*f).to_owned()
+    if n.len() > h.len() {
+        return false;
+    }
+    let first = n[0];
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = h.len() - n.len();
+    let mut i = 0;
+    while i <= last_start {
+        let b = h[i];
+        if (b == first || b == first_upper) && h[i..i + n.len()].eq_ignore_ascii_case(n) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Precompiled query for filtering many history or bookmark rows without re-splitting or allocating per row.
+pub struct CompiledQuery {
+    words: Vec<String>,
+    all_ascii: bool,
+}
+
+impl CompiledQuery {
+    pub fn new(query: &str) -> Self {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let all_ascii = words.iter().all(|w| w.is_ascii());
+        Self { words, all_ascii }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    pub fn matches(&self, fields: &[&str]) -> bool {
+        if self.words.is_empty() {
+            return true;
+        }
+        if self.all_ascii {
+            // Fast path: check ASCII case-insensitive substring across fields with zero allocations.
+            let matched = self
+                .words
+                .iter()
+                .all(|w| fields.iter().any(|f| contains_ascii_icase(f, w)));
+            if matched {
+                return true;
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    words.iter().all(|w| hay.contains(w.as_str()))
+            // Only pay for a punycode scan if the fast ASCII match missed.
+            if !fields.iter().any(|f| contains_ascii_icase(f, "xn--")) {
+                return false;
+            }
+        }
+        // Fallback for non-ASCII or punycode display URLs.
+        let mut hay = String::new();
+        for (idx, f) in fields.iter().enumerate() {
+            if idx > 0 {
+                hay.push(' ');
+            }
+            hay.push_str(&f.to_lowercase());
+            if contains_ascii_icase(f, "xn--") {
+                hay.push(' ');
+                hay.push_str(&bay_core::input::url::url_for_display(f).to_lowercase());
+            }
+        }
+        self.words.iter().all(|w| hay.contains(w.as_str()))
+    }
+}
+
+/// Whether every word of the search is in one of the fields, Punycode hosts also as shown (matchesQuery).
+pub fn matches_query(query: &str, fields: &[&str]) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let has_whitespace = query.bytes().any(|b| b.is_ascii_whitespace())
+        || (!query.is_ascii() && query.chars().any(char::is_whitespace));
+    if query.is_ascii() && !has_whitespace {
+        let mut buf = [0u8; 64];
+        if query.len() <= buf.len() {
+            for (dst, &src) in buf.iter_mut().zip(query.as_bytes()) {
+                *dst = src.to_ascii_lowercase();
+            }
+            let needle = std::str::from_utf8(&buf[..query.len()]).unwrap_or_default();
+            let mut has_punycode = false;
+            for f in fields {
+                if contains_ascii_icase(f, needle) {
+                    return true;
+                }
+                if contains_ascii_icase(f, "xn--") {
+                    has_punycode = true;
+                }
+            }
+            if !has_punycode {
+                return false;
+            }
+        }
+    }
+    CompiledQuery::new(query).matches(fields)
 }
 
 /// Each day's header followed by its pages that match `query` (listItems). `history` is newest first.
 pub fn list_items(history: &[HistoryEntry], query: &str, now: f64) -> Vec<HistoryItem> {
-    let matches: Vec<&HistoryEntry> = history
-        .iter()
-        .filter(|h| matches_query(query, &[&h.title, &h.url]))
-        .collect();
-    let mut out = Vec::new();
-    let mut day = i64::MIN;
-    for (i, entry) in matches.iter().enumerate() {
-        let start = day_start(entry.last_visit.0);
-        if start != day {
-            day = start;
+    let compiled = CompiledQuery::new(query);
+    let mut out = Vec::with_capacity(if compiled.is_empty() {
+        history.len() + 32
+    } else {
+        64
+    });
+    let today = day_start(now);
+    let yesterday = day_start((today - 1) as f64);
+    let mut section_day = i64::MIN;
+    let mut current_day = i64::MIN;
+    let mut current_day_end = i64::MIN;
+    let mut last_page_idx: Option<usize> = None;
+    for entry in history {
+        if !compiled.is_empty() && !compiled.matches(&[&entry.title, &entry.url]) {
+            continue;
+        }
+        let ms = entry.last_visit.0;
+        let ms_i = ms as i64;
+        let start = if ms_i >= current_day && ms_i < current_day_end {
+            current_day
+        } else {
+            let s = day_start(ms);
+            current_day = s;
+            current_day_end = Local
+                .timestamp_millis_opt(s)
+                .single()
+                .and_then(|d| {
+                    d.date_naive()
+                        .succ_opt()
+                        .and_then(|next| next.and_hms_opt(0, 0, 0))
+                        .and_then(|ndt| Local.from_local_datetime(&ndt).earliest())
+                })
+                .map_or(s.saturating_add(86_400_000), |d| d.timestamp_millis());
+            s
+        };
+        let mut first = false;
+        if start != section_day {
+            if let Some(prev_idx) = last_page_idx
+                && let Some(HistoryItem::Page { last, .. }) = out.get_mut(prev_idx)
+            {
+                *last = true;
+            }
+            section_day = start;
             out.push(HistoryItem::Day {
                 start,
-                label: day_label(start, now),
+                label: day_label_with(start, today, yesterday),
             });
+            first = true;
         }
-        let last = matches
-            .get(i + 1)
-            .is_none_or(|next| day_start(next.last_visit.0) != start);
-        let first = matches!(out.last(), Some(HistoryItem::Day { .. }));
+        last_page_idx = Some(out.len());
         out.push(HistoryItem::Page {
             url: entry.url.clone(),
             first,
-            last,
+            last: false,
         });
+    }
+    if let Some(prev_idx) = last_page_idx
+        && let Some(HistoryItem::Page { last, .. }) = out.get_mut(prev_idx)
+    {
+        *last = true;
     }
     out
 }

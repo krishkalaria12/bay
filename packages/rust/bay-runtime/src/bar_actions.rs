@@ -510,11 +510,10 @@ pub fn bar_actions(
     out
 }
 
-fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
+fn word_slices(lower: &str) -> Vec<&str> {
+    lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
-        .map(str::to_owned)
         .collect()
 }
 
@@ -523,37 +522,53 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
     for c in haystack.chars() {
         if wanted.peek() == Some(&c) {
             wanted.next();
+            if wanted.peek().is_none() {
+                return true;
+            }
         }
     }
     wanted.peek().is_none()
 }
 
-/// How well `text` matches the query (fuzzyScore): whole, from its start, word by word; 0 for no match.
-pub fn fuzzy_score(query: &str, text: &str) -> i64 {
-    let q = query.trim().to_lowercase();
-    let t = text.to_lowercase();
+fn fuzzy_score_prepped(q: &str, q_tokens: &[(&str, i64)], text: &str) -> i64 {
     if q.is_empty() {
         return 0;
     }
+    let t = text.to_lowercase();
     if t == q {
         return 1000;
     }
-    let tw = words(&t);
-    let mut score: i64 = if t.starts_with(&q) { 200 } else { 0 };
-    let compact: String = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    for token in words(&q) {
-        let len = token.chars().count() as i64;
-        if let Some(i) = tw.iter().position(|w| w.starts_with(&token)) {
+    let tw = word_slices(&t);
+    let mut score: i64 = if t.starts_with(q) { 200 } else { 0 };
+    let mut compact: Option<String> = None;
+    for &(token, len) in q_tokens {
+        if let Some(i) = tw.iter().position(|w| w.starts_with(token)) {
             score += 60 + len * 4 - i as i64 * 2;
-        } else if len >= 3 && t.contains(&token) {
+        } else if len >= 3 && t.contains(token) {
             score += 25 + len;
-        } else if len >= 2 && is_subsequence(&token, &compact) {
-            score += 8;
+        } else if len >= 2 {
+            let c = compact
+                .get_or_insert_with(|| t.chars().filter(|c| c.is_ascii_alphanumeric()).collect());
+            if is_subsequence(token, c) {
+                score += 8;
+            } else {
+                return 0;
+            }
         } else {
             return 0;
         }
     }
     score - tw.len() as i64
+}
+
+/// How well `text` matches the query (fuzzyScore): whole, from its start, word by word; 0 for no match.
+pub fn fuzzy_score(query: &str, text: &str) -> i64 {
+    let q = query.trim().to_lowercase();
+    let tokens: Vec<(&str, i64)> = word_slices(&q)
+        .into_iter()
+        .map(|w| (w, w.chars().count() as i64))
+        .collect();
+    fuzzy_score_prepped(&q, &tokens, text)
 }
 
 /// An action that matched, how well, and whether a name of it is what was typed.
@@ -575,19 +590,29 @@ pub fn match_actions(query: &str, actions: &[BarAction], limit: usize) -> Vec<Ac
     if q.chars().count() < 2 {
         return Vec::new();
     }
+    let q_tokens: Vec<(&str, i64)> = word_slices(&q)
+        .into_iter()
+        .map(|w| (w, w.chars().count() as i64))
+        .collect();
     let mut out: Vec<ActionMatch> = actions
         .iter()
         .filter_map(|action| {
             let names = std::iter::once(&action.title).chain(&action.keywords);
-            let exact = names.clone().any(|n| n.to_lowercase() == q);
-            let score = names
-                .enumerate()
-                .map(|(i, n)| fuzzy_score(&q, n) - if i > 0 { 5 } else { 0 })
-                .max()
-                .unwrap_or(0);
-            (score > 0).then(|| ActionMatch {
+            let mut exact = false;
+            let mut best = 0i64;
+            for (i, n) in names.enumerate() {
+                let s = fuzzy_score_prepped(&q, &q_tokens, n);
+                if s == 1000 {
+                    exact = true;
+                }
+                let adjusted = s - if i > 0 { 5 } else { 0 };
+                if adjusted > best {
+                    best = adjusted;
+                }
+            }
+            (best > 0).then(|| ActionMatch {
                 action: action.clone(),
-                score,
+                score: best,
                 exact,
             })
         })

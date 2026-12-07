@@ -155,20 +155,29 @@ impl Browser {
         order: &[String],
         left: &[String],
     ) -> Option<String> {
+        let left_set: std::collections::HashSet<&str> = left.iter().map(String::as_str).collect();
         let at = order.iter().position(|id| id == closed);
-        let position = |id: &String| order.iter().position(|o| o == id);
-        let after = left.iter().filter(|id| position(id) > at);
-        let before = left.iter().filter(|id| position(id) < at).rev();
-        let candidates: Vec<&String> = after
-            .chain(before)
-            .filter(|id| {
-                !self.tabs[*id].is_unloaded() && !self.group_of(id).is_some_and(|g| g.collapsed)
-            })
-            .collect();
-        let opened_by = |opener: &str| {
-            candidates
+        let ordered: Vec<&String> = match at {
+            Some(at) => order[at + 1..]
                 .iter()
-                .find(|id| self.tabs[**id].opener_id.as_deref() == Some(opener))
+                .chain(order[..at].iter().rev())
+                .filter(|id| left_set.contains(id.as_str()))
+                .collect(),
+            None => left.iter().collect(),
+        };
+        let collapsed: std::collections::HashSet<&str> = self
+            .groups
+            .values()
+            .filter(|g| g.collapsed)
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
+        let eligible = |id: &str| !self.tabs[id].is_unloaded() && !collapsed.contains(id);
+        let opened_by = |opener: &str| {
+            ordered
+                .iter()
+                .find(|id| {
+                    self.tabs[id.as_str()].opener_id.as_deref() == Some(opener) && eligible(id)
+                })
                 .map(|id| (*id).clone())
         };
         if let Some(child) = opened_by(closed) {
@@ -176,9 +185,9 @@ impl Browser {
         }
         let opener = self.tabs.get(closed)?.opener_id.as_deref()?;
         opened_by(opener).or_else(|| {
-            candidates
+            ordered
                 .iter()
-                .any(|id| *id == opener)
+                .any(|id| id.as_str() == opener && eligible(id))
                 .then(|| opener.to_owned())
         })
     }

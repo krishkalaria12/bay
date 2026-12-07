@@ -1,8 +1,6 @@
 //! Saving the session as the store changes (lib/persist.ts): a change is written once the store has been quiet for
 //! SAVE_DELAY_MS, and at once on quit. The same document is never written twice.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -76,19 +74,15 @@ impl Saver {
 
     fn save(&mut self, b: &Browser, now: bool) -> Result<bool, bay_state::DocumentError> {
         self.changed_at = None;
-        let json = b.to_session().to_json()?;
-        let hash = {
-            let mut hasher = DefaultHasher::new();
-            json.hash(&mut hasher);
-            hasher.finish()
-        };
         // A write that failed is tried again with the next document, the same or not.
         if self.writer.as_ref().is_some_and(Writer::failed) {
             self.last = None;
         }
+        let hash = b.session_json_hash()?;
         if self.last == Some(hash) {
             return Ok(false);
         }
+        let json = b.to_session_json()?;
         // A timed save goes to the writer; one on quit (or one the writer can't take) is written here, after the
         // writer's.
         let here = match &self.writer {

@@ -314,8 +314,8 @@ impl Browser {
                 .map_or_else(|| "Incognito".to_owned(), |s| s.name.clone())
         };
         let label = self
-            .active_tab_id(window_id, None)
-            .and_then(|id| self.tabs.get(&id))
+            .active_tab_id_ref(window_id, None)
+            .and_then(|id| self.tabs.get(id))
             .map_or_else(|| "New Tab".to_owned(), |t| t.label());
         let others = self.view_tab_count(window_id, None).saturating_sub(1);
         match others {

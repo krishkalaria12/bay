@@ -394,16 +394,27 @@ impl HostedWindowHost for Adapter {
                 return Ok(());
             }
             HostedWindowCommand::ImePosition(bounds) => {
-                let mut input = self.text_input.get();
-                input.caret = ffi::Rect {
+                let caret = ffi::Rect {
                     x: f32::from(bounds.origin.x),
                     y: f32::from(bounds.origin.y),
                     width: f32::from(bounds.size.width),
                     height: f32::from(bounds.size.height),
                 };
+                let mut input = self.text_input.get();
+                if input.caret.x == caret.x
+                    && input.caret.y == caret.y
+                    && input.caret.width == caret.width
+                    && input.caret.height == caret.height
+                {
+                    return Ok(());
+                }
+                input.caret = caret;
                 self.text_input.set(input);
-                self.configure_text();
-                self.refresh_text();
+                if self.refreshing.get() {
+                    self.configure_text();
+                } else {
+                    self.refresh_text();
+                }
                 return Ok(());
             }
             HostedWindowCommand::Decorations(_) => return Ok(()),

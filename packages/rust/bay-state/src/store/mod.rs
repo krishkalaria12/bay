@@ -306,7 +306,9 @@ impl Settings {
 
     /// The default search engine: an extension's that controls it, else the chosen one, else the first (Google).
     pub fn search_engine(&self) -> bay_core::input::engines::SearchEngine {
-        let engines = self.search_engines();
+        static BUILTIN: std::sync::OnceLock<Vec<bay_core::input::engines::SearchEngine>> =
+            std::sync::OnceLock::new();
+        let builtin = BUILTIN.get_or_init(bay_core::input::engines::built_in_engines);
         let controlling = self
             .value("extensionSearchEngines")
             .and_then(Value::as_array)
@@ -314,15 +316,26 @@ impl Settings {
                 list.iter()
                     .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true))
             })
-            .and_then(|e| e.get("extensionId").and_then(Value::as_str))
-            .map(|id| format!("extension:{id}"));
-        let chosen = controlling.or_else(|| self.str("searchEngine").map(str::to_owned));
-        engines
-            .iter()
-            .find(|e| Some(&e.id) == chosen.as_ref())
-            .or(engines.first())
-            .cloned()
-            .unwrap_or_else(|| bay_core::input::engines::built_in_engines().remove(0))
+            .and_then(|e| e.get("extensionId").and_then(Value::as_str));
+        if let Some(ext_id) = controlling {
+            let target = format!("extension:{ext_id}");
+            let engines = self.search_engines();
+            return engines
+                .into_iter()
+                .find(|e| e.id == target)
+                .unwrap_or_else(|| builtin[0].clone());
+        }
+        let chosen = self.str("searchEngine");
+        if let Some(chosen) = chosen {
+            if let Some(found) = builtin.iter().find(|e| e.id == chosen) {
+                return found.clone();
+            }
+            let engines = self.search_engines();
+            if let Some(found) = engines.into_iter().find(|e| e.id == chosen) {
+                return found;
+            }
+        }
+        builtin[0].clone()
     }
 
     /// The default search engine's address (`%s` for the query).

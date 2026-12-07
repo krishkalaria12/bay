@@ -56,12 +56,22 @@ const SHARED_HOSTS: [&str; 17] = [
     "myshopify.com",
 ];
 
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain
+        || (host.len() > domain.len()
+            && host.ends_with(domain)
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+}
+
 fn is_ipv4(host: &str) -> bool {
-    let parts: Vec<&str> = host.split('.').collect();
-    parts.len() == 4
-        && parts
-            .iter()
-            .all(|p| (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+    let mut count = 0usize;
+    for p in host.split('.') {
+        count += 1;
+        if count > 4 || !(1..=3).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    count == 4
 }
 
 /// A host's registrable domain ("eTLD+1"): "accounts.example.co.uk" → "example.co.uk". IPs and one-label hosts are
@@ -73,10 +83,7 @@ pub fn registrable_domain(hostname: &str) -> String {
         return host.to_owned();
     }
     let labels: Vec<&str> = host.split('.').collect();
-    let keep = if let Some(shared) = SHARED_HOSTS
-        .iter()
-        .find(|s| host == **s || host.ends_with(&format!(".{s}")))
-    {
+    let keep = if let Some(shared) = SHARED_HOSTS.iter().find(|s| host_matches_domain(host, s)) {
         shared.split('.').count() + 1
     } else {
         let tld = labels[labels.len() - 1];
@@ -143,33 +150,78 @@ pub fn site_domain_of(url: &str) -> Option<String> {
     site(url).map(|s| s.domain)
 }
 
+fn host_matches_domain_icase(host: &str, domain: &str) -> bool {
+    host.eq_ignore_ascii_case(domain)
+        || (host.len() > domain.len()
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
+            && host.as_bytes()[host.len() - domain.len()..].eq_ignore_ascii_case(domain.as_bytes()))
+}
+
+/// Fast zero-alloc host extraction for `https://` URLs (falls back to `url::Url::parse` on unusual inputs).
+fn https_host_fast(url: &str) -> Option<&str> {
+    let head = url.as_bytes().get(..8)?;
+    if !head.eq_ignore_ascii_case(b"https://") {
+        return None;
+    }
+    let rest = &url[8..];
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if hostport.is_empty() || hostport.starts_with('[') || hostport.contains('%') {
+        return None;
+    }
+    let host = hostport.rsplit_once(':').map_or(hostport, |(h, p)| {
+        if p.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            hostport
+        }
+    });
+    let host = host.strip_suffix('.').unwrap_or(host);
+    (!host.is_empty()).then_some(host)
+}
+
 pub fn protected_video_site(url: &str) -> bool {
+    if !starts_with_ignore_ascii_case(url, b"https://") {
+        return false;
+    }
+    if let Some(host) = https_host_fast(url) {
+        return PROTECTED_VIDEO_SITES
+            .iter()
+            .any(|d| host_matches_domain_icase(host, d));
+    }
     let Some(site) = site(url).filter(|s| s.key.starts_with("https://")) else {
         return false;
     };
     PROTECTED_VIDEO_SITES
         .iter()
-        .any(|d| site.host == *d || site.host.ends_with(&format!(".{d}")))
+        .any(|d| host_matches_domain(&site.host, d))
+}
+
+fn starts_with_ignore_ascii_case(s: &str, prefix: &[u8]) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 /// Bay's and Chrome's own pages, extensions and DevTools exist only in Chromium.
 fn chromium_only(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    [
-        "bay:",
-        "chrome:",
-        "chrome-extension:",
-        "chrome-untrusted:",
-        "devtools:",
-        "view-source:",
-    ]
-    .iter()
-    .any(|p| lower.starts_with(p))
+    const PREFIXES: [&[u8]; 6] = [
+        b"bay:",
+        b"chrome:",
+        b"chrome-extension:",
+        b"chrome-untrusted:",
+        b"devtools:",
+        b"view-source:",
+    ];
+    PREFIXES
+        .iter()
+        .any(|p| starts_with_ignore_ascii_case(url, p))
 }
 
 fn web_or_file(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
+    starts_with_ignore_ascii_case(url, b"http:")
+        || starts_with_ignore_ascii_case(url, b"https:")
+        || starts_with_ignore_ascii_case(url, b"file:")
 }
 
 impl Settings {
@@ -184,6 +236,13 @@ impl Settings {
 
     pub fn streaming_in_webkit(&self) -> bool {
         self.flag("streamingInWebKit").unwrap_or(true)
+    }
+
+    fn has_site_engines(&self) -> bool {
+        self.0
+            .get("siteEngines")
+            .and_then(Value::as_object)
+            .is_some_and(|m| !m.is_empty())
     }
 
     /// The person's rule for a site's registrable domain.
@@ -226,6 +285,9 @@ impl Rules<'_> {
     }
 
     fn site_rule(&self, url: &str) -> Option<String> {
+        if !self.settings.has_site_engines() {
+            return None;
+        }
         site_domain_of(url).and_then(|d| self.settings.site_engine(&d).map(str::to_owned))
     }
 
@@ -305,47 +367,68 @@ impl Browser {
         self.rules().engine_for_url(url)
     }
 
-    fn engine_of(&self, t: &Tab, depth: u8) -> String {
+    fn engine_of_str<'a>(&'a self, t: &'a Tab, depth: u8) -> &'a str {
         let address = page_address(t);
         if !self.webkit_on || chromium_only(address) {
-            return CHROMIUM.to_owned();
+            return CHROMIUM;
         }
         if let Some(engine) = &t.engine {
-            return engine.clone();
+            return engine.as_str();
         }
         if let Some(id) = &t.adopt_id {
             if id.starts_with("webkit:") {
-                return WEBKIT.to_owned();
+                return WEBKIT;
             }
             if id.starts_with("nncore:") || id.starts_with("tab:") {
-                return CHROMIUM.to_owned();
+                return CHROMIUM;
             }
             if let Some(source) = id
                 .strip_prefix("clone:")
                 .and_then(|s| self.tabs.get(s))
                 .filter(|_| depth < 8)
             {
-                return self.engine_of(source, depth + 1);
+                return self.engine_of_str(source, depth + 1);
             }
         }
         if let Some(single) = self.settings.single_engine() {
-            return single.to_owned();
+            return single;
         }
         let opener = t.opener_id.as_ref().and_then(|o| self.tabs.get(o));
         if let Some(engine) = opener
             .filter(|o| !o.url.is_empty() || o.navigation.is_some())
-            .and_then(|o| o.engine.clone())
+            .and_then(|o| o.engine.as_deref())
         {
             return engine;
         }
-        self.engine_for_url(address)
+        let rules = self.rules();
+        if !rules.can_use_webkit(address) {
+            return CHROMIUM;
+        }
+        if let Some(single) = self.settings.single_engine() {
+            return single;
+        }
+        if self.settings.has_site_engines()
+            && let Some(domain) = site_domain_of(address)
+            && let Some(rule) = self.settings.site_engine(&domain)
+        {
+            return rule;
+        }
+        if self.settings.streaming_in_webkit() && protected_video_site(address) {
+            return WEBKIT;
+        }
+        self.settings.default_engine()
+    }
+
+    /// Borrowed variant of `tab_engine` avoiding per-tab `String` allocations on hot paths.
+    pub fn tab_engine_str(&self, tab_id: &str) -> &str {
+        self.tabs
+            .get(tab_id)
+            .map_or(CHROMIUM, |t| self.engine_of_str(t, 0))
     }
 
     /// The tab's engine now: its page's, else its adopted page's, the mode's, its opener's, then its address's.
     pub fn tab_engine(&self, tab_id: &str) -> String {
-        self.tabs
-            .get(tab_id)
-            .map_or_else(|| CHROMIUM.to_owned(), |t| self.engine_of(t, 0))
+        self.tab_engine_str(tab_id).to_owned()
     }
 
     /// The engine the settings want the tab in: Chromium-only pages, the single-engine mode, the tab's own pick, the

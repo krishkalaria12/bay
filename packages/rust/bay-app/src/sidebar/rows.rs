@@ -64,37 +64,36 @@ impl RowContext {
             Some(tail) if tail.starts_with("tail:") => (None, tail_row(&layout.rows, &tail)),
             other => (other, None),
         };
-        let folds = b
-            .groups
-            .keys()
-            .map(|id| format!("g:{id}"))
-            .chain(b.pinned_folders.keys().map(|id| format!("f:{id}")))
-            .chain(std::iter::once("fold:pinned".to_owned()))
-            .filter_map(|key| {
-                view.sidebar
-                    .rows
-                    .progress(&key, crate::motion::now())
-                    .map(|p| (key, p))
-            })
-            .collect();
+        let now = crate::motion::now();
+        let folds = if view.sidebar.rows.has_folds() {
+            b.groups
+                .keys()
+                .map(|id| format!("g:{id}"))
+                .chain(b.pinned_folders.keys().map(|id| format!("f:{id}")))
+                .chain(std::iter::once("fold:pinned".to_owned()))
+                .filter_map(|key| view.sidebar.rows.progress(&key, now).map(|p| (key, p)))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
         let active = b.active_tab_id(&view.id, None);
-        let highlights = layout
-            .rows
-            .iter()
-            .filter(|r| matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. }))
-            .filter_map(|r| {
-                let selected = active.as_ref().is_some_and(|id| r.tab_ids.contains(id));
-                view.sidebar
-                    .rows
-                    .highlight(
-                        &r.tab_ids,
-                        selected,
-                        crate::motion::now(),
-                        cx.reduce_motion(),
-                    )
-                    .map(|highlight| (r.key.clone(), highlight))
-            })
-            .collect();
+        let reduced = cx.reduce_motion();
+        let highlights = if view.sidebar.rows.has_switch(now, reduced) {
+            layout
+                .rows
+                .iter()
+                .filter(|r| matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. }))
+                .filter_map(|r| {
+                    let selected = active.as_ref().is_some_and(|id| r.tab_ids.contains(id));
+                    view.sidebar
+                        .rows
+                        .highlight(&r.tab_ids, selected, now, reduced)
+                        .map(|highlight| (r.key.clone(), highlight))
+                })
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
         Self {
             view: cx.entity().downgrade(),
             shell: view.shell.clone(),

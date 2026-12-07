@@ -2306,6 +2306,7 @@ pub struct WgpuHeadlessRenderer {
     context: WgpuContext,
     core: WgpuRendererCore,
     render_target: Option<HeadlessRenderTarget>,
+    readback_buffer: Option<(u64, wgpu::Buffer)>,
     observed_error_generation: u64,
 }
 
@@ -2331,6 +2332,7 @@ impl WgpuHeadlessRenderer {
             context,
             core,
             render_target: None,
+            readback_buffer: None,
             observed_error_generation,
         })
     }
@@ -2409,12 +2411,13 @@ impl WgpuHeadlessRenderer {
     /// Copies the current render target back to the CPU. Dimensions come from the
     /// target texture itself, so the copy can never disagree with what was rendered.
     fn read_rgba8_blocking(&mut self) -> anyhow::Result<OffscreenFrame> {
-        let target = self
-            .render_target
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
-        let width = target.texture.width();
-        let height = target.texture.height();
+        let (width, height) = {
+            let target = self
+                .render_target
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+            (target.texture.width(), target.texture.height())
+        };
         let bytes_per_row = width
             .checked_mul(4)
             .ok_or_else(|| anyhow::anyhow!("Headless render target row size overflowed"))?;
@@ -2429,16 +2432,32 @@ impl WgpuHeadlessRenderer {
             "Headless readback buffer size {buffer_size} exceeds maximum buffer size {}",
             self.core.resources.device.limits().max_buffer_size
         );
-        let readback_buffer = self
-            .core
-            .resources
-            .device
-            .create_buffer(&wgpu::BufferDescriptor {
-                label: Some("headless_readback_buffer"),
-                size: buffer_size,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
+        if self
+            .readback_buffer
+            .as_ref()
+            .is_none_or(|(size, _)| *size != buffer_size)
+        {
+            let buffer = self
+                .core
+                .resources
+                .device
+                .create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("headless_readback_buffer"),
+                    size: buffer_size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+            self.readback_buffer = Some((buffer_size, buffer));
+        }
+        let target = self
+            .render_target
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+        let readback_buffer = &self
+            .readback_buffer
+            .as_ref()
+            .expect("readback buffer initialized above")
+            .1;
         let mut encoder =
             self.core
                 .resources
@@ -2454,7 +2473,7 @@ impl WgpuHeadlessRenderer {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &readback_buffer,
+                buffer: readback_buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_bytes_per_row),
@@ -2494,15 +2513,24 @@ impl WgpuHeadlessRenderer {
             .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
         self.check_gpu_errors()?;
 
+        let readback_buffer = &self
+            .readback_buffer
+            .as_ref()
+            .expect("readback buffer initialized above")
+            .1;
         let mapped_data = readback_buffer.slice(..).get_mapped_range()?;
         let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
             .map_err(|_| anyhow::anyhow!("Headless image size exceeds addressable memory"))?;
         let mut pixels = Vec::with_capacity(pixel_capacity);
-        for row in mapped_data
-            .chunks_exact(padded_bytes_per_row as usize)
-            .take(height as usize)
-        {
-            pixels.extend_from_slice(&row[..bytes_per_row as usize]);
+        if padded_bytes_per_row == bytes_per_row {
+            pixels.extend_from_slice(&mapped_data[..pixel_capacity]);
+        } else {
+            for row in mapped_data
+                .chunks_exact(padded_bytes_per_row as usize)
+                .take(height as usize)
+            {
+                pixels.extend_from_slice(&row[..bytes_per_row as usize]);
+            }
         }
         drop(mapped_data);
         readback_buffer.unmap();

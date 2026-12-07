@@ -222,6 +222,10 @@ impl A11y {
         self.inspection_enabled = enabled;
     }
 
+    pub(crate) fn captures_debug(&self) -> bool {
+        self.inspection_enabled || cfg!(any(test, debug_assertions))
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         !self.force_disabled
     }
@@ -290,17 +294,19 @@ impl A11y {
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
-    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+    pub(crate) fn end_frame(&mut self, frame: Option<debug::FrameDebugInfo>) -> TreeUpdate {
         let update = self.nodes.finalize();
-        self.debug.capture(
-            &update,
-            self.nodes.focus,
-            self.nodes.active_descendant,
-            self.window_title.as_ref(),
-            frame,
-        );
-        #[cfg(debug_assertions)]
-        self.debug.capture_node_info(&self.nodes.node_info);
+        if let Some(frame) = frame {
+            self.debug.capture(
+                &update,
+                self.nodes.focus,
+                self.nodes.active_descendant,
+                self.window_title.as_ref(),
+                frame,
+            );
+            #[cfg(debug_assertions)]
+            self.debug.capture_node_info(&self.nodes.node_info);
+        }
         update
     }
 

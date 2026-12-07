@@ -276,8 +276,12 @@ impl TidyTabs {
         if b.settings.value("tidyTabs").and_then(Value::as_bool) != Some(true) {
             return false;
         }
-        let (count, loose) = b.tidy_tab_counts(window_id, Some(space_id));
-        offers_tidy(count, &loose, self.tidied.get(space_id))
+        b.has_tidy_offer(
+            window_id,
+            Some(space_id),
+            MIN_TIDY_TABS,
+            self.tidied.get(space_id),
+        )
     }
 
     /// Starts tidying the window's space; none when the window is gone or the space is being tidied already. A

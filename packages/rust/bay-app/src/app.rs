@@ -366,6 +366,8 @@ pub struct Live {
     token: u64,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
+    last_visible: std::cell::Cell<Option<bool>>,
+    last_swipe: std::cell::Cell<Option<(bool, bool, bool)>>,
 }
 
 impl Live {
@@ -1346,6 +1348,8 @@ impl Shell {
                         native,
                         token,
                         warm: spec.warm,
+                        last_visible: std::cell::Cell::new(None),
+                        last_swipe: std::cell::Cell::new(None),
                     },
                 );
                 true
@@ -1422,17 +1426,24 @@ impl Shell {
             .collect();
         for (tab_id, live) in &self.live {
             let visible = shown.contains(tab_id);
-            live.page.set_visible(visible);
-            let (back, forward) = if visible {
-                self.history_state(tab_id)
+            if live.last_visible.get() != Some(visible) {
+                live.page.set_visible(visible);
+                live.last_visible.set(Some(visible));
+            }
+            let swipe = if visible {
+                let (back, forward) = self.history_state(tab_id);
+                let vertical = self
+                    .nav_swipes
+                    .get(tab_id)
+                    .is_some_and(|s| s.list.is_some() && !s.capsule.dismissed());
+                (back, forward, vertical)
             } else {
-                (false, false)
+                (false, false, false)
             };
-            let vertical = self
-                .nav_swipes
-                .get(tab_id)
-                .is_some_and(|s| s.list.is_some() && !s.capsule.dismissed());
-            live.page.set_swipe(back, forward, vertical);
+            if live.last_swipe.get() != Some(swipe) {
+                live.page.set_swipe(swipe.0, swipe.1, swipe.2);
+                live.last_swipe.set(Some(swipe));
+            }
         }
     }
 
@@ -1712,7 +1723,8 @@ impl Shell {
                         bay_runtime::Change::Store => self.changed(cx),
                         bay_runtime::Change::Nothing if !swipe => {}
                         bay_runtime::Change::Progress => {
-                            self.revision += 1;
+                            // Progress only paints the tab's pane bar: do not bump `self.revision`,
+                            // which would invalidate sidebar layouts, settled rows and suggestion caches.
                             self.redraw_pane(&tab_id, cx);
                         }
                         _ => self.redraw_pane(&tab_id, cx),

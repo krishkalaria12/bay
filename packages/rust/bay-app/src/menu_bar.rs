@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use bay_runtime::menu_lists::BookmarkMenus;
 use bay_state::Browser;
-use bay_state::store::Bookmarks;
 use bay_widgets::{MenuItem, MenuState};
 #[cfg(target_os = "macos")]
 use bay_widgets::{set_menu_bar, update_menu_bar};
@@ -73,8 +72,8 @@ struct Dynamic {
     shortcuts: bay_runtime::shortcuts::Overrides,
 }
 
-/// The bookmark menus last built, with the space and the bookmarks they were built from.
-type BookmarkCache = Option<(String, Bookmarks, Rc<BookmarkMenus>)>;
+/// The bookmark menus last built, with the space and the bookmarks revision they were built from.
+type BookmarkCache = Option<(String, u64, Rc<BookmarkMenus>)>;
 
 impl Dynamic {
     /// The Mac bar's: the focused window's space, the front window's bookmarks and extensions.
@@ -157,14 +156,15 @@ impl PartialEq for Dynamic {
 /// The window's bookmark menus (bookmarkMenus), built again only when the bookmarks or the window's space changed.
 fn bookmark_menus(b: &Browser, window_id: &str, cache: &mut BookmarkCache) -> Rc<BookmarkMenus> {
     let space = bay_runtime::bookmarks_page::bookmark_space_id(b, window_id);
-    if let Some((built_for, bookmarks, menus)) = cache.as_ref()
+    let rev = b.bookmarks.rev();
+    if let Some((built_for, built_rev, menus)) = cache.as_ref()
         && *built_for == space
-        && *bookmarks == b.bookmarks
+        && *built_rev == rev
     {
         return menus.clone();
     }
     let menus = Rc::new(bay_runtime::menu_lists::bookmark_menus(b, window_id));
-    *cache = Some((space, b.bookmarks.clone(), menus.clone()));
+    *cache = Some((space, rev, menus.clone()));
     menus
 }
 

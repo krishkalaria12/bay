@@ -8,6 +8,7 @@
 #include "ui/compositor/layer_observer.h"
 #include "ui/compositor/layer_textured.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace bay::gpui {
 
@@ -31,7 +32,9 @@ class CompositionMask final : public ui::LayerDelegate,
   ui::LayerTextured mask_;
   gfx::RectF rounded_bounds_;
   gfx::RectF visible_;
+  gfx::Size mask_size_;
   float radii_[4] = {};
+  bool initialized_ = false;
 };
 
 }  // namespace bay::gpui

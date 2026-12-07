@@ -4672,20 +4672,24 @@ impl Window {
         let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
 
         if a11y_active_start_of_frame {
-            // Harvest frame metadata for the debug dump while the live window
-            // and frame are still in scope.
-            let frame_info = crate::window::a11y::debug::FrameDebugInfo {
-                viewport_size: self.viewport_size,
-                scale_factor: self.scale_factor,
-                tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
-                unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
-                keyboard_tab_stops: self
-                    .a11y
-                    .focus_ids
-                    .iter()
-                    .map(|(node, focus)| (*node, self.next_frame.tab_stops.is_tab_stop(focus)))
-                    .collect(),
-            };
+            // Only harvest debug dump metadata when inspection/debug is active.
+            let frame_info =
+                self.a11y
+                    .captures_debug()
+                    .then(|| crate::window::a11y::debug::FrameDebugInfo {
+                        viewport_size: self.viewport_size,
+                        scale_factor: self.scale_factor,
+                        tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+                        unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
+                        keyboard_tab_stops: self
+                            .a11y
+                            .focus_ids
+                            .iter()
+                            .map(|(node, focus)| {
+                                (*node, self.next_frame.tab_stops.is_tab_stop(focus))
+                            })
+                            .collect(),
+                    });
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);
 

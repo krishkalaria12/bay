@@ -39,10 +39,10 @@ pub fn read_legacy(json: &str) -> Result<Option<Bookmarks>, serde_json::Error> {
                 "unsupported legacy bookmarks version",
             ));
         }
-        Ok(Bookmarks {
-            nodes: doc.bookmarks.nodes,
-            roots: doc.bookmarks.roots,
-        })
+        Ok(Bookmarks::from_parts(
+            doc.bookmarks.nodes,
+            doc.bookmarks.roots,
+        ))
     })
     .transpose()
 }

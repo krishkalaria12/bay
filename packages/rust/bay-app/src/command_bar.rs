@@ -1685,7 +1685,7 @@ impl Render for CommandBar {
                 app_dark: dark,
                 ..Default::default()
             };
-            bay_theme::theme_for(&bay_theme::theme_key(
+            bay_theme::theme_for_rc(&bay_theme::theme_key(
                 &shell.store,
                 Some(&self.window_id),
                 None,

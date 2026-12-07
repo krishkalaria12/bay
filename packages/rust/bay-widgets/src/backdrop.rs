@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use bay_theme::Theme;
 use gpui::{
-    App, ColorSpace, IntoElement, ParentElement, RenderImage, RenderOnce, Styled, Window, div, img,
+    App, ColorSpace, IntoElement, ParentElement, RenderImage, RenderOnce, Styled, Window, div,
     linear_color_stop, linear_gradient, px,
 };
 
@@ -76,7 +76,11 @@ fn cover() -> gpui::Div {
 /// The window's backdrop for a theme: fills its parent, behind the window's content.
 #[derive(IntoElement)]
 pub struct WindowBackdrop {
-    theme: Theme,
+    dark: bool,
+    glass: bool,
+    grain: f32,
+    backdrop: bay_theme::BackdropTint,
+    window_tint: [gpui::Rgba; 2],
     /// Points to a grain cell.
     grain_scale: f32,
 }
@@ -84,7 +88,11 @@ pub struct WindowBackdrop {
 impl WindowBackdrop {
     pub fn new(theme: &Theme) -> Self {
         Self {
-            theme: theme.clone(),
+            dark: theme.dark,
+            glass: theme.glass,
+            grain: theme.grain as f32,
+            backdrop: theme.backdrop.clone(),
+            window_tint: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
             grain_scale: 1.0,
         }
     }
@@ -95,7 +103,7 @@ impl WindowBackdrop {
     }
 }
 
-/// The grain over the whole window: tiles side by side, at the grain's opacity.
+/// The grain over the whole window: painted in a single canvas element (1 layout node instead of 100-240 `img()` nodes).
 pub fn grain(opacity: f32, scale: f32, window: &Window) -> Option<gpui::Div> {
     if opacity <= 0.0 {
         return None;
@@ -103,30 +111,52 @@ pub fn grain(opacity: f32, scale: f32, window: &Window) -> Option<gpui::Div> {
     let backing = window.scale_factor();
     let tile = tile_image(scale, backing)?;
     let side = GRAIN_CELLS as f32 * scale;
-    let size = window.viewport_size();
-    let (columns, rows) = (
-        (size.width.as_f32() / side).ceil() as usize,
-        (size.height.as_f32() / side).ceil() as usize,
-    );
-    let tiles =
-        (0..columns * rows).map(move |_| img(tile.clone()).w(px(side)).h(px(side)).flex_none());
     Some(
         div()
             .absolute()
             .top_0()
             .left_0()
-            .w(px(columns as f32 * side))
-            .flex()
-            .flex_wrap()
+            .size_full()
             .opacity(opacity.clamp(0.0, 1.0))
-            .children(tiles),
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let width = bounds.size.width.as_f32();
+                        let height = bounds.size.height.as_f32();
+                        if width <= 0.0 || height <= 0.0 || side <= 0.0 {
+                            return;
+                        }
+                        let columns = (width / side).ceil() as usize;
+                        let rows = (height / side).ceil() as usize;
+                        let tile_size = gpui::size(px(side), px(side));
+                        for row in 0..rows {
+                            let y = bounds.origin.y + px(row as f32 * side);
+                            for col in 0..columns {
+                                let tile_bounds = gpui::Bounds {
+                                    origin: gpui::point(bounds.origin.x + px(col as f32 * side), y),
+                                    size: tile_size,
+                                };
+                                let _ = window.paint_image(
+                                    tile_bounds.intersect(&bounds),
+                                    tile_bounds,
+                                    gpui::Corners::default(),
+                                    tile.clone(),
+                                    0,
+                                    false,
+                                );
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            ),
     )
 }
 
 impl RenderOnce for WindowBackdrop {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let t = &self.theme;
-        let grain = grain(t.grain as f32, self.grain_scale, window);
+        let grain = grain(self.grain, self.grain_scale, window);
         let fill = div()
             .absolute()
             .top_0()
@@ -134,18 +164,18 @@ impl RenderOnce for WindowBackdrop {
             .size_full()
             .overflow_hidden();
         #[cfg(target_os = "macos")]
-        if t.glass {
+        if self.glass {
             // Glass: the desktop through the material, a base wash for the appearance, then the space's tint as a gradient
             // from its lighter top, at the tint's alpha.
-            let tint = &t.backdrop;
+            let tint = &self.backdrop;
             let lighter = bay_theme::lighten_hex(&tint.tint_color, tint.tint_lightness);
-            let alpha = tint.tint_alpha as f32 * if t.dark { 0.5 } else { 0.75 };
+            let alpha = tint.tint_alpha as f32 * if self.dark { 0.5 } else { 0.75 };
             let at = |hex: &str| {
                 let mut c = color(hex);
                 c.a = alpha;
                 c
             };
-            let base = if t.dark {
+            let base = if self.dark {
                 gpui::rgba(0x00000066)
             } else {
                 gpui::rgba(0xffffffcc)
@@ -175,8 +205,8 @@ impl RenderOnce for WindowBackdrop {
         // inactive-window colours there so text remains readable even when the saved theme requests glass.
         let gradient = linear_gradient(
             180.,
-            linear_color_stop(color(&t.window_tint[0]), 0.),
-            linear_color_stop(color(&t.window_tint[1]), 1.),
+            linear_color_stop(self.window_tint[0], 0.),
+            linear_color_stop(self.window_tint[1], 1.),
         )
         .color_space(ColorSpace::Oklab);
         fill.bg(gradient).children(grain).into_any_element()

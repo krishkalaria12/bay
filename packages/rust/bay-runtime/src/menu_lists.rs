@@ -141,36 +141,51 @@ pub fn bookmark_menus(b: &Browser, window_id: &str) -> BookmarkMenus {
                 BookmarkNode::Url { .. } => None,
             }),
     );
-    let mut links: Vec<(f64, MenuBookmark)> = tree
-        .nodes
-        .values()
-        .filter_map(|n| match n {
-            BookmarkNode::Url {
-                id,
-                title,
-                url,
-                added_at,
-                ..
-            } if under(tree, id, [&roots.bar, &roots.other]) => Some((
-                added_at.0,
-                MenuBookmark {
-                    id: id.clone(),
-                    title: if title.is_empty() {
-                        url.clone()
-                    } else {
-                        title.clone()
-                    },
-                    url: Some(url.clone()),
-                    children: None,
-                },
-            )),
-            _ => None,
+    // Keep only the 5 most recent links under this space's roots without cloning/sorting the whole tree.
+    let mut top5: Vec<(f64, usize, &str, &str, &str)> = Vec::with_capacity(6);
+    for (order, n) in tree.nodes.values().enumerate() {
+        let BookmarkNode::Url {
+            id,
+            title,
+            url,
+            added_at,
+            ..
+        } = n
+        else {
+            continue;
+        };
+        let at = added_at.0;
+        if top5.len() == 5 && at.total_cmp(&top5[4].0) != std::cmp::Ordering::Greater {
+            continue;
+        }
+        if !under(tree, id, [&roots.bar, &roots.other]) {
+            continue;
+        }
+        let pos = top5
+            .iter()
+            .position(|(prev, _, _, _, _)| at.total_cmp(prev) == std::cmp::Ordering::Greater)
+            .unwrap_or(top5.len());
+        top5.insert(pos, (at, order, id.as_str(), title.as_str(), url.as_str()));
+        if top5.len() > 5 {
+            top5.pop();
+        }
+    }
+    let recent = top5
+        .into_iter()
+        .map(|(_, _, id, title, url)| MenuBookmark {
+            id: id.to_owned(),
+            title: if title.is_empty() {
+                url.to_owned()
+            } else {
+                title.to_owned()
+            },
+            url: Some(url.to_owned()),
+            children: None,
         })
         .collect();
-    links.sort_by(|a, b| b.0.total_cmp(&a.0));
     BookmarkMenus {
         folders,
-        recent: links.into_iter().take(5).map(|(_, m)| m).collect(),
+        recent,
         bar: menu_bookmarks(tree, &roots.bar, 0),
         other: menu_bookmarks(tree, &roots.other, 0),
     }

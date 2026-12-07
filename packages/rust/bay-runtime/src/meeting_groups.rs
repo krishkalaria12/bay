@@ -206,15 +206,39 @@ pub fn follow(
     events: &[CalendarEvent],
     prompted: bool,
 ) -> Followed {
-    let now = b.now();
-    let current: Seen = b
-        .tabs
-        .values()
-        .map(|t| (t.id.clone(), (t.url.clone(), t.pinned)))
-        .collect();
-    let Some(before) = seen.replace(current.clone()) else {
+    let Some(before) = seen.as_mut() else {
+        *seen = Some(
+            b.tabs
+                .values()
+                .map(|t| (t.id.clone(), (t.url.clone(), t.pinned)))
+                .collect(),
+        );
         return Followed::default();
     };
+    let now = b.now();
+    type ChangedTab = (String, String, bool, Option<(String, bool)>);
+    // Collect only the tabs that were added or whose url/pinned changed, updating `before` in place.
+    let mut changed: Vec<ChangedTab> = Vec::new();
+    for t in b.tabs.values() {
+        match before.get_mut(&t.id) {
+            Some((old_url, old_pinned)) if *old_url == t.url && *old_pinned == t.pinned => {}
+            Some((old_url, old_pinned)) => {
+                let prev = (std::mem::replace(old_url, t.url.clone()), *old_pinned);
+                *old_pinned = t.pinned;
+                changed.push((t.id.clone(), t.url.clone(), t.pinned, Some(prev)));
+            }
+            None => {
+                before.insert(t.id.clone(), (t.url.clone(), t.pinned));
+                changed.push((t.id.clone(), t.url.clone(), t.pinned, None));
+            }
+        }
+    }
+    if before.len() != b.tabs.len() {
+        before.retain(|id, _| b.tabs.contains_key(id));
+    }
+    if changed.is_empty() {
+        return Followed::default();
+    }
     let auto = b
         .settings
         .value("autoGroupMeetingTabs")
@@ -222,15 +246,11 @@ pub fn follow(
         != Some(false);
     let mut out = Followed::default();
     let before_groups = groups.clone();
-    for (id, (url, pinned)) in &current {
-        let was = before.get(id);
-        if was.is_some_and(|(u, p)| u == url && p == pinned) {
-            continue;
-        }
+    for (id, url, pinned, was) in &changed {
         if auto
-            && !pinned
+            && !*pinned
             && meeting_of(url).is_some()
-            && was.is_none_or(|(u, _)| meeting_of(u).is_none())
+            && was.as_ref().is_none_or(|(u, _)| meeting_of(u).is_none())
         {
             group_call(b, groups, id, None, events, now);
         }
@@ -249,7 +269,7 @@ pub fn follow(
         }
         if *pinned
             && is_calendar_url(url)
-            && was.is_none_or(|(_, p)| !p)
+            && was.as_ref().is_none_or(|(_, p)| !p)
             && !prompted
             && out.offer_alerts.is_none()
         {

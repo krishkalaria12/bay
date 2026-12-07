@@ -115,7 +115,8 @@ pub struct Developer {
     inspecting: BTreeSet<String>,
     declined: BTreeSet<String>,
     /// Each tab's load as last seen, and whether its site was in Developer Mode.
-    seen: BTreeMap<String, (bool, bool)>,
+    seen: std::collections::HashMap<String, (bool, bool)>,
+    had_dev_sites: bool,
 }
 
 /// The page scripts to run after a change.
@@ -154,30 +155,54 @@ impl Developer {
     /// page's tree once it's loaded or its site is turned on, and puts the inspector back on a new document.
     pub fn follow(&mut self, b: &Browser) -> Vec<Run> {
         let url = |id: &str| b.tabs.get(id).map_or("", |t| t.url.as_str());
-        let declined = &self.declined;
-        self.offers
-            .retain(|id, site| site_key(url(id)) == *site && !declined.contains(site));
+        let dev_sites: Vec<&str> = sites(&b.settings).collect();
+        let has_dev_sites = !dev_sites.is_empty();
+        let is_dev = |u: &str| {
+            if !has_dev_sites || u.is_empty() {
+                return false;
+            }
+            let site = site_key(u);
+            !site.is_empty() && dev_sites.contains(&site.as_str())
+        };
+        if !self.offers.is_empty() {
+            let declined = &self.declined;
+            self.offers
+                .retain(|id, site| site_key(url(id)) == *site && !declined.contains(site));
+        }
         for window in b.windows.keys() {
-            let Some(id) = b.active_tab_id(window, None) else {
+            let Some(id) = b.active_tab_id_ref(window, None) else {
                 continue;
             };
-            let shown = url(&id);
-            if self.offers.contains_key(&id)
-                || !is_local_dev_site(shown)
-                || is_developer_url(&b.settings, shown)
-            {
+            if self.offers.contains_key(id) {
+                continue;
+            }
+            let shown = url(id);
+            if !is_local_dev_site(shown) || is_dev(shown) {
                 continue;
             }
             let site = site_key(shown);
             if !self.declined.contains(&site) && !self.offers.values().any(|s| *s == site) {
-                self.offers.insert(id, site);
+                self.offers.insert(id.to_owned(), site);
             }
         }
         let mut out = Vec::new();
-        let mut seen = BTreeMap::new();
+        if !has_dev_sites && self.inspecting.is_empty() {
+            if self.had_dev_sites {
+                self.seen.clear();
+                self.had_dev_sites = false;
+            }
+            return out;
+        }
+        let just_enabled = has_dev_sites && !self.had_dev_sites;
+        self.had_dev_sites = has_dev_sites;
+        self.seen.retain(|id, _| b.live.contains_key(id));
         for (id, live) in &b.live {
-            let developer = is_developer_url(&b.settings, url(id));
-            let before = self.seen.get(id).copied();
+            let developer = is_dev(url(id));
+            let before = self
+                .seen
+                .get(id)
+                .copied()
+                .or_else(|| just_enabled.then_some((live.is_loading, false)));
             let loaded = before.is_some_and(|(loading, _)| loading) && !live.is_loading;
             let turned_on = !live.is_loading && before.is_some_and(|(_, on)| !on);
             if developer && (loaded || turned_on) {
@@ -186,18 +211,23 @@ impl Developer {
             if developer && loaded && self.inspecting.contains(id) {
                 out.push(Run::Inspector(id.clone(), true));
             }
-            seen.insert(id.clone(), (live.is_loading, developer));
+            if let Some(entry) = self.seen.get_mut(id) {
+                *entry = (live.is_loading, developer);
+            } else {
+                self.seen.insert(id.clone(), (live.is_loading, developer));
+            }
         }
-        self.seen = seen;
-        let gone: Vec<String> = self
-            .inspecting
-            .iter()
-            .filter(|id| !is_developer_url(&b.settings, url(id)))
-            .cloned()
-            .collect();
-        for id in gone {
-            self.inspecting.remove(&id);
-            out.push(Run::Inspector(id, false));
+        if !self.inspecting.is_empty() {
+            let gone: Vec<String> = self
+                .inspecting
+                .iter()
+                .filter(|id| !is_dev(url(id)))
+                .cloned()
+                .collect();
+            for id in gone {
+                self.inspecting.remove(&id);
+                out.push(Run::Inspector(id, false));
+            }
         }
         out
     }

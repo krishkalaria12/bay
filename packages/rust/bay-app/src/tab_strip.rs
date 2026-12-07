@@ -54,7 +54,20 @@ fn trailing_caption_room(floating: bool) -> f32 {
     }
 }
 
-thread_local! { static FLOATING: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static FLOATING: Cell<bool> = const { Cell::new(false) };
+    static STRIP_SCROLLS: RefCell<HashMap<String, gpui::ScrollHandle>> = RefCell::new(HashMap::new());
+    static LABEL_WIDTHS: RefCell<HashMap<(String, u32, u16), f32>> = RefCell::new(HashMap::new());
+}
+
+fn strip_scroll(window_id: &str) -> gpui::ScrollHandle {
+    STRIP_SCROLLS.with_borrow_mut(|map| {
+        if map.len() > 32 && !map.contains_key(window_id) {
+            map.clear();
+        }
+        map.entry(window_id.to_owned()).or_default().clone()
+    })
+}
 
 pub fn render(
     view: &mut BrowserWindow,
@@ -95,13 +108,15 @@ fn render_in(
     let left = leading_room(floating);
     let flare = if floating { 0. } else { 15. };
     let caption_right = trailing_caption_room(floating);
-    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.)
-        + caption_right;
+    let ind_w = indicator_width(view, theme, window, cx);
+    let right = (ind_w + 2. + DOWNLOADS_BOX + 14.).max(84.) + caption_right;
     let page_width = (width - left - right).max(1.);
     view.motion.page_width = page_width + flare * 2.;
-    let items = page_items(view, theme, None, width, window, cx);
+    let scroll = strip_scroll(&view.id);
+    let scroll_left = (-scroll.offset().x.as_f32()).max(0.0);
+    let items = page_items(view, theme, None, page_width, scroll_left, window, cx);
     let offset = view.motion.pager_offset();
-    let row = |items: Vec<AnyElement>| {
+    let row = |items: Vec<AnyElement>, track: Option<gpui::ScrollHandle>| {
         div()
             .id("strip-page-items")
             .size_full()
@@ -109,6 +124,7 @@ fn render_in(
             .gap(px(GAP))
             .px(px(flare))
             .overflow_x_scroll()
+            .when_some(track, |d, handle| d.track_scroll(&handle))
             .children(items)
     };
     let mut pages = div().relative().size_full().overflow_hidden().child(
@@ -119,7 +135,7 @@ fn render_in(
             .bottom_0()
             .w(px(page_width + flare * 2.))
             .left(px(-offset as f32 * (page_width + flare * 2.)))
-            .child(row(items)),
+            .child(row(items, Some(scroll))),
     );
     if offset.abs() > 0.001 {
         let neighbours: Vec<(isize, String)> = {
@@ -139,7 +155,15 @@ fn render_in(
         };
         for (d, space) in neighbours {
             let neighbour_theme = view.space_theme(&space, window, cx);
-            let items = page_items(view, &neighbour_theme, Some(&space), width, window, cx);
+            let items = page_items(
+                view,
+                &neighbour_theme,
+                Some(&space),
+                page_width,
+                0.0,
+                window,
+                cx,
+            );
             pages = pages.child(
                 div()
                     .id(SharedString::from(format!("strip-page-{space}")))
@@ -148,11 +172,11 @@ fn render_in(
                     .bottom_0()
                     .w(px(page_width + flare * 2.))
                     .left(px((d as f32 - offset as f32) * (page_width + flare * 2.)))
-                    .child(row(items)),
+                    .child(row(items, None)),
             );
         }
     }
-    let controls = controls(view, theme, window, cx);
+    let controls = controls_with_width(view, theme, ind_w, cx);
     if moving(&view.id) {
         window.request_animation_frame();
     }
@@ -179,13 +203,9 @@ fn render_in(
                 .id("strip-items")
                 .absolute()
                 .left(px(left - flare))
-                .right(px((right - flare).max(
-                    indicator_width(view, theme, window, cx)
-                        + 2.
-                        + DOWNLOADS_BOX
-                        + 8.
-                        + caption_right,
-                )))
+                .right(px(
+                    (right - flare).max(ind_w + 2. + DOWNLOADS_BOX + 8. + caption_right)
+                ))
                 .top_0()
                 .bottom_0()
                 .child(pages),
@@ -207,7 +227,8 @@ fn page_items(
     view: &BrowserWindow,
     theme: &Theme,
     space: Option<&str>,
-    width: f32,
+    page_width: f32,
+    scroll_left: f32,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
@@ -218,61 +239,67 @@ fn page_items(
             b.active_tab_id(&view.id, space).unwrap_or_default(),
         )
     };
-    let floating = FLOATING.get();
-    let left = leading_room(floating);
-    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.)
-        + trailing_caption_room(floating);
-    let page_width = (width - left - right).max(0.);
-    let pinned: Vec<String> = entries
-        .iter()
-        .filter_map(|e| {
-            if let StripEntry::Pinned(id) = e {
-                Some(id.clone())
-            } else {
-                None
+    let mut pinned: Vec<&str> = Vec::new();
+    let mut group_members: HashMap<&str, Vec<&StripEntry>> = HashMap::new();
+    let mut group_has_active: HashMap<&str, bool> = HashMap::new();
+    // Single O(N) pass: collect pinned ids, group members, active-group flags, and tab units.
+    let mut units = 0usize;
+    let mut collapsed_groups: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for e in &entries {
+        match e {
+            StripEntry::Pinned(id) => pinned.push(id.as_str()),
+            StripEntry::Group {
+                id,
+                collapsed: true,
+            } => {
+                collapsed_groups.insert(id.as_str());
             }
-        })
-        .collect();
+            StripEntry::Group { .. } => {}
+            StripEntry::Tab { id, group } => {
+                if let Some(g) = group.as_deref() {
+                    group_members.entry(g).or_default().push(e);
+                    if *id == active {
+                        group_has_active.insert(g, true);
+                    }
+                    if !collapsed_groups.contains(g) || *id == active {
+                        units += 1;
+                    }
+                } else {
+                    units += 1;
+                }
+            }
+            StripEntry::Split { tab_ids, group, .. } => {
+                let has_active = tab_ids.contains(&active);
+                if let Some(g) = group.as_deref() {
+                    group_members.entry(g).or_default().push(e);
+                    if has_active {
+                        group_has_active.insert(g, true);
+                    }
+                    if !collapsed_groups.contains(g) || has_active {
+                        units += tab_ids.len().min(2);
+                    }
+                } else {
+                    units += tab_ids.len().min(2);
+                }
+            }
+        }
+    }
     let dock_width = if pinned.is_empty() {
         0.
     } else {
         pinned.len() as f32 * (PINNED_CELL + PINNED_SPACING) - PINNED_SPACING + DOCK_GAP
     };
-    // A collapsed group shows only its shown tab; a split takes two tabs' room.
-    let mut units = 0.;
-    let mut collapsed: Option<String> = None;
-    for e in &entries {
-        match e {
-            StripEntry::Group { id, collapsed: c } => collapsed = c.then(|| id.clone()),
-            StripEntry::Tab { id, group } if group.is_some() && *group == collapsed => {
-                units += if *id == active { 1. } else { 0. }
-            }
-            StripEntry::Tab { .. } => units += 1.,
-            StripEntry::Split { tab_ids, group, .. } => {
-                if group.is_none() || *group != collapsed || tab_ids.contains(&active) {
-                    units += tab_ids.len().min(2) as f32;
-                }
-            }
-            StripEntry::Pinned(_) => {}
-        }
-    }
+    let mut group_chip_sizes: HashMap<&str, f32> = HashMap::new();
     let groups = entries
         .iter()
         .filter_map(|entry| match entry {
             StripEntry::Group { id, collapsed } => {
-                let shown = entries.iter().any(|e| match e {
-                    StripEntry::Tab { id: tab, group } => {
-                        group.as_deref() == Some(id.as_str()) && *tab == active
-                    }
-                    StripEntry::Split { tab_ids, group, .. } => {
-                        group.as_deref() == Some(id.as_str()) && tab_ids.contains(&active)
-                    }
-                    _ => false,
-                });
+                let chip_w = group_chip_width(view, id, window, cx);
+                group_chip_sizes.insert(id.as_str(), chip_w);
                 Some(bay_runtime::tab_strip::GroupRoom {
-                    chip: f64::from(group_chip_width(view, id, window, cx)),
+                    chip: f64::from(chip_w),
                     expanded: !collapsed,
-                    shown,
+                    shown: group_has_active.get(id.as_str()).copied().unwrap_or(false),
                 })
             }
             _ => None,
@@ -282,79 +309,163 @@ fn page_items(
         f64::from(page_width),
         f64::from(dock_width),
         &groups,
-        units as usize,
+        units,
     ) as f32;
 
-    let mut items: Vec<AnyElement> = Vec::new();
+    // Horizontal viewport culling: build only visible strip items + 320px overscan (keep full tree during active drag).
+    const OVERSCAN_X: f32 = 320.0;
+    let cull = !drag::is_active(&view.id) && entries.len() > 40;
+    let vis_start = (scroll_left - OVERSCAN_X).max(0.0);
+    let vis_end = scroll_left + page_width.max(1200.0) + OVERSCAN_X;
+
+    let mut items: Vec<AnyElement> = Vec::with_capacity(if cull { 48 } else { entries.len() + 2 });
+    let mut cursor_x = 0.0f32;
+    let mut leading_spacer = 0.0f32;
+    let mut trailing_spacer = 0.0f32;
+    let mut emitted_any = false;
+
     if !pinned.is_empty() {
-        items.push(
-            div()
-                .h(px(ITEM_HEIGHT))
-                .w(px(
-                    pinned.len() as f32 * (PINNED_CELL + PINNED_SPACING) - PINNED_SPACING
-                ))
-                .flex_none()
-                .mt(px(STRIP_MID - ITEM_HEIGHT / 2.))
-                .mr(px(DOCK_GAP - GAP))
-                .rounded(px(10.))
-                .border(px(0.5))
-                .border_color(color(&theme.pinned_resting_stroke))
-                .bg(color(&theme.pinned_resting))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(PINNED_SPACING))
-                        .ml(px(-0.5))
-                        .mr(px(-0.5))
-                        .children(
-                            pinned
-                                .iter()
-                                .map(|id| pinned_cell(view, theme, id, *id == active, cx))
-                                .collect::<Vec<_>>(),
-                        ),
-                )
-                .into_any_element(),
-        );
+        let dock_el_w = pinned.len() as f32 * (PINNED_CELL + PINNED_SPACING) - PINNED_SPACING;
+        let dock_step = dock_el_w + DOCK_GAP;
+        if !cull || cursor_x + dock_step >= vis_start {
+            emitted_any = true;
+            items.push(
+                div()
+                    .h(px(ITEM_HEIGHT))
+                    .w(px(dock_el_w))
+                    .flex_none()
+                    .mt(px(STRIP_MID - ITEM_HEIGHT / 2.))
+                    .mr(px(DOCK_GAP - GAP))
+                    .rounded(px(10.))
+                    .border(px(0.5))
+                    .border_color(color(&theme.pinned_resting_stroke))
+                    .bg(color(&theme.pinned_resting))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(PINNED_SPACING))
+                            .ml(px(-0.5))
+                            .mr(px(-0.5))
+                            .children(
+                                pinned
+                                    .iter()
+                                    .map(|id| pinned_cell(view, theme, id, *id == active, cx))
+                                    .collect::<Vec<_>>(),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            leading_spacer += dock_step;
+        }
+        cursor_x += dock_step;
     }
+
+    let push_leading = |items: &mut Vec<AnyElement>, leading: &mut f32| {
+        if *leading > GAP {
+            items.push(
+                div()
+                    .w(px((*leading - GAP).max(0.0)))
+                    .h(px(1.))
+                    .flex_none()
+                    .into_any_element(),
+            );
+            *leading = 0.0;
+        }
+    };
+
     for e in &entries {
         match e {
             StripEntry::Pinned(_) => {}
             StripEntry::Group { id, collapsed: c } => {
-                let members = entries
+                let members = group_members
+                    .get(id.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let chip_size = group_chip_sizes.get(id.as_str()).copied().unwrap_or(0.0);
+                let widths: Vec<f64> = members
                     .iter()
-                    .filter(|e| match e {
-                        StripEntry::Tab { group, .. } | StripEntry::Split { group, .. } => {
-                            group.as_deref() == Some(id.as_str())
+                    .map(|m| match m {
+                        StripEntry::Split { tab_ids, .. } => {
+                            f64::from(chip * tab_ids.len().min(2) as f32)
                         }
-                        _ => false,
+                        _ => f64::from(chip),
                     })
-                    .collect::<Vec<_>>();
-                items.push(group_container(
-                    view, theme, id, *c, &members, chip, &active, window, cx,
-                ));
+                    .collect();
+                let shown = members.iter().position(|m| match m {
+                    StripEntry::Tab { id, .. } => *id == active,
+                    StripEntry::Split { tab_ids, .. } => tab_ids.contains(&active),
+                    _ => false,
+                });
+                let est_w =
+                    bay_runtime::tab_strip::group_width(f64::from(chip_size), &widths, !*c, shown)
+                        as f32
+                        + 7.5;
+                let step = est_w + GAP;
+                if cull && cursor_x + est_w < vis_start {
+                    leading_spacer += step;
+                } else if cull && cursor_x > vis_end {
+                    trailing_spacer += step;
+                } else {
+                    if !emitted_any {
+                        push_leading(&mut items, &mut leading_spacer);
+                        emitted_any = true;
+                    }
+                    items.push(group_container(
+                        view, theme, id, *c, members, chip, &active, window, cx,
+                    ));
+                }
+                cursor_x += step;
             }
             StripEntry::Tab { id, group } => {
                 if group.is_some() {
                     continue;
                 }
-                items.push(tab_chip(view, theme, id, chip, *id == active, None, cx));
+                let step = chip + GAP;
+                if cull && cursor_x + chip < vis_start {
+                    leading_spacer += step;
+                } else if cull && cursor_x > vis_end {
+                    trailing_spacer += step;
+                } else {
+                    if !emitted_any {
+                        push_leading(&mut items, &mut leading_spacer);
+                        emitted_any = true;
+                    }
+                    items.push(tab_chip(view, theme, id, chip, *id == active, None, cx));
+                }
+                cursor_x += step;
             }
             StripEntry::Split { tab_ids, group, .. } => {
                 if group.is_some() {
                     continue;
                 }
-                items.push(split_chip(
-                    view,
-                    theme,
-                    tab_ids,
-                    chip * tab_ids.len().min(2) as f32,
-                    &active,
-                    cx,
-                ));
+                let w = chip * tab_ids.len().min(2) as f32;
+                let step = w + GAP;
+                if cull && cursor_x + w < vis_start {
+                    leading_spacer += step;
+                } else if cull && cursor_x > vis_end {
+                    trailing_spacer += step;
+                } else {
+                    if !emitted_any {
+                        push_leading(&mut items, &mut leading_spacer);
+                        emitted_any = true;
+                    }
+                    items.push(split_chip(view, theme, tab_ids, w, &active, cx));
+                }
+                cursor_x += step;
             }
         }
+    }
+    if trailing_spacer > GAP {
+        items.push(
+            div()
+                .w(px((trailing_spacer - GAP).max(0.0)))
+                .h(px(1.))
+                .flex_none()
+                .into_any_element(),
+        );
     }
     let shell_new = view.shell.clone();
     let w_new = view.id.clone();
@@ -899,6 +1010,16 @@ fn selected_tab(width: f32, theme: &Theme) -> AnyElement {
 }
 
 fn label_width(text: &str, size: f32, weight: gpui::FontWeight, window: &Window) -> f32 {
+    let size_q = (size * 10.0).round() as u32;
+    let weight_u = weight.0.round() as u16;
+    if let Some(cached) = LABEL_WIDTHS.with_borrow(|cache| {
+        cache
+            .iter()
+            .find(|((k, s, w), _)| k == text && *s == size_q && *w == weight_u)
+            .map(|(_, &v)| v)
+    }) {
+        return cached;
+    }
     let mut font = window.text_style().font();
     font.weight = weight;
     let run = gpui::TextRun {
@@ -915,7 +1036,14 @@ fn label_width(text: &str, size: f32, weight: gpui::FontWeight, window: &Window)
         &[run],
         None,
     );
-    (f32::from(line.width) * 2.).ceil() / 2.
+    let w = (f32::from(line.width) * 2.).ceil() / 2.;
+    LABEL_WIDTHS.with_borrow_mut(|cache| {
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert((text.to_owned(), size_q, weight_u), w);
+    });
+    w
 }
 
 fn indicator(
@@ -945,8 +1073,12 @@ fn indicator_width(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gp
     })
 }
 
-fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App) -> AnyElement {
-    let width = indicator_width(view, theme, window, cx);
+fn controls_with_width(
+    view: &BrowserWindow,
+    theme: &Theme,
+    width: f32,
+    cx: &gpui::App,
+) -> AnyElement {
     let indicator = indicator(view, theme, cx).map(|(name, ink, private)| {
         let (shell, id) = (view.shell.clone(), view.id.clone());
         div()
@@ -1228,9 +1360,14 @@ fn group_container(
     });
     let mut offset = 0.;
     let mut member_elements = Vec::new();
+    let skip_hidden = collapsed && !moving && open < 0.001;
     for (index, entry) in members.iter().enumerate() {
         let is_shown = shown == Some(index);
         let member_width = widths[index] as f32;
+        if skip_hidden && !is_shown && shown_fades[index] < 0.001 {
+            offset += member_width + GAP;
+            continue;
+        }
         let body = match entry {
             StripEntry::Tab { id, .. } => tab_chip(
                 view,

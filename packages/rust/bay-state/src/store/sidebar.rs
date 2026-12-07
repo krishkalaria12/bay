@@ -68,8 +68,23 @@ impl Browser {
             .collect();
         let splits = self.split_index();
         let mut seen = HashSet::new();
-        for id in self.view_tab_ids(window_id, space_id) {
-            let tab = &self.tabs[&id];
+        let w = self.windows.get(window_id);
+        let space_ref = w.map_or("", |w| {
+            if w.is_small() {
+                w.space_id.as_str()
+            } else {
+                space_id.unwrap_or(&w.space_id)
+            }
+        });
+        let list_key = match w {
+            Some(w) if w.is_small() => w.id.as_str(),
+            Some(_) => space_ref,
+            None => "",
+        };
+        for id in self.list_ids(list_key) {
+            let Some(tab) = self.tabs.get(id).filter(|t| t.space_id == space_ref) else {
+                continue;
+            };
             if tab.pinned {
                 continue;
             }
@@ -83,10 +98,8 @@ impl Browser {
                         tab.folder_id.as_deref() == Some(&f.id) && tab.space_id == f.space_id
                     })
                     .and_then(|f| self.folder_root_id(&f.id));
-                let entry = root.map_or_else(
-                    || self.split_entry(&id, &splits),
-                    |root| format!("f:{root}"),
-                );
+                let entry =
+                    root.map_or_else(|| self.split_entry(id, &splits), |root| format!("f:{root}"));
                 if seen.insert(entry.clone()) {
                     entries.pinned.push(entry);
                 }
@@ -96,7 +109,7 @@ impl Browser {
                 continue;
             }
             let group = group_of.get(id.as_str()).copied();
-            let entry = group.map_or_else(|| self.split_entry(&id, &splits), |g| format!("g:{g}"));
+            let entry = group.map_or_else(|| self.split_entry(id, &splits), |g| format!("g:{g}"));
             if !seen.insert(entry.clone()) {
                 continue;
             }
@@ -259,7 +272,11 @@ impl Browser {
 
     /// The splits each tab is a pane of.
     fn split_index(&self) -> HashMap<&str, Vec<&SplitView>> {
-        let mut index: HashMap<&str, Vec<&SplitView>> = HashMap::new();
+        if self.splits.is_empty() {
+            return HashMap::new();
+        }
+        let mut index: HashMap<&str, Vec<&SplitView>> =
+            HashMap::with_capacity(self.splits.len() * 2);
         for v in self.splits.values() {
             for id in &v.tab_ids {
                 index.entry(id.as_str()).or_default().push(v);
@@ -269,10 +286,12 @@ impl Browser {
     }
 
     fn split_entry(&self, tab_id: &str, splits: &HashMap<&str, Vec<&SplitView>>) -> String {
-        for v in splits.get(tab_id).into_iter().flatten() {
-            let panes = self.split_row_tabs(v);
-            if panes.len() >= 2 && panes.iter().any(|p| p == tab_id) {
-                return format!("s:{}", v.id);
+        if !splits.is_empty() {
+            for v in splits.get(tab_id).into_iter().flatten() {
+                let panes = self.split_row_tabs(v);
+                if panes.len() >= 2 && panes.iter().any(|p| p == tab_id) {
+                    return format!("s:{}", v.id);
+                }
             }
         }
         format!("t:{tab_id}")

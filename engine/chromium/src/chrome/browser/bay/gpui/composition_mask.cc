@@ -28,6 +28,22 @@ CompositionMask::~CompositionMask() {
 void CompositionMask::Update(ui::Layer* container,
                              const PageGeometry& geometry,
                              gfx::Vector2dF parent_to_container) {
+  const auto& bounds = geometry.rounded_bounds_dip;
+  gfx::RectF next_rounded(bounds.x, bounds.y, bounds.width, bounds.height);
+  next_rounded.Offset(parent_to_container);
+  const auto& visible = geometry.visible_dip;
+  gfx::RectF next_visible(visible.x, visible.y, visible.width, visible.height);
+  next_visible.Offset(parent_to_container);
+  const gfx::Size next_size = container->size();
+
+  if (initialized_ && container_ == container &&
+      rounded_bounds_ == next_rounded && visible_ == next_visible &&
+      mask_size_ == next_size &&
+      std::equal(std::begin(radii_), std::end(radii_),
+                 geometry.corner_radii_dip)) {
+    return;
+  }
+
   if (container_ != container) {
     if (container_) {
       container_->SetMaskLayer(nullptr);
@@ -37,15 +53,16 @@ void CompositionMask::Update(ui::Layer* container,
     container_->AddObserver(this);
     container_->SetMaskLayer(&mask_);
   }
-  const auto& bounds = geometry.rounded_bounds_dip;
-  rounded_bounds_ = gfx::RectF(bounds.x, bounds.y, bounds.width, bounds.height);
-  rounded_bounds_.Offset(parent_to_container);
-  const auto& visible = geometry.visible_dip;
-  visible_ = gfx::RectF(visible.x, visible.y, visible.width, visible.height);
-  visible_.Offset(parent_to_container);
+  rounded_bounds_ = next_rounded;
+  visible_ = next_visible;
+  mask_size_ = next_size;
   std::copy_n(geometry.corner_radii_dip, 4, radii_);
-  mask_.SetBounds(gfx::Rect(container_->size()));
-  mask_.SchedulePaint(gfx::Rect(mask_.size()));
+  initialized_ = true;
+  const gfx::Rect next_bounds(next_size);
+  if (mask_.bounds() != next_bounds) {
+    mask_.SetBounds(next_bounds);
+  }
+  mask_.SchedulePaint(next_bounds);
 }
 
 void CompositionMask::OnPaintLayer(const ui::PaintContext& context) {
@@ -70,6 +87,8 @@ void CompositionMask::OnDeviceScaleFactorChanged(float old_scale,
 
 void CompositionMask::LayerDestroyed(ui::Layer* layer) {
   container_ = nullptr;
+  initialized_ = false;
+  mask_size_ = gfx::Size();
 }
 
 }  // namespace bay::gpui

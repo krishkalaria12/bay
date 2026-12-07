@@ -114,22 +114,28 @@ pub(super) struct NativeViewHitSnapshot {
 
 impl NativeViewHitSnapshot {
     pub(super) fn capture(window: &Window) -> Self {
+        let views: Vec<_> = window
+            .next_frame
+            .scene
+            .attached_native_views()
+            .map(|placement| {
+                let holder = window
+                    .native_views
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .find(|state| state.id == placement.id)
+                    .and_then(|state| state.holder_hitbox.get());
+                (*placement, holder)
+            })
+            .collect();
+        let hitboxes = if views.is_empty() {
+            Vec::new()
+        } else {
+            window.next_frame.hitboxes.clone()
+        };
         Self {
-            hitboxes: window.next_frame.hitboxes.clone(),
-            views: window
-                .next_frame
-                .scene
-                .attached_native_views()
-                .map(|placement| {
-                    let holder = window
-                        .native_views
-                        .iter()
-                        .filter_map(Weak::upgrade)
-                        .find(|state| state.id == placement.id)
-                        .and_then(|state| state.holder_hitbox.get());
-                    (*placement, holder)
-                })
-                .collect(),
+            hitboxes,
+            views,
             scale_factor: window.scale_factor(),
         }
     }

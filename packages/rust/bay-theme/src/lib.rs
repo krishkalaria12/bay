@@ -492,11 +492,11 @@ fn contrasted(mut t: Theme) -> Theme {
 }
 
 thread_local! {
-    static CACHE: RefCell<HashMap<String, Theme>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<String, std::rc::Rc<Theme>>> = RefCell::new(HashMap::new());
 }
 
-/// The theme a key names.
-pub fn theme_for(key: &str) -> Theme {
+/// The theme a key names, shared via `Rc` to avoid cloning 44 heap strings per frame.
+pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
     if let Some(t) = CACHE.with(|c| c.borrow().get(key).cloned()) {
         return t;
     }
@@ -514,15 +514,21 @@ pub fn theme_for(key: &str) -> Theme {
     } else {
         preset_theme(key)
     };
+    let rc = std::rc::Rc::new(theme);
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         // Custom themes (the editor's drag) and page colours make many keys: keep the latest few.
         if cache.len() > 256 {
             cache.retain(|k, _| !(k.starts_with(CUSTOM) || k.contains(SITE)));
         }
-        cache.insert(key.to_owned(), theme.clone());
+        cache.insert(key.to_owned(), rc.clone());
     });
-    theme
+    rc
+}
+
+/// The theme a key names.
+pub fn theme_for(key: &str) -> Theme {
+    (*theme_for_rc(key)).clone()
 }
 
 /// What a window's look depends on outside the store: the appearance, high contrast, and a look being chosen.

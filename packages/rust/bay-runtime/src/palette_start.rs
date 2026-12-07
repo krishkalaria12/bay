@@ -85,14 +85,33 @@ pub fn palette_start(
     current_tab_id: &str,
     title: impl Fn(&Tab) -> String,
 ) -> Vec<PaletteSection> {
-    let mut recent: Vec<&&Tab> = tabs
-        .iter()
-        .filter(|t| t.id != current_tab_id && !t.url.is_empty())
-        .collect();
-    recent.sort_by(|a, b| b.last_active_at.0.total_cmp(&a.last_active_at.0));
-    let recent: Vec<PaletteRow> = recent
+    // Top-K selection for RECENT_TABS without sorting all 500 tabs.
+    let mut top: Vec<&Tab> = Vec::with_capacity(RECENT_TABS + 1);
+    for &t in tabs {
+        if t.id == current_tab_id || t.url.is_empty() {
+            continue;
+        }
+        if top.len() == RECENT_TABS
+            && t.last_active_at
+                .0
+                .total_cmp(&top[RECENT_TABS - 1].last_active_at.0)
+                != std::cmp::Ordering::Greater
+        {
+            continue;
+        }
+        let pos = top
+            .iter()
+            .position(|prev| {
+                t.last_active_at.0.total_cmp(&prev.last_active_at.0) == std::cmp::Ordering::Greater
+            })
+            .unwrap_or(top.len());
+        top.insert(pos, t);
+        if top.len() > RECENT_TABS {
+            top.pop();
+        }
+    }
+    let recent: Vec<PaletteRow> = top
         .into_iter()
-        .take(RECENT_TABS)
         .map(|t| PaletteRow::Page {
             suggestion: Suggestion::Page {
                 url: t.url.clone(),
@@ -126,6 +145,46 @@ pub fn palette_start(
     sections
 }
 
+/// Fast zero-alloc host extraction matching `host_of` for standard lowercase ASCII `http://` / `https://` URLs.
+fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let b = url.as_bytes();
+    let rest = if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
+        &url[8..]
+    } else if b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://") {
+        &url[7..]
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('[')
+        || authority.contains('%')
+    {
+        let h = host_of(url);
+        return (!h.is_empty()).then_some(std::borrow::Cow::Owned(h));
+    }
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.is_empty() {
+        return None;
+    }
+    if host
+        .bytes()
+        .all(|c| c.is_ascii() && !c.is_ascii_uppercase())
+    {
+        let trimmed = host.strip_prefix("www.").unwrap_or(host);
+        if !trimmed.is_empty() && !trimmed.contains("xn--") {
+            return Some(std::borrow::Cow::Borrowed(trimmed));
+        }
+    }
+    let h = host_of(url);
+    (!h.is_empty()).then_some(std::borrow::Cow::Owned(h))
+}
+
 /// The sites with the most visits (ties to the latest), each opening its origin with its latest page's icon.
 fn frequent_sites(history: &[HistoryEntry]) -> Vec<PaletteRow> {
     struct Site<'a> {
@@ -134,41 +193,55 @@ fn frequent_sites(history: &[HistoryEntry]) -> Vec<PaletteRow> {
         page: &'a HistoryEntry,
         order: usize,
     }
-    let mut sites: HashMap<String, Site> = HashMap::new();
+    let mut sites: HashMap<std::borrow::Cow<'_, str>, Site<'_>> = HashMap::new();
     for page in history {
-        let lower = page.url.get(..8).unwrap_or(&page.url).to_ascii_lowercase();
-        let web = lower.starts_with("http://") || lower.starts_with("https://");
-        let host = if web {
-            host_of(&page.url)
-        } else {
-            String::new()
-        };
-        if host.is_empty() {
+        let Some(host) = fast_web_host(&page.url) else {
             continue;
-        }
-        let order = sites.len();
-        let site = sites.entry(host).or_insert(Site {
-            visits: 0.,
-            last_visit: page.last_visit.0,
-            page,
-            order,
-        });
-        site.visits += page.visits.0;
-        if page.last_visit.0 > site.last_visit {
-            site.last_visit = page.last_visit.0;
-            site.page = page;
+        };
+        if let Some(site) = sites.get_mut(&host) {
+            site.visits += page.visits.0;
+            if page.last_visit.0 > site.last_visit {
+                site.last_visit = page.last_visit.0;
+                site.page = page;
+            }
+        } else {
+            let order = sites.len();
+            sites.insert(
+                host,
+                Site {
+                    visits: page.visits.0,
+                    last_visit: page.last_visit.0,
+                    page,
+                    order,
+                },
+            );
         }
     }
-    let mut sites: Vec<(String, Site)> = sites.into_iter().collect();
-    sites.sort_by(|a, b| {
-        b.1.visits
-            .total_cmp(&a.1.visits)
-            .then(b.1.last_visit.total_cmp(&a.1.last_visit))
-            .then(a.1.order.cmp(&b.1.order))
-    });
-    sites
-        .into_iter()
-        .take(FREQUENT_SITES)
+    // Select top FREQUENT_SITES without sorting the full map.
+    let cmp_site = |a: &Site<'_>, b: &Site<'_>| {
+        b.visits
+            .total_cmp(&a.visits)
+            .then(b.last_visit.total_cmp(&a.last_visit))
+            .then(a.order.cmp(&b.order))
+    };
+    let mut top: Vec<(std::borrow::Cow<'_, str>, Site<'_>)> =
+        Vec::with_capacity(FREQUENT_SITES + 1);
+    for entry in sites {
+        if top.len() == FREQUENT_SITES
+            && cmp_site(&entry.1, &top[FREQUENT_SITES - 1].1) != std::cmp::Ordering::Less
+        {
+            continue;
+        }
+        let pos = top
+            .iter()
+            .position(|prev| cmp_site(&entry.1, &prev.1) == std::cmp::Ordering::Less)
+            .unwrap_or(top.len());
+        top.insert(pos, entry);
+        if top.len() > FREQUENT_SITES {
+            top.pop();
+        }
+    }
+    top.into_iter()
         .filter_map(|(host, site)| {
             let parts = parse_url(&site.page.url)?;
             let port = if parts.port.is_empty() {
@@ -176,6 +249,7 @@ fn frequent_sites(history: &[HistoryEntry]) -> Vec<PaletteRow> {
             } else {
                 format!(":{}", parts.port)
             };
+            let host = host.into_owned();
             Some(PaletteRow::Page {
                 suggestion: Suggestion::Page {
                     url: format!("{}://{}{port}/", parts.scheme, parts.host),

@@ -78,9 +78,9 @@ impl Browser {
             return;
         }
         let moving_set: HashSet<String> = moving.iter().cloned().collect();
-        let mut tabs = self.tabs.clone();
+        let tidy_setting = self.settings.flag("tidyTabTitles") == Some(true);
         for id in &moving {
-            let t = &tabs[id];
+            let t = &self.tabs[id];
             // A tab into a group leaves the Pinned section; one placed with no word on it keeps its row.
             let row = !p.pinned && target.is_none() && p.row.unwrap_or(t.is_row());
             let folder_id = match (row, p.row) {
@@ -101,15 +101,12 @@ impl Browser {
                 None
             };
             // A tab becoming a pinned row takes a tidied title, with the setting on.
-            let tidy = self.settings.flag("tidyTabTitles") == Some(true)
-                && row
-                && !t.is_row()
-                && t.custom_title.is_none();
+            let tidy = tidy_setting && row && !t.is_row() && t.custom_title.is_none();
             let tidied = tidy
                 .then(|| super::names::tidy_tab_title(&t.title, &t.url))
                 .flatten()
                 .filter(|short| *short != t.title);
-            let t = &mut tabs[id];
+            let t = &mut self.tabs[id];
             if tidied.is_some() {
                 t.custom_title = tidied;
             }
@@ -155,20 +152,19 @@ impl Browser {
                     .and_then(|a| rest.iter().position(|id| *id == a))
                 {
                     Some(at) => at,
-                    None => after_last(&|id| tabs.get(id).is_some_and(|t| t.pinned_page())),
+                    None => after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned_page())),
                 }
             }
         } else if p.pinned {
-            after_last(&|id| tabs.get(id).is_some_and(|t| t.pinned))
+            after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned))
         } else if p.row == Some(true) {
-            after_last(&|id| tabs.get(id).is_some_and(|t| t.pinned_page()))
+            after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned_page()))
         } else {
             rest.len()
         };
         rest.splice(at..at, moving.iter().cloned());
 
-        let mut groups = self.groups.clone();
-        leave_groups(&mut groups, &moving_set);
+        leave_groups(&mut self.groups, &moving_set);
         if let Some(target) = &target {
             let members: HashSet<&String> = target.tab_ids.iter().chain(&moving).collect();
             let mut joined = target.clone();
@@ -177,27 +173,43 @@ impl Browser {
                 .filter(|id| members.contains(id))
                 .cloned()
                 .collect();
-            groups.insert(target.id.clone(), joined);
+            self.groups.insert(target.id.clone(), joined);
         }
         let mut tab_ids = rest;
-        for g in groups.values() {
-            if g.tab_ids.iter().any(|id| order.contains_key(id)) {
+        for g in self.groups.values() {
+            if g.tab_ids.len() <= 1 || !g.tab_ids.iter().any(|id| order.contains_key(id)) {
+                continue;
+            }
+            let member_set: HashSet<&str> = g.tab_ids.iter().map(String::as_str).collect();
+            let mut first = None;
+            let mut last = 0usize;
+            let mut count = 0usize;
+            for (i, id) in tab_ids.iter().enumerate() {
+                if member_set.contains(id.as_str()) {
+                    if first.is_none() {
+                        first = Some(i);
+                    }
+                    last = i;
+                    count += 1;
+                }
+            }
+            if let Some(first) = first
+                && last - first + 1 != count
+            {
                 let block: Vec<String> = tab_ids
                     .iter()
-                    .filter(|id| g.tab_ids.contains(id))
+                    .filter(|id| member_set.contains(id.as_str()))
                     .cloned()
                     .collect();
                 tab_ids = place_block(&tab_ids, &block, None);
             }
         }
-        let tab_ids = order_sections(&tab_ids, &tabs, &groups, &self.pinned_folders);
+        let tab_ids = order_sections(&tab_ids, &self.tabs, &self.groups, &self.pinned_folders);
         let list = TabList {
             key: w.key,
             tab_ids,
         };
-        sync_group_order(&mut groups, &list);
-        self.tabs = tabs;
-        self.groups = groups;
+        sync_group_order(&mut self.groups, &list);
         self.set_list(list);
     }
 

@@ -2,6 +2,7 @@
 //! key's place. The rows are the caller's; the list owns nothing but the layout.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
@@ -18,7 +19,7 @@ type RenderRows = Box<dyn FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<Any
 #[derive(IntoElement)]
 pub struct VirtualList {
     id: gpui::ElementId,
-    layout: ListLayout,
+    layout: Rc<ListLayout>,
     scroll: ScrollHandle,
     rows: RenderRows,
 }
@@ -38,6 +39,16 @@ pub fn virtual_list(
 pub fn virtual_list_laid_out(
     id: impl Into<gpui::ElementId>,
     layout: ListLayout,
+    scroll: &ScrollHandle,
+    rows: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> VirtualList {
+    virtual_list_shared(id, Rc::new(layout), scroll, rows)
+}
+
+/// `virtual_list` sharing a cached `Rc<ListLayout>` with zero cloning per frame.
+pub fn virtual_list_shared(
+    id: impl Into<gpui::ElementId>,
+    layout: Rc<ListLayout>,
     scroll: &ScrollHandle,
     rows: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
 ) -> VirtualList {

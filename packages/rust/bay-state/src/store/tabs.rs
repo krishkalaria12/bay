@@ -207,26 +207,17 @@ impl Browser {
                     .filter(|id| !gone.contains(*id))
                     .cloned()
                     .collect();
-                let awake: Vec<&String> = left
-                    .iter()
-                    .filter(|id| !self.tabs[*id].is_unloaded())
-                    .collect();
-                let after: Vec<&String> = if awake.is_empty() {
-                    left.iter().collect()
-                } else {
-                    awake
-                };
-                let index = before.iter().position(|id| id == active);
-                let position = |id: &String| before.iter().position(|b| b == id);
-                let next = self
-                    .opener_successor(active, &before, &left)
-                    .or_else(|| {
-                        after
-                            .iter()
-                            .find(|id| position(id) > index)
-                            .map(|id| (*id).clone())
-                    })
-                    .or_else(|| after.last().map(|id| (*id).clone()));
+                let next = self.opener_successor(active, &before, &left).or_else(|| {
+                    let has_awake = left.iter().any(|id| !self.tabs[id].is_unloaded());
+                    let eligible = |id: &&String| {
+                        !gone.contains(*id) && (!has_awake || !self.tabs[*id].is_unloaded())
+                    };
+                    let after = before
+                        .iter()
+                        .position(|id| id == active)
+                        .and_then(|index| before[index + 1..].iter().find(eligible).cloned());
+                    after.or_else(|| before.iter().rev().find(eligible).cloned())
+                });
                 (space_id.clone(), next)
             })
             .collect()
@@ -361,6 +352,9 @@ impl Browser {
         }
         // A closed tab's tabs take its opener (TabStripModel::FixOpeners).
         for t in self.tabs.values_mut() {
+            if !t.opener_id.as_ref().is_some_and(|o| gone.contains(o)) {
+                continue;
+            }
             let mut opener = t.opener_id.clone();
             // Bounded: closed tabs that opened each other would otherwise go round for ever.
             for _ in 0..=gone.len() {

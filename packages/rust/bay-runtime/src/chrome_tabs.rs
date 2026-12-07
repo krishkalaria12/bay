@@ -467,35 +467,46 @@ fn next_command(
                 group_of.entry(id.as_str()).or_insert(g);
             }
         }
+        let known_group: HashMap<&str, Option<&String>> = known
+            .iter()
+            .filter_map(|t| Some((t.key.as_deref()?, t.group.as_ref())))
+            .collect();
+        let look_by_id: HashMap<&str, &Group> = looks.iter().map(|l| (l.id.as_str(), l)).collect();
+        let mut bound_by_group: HashMap<&str, &String> = HashMap::new();
+        for (token, id) in groups {
+            if look_by_id.contains_key(token.as_str()) {
+                bound_by_group.entry(id.as_str()).or_insert(token);
+            }
+        }
+        let mut checked_look: HashSet<&str> = HashSet::new();
         for key in &keys {
             if b.tabs[*key].pinned {
                 continue;
             }
-            let token = known
-                .iter()
-                .find(|t| t.key.as_ref() == Some(key))
-                .and_then(|t| t.group.as_ref());
+            let token = known_group.get(key.as_str()).copied().flatten();
             let own = group_of.get(key.as_str()).copied();
             match own {
                 Some(g) => {
-                    let bound = groups
-                        .iter()
-                        .find(|(token, id)| **id == g.id && looks.iter().any(|l| l.id == **token))
-                        .map(|(token, _)| token);
-                    let members: Vec<&String> = keys
-                        .iter()
-                        .copied()
-                        .filter(|k| g.tab_ids.contains(k) && !b.tabs[*k].pinned)
-                        .collect();
-                    let look = bound.and_then(|id| looks.iter().find(|l| l.id == *id));
-                    if bound != token
-                        || look.is_none_or(|l| {
+                    let bound = bound_by_group.get(g.id.as_str()).copied();
+                    let look_differs = if checked_look.insert(g.id.as_str()) {
+                        let look = bound.and_then(|id| look_by_id.get(id.as_str()).copied());
+                        look.is_none_or(|l| {
                             l.title != g.name
                                 || l.color.as_deref().unwrap_or("grey")
                                     != g.color.as_deref().unwrap_or("grey")
                                 || l.collapsed != g.collapsed
                         })
-                    {
+                    } else {
+                        false
+                    };
+                    if bound != token || look_differs {
+                        let member_set: HashSet<&str> =
+                            g.tab_ids.iter().map(String::as_str).collect();
+                        let members: Vec<&String> = keys
+                            .iter()
+                            .copied()
+                            .filter(|k| member_set.contains(k.as_str()) && !b.tabs[*k].pinned)
+                            .collect();
                         return Some((
                             json!({"op":"group","strip":strip.strip,"keys":members,"group":bound.map_or("new", String::as_str),"title":g.name,"color":g.color.as_deref().unwrap_or("grey"),"collapsed":g.collapsed}),
                             bound.is_none().then(|| g.id.clone()),

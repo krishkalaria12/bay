@@ -78,16 +78,27 @@ impl Session {
             return Ok(None);
         };
         let unreadable = |source| DocumentError::unreadable(SESSION, source);
-        let mut value: Value = serde_json::from_str(&text).map_err(unreadable)?;
-        if value.get("version").and_then(Value::as_u64) != Some(u64::from(SESSION_VERSION)) {
+        // Fast path: deserialize modern sessions directly without an intermediate `serde_json::Value` DOM.
+        #[derive(Deserialize)]
+        struct Probe {
+            version: Option<u64>,
+            spaces: Option<serde::de::IgnoredAny>,
+            profiles: Option<serde::de::IgnoredAny>,
+        }
+        let probe: Probe = serde_json::from_str(&text).map_err(unreadable)?;
+        if probe.version != Some(u64::from(SESSION_VERSION)) {
             return Ok(None);
         }
-        let migrated = value.get("spaces").is_none() && value.get("profiles").is_some();
-        if migrated {
-            crate::migrate::profile_session(&mut value, now);
+        let migrated = probe.spaces.is_none() && probe.profiles.is_some();
+        if !migrated {
+            return serde_json::from_str::<Self>(&text)
+                .map(|s| Some((s, false)))
+                .map_err(unreadable);
         }
+        let mut value: Value = serde_json::from_str(&text).map_err(unreadable)?;
+        crate::migrate::profile_session(&mut value, now);
         serde_json::from_value(value)
-            .map(|s| Some((s, migrated)))
+            .map(|s| Some((s, true)))
             .map_err(unreadable)
     }
 

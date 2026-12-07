@@ -1,18 +1,43 @@
 //! Clipped fold bodies and retained closing rows on the virtual sidebar.
 
+use std::rc::Rc;
+
 use bay_runtime::sidebar::SidebarLayout;
 use bay_runtime::sidebar_rows::Frame;
+use bay_widgets::ListLayout;
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::rows::RowContext;
 use crate::window::BrowserWindow;
 
+pub struct Settled {
+    pub expanded: Rc<SidebarLayout>,
+    pub top_gap: f32,
+    pub frames: Rc<Vec<Frame>>,
+    pub animated: Rc<SidebarLayout>,
+    pub list_layout: Rc<ListLayout>,
+}
+
+fn build_list_layout(top_gap: f32, frames: &[Frame]) -> Rc<ListLayout> {
+    let heights = (top_gap > 0.)
+        .then_some(top_gap)
+        .into_iter()
+        .chain(
+            frames
+                .iter()
+                .map(|frame| (frame.height + frame.gap + frame.lead) as f32),
+        )
+        .chain(std::iter::once(24.));
+    Rc::new(ListLayout::from_heights(heights))
+}
+
 pub fn sample(
     view: &mut BrowserWindow,
     width: f32,
+    top_gap: f32,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
-) -> (Vec<Frame>, SidebarLayout) {
+) -> (Rc<Vec<Frame>>, Rc<SidebarLayout>, Rc<ListLayout>) {
     let shell = view.shell.clone();
     let b = &shell.read(cx).store;
     let expanded = super::layouts::layout(
@@ -23,24 +48,32 @@ pub fn sample(
         true,
     );
     let now = crate::motion::now();
-    // Settled rows over the same layout sample alike: the last ones are kept rather than sampled again.
+    let rows_moving = view.sidebar.rows.moving(now);
+    let drag_idle = view.sidebar.drag.is_idle();
+    // Settled rows over the same layout with no active drag: reuse cached Rc<Frames>, Rc<SidebarLayout> and Rc<ListLayout> with zero cloning.
+    if !rows_moving
+        && drag_idle
+        && let Some(settled) = &view.sidebar.settled
+        && Rc::ptr_eq(&settled.expanded, &expanded)
+        && settled.top_gap.to_bits() == top_gap.to_bits()
+    {
+        return (
+            settled.frames.clone(),
+            settled.animated.clone(),
+            settled.list_layout.clone(),
+        );
+    }
     let mut frames = match &view.sidebar.settled {
-        Some((layout, frames))
-            if std::rc::Rc::ptr_eq(layout, &expanded) && !view.sidebar.rows.moving(now) =>
-        {
-            frames.clone()
+        Some(settled) if Rc::ptr_eq(&settled.expanded, &expanded) && !rows_moving => {
+            (*settled.frames).clone()
         }
-        _ => {
-            let frames = view
-                .sidebar
-                .rows
-                .sample(b, &view.id, &expanded, now, cx.reduce_motion());
-            view.sidebar.settled =
-                (!view.sidebar.rows.moving(now)).then(|| (expanded.clone(), frames.clone()));
-            frames
-        }
+        _ => view
+            .sidebar
+            .rows
+            .sample(b, &view.id, &expanded, now, cx.reduce_motion()),
     };
-    if view.sidebar.rows.moving(now) {
+    let rows_moving = view.sidebar.rows.moving(now);
+    if rows_moving {
         window.request_animation_frame();
     }
     let list_top = if super::field_shown(b, &view.id) {
@@ -49,7 +82,7 @@ pub fn sample(
         crate::window::layout::SIDEBAR_HEADER
     };
     super::drag_motion::sample(view, &mut frames, window, cx);
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(expanded.rows.len());
     let mut y = expanded.rows.first().map_or(0., |r| r.y);
     for frame in &mut frames {
         frame.place(y, &mut rows);
@@ -64,9 +97,22 @@ pub fn sample(
             "blocks": frames.iter().map(describe).collect::<Vec<_>>(),
         })
     });
-    let layout = SidebarLayout { rows, height: y };
+    let layout = Rc::new(SidebarLayout { rows, height: y });
     super::drag_motion::retarget_scroll(view, &layout, cx);
-    (frames, layout)
+    let list_layout = build_list_layout(top_gap, &frames);
+    let frames = Rc::new(frames);
+    if !rows_moving && view.sidebar.drag.is_idle() {
+        view.sidebar.settled = Some(Settled {
+            expanded,
+            top_gap,
+            frames: frames.clone(),
+            animated: layout.clone(),
+            list_layout: list_layout.clone(),
+        });
+    } else if rows_moving {
+        view.sidebar.settled = None;
+    }
+    (frames, layout, list_layout)
 }
 
 fn describe(frame: &Frame) -> serde_json::Value {

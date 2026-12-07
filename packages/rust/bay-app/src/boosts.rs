@@ -129,6 +129,14 @@ pub fn overlay(view: &BrowserWindow, tab_id: &str, cx: &App) -> Option<AnyElemen
 
 /// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
 pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+
+    thread_local! {
+        static APPLIED: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
+    }
+
     let stale = cx
         .try_global::<Editors>()
         .and_then(|s| s.0.get(&view.id))
@@ -140,14 +148,77 @@ pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
     let Some(library) = crate::library::state(cx) else {
         return;
     };
-    let colors = shell
+    let shown = shell.shown_tabs(&view.id);
+    if shown.is_empty() {
+        return;
+    }
+    let space_colors = shell
         .store
         .windows
         .get(&view.id)
         .and_then(|w| shell.store.spaces.get(&w.space_id))
         .and_then(|s| s.theme.as_ref().and_then(Option::as_ref))
-        .map(|t| t.colors.clone())
-        .unwrap_or_else(|| theme.window_tint.to_vec());
+        .map(|t| t.colors.as_slice());
+    let colors_slice = space_colors.unwrap_or(&theme.window_tint);
+    let fingerprint = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        theme.panel.hash(&mut h);
+        theme.card.hash(&mut h);
+        theme.text_primary.hash(&mut h);
+        theme.text_secondary.hash(&mut h);
+        theme.text_tertiary.hash(&mut h);
+        theme.accent.hash(&mut h);
+        theme.row_hover.hash(&mut h);
+        colors_slice.hash(&mut h);
+        fn hash_value(v: &Value, h: &mut impl Hasher) {
+            std::mem::discriminant(v).hash(h);
+            match v {
+                Value::Null => {}
+                Value::Bool(b) => b.hash(h),
+                Value::Number(n) => {
+                    if let Some(u) = n.as_u64() {
+                        u.hash(h);
+                    } else if let Some(i) = n.as_i64() {
+                        i.hash(h);
+                    } else if let Some(f) = n.as_f64() {
+                        f.to_bits().hash(h);
+                    }
+                }
+                Value::String(s) => s.hash(h),
+                Value::Array(a) => {
+                    a.len().hash(h);
+                    for item in a {
+                        hash_value(item, h);
+                    }
+                }
+                Value::Object(m) => {
+                    m.len().hash(h);
+                    for (k, val) in m {
+                        k.hash(h);
+                        hash_value(val, h);
+                    }
+                }
+            }
+        }
+        library.boosts.0.len().hash(&mut h);
+        for (k, v) in &library.boosts.0 {
+            k.hash(&mut h);
+            hash_value(v, &mut h);
+        }
+        h.finish()
+    };
+    let mut needs_apply = false;
+    for tab in &shown {
+        if let Some(live) = shell.live(tab)
+            && APPLIED.with_borrow(|m| m.get(&live.token()) != Some(&fingerprint))
+        {
+            needs_apply = true;
+            break;
+        }
+    }
+    if !needs_apply {
+        return;
+    }
     let palette = model::Palette {
         background: theme.panel.clone(),
         background_extra: theme.card.clone(),
@@ -156,15 +227,23 @@ pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
         foreground_tertiary: theme.text_tertiary.clone(),
         accent: theme.accent.clone(),
         hover: theme.row_hover.clone(),
-        colors,
+        colors: colors_slice.to_vec(),
     };
     let style = model::tab_style(&palette, &library.boosts.0).to_string();
-    for tab in shell.shown_tabs(&view.id) {
-        if let Some(live) = shell.live(&tab) {
-            // The engine compares the descriptor, so unchanged renders do not replace any page styles.
-            crate::platform::boosts::set_boost_style(live.page(), &style);
+    APPLIED.with_borrow_mut(|m| {
+        if m.len() > 256 {
+            m.clear();
         }
-    }
+        for tab in &shown {
+            if let Some(live) = shell.live(tab) {
+                let token = live.token();
+                if m.get(&token) != Some(&fingerprint) {
+                    crate::platform::boosts::set_boost_style(live.page(), &style);
+                    m.insert(token, fingerprint);
+                }
+            }
+        }
+    });
 }
 
 fn close(window: &str, cx: &mut App) {
@@ -548,7 +627,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = bay_theme::theme_for(&bay_theme::theme_key(
+        let theme = bay_theme::theme_for_rc(&bay_theme::theme_key(
             &self.shell.read(cx).store,
             Some(&self.window),
             None,

@@ -1,9 +1,9 @@
 //! A browser window (apps/browser/src/App.tsx BrowserWindow): the backdrop, the sidebar, the page card, and the command
 //! bar over it. It draws from the shell's store and changes it through `app::update_store`.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
-use bay_theme::{LookInputs, Theme, theme_for, theme_key};
+use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
@@ -114,6 +114,7 @@ pub struct BrowserWindow {
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
+    last_placeholder: Option<gpui::Rgba>,
 }
 
 impl BrowserWindow {
@@ -239,6 +240,7 @@ impl BrowserWindow {
             motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
+            last_placeholder: None,
         }
     }
 
@@ -816,7 +818,7 @@ impl BrowserWindow {
         }
     }
 
-    fn plain_theme(&self, space: Option<&str>, window: &Window, cx: &App) -> Theme {
+    fn plain_theme(&self, space: Option<&str>, window: &Window, cx: &App) -> Rc<Theme> {
         let dark = match self.shell.read(cx).store.settings.str("appearance") {
             Some("dark") => true,
             Some("light") => false,
@@ -830,7 +832,7 @@ impl BrowserWindow {
             app_dark: dark,
             ..Default::default()
         };
-        theme_for(&theme_key(
+        theme_for_rc(&theme_key(
             &self.shell.read(cx).store,
             Some(&self.id),
             space,
@@ -838,11 +840,11 @@ impl BrowserWindow {
         ))
     }
 
-    pub fn space_theme(&self, space: &str, window: &Window, cx: &App) -> Theme {
+    pub fn space_theme(&self, space: &str, window: &Window, cx: &App) -> Rc<Theme> {
         self.plain_theme(Some(space), window, cx)
     }
 
-    pub fn theme(&self, window: &Window, cx: &App) -> Theme {
+    pub fn theme(&self, window: &Window, cx: &App) -> Rc<Theme> {
         let mut theme = self.plain_theme(None, window, cx);
         let offset = self.motion.pager_offset();
         if offset.abs() > 0.001 {
@@ -854,7 +856,8 @@ impl BrowserWindow {
                 .checked_add_signed(if offset > 0. { 1 } else { -1 })
                 .and_then(|i| b.space_order.get(i));
             if let Some(space) = neighbour {
-                theme.blend_backdrop(&self.space_theme(space, window, cx), offset.abs());
+                Rc::make_mut(&mut theme)
+                    .blend_backdrop(&self.space_theme(space, window, cx), offset.abs());
             }
         }
         theme
@@ -1036,11 +1039,14 @@ impl Render for BrowserWindow {
             });
         }
         let placeholder = color(&theme.placeholder);
-        for field in [&self.find_field, &self.replace_field] {
-            field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
+        if self.last_placeholder != Some(placeholder) {
+            self.last_placeholder = Some(placeholder);
+            for field in [&self.find_field, &self.replace_field] {
+                field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
+            }
+            self.rename_field
+                .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         }
-        self.rename_field
-            .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         // Hiding the tabs also puts away the Library (App.tsx).
         let tabs_visible = {
             let b = &self.shell.read(cx).store;

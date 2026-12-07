@@ -95,6 +95,7 @@ class Host final {
   bool stopping_ = false;
   base::OneShotTimer dispatch_timer_;
 #if BUILDFLAG(IS_LINUX)
+  int watched_fd_ = -1;
   std::unique_ptr<base::FileDescriptorWatcher::Controller> dispatch_watch_;
 #endif
   base::WeakPtrFactory<Host> weak_factory_{this};

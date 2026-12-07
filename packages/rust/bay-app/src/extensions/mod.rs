@@ -428,9 +428,14 @@ pub fn follow(shell: &Shell, cx: &mut App) {
             let _ = sender.unbounded_send(Msg::Store { tab_id: id, answer });
         });
     }
-    let (profiles, moved) = cx.update_global::<ExtensionsState, _>(|s, _| {
+    let (profiles, needs_refresh) = cx.update_global::<ExtensionsState, _>(|s, _| {
         let profiles = s.service.profiles_to_read(b);
         let moved = active != s.active;
+        let had_ui = s.popup.is_some()
+            || !s.pages.is_empty()
+            || !s.actions.is_empty()
+            || !s.held.is_empty()
+            || s.lists.values().any(|l| !l.is_empty());
         if moved {
             // A window gone takes its popup, panel and pages with it.
             let gone: Vec<String> = s
@@ -455,12 +460,12 @@ pub fn follow(shell: &Shell, cx: &mut App) {
             }
             s.active = active;
         }
-        (profiles, moved)
+        (profiles, moved && had_ui)
     });
     for profile in profiles {
         refresh(&profile, false, cx);
     }
-    if moved {
+    if needs_refresh {
         cx.defer(|cx| {
             refresh_actions(cx);
             sync_panels(cx);

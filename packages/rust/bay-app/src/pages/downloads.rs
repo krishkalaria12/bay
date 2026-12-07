@@ -309,7 +309,11 @@ fn card_height(download: &Download) -> f32 {
     }
 }
 
-fn download_card(ctx: &Rc<(Entity<Shell>, String, Theme)>, d: &Download, cx: &App) -> AnyElement {
+fn download_card(
+    ctx: &Rc<(Entity<Shell>, String, Rc<Theme>)>,
+    d: &Download,
+    cx: &App,
+) -> AnyElement {
     let (shell, window_id, theme) = (&ctx.0, &ctx.1, &ctx.2);
     let form = form_colors(theme.dark);
     let running = d.state == "downloading";

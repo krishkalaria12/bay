@@ -240,6 +240,50 @@ fn reverse_order(
     out
 }
 
+fn diff_map<T: PartialEq>(
+    key: &'static str,
+    was: &IndexMap<String, T>,
+    now: &IndexMap<String, T>,
+    to_val: impl Fn(&T) -> Value,
+    changes: &mut Vec<Change>,
+) {
+    for (id, prev) in was {
+        match now.get(id) {
+            Some(curr) if prev == curr => {}
+            Some(curr) => {
+                let b = to_val(prev);
+                let a = to_val(curr);
+                if b != a {
+                    changes.push(Change {
+                        key,
+                        id: id.clone(),
+                        before: Some(b),
+                        after: Some(a),
+                    });
+                }
+            }
+            None => {
+                changes.push(Change {
+                    key,
+                    id: id.clone(),
+                    before: Some(to_val(prev)),
+                    after: None,
+                });
+            }
+        }
+    }
+    for (id, curr) in now {
+        if !was.contains_key(id) {
+            changes.push(Change {
+                key,
+                id: id.clone(),
+                before: None,
+                after: Some(to_val(curr)),
+            });
+        }
+    }
+}
+
 impl Browser {
     fn records(&self) -> Records {
         let mut r: Records = HashMap::new();
@@ -310,8 +354,13 @@ impl Browser {
         else {
             return edit(self);
         };
-        let before = self.records();
-        let before_folders: Vec<String> = self.pinned_folders.keys().cloned().collect();
+        let before_tabs = self.tabs.clone();
+        let before_lists = self.tab_lists.clone();
+        let before_groups = self.groups.clone();
+        let before_folders = self.pinned_folders.clone();
+        let before_spaces = self.spaces.clone();
+        let before_splits = self.splits.clone();
+        let before_files = self.local_files.clone();
         let before_active: Vec<(String, IndexMap<String, String>)> = self
             .windows
             .values()
@@ -339,26 +388,56 @@ impl Browser {
         if !self.windows.contains_key(&window_id) {
             return result;
         }
-        let after = self.records();
         let mut changes = Vec::new();
-        for key in RECORDS {
-            let (was, now) = (&before[key], &after[key]);
-            let mut keys: Vec<&String> = was.keys().collect();
-            keys.extend(now.keys().filter(|k| !was.contains_key(*k)));
-            for id in keys {
-                if was.get(id) != now.get(id) {
-                    changes.push(Change {
-                        key,
-                        id: id.clone(),
-                        before: was.get(id).cloned(),
-                        after: now.get(id).cloned(),
-                    });
-                }
-            }
-        }
-        let after_folders: Vec<String> = self.pinned_folders.keys().cloned().collect();
-        let folder_order =
-            (before_folders != after_folders).then_some((before_folders, after_folders));
+        diff_map("tabs", &before_tabs, &self.tabs, tab_value, &mut changes);
+        diff_map(
+            "tabLists",
+            &before_lists,
+            &self.tab_lists,
+            |ids| json!(ids),
+            &mut changes,
+        );
+        diff_map(
+            "groups",
+            &before_groups,
+            &self.groups,
+            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            &mut changes,
+        );
+        diff_map(
+            "pinnedFolders",
+            &before_folders,
+            &self.pinned_folders,
+            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            &mut changes,
+        );
+        diff_map(
+            "spaces",
+            &before_spaces,
+            &self.spaces,
+            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            &mut changes,
+        );
+        diff_map(
+            "splits",
+            &before_splits,
+            &self.splits,
+            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            &mut changes,
+        );
+        diff_map(
+            "localFiles",
+            &before_files,
+            &self.local_files,
+            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            &mut changes,
+        );
+        let folder_order = (!before_folders.keys().eq(self.pinned_folders.keys())).then(|| {
+            (
+                before_folders.keys().cloned().collect(),
+                self.pinned_folders.keys().cloned().collect(),
+            )
+        });
         if changes.is_empty() && folder_order.is_none() {
             return result;
         }

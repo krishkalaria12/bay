@@ -146,44 +146,56 @@ struct FrameInput<'a> {
     reduced: bool,
 }
 
-fn nodes(rows: &[Row], parent: Option<&str>) -> Vec<Node> {
-    let roots = rows
-        .iter()
-        .filter(|r| r.parent.as_deref() == parent)
-        .collect::<Vec<_>>();
-    roots
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let id = match &row.kind {
-                RowKind::Group { id, .. } | RowKind::Folder { id, .. } => Some(id.as_str()),
-                _ => None,
-            };
-            let children = id.map_or_else(Vec::new, |id| nodes(rows, Some(id)));
-            let end = children.last().map_or(row.y + row.height, |n| {
-                let last = rows.iter().find(|r| r.key == n.key).map_or(row.y, |r| r.y);
-                last + n.natural_height()
-            });
-            let gap = roots.get(i + 1).map_or(0., |next| (next.y - end).max(0.));
-            let pad = children
-                .first()
-                .and_then(|n| rows.iter().find(|r| r.key == n.key))
-                .map_or(0., |r| (r.y - row.y - row.height).max(0.));
-            Node {
-                row: Some((*row).clone()),
-                key: row.key.clone(),
-                children,
-                gap,
-                pad,
-                space_fold: false,
-            }
-        })
-        .collect()
+fn nodes_grouped<'a>(
+    by_parent: &HashMap<Option<&'a str>, Vec<&'a Row>>,
+    y_by_key: &HashMap<&'a str, f64>,
+    parent: Option<&'a str>,
+) -> Vec<Node> {
+    let Some(roots) = by_parent.get(&parent) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(roots.len());
+    for (i, &row) in roots.iter().enumerate() {
+        let id = match &row.kind {
+            RowKind::Group { id, .. } | RowKind::Folder { id, .. } => Some(id.as_str()),
+            _ => None,
+        };
+        let children = id.map_or_else(Vec::new, |id| nodes_grouped(by_parent, y_by_key, Some(id)));
+        let end = children.last().map_or(row.y + row.height, |n| {
+            let last = y_by_key.get(n.key.as_str()).copied().unwrap_or(row.y);
+            last + n.natural_height()
+        });
+        let gap = roots.get(i + 1).map_or(0., |next| (next.y - end).max(0.));
+        let pad = children
+            .first()
+            .and_then(|n| y_by_key.get(n.key.as_str()).copied())
+            .map_or(0., |y| (y - row.y - row.height).max(0.));
+        out.push(Node {
+            row: Some(row.clone()),
+            key: row.key.clone(),
+            children,
+            gap,
+            pad,
+            space_fold: false,
+        });
+    }
+    out
 }
 
 fn tree(rows: &[Row]) -> Vec<Node> {
+    let mut by_parent: HashMap<Option<&str>, Vec<&Row>> = HashMap::new();
+    let mut y_by_key: HashMap<&str, f64> = HashMap::with_capacity(rows.len());
+    for row in rows {
+        by_parent
+            .entry(row.parent.as_deref())
+            .or_default()
+            .push(row);
+        y_by_key.insert(row.key.as_str(), row.y);
+    }
     let mut out = Vec::new();
-    let mut source = nodes(rows, None).into_iter().peekable();
+    let mut source = nodes_grouped(&by_parent, &y_by_key, None)
+        .into_iter()
+        .peekable();
     while let Some(mut node) = source.next() {
         let pinned = node.row.as_ref().is_some_and(|r| {
             r.section == Some(Section::Pinned) || matches!(r.kind, RowKind::File(_))
@@ -262,6 +274,14 @@ fn tree(rows: &[Row]) -> Vec<Node> {
 }
 
 impl Rows {
+    pub fn has_switch(&self, now: f64, reduced: bool) -> bool {
+        !reduced && self.switch.as_ref().is_some_and(|sw| now - sw.at < 0.15)
+    }
+
+    pub fn has_folds(&self) -> bool {
+        !self.folds.is_empty()
+    }
+
     pub fn highlight(
         &self,
         tabs: &[String],
@@ -319,15 +339,16 @@ impl Rows {
             };
             self.before = current.clone();
         }
-        let order = expanded
-            .rows
-            .iter()
-            .flat_map(|row| match &row.kind {
-                RowKind::Tab(id) => vec![id.clone()],
-                RowKind::Tiles { ids, .. } | RowKind::Split { tabs: ids, .. } => ids.clone(),
-                _ => Vec::new(),
-            })
-            .collect::<Vec<_>>();
+        let mut order = Vec::with_capacity(expanded.rows.len());
+        for row in &expanded.rows {
+            match &row.kind {
+                RowKind::Tab(id) => order.push(id.clone()),
+                RowKind::Tiles { ids, .. } | RowKind::Split { tabs: ids, .. } => {
+                    order.extend(ids.iter().cloned());
+                }
+                _ => {}
+            }
+        }
         if active != self.active {
             self.switch = self
                 .active
@@ -457,14 +478,26 @@ impl Rows {
             }
         }
         self.before = current.clone();
-        self.tabs = expanded
-            .rows
-            .iter()
-            .filter_map(|r| match &r.kind {
-                RowKind::Tab(id) => b.tabs.get(id).map(|t| (id.clone(), t.clone())),
-                _ => None,
-            })
-            .collect();
+        // Update cached ghost tabs in place instead of cloning all 500 tabs from scratch every frame.
+        let mut live_tab_keys: HashSet<&str> = HashSet::with_capacity(expanded.rows.len());
+        for r in &expanded.rows {
+            if let RowKind::Tab(id) = &r.kind
+                && let Some(t) = b.tabs.get(id)
+            {
+                live_tab_keys.insert(id.as_str());
+                match self.tabs.get_mut(id) {
+                    Some(prev) if prev == t => {}
+                    Some(prev) => *prev = t.clone(),
+                    None => {
+                        self.tabs.insert(id.clone(), t.clone());
+                    }
+                }
+            }
+        }
+        if self.tabs.len() != live_tab_keys.len() {
+            self.tabs
+                .retain(|id, _| live_tab_keys.contains(id.as_str()));
+        }
         self.active = active.clone();
         let mut ghosts = self
             .runs

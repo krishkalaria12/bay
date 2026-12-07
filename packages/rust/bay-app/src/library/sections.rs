@@ -56,7 +56,7 @@ pub type SetFlag = Rc<dyn Fn(bool, &mut App)>;
 pub struct Body {
     pub shell: Entity<Shell>,
     pub window_id: String,
-    pub theme: Theme,
+    pub theme: Rc<Theme>,
     pub query: String,
     /// The room the section has, for its grid.
     pub width: f32,

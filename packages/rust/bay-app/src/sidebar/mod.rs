@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use bay_runtime::sidebar::{DragSource, DropTarget, RowKind, SidebarLayout, apply_drop, drop_at};
 use bay_state::Browser;
 use bay_theme::Theme;
-use bay_widgets::{Icon, ListItem, color, virtual_list_laid_out};
+use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ExternalPaths, KeyBinding,
     MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
@@ -101,11 +101,10 @@ pub struct SidebarDrag {
 #[derive(Default)]
 pub struct SidebarState {
     pub rows: bay_runtime::sidebar_rows::Rows,
-    /// The expanded layout `rows` last sampled settled, and what it gave (row_motion::sample).
-    settled: Option<(
-        std::rc::Rc<SidebarLayout>,
-        Vec<bay_runtime::sidebar_rows::Frame>,
-    )>,
+    /// The expanded layout `rows` last sampled settled, and its cached frames, animated layout and virtual list layout.
+    settled: Option<row_motion::Settled>,
+    /// Last store revision `tiles::follow` scanned.
+    pub badges_rev: Option<u64>,
     pub drag: drag_motion::State,
     pub spaces: bay_runtime::space_switcher::Switcher,
     pub badges: bay_runtime::sidebar_tiles::Badges,
@@ -625,38 +624,28 @@ fn list(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (frames, animated_layout) = row_motion::sample(view, width, window, cx);
     // The room over the first row (window/layout.ts listTopGap) scrolls with the rows: an item of its own.
     let top_gap = layout_rows.rows.first().map_or(0., |r| r.y as f32);
-    let items: Vec<ListItem> = (top_gap > 0.)
-        .then(|| ListItem::new("top-gap".to_owned(), top_gap))
-        .into_iter()
-        .chain(frames.iter().map(|frame| {
-            ListItem::new(
-                frame.key.clone(),
-                (frame.height + frame.gap + frame.lead) as f32,
-            )
-        }))
-        .chain(std::iter::once(ListItem::new("bottom-gap", 24.)))
-        .collect();
+    let (frames, animated_layout, list_layout) =
+        row_motion::sample(view, width, top_gap, window, cx);
     let ctx = rows::RowContext::new(view, theme, width, cx);
     // Only the rows the list draws are built: the rest would be dropped unseen.
-    let list_layout = bay_widgets::ListLayout::new(&items);
     let shown = bay_widgets::visible_range(&list_layout, &view.sidebar.scroll);
     let first_frame = usize::from(top_gap > 0.);
-    let mut elements = (0..items.len())
+    let shown_start = shown.start;
+    let mut elements: Vec<Option<AnyElement>> = shown
+        .clone()
         .map(|i| {
-            shown.contains(&i).then(|| {
-                if i < first_frame {
-                    div().h(px(top_gap)).into_any_element()
-                } else if let Some(frame) = frames.get(i - first_frame) {
-                    row_motion::render(frame, &ctx, window, cx)
-                } else {
-                    div().h(px(24.)).into_any_element()
-                }
-            })
+            let el = if i < first_frame {
+                div().h(px(top_gap)).into_any_element()
+            } else if let Some(frame) = frames.get(i - first_frame) {
+                row_motion::render(frame, &ctx, window, cx)
+            } else {
+                div().h(px(24.)).into_any_element()
+            };
+            Some(el)
         })
-        .collect::<Vec<_>>();
+        .collect();
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let inner = inner_width(width) as f64;
@@ -750,13 +739,17 @@ fn list(
             let (shell, w) = (view.shell.clone(), view.id.clone());
             move |_, _, cx| menus::sidebar_menu(&shell, &w, cx)
         })
-        .child(virtual_list_laid_out(
+        .child(bay_widgets::virtual_list_shared(
             "sidebar-list",
             list_layout,
             &scroll,
             move |range, _, _| {
                 range
-                    .filter_map(|i| elements.get_mut(i).and_then(Option::take))
+                    .filter_map(|i| {
+                        i.checked_sub(shown_start)
+                            .and_then(|idx| elements.get_mut(idx))
+                            .and_then(Option::take)
+                    })
                     .collect()
             },
         ))

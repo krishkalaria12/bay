@@ -134,10 +134,10 @@ pub struct Pages {
     facts: HashMap<String, PageFacts>,
 }
 
-struct Wanted {
-    window_id: String,
-    space_id: String,
-    profile: String,
+struct Wanted<'a> {
+    window_id: &'a str,
+    space_id: &'a str,
+    profile_idx: usize,
     warm: bool,
 }
 
@@ -161,19 +161,25 @@ impl Pages {
 
     /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows. Only windows that
     /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
-    fn wanted(b: &Browser, ready: &dyn Fn(&str) -> bool) -> HashMap<String, Wanted> {
-        let mut wanted = HashMap::new();
-        // Each space's profile, worked out once.
-        let mut profiles: HashMap<String, String> = HashMap::new();
-        let mut profile_of = |space: &str| -> String {
-            if let Some(profile) = profiles.get(space) {
-                return profile.clone();
+    fn wanted<'a>(
+        b: &'a Browser,
+        ready: &dyn Fn(&str) -> bool,
+    ) -> (HashMap<&'a str, Wanted<'a>>, Vec<String>) {
+        let mut wanted: HashMap<&'a str, Wanted<'a>> = HashMap::with_capacity(b.tabs.len());
+        // Each space's profile, worked out once and stored by index to avoid cloning per tab.
+        let mut profiles: Vec<String> = Vec::with_capacity(b.spaces.len().max(4));
+        let mut space_profile: HashMap<&'a str, usize> =
+            HashMap::with_capacity(b.spaces.len().max(4));
+        let mut profile_of = |space: &'a str| -> usize {
+            if let Some(&idx) = space_profile.get(space) {
+                return idx;
             }
-            let profile = b.engine_profile(space);
-            profiles.insert(space.to_owned(), profile.clone());
-            profile
+            let idx = profiles.len();
+            profiles.push(b.engine_profile(space));
+            space_profile.insert(space, idx);
+            idx
         };
-        let on_screen: HashSet<&str> = b
+        let on_screen: HashSet<&'a str> = b
             .windows
             .keys()
             .map(String::as_str)
@@ -192,11 +198,11 @@ impl Pages {
                 continue;
             };
             wanted.insert(
-                tab_id.to_owned(),
+                tab_id,
                 Wanted {
-                    window_id: window_id.to_owned(),
-                    space_id: t.space_id.clone(),
-                    profile: profile_of(&t.space_id),
+                    window_id,
+                    space_id: t.space_id.as_str(),
+                    profile_idx: profile_of(t.space_id.as_str()),
                     warm: false,
                 },
             );
@@ -223,8 +229,8 @@ impl Pages {
                     continue;
                 };
                 // The window holds the tab's view already (its own tabs all have one): it just keeps painting.
-                if let Some(entry) = wanted.get_mut(tab_id) {
-                    if entry.window_id == *window_id {
+                if let Some(entry) = wanted.get_mut(tab_id.as_str()) {
+                    if entry.window_id == window_id.as_str() {
                         entry.warm = true;
                     }
                     continue;
@@ -233,17 +239,17 @@ impl Pages {
                     continue;
                 }
                 wanted.insert(
-                    tab_id.clone(),
+                    tab_id.as_str(),
                     Wanted {
-                        window_id: window_id.clone(),
-                        space_id: t.space_id.clone(),
-                        profile: profile_of(&t.space_id),
+                        window_id: window_id.as_str(),
+                        space_id: t.space_id.as_str(),
+                        profile_idx: profile_of(t.space_id.as_str()),
                         warm: true,
                     },
                 );
             }
         }
-        wanted
+        (wanted, profiles)
     }
 
     /// What the engine must do so the page views are the store's: views that go first (handing their pages off),
@@ -255,32 +261,35 @@ impl Pages {
         quitting: bool,
         ready: &dyn Fn(&str) -> bool,
     ) -> Vec<PageOp> {
-        let wanted = Self::wanted(b, ready);
+        let (wanted, profiles) = Self::wanted(b, ready);
         let mut ops = Vec::new();
         // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
         for window_id in b.windows.keys() {
-            if let Some(id) = b.active_tab_id(window_id, None)
-                && b.tabs.get(&id).is_some_and(|t| {
+            if let Some(id) = b.active_tab_id_ref(window_id, None)
+                && b.tabs.get(id).is_some_and(|t| {
                     t.url.is_empty() && t.adopt_id.is_none() && t.new_tab_history.is_none()
                 })
-                && !self.mounted.contains_key(&id)
+                && !self.mounted.contains_key(id)
             {
-                self.facts_mut(&id).was_new_tab = true;
+                self.facts_mut(id).was_new_tab = true;
             }
         }
 
         // A view whose window, space, profile or engine changed is another view (TabPageCard's keys).
-        let mut gone: Vec<String> = self
-            .mounted
-            .iter()
-            .filter(|(id, m)| {
-                wanted.get(*id).is_none_or(|w| {
-                    w.window_id != m.window_id || w.space_id != m.space_id || w.profile != m.profile
-                }) || b.tab_engine(id) != m.engine
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        gone.sort();
+        let mut gone: Vec<String> = Vec::new();
+        for (id, m) in &self.mounted {
+            let stale = wanted.get(id.as_str()).is_none_or(|w| {
+                w.window_id != m.window_id
+                    || w.space_id != m.space_id
+                    || profiles[w.profile_idx] != m.profile
+            }) || b.tab_engine_str(id) != m.engine;
+            if stale {
+                gone.push(id.clone());
+            }
+        }
+        if gone.len() > 1 {
+            gone.sort();
+        }
         for tab_id in gone {
             let Some(m) = self.mounted.remove(&tab_id) else {
                 continue;
@@ -297,15 +306,19 @@ impl Pages {
             });
         }
 
-        let mut new: Vec<(&String, &Wanted)> = wanted
-            .iter()
-            .filter(|(id, _)| !self.mounted.contains_key(*id))
-            .collect();
-        // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
-        new.sort_by(|a, b2| {
-            let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
-            at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
-        });
+        let mut new: Vec<(&str, &Wanted<'_>)> = Vec::new();
+        for (&id, w) in &wanted {
+            if !self.mounted.contains_key(id) {
+                new.push((id, w));
+            }
+        }
+        if new.len() > 1 {
+            // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
+            new.sort_by(|a, b2| {
+                let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
+                at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
+            });
+        }
         for (tab_id, w) in new {
             let t = &b.tabs[tab_id];
             let url = t
@@ -316,12 +329,13 @@ impl Pages {
                 .filter(|u| !u.is_empty());
             let peek_links = b.peeks_links(tab_id);
             let engine = b.tab_engine(tab_id);
+            let profile = profiles[w.profile_idx].clone();
             self.mounted.insert(
-                tab_id.clone(),
+                tab_id.to_owned(),
                 Mounted {
-                    window_id: w.window_id.clone(),
-                    space_id: w.space_id.clone(),
-                    profile: w.profile.clone(),
+                    window_id: w.window_id.to_owned(),
+                    space_id: w.space_id.to_owned(),
+                    profile: profile.clone(),
                     engine: engine.clone(),
                     seq: t.navigation.as_ref().map(|n| n.seq),
                     muted: t.muted,
@@ -331,9 +345,9 @@ impl Pages {
                 },
             );
             ops.push(PageOp::Create(PageSpec {
-                tab_id: tab_id.clone(),
-                window_id: w.window_id.clone(),
-                profile: w.profile.clone(),
+                tab_id: tab_id.to_owned(),
+                window_id: w.window_id.to_owned(),
+                profile,
                 engine,
                 url: url.map(|u| to_engine_url(&u)),
                 adopt_id: t.adopt_id.clone(),
@@ -343,10 +357,14 @@ impl Pages {
             }));
         }
 
-        let mut ids: Vec<String> = self.mounted.keys().cloned().collect();
-        ids.sort();
-        for tab_id in ids {
-            let (Some(t), Some(m)) = (b.tabs.get(&tab_id), self.mounted.get_mut(&tab_id)) else {
+        let update_start = ops.len();
+        let peek_setting = b
+            .settings
+            .value("peekLinksFromPinnedTabs")
+            .and_then(Value::as_bool)
+            == Some(true);
+        for (tab_id, m) in &mut self.mounted {
+            let Some(t) = b.tabs.get(tab_id.as_str()) else {
                 continue;
             };
             if let Some(n) = t.navigation.as_ref().filter(|n| Some(n.seq) != m.seq) {
@@ -365,7 +383,7 @@ impl Pages {
                     muted: t.muted,
                 });
             }
-            let warm = wanted.get(&tab_id).is_some_and(|w| w.warm);
+            let warm = wanted.get(tab_id.as_str()).is_some_and(|w| w.warm);
             if warm != m.warm {
                 m.warm = warm;
                 ops.push(PageOp::SetWarm {
@@ -373,25 +391,46 @@ impl Pages {
                     warm,
                 });
             }
-            let peek_links = b.peeks_links(&tab_id);
+            let peek_links = peek_setting && b.peeks_links(tab_id);
             if peek_links != m.peek_links {
                 m.peek_links = peek_links;
-                ops.push(PageOp::SetPeekLinks { tab_id, peek_links });
+                ops.push(PageOp::SetPeekLinks {
+                    tab_id: tab_id.clone(),
+                    peek_links,
+                });
             }
         }
-
-        let mut released: Vec<String> = self
-            .handed_off
-            .iter()
-            .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
-            .map(|(id, _)| id.clone())
-            .collect();
-        released.sort();
-        for tab_id in released {
-            self.handed_off.remove(&tab_id);
-            ops.push(PageOp::Release { tab_id });
+        if ops.len() - update_start > 1 {
+            fn op_key(op: &PageOp) -> (&str, u8) {
+                match op {
+                    PageOp::Load { tab_id, .. } => (tab_id.as_str(), 0),
+                    PageOp::SetMuted { tab_id, .. } => (tab_id.as_str(), 1),
+                    PageOp::SetWarm { tab_id, .. } => (tab_id.as_str(), 2),
+                    PageOp::SetPeekLinks { tab_id, .. } => (tab_id.as_str(), 3),
+                    _ => ("", 4),
+                }
+            }
+            ops[update_start..].sort_by(|a, b2| op_key(a).cmp(&op_key(b2)));
         }
-        self.facts.retain(|id, _| b.tabs.contains_key(id));
+
+        if !self.handed_off.is_empty() {
+            let mut released: Vec<String> = self
+                .handed_off
+                .iter()
+                .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if released.len() > 1 {
+                released.sort();
+            }
+            for tab_id in released {
+                self.handed_off.remove(&tab_id);
+                ops.push(PageOp::Release { tab_id });
+            }
+        }
+        if !self.facts.is_empty() {
+            self.facts.retain(|id, _| b.tabs.contains_key(id));
+        }
         ops
     }
 

@@ -43,26 +43,57 @@ pub struct ListLayout {
 
 impl ListLayout {
     pub fn new(items: &[ListItem]) -> Self {
-        let mut layout = Self::default();
+        let n = items.len();
+        let mut keys = Vec::with_capacity(n);
+        let mut tops = Vec::with_capacity(n);
+        let mut bottoms = Vec::with_capacity(n);
+        let mut index = HashMap::with_capacity(n);
         let mut top = 0.0;
         for (i, item) in items.iter().enumerate() {
             let height = item.height.max(0.0);
-            layout.keys.push(item.key.clone());
-            layout.tops.push(top);
-            layout.bottoms.push(top + height);
-            layout.index.insert(item.key.clone(), i);
+            keys.push(item.key.clone());
+            tops.push(top);
+            bottoms.push(top + height);
+            index.insert(item.key.clone(), i);
             top += height;
         }
-        layout.total = top;
-        layout
+        Self {
+            keys,
+            tops,
+            bottoms,
+            index,
+            total: top,
+        }
+    }
+
+    /// Height-only layout without per-row key cloning or HashMap indexing (for `VirtualList` viewport culling).
+    pub fn from_heights(heights: impl IntoIterator<Item = f32>) -> Self {
+        let iter = heights.into_iter();
+        let (cap, _) = iter.size_hint();
+        let mut tops = Vec::with_capacity(cap);
+        let mut bottoms = Vec::with_capacity(cap);
+        let mut top = 0.0;
+        for h in iter {
+            let height = h.max(0.0);
+            tops.push(top);
+            bottoms.push(top + height);
+            top += height;
+        }
+        Self {
+            keys: Vec::new(),
+            tops,
+            bottoms,
+            index: HashMap::new(),
+            total: top,
+        }
     }
 
     pub fn len(&self) -> usize {
-        self.keys.len()
+        self.tops.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.tops.is_empty()
     }
 
     pub fn total_height(&self) -> f32 {

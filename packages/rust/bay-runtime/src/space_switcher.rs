@@ -44,6 +44,10 @@ impl Switcher {
         self.grown.get(id).map_or(1., |run| run.value(now))
     }
 
+    pub fn tracking(&self) -> bool {
+        self.press.is_some()
+    }
+
     pub fn dragging(&self) -> bool {
         self.press.as_ref().is_some_and(|press| press.lifted)
     }

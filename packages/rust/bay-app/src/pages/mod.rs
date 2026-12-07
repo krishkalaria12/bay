@@ -85,7 +85,12 @@ impl Pages {
 }
 
 /// The window's colours, as its chrome has them.
-pub fn page_theme(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &App) -> Theme {
+pub fn page_theme(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    window: &Window,
+    cx: &App,
+) -> std::rc::Rc<Theme> {
     let look = bay_theme::LookInputs {
         contrast: crate::a11y::increase_contrast(),
         app_dark: matches!(
@@ -94,7 +99,7 @@ pub fn page_theme(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &
         ),
         ..Default::default()
     };
-    bay_theme::theme_for(&bay_theme::theme_key(
+    bay_theme::theme_for_rc(&bay_theme::theme_key(
         &shell.read(cx).store,
         Some(window_id),
         None,

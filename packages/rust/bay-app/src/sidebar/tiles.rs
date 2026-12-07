@@ -82,9 +82,14 @@ pub fn follow(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) {
     for image in RELEASED.with_borrow_mut(std::mem::take) {
         image.remove_asset(cx);
     }
+    let rev = view.shell.read(cx).revision();
+    let now = crate::motion::now();
+    if view.sidebar.badges_rev == Some(rev) && !view.sidebar.badges.moving(now) {
+        return;
+    }
+    view.sidebar.badges_rev = Some(rev);
     let shell = view.shell.clone();
     let b = &shell.read(cx).store;
-    let now = crate::motion::now();
     let tiles = b
         .tabs
         .values()

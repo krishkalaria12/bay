@@ -2728,7 +2728,9 @@ impl Interactivity {
                     return ((), element_state);
                 }
 
-                if window.a11y.is_active() && !self.click_listeners.is_empty()
+                if window.a11y.is_active()
+                    && window.a11y.captures_debug()
+                    && !self.click_listeners.is_empty()
                     && (global_id.is_none() || self.override_role.is_none())
                 {
                     window.a11y.unexposed_controls.push(serde_json::json!({

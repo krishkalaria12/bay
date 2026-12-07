@@ -412,11 +412,31 @@ extern "C" bool bay_capture_preview_draw(void *raw, const char *marks, double pi
   CGContextRestoreGState(cg);
   if (preview->opaque) { memcpy(out, data, length); return true; }
   // GPUI sprites take straight-alpha BGRA; Core Graphics' bitmap is premultiplied BGRA.
+  // Precompute 16.16 fixed-point reciprocals so each pixel uses multiply+shift instead of 3 divisions.
+  static uint32_t kUnpremulScale[256];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    kUnpremulScale[0] = 0;
+    for (uint32_t a = 1; a < 256; ++a)
+      kUnpremulScale[a] = ((255u << 16) + a / 2) / a;
+  });
   for (size_t i = 0; i < length; i += 4) {
-    const unsigned alpha = data[i + 3];
-    for (size_t c = 0; c < 3; ++c)
-      out[i + c] = alpha == 255 ? data[i + c] : alpha ? std::min(255u, (unsigned(data[i + c]) * 255 + alpha / 2) / alpha) : 0;
-    out[i + 3] = alpha;
+    const uint32_t alpha = data[i + 3];
+    if (alpha == 255) {
+      out[i] = data[i];
+      out[i + 1] = data[i + 1];
+      out[i + 2] = data[i + 2];
+    } else if (alpha == 0) {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = 0;
+    } else {
+      const uint32_t scale = kUnpremulScale[alpha];
+      out[i] = static_cast<uint8_t>(std::min(255u, (uint32_t(data[i]) * scale + 0x8000u) >> 16));
+      out[i + 1] = static_cast<uint8_t>(std::min(255u, (uint32_t(data[i + 1]) * scale + 0x8000u) >> 16));
+      out[i + 2] = static_cast<uint8_t>(std::min(255u, (uint32_t(data[i + 2]) * scale + 0x8000u) >> 16));
+    }
+    out[i + 3] = static_cast<uint8_t>(alpha);
   }
   return true;
 }

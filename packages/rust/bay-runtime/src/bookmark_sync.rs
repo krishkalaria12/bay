@@ -485,6 +485,7 @@ pub fn adopt(b: &mut Browser, engine: &str, flat: &Flat, ready: bool) {
             b.bookmarks_ready.insert(space);
         }
     }
+    b.bookmarks.mark_changed();
 }
 
 #[derive(Serialize, Deserialize)]
@@ -505,10 +506,10 @@ pub fn read_cache(json: Option<&str>) -> IndexMap<String, Flat> {
         .into_iter()
         .filter_map(|(engine, nodes)| {
             let roots = root_ids_for(&engine);
-            let b = Bookmarks {
-                nodes: nodes.into_iter().map(|n| (n.id().to_owned(), n)).collect(),
-                roots: IndexMap::new(),
-            };
+            let b = Bookmarks::from_parts(
+                nodes.into_iter().map(|n| (n.id().to_owned(), n)).collect(),
+                IndexMap::new(),
+            );
             (b.nodes.contains_key(&roots.bar) && b.nodes.contains_key(&roots.other))
                 .then(|| (engine.clone(), flat_from_store(&b, &engine)))
         })
@@ -566,8 +567,8 @@ struct EngineState {
 #[derive(Default)]
 pub struct BookmarkSync {
     engines: HashMap<String, EngineState>,
-    /// The store's bookmarks as last seen, to notice its edits.
-    seen: Option<Bookmarks>,
+    /// The store's bookmarks revision as last seen, to notice its edits in O(1).
+    seen_rev: Option<u64>,
     started: bool,
     cache_due: bool,
     moving: Move,
@@ -591,7 +592,7 @@ impl BookmarkSync {
         for profile in profiles {
             self.engines.entry(profile).or_default().need_read = true;
         }
-        self.seen = Some(b.bookmarks.clone());
+        self.seen_rev = Some(b.bookmarks.rev());
     }
 
     /// Moves the app's old bookmarks.json into Chrome before any tree is read (migrate): its trees show meanwhile at a
@@ -611,7 +612,7 @@ impl BookmarkSync {
                 adopt(b, &engine, &flat, false);
                 self.engines.entry(engine).or_default().shown = Some(flat);
             }
-            self.seen = Some(b.bookmarks.clone());
+            self.seen_rev = Some(b.bookmarks.rev());
         }
         let left: VecDeque<_> = moves(b, &legacy).into();
         self.moving = if left.is_empty() {
@@ -670,8 +671,8 @@ impl BookmarkSync {
                 state.need_read = true;
             }
         }
-        if self.seen.as_ref() != Some(&b.bookmarks) {
-            self.seen = Some(b.bookmarks.clone());
+        if self.seen_rev != Some(b.bookmarks.rev()) {
+            self.seen_rev = Some(b.bookmarks.rev());
             for profile in &profiles {
                 if let Some(state) = self.engines.get_mut(profile).filter(|s| s.shadow.is_some()) {
                     state.need_push = true;
@@ -751,7 +752,7 @@ impl BookmarkSync {
         state.shown = None;
         // Sync may use a tree only once the old file is in Chrome: before, its bookmarks would read as deleted.
         adopt(b, profile, &merged, !matches!(self.moving, Move::Kept));
-        self.seen = Some(b.bookmarks.clone());
+        self.seen_rev = Some(b.bookmarks.rev());
         self.cache_due = true;
         if edits.is_empty() {
             state.busy = false;

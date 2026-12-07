@@ -150,16 +150,12 @@ impl Browser {
                 space_id.unwrap_or(&w.space_id)
             }
         });
-        let key = w.map(|w| {
-            if w.is_small() {
-                w.id.clone()
-            } else {
-                self.space_list_key(space)
-            }
-        });
-        key.map(|key| self.list_ids(&key))
-            .unwrap_or_default()
-            .iter()
+        let ids: &'a [String] = match w {
+            Some(w) if w.is_small() => self.list_ids(&w.id),
+            Some(_) => self.list_ids(space),
+            None => &[],
+        };
+        ids.iter()
             .filter(move |id| self.tabs.get(*id).is_some_and(|t| t.space_id == space))
     }
 
@@ -268,8 +264,8 @@ impl Browser {
             .all(|t| t == id || self.tabs[t].is_unloaded())
     }
 
-    /// The tab the window shows for a space (its shown one by default).
-    pub fn active_tab_id(&self, window_id: &str, space_id: Option<&str>) -> Option<String> {
+    /// The tab the window shows for a space (its shown one by default), borrowed.
+    pub fn active_tab_id_ref(&self, window_id: &str, space_id: Option<&str>) -> Option<&str> {
         let w = self.windows.get(window_id)?;
         let space = space_id.unwrap_or(&w.space_id);
         let id = w.active_tab_ids.get(space)?;
@@ -283,7 +279,13 @@ impl Browser {
                 .is_some_and(BrowserWindow::is_small)
                 && t.space_id == space
         };
-        ok.then(|| id.clone())
+        ok.then_some(id.as_str())
+    }
+
+    /// The tab the window shows for a space (its shown one by default).
+    pub fn active_tab_id(&self, window_id: &str, space_id: Option<&str>) -> Option<String> {
+        self.active_tab_id_ref(window_id, space_id)
+            .map(str::to_owned)
     }
 
     /// The window named, else the most recently focused main window.

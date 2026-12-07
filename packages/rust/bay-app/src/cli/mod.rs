@@ -136,10 +136,19 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         let _ = kick.unbounded_send(());
     })
     .detach();
+    let cli_shell = shell.clone();
     cx.spawn(async move |cx| {
+        // Initial tick once at startup; afterwards sleep with zero wakeups while CLI control is off.
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(tick);
         loop {
-            let timer = cx.background_executor().timer(TICK);
-            futures::future::select(timer, kicked.next()).await;
+            let active = cx.update(|cx| setting_on(&cli_shell, SETTING, cx));
+            if active {
+                let timer = cx.background_executor().timer(TICK);
+                futures::future::select(timer, kicked.next()).await;
+            } else if kicked.next().await.is_none() {
+                break;
+            }
             cx.background_executor().timer(SETTLE).await;
             while kicked.try_recv().is_ok() {}
             cx.update(tick);

@@ -139,8 +139,10 @@ pub const MAX_VISIT_TIMES: usize = 50;
 
 /// The pages History, the command bar and sync show: Chrome also keeps extension pages, which the app never lists.
 pub fn shown_in_history(url: &str) -> bool {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
+    let b = url.as_bytes();
+    (b.len() >= 5
+        && (b[..5].eq_ignore_ascii_case(b"http:") || b[..5].eq_ignore_ascii_case(b"file:")))
+        || (b.len() >= 6 && b[..6].eq_ignore_ascii_case(b"https:"))
 }
 
 /// A change Chrome reports to a profile's history (lib/historyService.ts HistoryChange).
@@ -201,24 +203,30 @@ impl Browser {
             return false;
         }
         let ids = self.spaces_using(engine);
-        let Some(current) = ids.iter().find_map(|id| self.history.get(id)).cloned() else {
+        let Some(owner_idx) = ids.iter().position(|id| self.history.contains_key(id)) else {
             return true;
         };
-        let next = apply_change(current, change);
-        let floor = floor_of(&next);
-        for id in ids {
+        let mut list = self.history.remove(&ids[owner_idx]).unwrap_or_default();
+        apply_change(&mut list, change);
+        let floor = floor_of(&list);
+        let last = ids.len().saturating_sub(1);
+        for (i, id) in ids.into_iter().enumerate() {
             // Between reads it only rises.
             if let Some(floor) = floor {
                 let was = self.history_floor.entry(id.clone()).or_insert(floor);
                 *was = was.max(floor);
             }
-            self.history.insert(id, next.clone());
+            if i == last {
+                self.history.insert(id, list);
+                break;
+            }
+            self.history.insert(id, list.clone());
         }
         true
     }
 }
 
-fn apply_change(mut list: Vec<HistoryEntry>, change: &HistoryChange) -> Vec<HistoryEntry> {
+fn apply_change(list: &mut Vec<HistoryEntry>, change: &HistoryChange) {
     match change {
         HistoryChange::Visit {
             url,
@@ -227,62 +235,99 @@ fn apply_change(mut list: Vec<HistoryEntry>, change: &HistoryChange) -> Vec<Hist
             at,
         } => {
             if !shown_in_history(url) {
-                return list;
+                return;
             }
-            let old = list
-                .iter()
-                .position(|h| h.url == *url)
-                .map(|i| list.remove(i));
-            let mut times: Vec<f64> = old
-                .as_ref()
-                .and_then(|h| h.visit_times.as_ref())
+            let existing_idx = list.iter().position(|h| h.url == *url);
+            if let Some(idx) = existing_idx
+                && list[idx]
+                    .visit_times
+                    .as_ref()
+                    .is_some_and(|t| t.iter().any(|v| v.0 == *at))
+            {
+                return;
+            }
+            let mut times: Vec<f64> = existing_idx
+                .and_then(|i| list[i].visit_times.as_ref())
                 .map(|t| t.iter().map(|v| v.0).collect())
                 .unwrap_or_default();
-            if times.contains(at) {
-                if let Some(old) = old {
-                    list.push(old);
-                    by_last_visit(&mut list);
-                }
-                return list;
-            }
             times.push(*at);
             times.sort_by(f64::total_cmp);
             let start = times.len().saturating_sub(MAX_VISIT_TIMES);
-            let times = times[start..].to_vec();
-            let entry = HistoryEntry {
-                url: url.clone(),
-                title: if title.is_empty() {
-                    old.as_ref().map(|h| h.title.clone()).unwrap_or_default()
-                } else {
-                    title.clone()
-                },
-                favicon: None,
-                visits: JsNumber(visits.max(1.)),
-                last_visit: JsNumber(*times.last().unwrap_or(at)),
-                visit_times: Some(times.into_iter().map(JsNumber).collect()),
-            };
-            let at = list
-                .iter()
-                .position(|h| h.last_visit.0 <= entry.last_visit.0)
-                .unwrap_or(list.len());
-            list.insert(at, entry);
-            list.truncate(MAX_HISTORY);
-            list
+            let newest = *times.last().unwrap_or(at);
+            let visit_times: Vec<JsNumber> = times[start..].iter().copied().map(JsNumber).collect();
+            if let Some(old_idx) = existing_idx {
+                let entry = &mut list[old_idx];
+                if !title.is_empty() {
+                    entry.title.clone_from(title);
+                }
+                entry.favicon = None;
+                entry.visits = JsNumber(visits.max(1.));
+                entry.last_visit = JsNumber(newest);
+                entry.visit_times = Some(visit_times);
+                // Reposition in-place: find target index among remaining items.
+                let new_idx = list
+                    .iter()
+                    .enumerate()
+                    .position(|(i, h)| i != old_idx && h.last_visit.0 <= newest)
+                    .unwrap_or(list.len());
+                if new_idx < old_idx {
+                    list[new_idx..=old_idx].rotate_right(1);
+                } else if new_idx > old_idx + 1 {
+                    let target = (new_idx - 1).min(list.len() - 1);
+                    list[old_idx..=target].rotate_left(1);
+                }
+            } else {
+                let entry = HistoryEntry {
+                    url: url.clone(),
+                    title: title.clone(),
+                    favicon: None,
+                    visits: JsNumber(visits.max(1.)),
+                    last_visit: JsNumber(newest),
+                    visit_times: Some(visit_times),
+                };
+                let at_idx = list
+                    .iter()
+                    .position(|h| h.last_visit.0 <= newest)
+                    .unwrap_or(list.len());
+                list.insert(at_idx, entry);
+                list.truncate(MAX_HISTORY);
+            }
         }
         HistoryChange::Modified(rows) => {
-            for h in &mut list {
-                if let Some((_, title, visits)) = rows.iter().find(|(url, _, _)| *url == h.url) {
-                    if !title.is_empty() {
-                        h.title.clone_from(title);
+            if rows.len() > 8 {
+                let by_url: std::collections::HashMap<&str, (&str, f64)> = rows
+                    .iter()
+                    .map(|(url, title, visits)| (url.as_str(), (title.as_str(), *visits)))
+                    .collect();
+                for h in list.iter_mut() {
+                    if let Some(&(title, visits)) = by_url.get(h.url.as_str()) {
+                        if !title.is_empty() {
+                            h.title.clear();
+                            h.title.push_str(title);
+                        }
+                        h.visits = JsNumber(visits);
                     }
-                    h.visits = JsNumber(*visits);
+                }
+            } else {
+                for h in list.iter_mut() {
+                    if let Some((_, title, visits)) = rows.iter().find(|(url, _, _)| *url == h.url)
+                    {
+                        if !title.is_empty() {
+                            h.title.clone_from(title);
+                        }
+                        h.visits = JsNumber(*visits);
+                    }
                 }
             }
-            list
         }
         HistoryChange::Deleted { urls, .. } => {
-            list.retain(|h| !urls.contains(&h.url));
-            list
+            if urls.len() > 8 {
+                let set: std::collections::HashSet<&str> =
+                    urls.iter().map(String::as_str).collect();
+                list.retain(|h| !set.contains(h.url.as_str()));
+            } else {
+                list.retain(|h| !urls.contains(&h.url));
+            }
         }
     }
 }

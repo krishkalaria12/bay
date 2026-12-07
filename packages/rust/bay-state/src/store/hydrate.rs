@@ -195,21 +195,22 @@ impl Browser {
             })
             .collect();
         let mut lists: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut seen: HashSet<String> = HashSet::with_capacity(tabs.len());
         let order = data
             .tab_lists
             .values()
             .flatten()
             .chain(legacy.iter().flatten())
-            .chain(tabs.keys())
-            .cloned()
-            .collect::<Vec<String>>();
+            .chain(tabs.keys());
         for id in order {
-            let Some(t) = tabs.get(&id) else {
+            let Some(t) = tabs.get(id) else {
                 continue;
             };
-            let list = lists.entry(saved_list_key(&raw_windows, t)).or_default();
-            if !list.contains(&id) {
-                list.push(id);
+            if seen.insert(id.clone()) {
+                lists
+                    .entry(saved_list_key(&raw_windows, t))
+                    .or_default()
+                    .push(id.clone());
             }
         }
         let saved_folders: IndexMap<String, crate::model::PinnedFolder> = data
@@ -399,6 +400,171 @@ impl Browser {
                 }
             }
         }
+    }
+
+    /// Streams the session JSON directly into `writer` without deep-cloning tabs, windows, spaces or settings.
+    fn write_session_json<W: std::io::Write>(&self, writer: W) -> Result<(), serde_json::Error> {
+        use std::borrow::Cow;
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SessionRef<'a> {
+            version: u32,
+            spaces: &'a IndexMap<String, Space>,
+            space_order: &'a [String],
+            orphaned_profile_data: &'a [String],
+            settings: &'a serde_json::Map<String, serde_json::Value>,
+            windows: Vec<&'a BrowserWindow>,
+            window_order: Vec<&'a str>,
+            focused_window_id: Option<&'a str>,
+            tabs: Vec<Cow<'a, Tab>>,
+            tab_lists: IndexMap<&'a str, Vec<&'a str>>,
+            groups: Vec<&'a crate::model::TabGroup>,
+            pinned_folders: Vec<&'a crate::model::PinnedFolder>,
+            local_files: Vec<crate::model::LocalFilePin>,
+            splits: Vec<&'a crate::model::SplitView>,
+            closed_tabs: Vec<&'a crate::model::ClosedTab>,
+            closed_windows: Vec<&'a crate::model::ClosedWindow>,
+            closed_groups: Vec<&'a crate::model::ClosedGroup>,
+            deleted_groups: Vec<&'a crate::model::ClosedGroup>,
+            cleaned_tabs: Vec<&'a crate::model::ClosedTab>,
+            #[serde(flatten)]
+            extra: &'a crate::model::Extra,
+        }
+        let windows: Vec<&BrowserWindow> = self
+            .windows
+            .values()
+            .filter(|w| !w.incognito && !w.is_small())
+            .collect();
+        let kept: HashSet<&str> = windows.iter().map(|w| w.id.as_str()).collect();
+        let tabs: Vec<Cow<'_, Tab>> = self
+            .tabs
+            .values()
+            .filter(|t| {
+                !is_incognito_space(&t.space_id)
+                    && !self
+                        .windows
+                        .get(&t.window_id)
+                        .is_some_and(BrowserWindow::is_small)
+                    && t.peek_of.is_none()
+            })
+            .map(|t| {
+                if kept.contains(t.window_id.as_str()) {
+                    Cow::Borrowed(t)
+                } else {
+                    let mut owned = t.clone();
+                    owned.window_id = String::new();
+                    Cow::Owned(owned)
+                }
+            })
+            .collect();
+        let saved: HashSet<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+        let public = |space: &str| !is_incognito_space(space);
+        let local_files: Vec<crate::model::LocalFilePin> = if self.local_files.is_empty() {
+            Vec::new()
+        } else {
+            super::normalize_local_files(self.local_files.values(), Some(&self.spaces))
+                .into_values()
+                .collect()
+        };
+        let session = SessionRef {
+            version: SESSION_VERSION,
+            spaces: &self.spaces,
+            space_order: &self.space_order,
+            orphaned_profile_data: &self.orphaned_profile_data,
+            settings: &self.settings.0,
+            window_order: self
+                .window_order
+                .iter()
+                .filter(|id| kept.contains(id.as_str()))
+                .map(String::as_str)
+                .collect(),
+            focused_window_id: self
+                .ui
+                .focus_order
+                .iter()
+                .find(|id| kept.contains(id.as_str()))
+                .map(String::as_str),
+            tab_lists: self
+                .tab_lists
+                .iter()
+                .filter_map(|(key, ids)| {
+                    let filtered: Vec<&str> = ids
+                        .iter()
+                        .filter(|id| saved.contains(id.as_str()))
+                        .map(String::as_str)
+                        .collect();
+                    (!filtered.is_empty()).then_some((key.as_str(), filtered))
+                })
+                .collect(),
+            groups: self
+                .groups
+                .values()
+                .filter(|g| public(&g.space_id))
+                .collect(),
+            pinned_folders: self.pinned_folders.values().collect(),
+            local_files,
+            splits: self
+                .splits
+                .values()
+                .filter(|v| v.tab_ids.iter().all(|id| saved.contains(id.as_str())))
+                .collect(),
+            closed_tabs: self
+                .closed_tabs
+                .iter()
+                .filter(|c| public(&c.tab.space_id))
+                .collect(),
+            closed_windows: self
+                .closed_windows
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.tab.space_id)))
+                .collect(),
+            closed_groups: self
+                .closed_groups
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
+                .collect(),
+            deleted_groups: self
+                .deleted_groups
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
+                .collect(),
+            cleaned_tabs: self
+                .cleaned_tabs
+                .iter()
+                .filter(|c| public(&c.tab.space_id))
+                .collect(),
+            windows,
+            tabs,
+            extra: &self.extra,
+        };
+        serde_json::to_writer(writer, &session)
+    }
+
+    /// Serializes the session directly to JSON without cloning into an intermediate `Session`.
+    pub fn to_session_json(&self) -> Result<String, crate::DocumentError> {
+        let mut buf = Vec::with_capacity(self.tabs.len() * 256 + 4096);
+        self.write_session_json(&mut buf)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))?;
+        Ok(String::from_utf8(buf).unwrap_or_default())
+    }
+
+    /// Hashes the serialized session bytes directly without allocating a `Session` or JSON `String`.
+    pub fn session_json_hash(&self) -> Result<u64, crate::DocumentError> {
+        use std::hash::Hasher;
+        struct HashWriter(std::collections::hash_map::DefaultHasher);
+        impl std::io::Write for HashWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.write(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut w = HashWriter(std::collections::hash_map::DefaultHasher::new());
+        self.write_session_json(&mut w)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))?;
+        Ok(w.0.finish())
     }
 
     /// The session to save: no private window, Little Bay or peek, nothing of a private window's.

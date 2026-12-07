@@ -174,6 +174,9 @@ pub fn pointer_move(
     event: &gpui::MouseMoveEvent,
     cx: &mut Context<BrowserWindow>,
 ) {
+    if !view.sidebar.spaces.tracking() {
+        return;
+    }
     let ids = view.shell.read(cx).store.space_order.clone();
     let mut left = 0.;
     let centres: Vec<_> = ids
@@ -204,6 +207,9 @@ pub fn pointer_move(
 }
 
 pub fn release(view: &mut BrowserWindow, commit: bool, cx: &mut Context<BrowserWindow>) {
+    if !view.sidebar.spaces.tracking() {
+        return;
+    }
     let ids = view.shell.read(cx).store.space_order.clone();
     let order = view
         .sidebar

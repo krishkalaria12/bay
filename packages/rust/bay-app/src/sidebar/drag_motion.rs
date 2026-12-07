@@ -50,6 +50,12 @@ pub struct State {
     run: Option<Run>,
     landing: Option<Landing>,
 }
+
+impl State {
+    pub fn is_idle(&self) -> bool {
+        self.run.is_none() && self.landing.is_none() && self.motion.is_idle()
+    }
+}
 struct Run {
     keys: Vec<String>,
     frame: Rect,
@@ -69,7 +75,7 @@ struct Landing {
 }
 struct Picture {
     view: WeakEntity<BrowserWindow>,
-    theme: Theme,
+    theme: std::rc::Rc<Theme>,
     source: DragSource,
     count: usize,
     tile: bool,

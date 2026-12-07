@@ -8,23 +8,106 @@ pub struct Rgba {
     pub a: f32,
 }
 
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[inline]
+fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?)
+}
+
+#[inline]
+fn parse_simple_f32(s: &str) -> Option<f32> {
+    let bytes = s.trim_ascii().as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, bytes) = match bytes[0] {
+        b'-' => (true, &bytes[1..]),
+        b'+' => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut int_part: u64 = 0;
+    let mut i = 0;
+    let mut digits = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        if digits >= 12 {
+            return s.trim().parse().ok();
+        }
+        int_part = int_part * 10 + u64::from(bytes[i] - b'0');
+        i += 1;
+        digits += 1;
+    }
+    let mut val = int_part as f32;
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        let mut frac: u64 = 0;
+        let mut scale: f32 = 1.0;
+        let mut frac_digits = 0usize;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            if frac_digits >= 7 {
+                return s.trim().parse().ok();
+            }
+            frac = frac * 10 + u64::from(bytes[i] - b'0');
+            scale *= 10.0;
+            i += 1;
+            frac_digits += 1;
+            digits += 1;
+        }
+        val += frac as f32 / scale;
+    }
+    if i < bytes.len() {
+        return s.trim().parse().ok();
+    }
+    if digits == 0 {
+        return None;
+    }
+    Some(if neg { -val } else { val })
+}
+
 /// The colour, or None for text that isn't one.
+#[inline]
 pub fn parse_color(text: &str) -> Option<Rgba> {
-    let text = text.trim();
-    if let Some(hex) = text.strip_prefix('#') {
-        let digit = |i: usize, len: usize| u8::from_str_radix(hex.get(i..i + len)?, 16).ok();
+    let text = text.trim_ascii();
+    let bytes = text.as_bytes();
+    if bytes.first() == Some(&b'#') {
+        let hex = &bytes[1..];
         let (r, g, b, a) = match hex.len() {
-            3 => (digit(0, 1)? * 17, digit(1, 1)? * 17, digit(2, 1)? * 17, 255),
-            6 => (digit(0, 2)?, digit(2, 2)?, digit(4, 2)?, 255),
-            8 => (digit(0, 2)?, digit(2, 2)?, digit(4, 2)?, digit(6, 2)?),
+            3 => (
+                hex_nibble(hex[0])? * 17,
+                hex_nibble(hex[1])? * 17,
+                hex_nibble(hex[2])? * 17,
+                255,
+            ),
+            6 => (
+                hex_byte(hex[0], hex[1])?,
+                hex_byte(hex[2], hex[3])?,
+                hex_byte(hex[4], hex[5])?,
+                255,
+            ),
+            8 => (
+                hex_byte(hex[0], hex[1])?,
+                hex_byte(hex[2], hex[3])?,
+                hex_byte(hex[4], hex[5])?,
+                hex_byte(hex[6], hex[7])?,
+            ),
             _ => return None,
         };
-        let f = |v: u8| f32::from(v) / 255.0;
         return Some(Rgba {
-            r: f(r),
-            g: f(g),
-            b: f(b),
-            a: f(a),
+            r: f32::from(r) / 255.0,
+            g: f32::from(g) / 255.0,
+            b: f32::from(b) / 255.0,
+            a: f32::from(a) / 255.0,
         });
     }
     let inner = text
@@ -35,7 +118,7 @@ pub fn parse_color(text: &str) -> Option<Rgba> {
     let mut parts = [0f32; 4];
     let mut count = 0;
     for part in inner.split(',') {
-        let value = part.trim().parse().ok()?;
+        let value = parse_simple_f32(part)?;
         if count < parts.len() {
             parts[count] = value;
         }

@@ -1,6 +1,7 @@
 //! Bookmarks (store/bookmarks.ts). They're Chrome's (BookmarkModel): this is the app's tree of them, which the engine
 //! side keeps alike. A node's id is its Chrome UUID; each engine profile's two permanent folders are its roots.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
@@ -78,11 +79,36 @@ pub struct Roots {
     pub other: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+type BookmarkUrlIndex = HashMap<String, HashSet<String>>;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Bookmarks {
     pub nodes: IndexMap<String, BookmarkNode>,
     /// Each space's roots: its engine profile's.
     pub roots: IndexMap<String, Roots>,
+    /// Monotonic revision bumped on every mutation through `Bookmarks`/`Browser` methods (or `mark_changed`).
+    #[serde(skip)]
+    rev: u64,
+    /// Lazily populated `(rev, space_id -> bookmarked URLs)` cache for O(1) `is_bookmarked`.
+    #[serde(skip)]
+    url_index: RefCell<Option<(u64, BookmarkUrlIndex)>>,
+}
+
+impl Clone for Bookmarks {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            roots: self.roots.clone(),
+            rev: self.rev,
+            url_index: RefCell::new(None),
+        }
+    }
+}
+
+impl PartialEq for Bookmarks {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes && self.roots == other.roots
+    }
 }
 
 /// A bookmark or folder to add, with what it holds.
@@ -130,16 +156,52 @@ fn root_folder(id: &str, title: &str) -> BookmarkNode {
 }
 
 impl Bookmarks {
+    /// Builds a bookmark store from parsed nodes and roots (used for legacy migration).
+    pub fn from_parts(
+        nodes: IndexMap<String, BookmarkNode>,
+        roots: IndexMap<String, Roots>,
+    ) -> Self {
+        Self {
+            nodes,
+            roots,
+            rev: 1,
+            url_index: RefCell::new(None),
+        }
+    }
+
+    /// Revision counter bumped whenever bookmarks change through mutating methods or `mark_changed`.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Marks the tree as modified after direct edits to `nodes` or `roots`.
+    pub fn mark_changed(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
+    }
+
     /// The space takes the engine profile's roots, made if they aren't there.
     pub fn engine_roots(&mut self, space_id: &str, engine: &str) -> Roots {
         let roots = root_ids_for(engine);
-        self.nodes
-            .entry(roots.bar.clone())
-            .or_insert_with(|| root_folder(&roots.bar, "Bookmarks Bar"));
-        self.nodes
-            .entry(roots.other.clone())
-            .or_insert_with(|| root_folder(&roots.other, "Other Bookmarks"));
-        self.roots.insert(space_id.to_owned(), roots.clone());
+        let mut changed = false;
+        if !self.nodes.contains_key(&roots.bar) {
+            self.nodes
+                .insert(roots.bar.clone(), root_folder(&roots.bar, "Bookmarks Bar"));
+            changed = true;
+        }
+        if !self.nodes.contains_key(&roots.other) {
+            self.nodes.insert(
+                roots.other.clone(),
+                root_folder(&roots.other, "Other Bookmarks"),
+            );
+            changed = true;
+        }
+        if self.roots.get(space_id) != Some(&roots) {
+            self.roots.insert(space_id.to_owned(), roots.clone());
+            changed = true;
+        }
+        if changed {
+            self.mark_changed();
+        }
         roots
     }
 
@@ -173,24 +235,71 @@ impl Bookmarks {
         if let Some(space) = space_id {
             self.roots.shift_remove(space);
         }
+        self.mark_changed();
     }
 
     /// The space's bookmarks by address.
     pub fn by_url(&self, space_id: &str) -> HashMap<&str, Vec<&str>> {
+        fn collect<'a>(b: &'a Bookmarks, id: &str, index: &mut HashMap<&'a str, Vec<&'a str>>) {
+            let Some(node) = b.nodes.get(id) else {
+                return;
+            };
+            match node {
+                BookmarkNode::Url { id, url, .. } => {
+                    index.entry(url.as_str()).or_default().push(id.as_str());
+                }
+                BookmarkNode::Folder { children, .. } => {
+                    for child in children {
+                        collect(b, child, index);
+                    }
+                }
+            }
+        }
         let mut index: HashMap<&str, Vec<&str>> = HashMap::new();
         let Some(roots) = self.roots.get(space_id) else {
             return index;
         };
-        for id in self.subtree(&[roots.bar.clone(), roots.other.clone()]) {
-            if let Some(BookmarkNode::Url { id, url, .. }) = self.nodes.get(&id) {
-                index.entry(url.as_str()).or_default().push(id.as_str());
-            }
-        }
+        collect(self, &roots.bar, &mut index);
+        collect(self, &roots.other, &mut index);
         index
     }
 
     pub fn is_bookmarked(&self, space_id: &str, url: &str) -> bool {
-        !url.is_empty() && self.by_url(space_id).contains_key(url)
+        if url.is_empty() || !self.roots.contains_key(space_id) {
+            return false;
+        }
+        let mut cache = self.url_index.borrow_mut();
+        let needs_build = cache.as_ref().is_none_or(|(rev, _)| *rev != self.rev);
+        if needs_build {
+            fn collect_urls(b: &Bookmarks, id: &str, urls: &mut HashSet<String>) {
+                let Some(node) = b.nodes.get(id) else {
+                    return;
+                };
+                match node {
+                    BookmarkNode::Url { url, .. } => {
+                        urls.insert(url.clone());
+                    }
+                    BookmarkNode::Folder { children, .. } => {
+                        for child in children {
+                            collect_urls(b, child, urls);
+                        }
+                    }
+                }
+            }
+            let mut by_space: HashMap<String, HashSet<String>> =
+                HashMap::with_capacity(self.roots.len());
+            for (space, roots) in &self.roots {
+                let mut urls = HashSet::new();
+                collect_urls(self, &roots.bar, &mut urls);
+                collect_urls(self, &roots.other, &mut urls);
+                by_space.insert(space.clone(), urls);
+            }
+            *cache = Some((self.rev, by_space));
+        }
+        cache
+            .as_ref()
+            .and_then(|(_, by_space)| by_space.get(space_id))
+            .is_some_and(|urls| urls.contains(url))
     }
 
     pub fn folder_children(&self, folder_id: &str) -> Vec<&BookmarkNode> {
@@ -249,6 +358,7 @@ impl Bookmarks {
         children.insert(at, id.clone());
         node.set_parent(parent_id);
         self.nodes.insert(id, node);
+        self.mark_changed();
     }
 }
 
@@ -350,8 +460,9 @@ impl Browser {
                     *t = title;
                 }
             }
-            None => {}
+            None => return,
         }
+        self.bookmarks.mark_changed();
     }
 
     pub fn move_bookmark(&mut self, id: &str, parent_id: &str, index: Option<usize>) {
@@ -412,6 +523,9 @@ impl Browser {
         if let Some(BookmarkNode::Folder { children, .. }) = self.bookmarks.nodes.get_mut(&target) {
             let at = index.unwrap_or(children.len()).min(children.len());
             children.splice(at..at, ids.iter().cloned());
+        }
+        if !ids.is_empty() {
+            self.bookmarks.mark_changed();
         }
         ids
     }
@@ -518,6 +632,9 @@ impl Browser {
                     self.bookmarks.nodes.shift_remove(&id);
                 }
             }
+        }
+        if !removed.nodes.is_empty() || !removed.places.is_empty() {
+            self.bookmarks.mark_changed();
         }
     }
 

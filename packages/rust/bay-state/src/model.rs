@@ -253,18 +253,14 @@ pub const INTERNAL_PAGES: [(&str, &str); 5] = [
 
 /// The app page `url` opens (`bay://history?q=…` is "history"), if it is one.
 pub fn internal_page_of(url: &str) -> Option<&'static str> {
-    let rest = url
-        .get(..6)
-        .filter(|s| s.eq_ignore_ascii_case("bay://"))
-        .map(|_| &url[6..])?;
-    let page = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let head = url.as_bytes().get(..6)?;
+    if !head.eq_ignore_ascii_case(b"bay://") {
+        return None;
+    }
+    let page = url[6..].split(['/', '?', '#']).next().unwrap_or_default();
     INTERNAL_PAGES
         .iter()
-        .find(|(id, _)| *id == page)
+        .find(|(id, _)| id.eq_ignore_ascii_case(page))
         .map(|(id, _)| *id)
 }
 

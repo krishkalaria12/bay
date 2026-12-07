@@ -108,10 +108,11 @@ pub fn draw_symbol(
     lucide::draw(name, points, weight, pixel_scale, color)
 }
 
-type Key = (String, u32, u16, [u8; 4]);
+type StyleKey = (u32, u16, [u8; 4]);
+type StyleImages = HashMap<StyleKey, Option<Arc<RenderImage>>>;
 
 thread_local! {
-    static IMAGES: RefCell<HashMap<Key, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
+    static IMAGES: RefCell<HashMap<String, StyleImages>> = RefCell::new(HashMap::new());
 }
 
 /// Symbols are drawn at twice their size and shown at it, sharp on a Retina display.
@@ -119,13 +120,17 @@ const PIXEL_SCALE: f32 = 2.0;
 
 fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<RenderImage>> {
     let rgba = [color.r, color.g, color.b, color.a];
-    let key: Key = (
-        name.to_owned(),
+    let style_key: StyleKey = (
         (points * 100.0) as u32,
         weight,
         rgba.map(|c| (c * 255.0).round() as u8),
     );
-    if let Some(cached) = IMAGES.with(|c| c.borrow().get(&key).cloned()) {
+    if let Some(cached) = IMAGES.with(|c| {
+        c.borrow()
+            .get(name)
+            .and_then(|by_style| by_style.get(&style_key))
+            .cloned()
+    }) {
         return cached;
     }
     let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, rgba).and_then(|p| {
@@ -134,14 +139,48 @@ fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<Render
             image::Frame::new(buffer)
         ])))
     });
-    IMAGES.with(|c| c.borrow_mut().insert(key, drawn.clone()));
+    IMAGES.with(|c| {
+        c.borrow_mut()
+            .entry(name.to_owned())
+            .or_default()
+            .insert(style_key, drawn.clone());
+    });
     drawn
+}
+
+enum IconName {
+    Inline { buf: [u8; 40], len: u8 },
+    Heap(String),
+}
+
+impl IconName {
+    fn from_str(name: &str) -> Self {
+        if name.len() <= 40 {
+            let mut buf = [0u8; 40];
+            buf[..name.len()].copy_from_slice(name.as_bytes());
+            Self::Inline {
+                buf,
+                len: name.len() as u8,
+            }
+        } else {
+            Self::Heap(name.to_owned())
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Inline { buf, len } => {
+                std::str::from_utf8(&buf[..usize::from(*len)]).unwrap_or("")
+            }
+            Self::Heap(s) => s.as_str(),
+        }
+    }
 }
 
 /// A symbol at `size` points, in a colour.
 #[derive(IntoElement)]
 pub struct Icon {
-    name: String,
+    name: IconName,
     size: f32,
     weight: u16,
     color: Rgba,
@@ -151,9 +190,9 @@ pub struct Icon {
 }
 
 impl Icon {
-    pub fn new(name: impl Into<String>) -> Self {
+    pub fn new(name: impl AsRef<str>) -> Self {
         Self {
-            name: name.into(),
+            name: IconName::from_str(name.as_ref()),
             size: 14.0,
             weight: 400,
             color: gpui::rgba(0xffffffc7),
@@ -212,7 +251,7 @@ impl RenderOnce for Icon {
         } else {
             self.color
         };
-        match image(&self.name, self.size, self.weight, raster_color) {
+        match image(self.name.as_str(), self.size, self.weight, raster_color) {
             Some(symbol) => {
                 // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point. A symbol's image is
                 // usually larger than its point size; it stays whole, centred on the frame (SymbolView's scaleNone).

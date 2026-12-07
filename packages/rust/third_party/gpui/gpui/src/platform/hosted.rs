@@ -438,22 +438,39 @@ impl HostedWindowHandle {
             if previous.bounds.get_bounds().origin != state.bounds.get_bounds().origin {
                 notify(&inner.callbacks.moved, ());
             }
-            if previous.display.as_ref().map(|d| d.id()) != state.display.as_ref().map(|d| d.id()) {
+            let display_changed =
+                previous.display.as_ref().map(|d| d.id()) != state.display.as_ref().map(|d| d.id());
+            if display_changed {
                 notify(&inner.callbacks.display, ());
             }
-            if previous.active != state.active {
+            let active_changed = previous.active != state.active;
+            if active_changed {
                 notify(&inner.callbacks.active, state.active);
             }
-            if previous.visibility != state.visibility {
+            let visibility_changed = previous.visibility != state.visibility;
+            if visibility_changed {
                 notify(&inner.callbacks.visibility, state.visibility);
             }
-            if previous.hovered != state.hovered {
+            let hovered_changed = previous.hovered != state.hovered;
+            if hovered_changed {
                 notify(&inner.callbacks.hovered, state.hovered);
             }
-            if previous.appearance != state.appearance {
+            let appearance_changed = previous.appearance != state.appearance;
+            if appearance_changed {
                 notify(&inner.callbacks.appearance, ());
             }
-            inner.request_frame();
+            if resized
+                || previous.bounds != state.bounds
+                || display_changed
+                || active_changed
+                || visibility_changed
+                || hovered_changed
+                || appearance_changed
+                || previous.modifiers != state.modifiers
+                || previous.capslock != state.capslock
+            {
+                inner.request_frame();
+            }
         });
         Ok(())
     }

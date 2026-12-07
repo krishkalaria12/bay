@@ -56,9 +56,18 @@ struct State {
     pane_press: Option<Press>,
     run: Option<Run>,
     suppress: bool,
+    last_rev: u64,
 }
 thread_local! { static PREVIEW: Cell<bool> = const {Cell::new(false)}; }
 thread_local! { static WINDOWS: RefCell<HashMap<String,State>> = RefCell::default(); }
+
+pub fn is_active(window_id: &str) -> bool {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .get(window_id)
+            .is_some_and(|s| s.press.is_some() || s.pane_press.is_some() || s.run.is_some())
+    })
+}
 
 fn row(view: &BrowserWindow, pinned: bool, group: Option<&str>, cx: &App) -> String {
     let space = view
@@ -425,16 +434,25 @@ pub fn release(view: &mut BrowserWindow, event: &MouseUpEvent, cx: &mut Context<
     }
 
     let _ = event;
-    WINDOWS.with_borrow_mut(|windows| {
-        if let Some(state) = windows.get_mut(&view.id) {
-            state.press = None;
-            state.pane_press = None;
-            if let Some(run) = state.run.as_mut() {
-                run.motion
-                    .release(run.native, crate::motion::now(), cx.reduce_motion());
-            }
+    let had_any = WINDOWS.with_borrow_mut(|windows| {
+        let Some(state) = windows.get_mut(&view.id) else {
+            return false;
+        };
+        let active = state.press.is_some() || state.pane_press.is_some() || state.run.is_some();
+        if !active {
+            return false;
         }
+        state.press = None;
+        state.pane_press = None;
+        if let Some(run) = state.run.as_mut() {
+            run.motion
+                .release(run.native, crate::motion::now(), cx.reduce_motion());
+        }
+        true
     });
+    if !had_any {
+        return;
+    }
     let immediate = WINDOWS.with_borrow(|windows| {
         windows
             .get(&view.id)
@@ -499,25 +517,30 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
         if state.run.as_ref().is_some_and(|run|run.native && !cx.has_active_drag()) {
             state.run=None;state.press=None;state.pane_press=None;
         }
-        let b = &view.shell.read(cx).store;
-        let visible = b.view_tab_ids(&view.id, None);
-        let visible: std::collections::HashSet<&str> = visible.iter().map(String::as_str).collect();
-        let active = b.active_tab_id(&view.id, None);
-        state.entries.retain(|_, entry| {
-            if !entry.item.ids.iter().any(|id| visible.contains(id.as_str())) { return false; }
-            if entry.item.local && entry.item.group.as_ref().is_none_or(|id|!b.groups.contains_key(id)){return false;}
-            let split=b.splits.values().find(|s|entry.item.ids.first().is_some_and(|id|s.tab_ids.contains(id)));
-            if entry.item.pane && split.is_none(){return false;}
-            if !entry.item.local && !entry.item.pane && (entry.item.ids.len()>1 && split.is_none_or(|s|s.tab_ids!=entry.item.ids) || entry.item.ids.len()==1 && split.is_some()){return false;}
-            if !entry.item.local && let Some(group) = entry.item.group.as_ref().and_then(|id| b.groups.get(id)) {
-                return !group.collapsed || active.as_ref().is_some_and(|id| entry.item.ids.contains(id));
-            }
-            true
-        });
+        let shell = view.shell.read(cx);
+        let rev = shell.revision();
+        let b = &shell.store;
+        if !state.entries.is_empty() && state.last_rev != rev {
+            state.last_rev = rev;
+            let visible = b.view_tab_ids(&view.id, None);
+            let visible: std::collections::HashSet<&str> = visible.iter().map(String::as_str).collect();
+            let active = b.active_tab_id_ref(&view.id, None);
+            state.entries.retain(|_, entry| {
+                if !entry.item.ids.iter().any(|id| visible.contains(id.as_str())) { return false; }
+                if entry.item.local && entry.item.group.as_ref().is_none_or(|id|!b.groups.contains_key(id)){return false;}
+                let split=b.splits.values().find(|s|entry.item.ids.first().is_some_and(|id|s.tab_ids.contains(id)));
+                if entry.item.pane && split.is_none(){return false;}
+                if !entry.item.local && !entry.item.pane && (entry.item.ids.len()>1 && split.is_none_or(|s|s.tab_ids!=entry.item.ids) || entry.item.ids.len()==1 && split.is_some()){return false;}
+                if !entry.item.local && let Some(group) = entry.item.group.as_ref().and_then(|id| b.groups.get(id)) {
+                    return !group.collapsed || active.is_some_and(|id| entry.item.ids.iter().any(|item_id| item_id == id));
+                }
+                true
+            });
+        }
         if state.run.as_ref().is_some_and(|run| run.item.ids.iter().all(|id| !b.tabs.contains_key(id))) {
             state.run = None;
             state.press = None;
-        state.pane_press = None;
+            state.pane_press = None;
         }
         crate::sidebar::dev::record(|| serde_json::json!({"kind":"stripSlots","window":view.id,"at":crate::motion::now(),"slots":state.entries.values().map(|e|serde_json::json!({"key":e.item.key,"row":e.item.row,"left":e.left,"top":e.top,"width":e.width,"height":e.height})).collect::<Vec<_>>()}));
     });
