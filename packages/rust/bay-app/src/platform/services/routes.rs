@@ -7,10 +7,6 @@
 
 use serde_json::{Value, json};
 
-#[cfg(test)]
-#[path = "../../import/backend.rs"]
-mod import_backend;
-
 /// One call to the host's service bus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostCall {

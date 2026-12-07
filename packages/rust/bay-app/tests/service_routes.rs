@@ -1,6 +1,9 @@
 #[path = "../src/platform/services/routes.rs"]
 mod routes;
 
+#[path = "../src/import/backend.rs"]
+mod import_backend;
+
 #[test]
 fn pinned_drags_preserve_relative_paths_and_unpinned_drags_have_no_grant() {
     use routes::Route;
