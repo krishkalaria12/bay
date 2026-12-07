@@ -55,6 +55,7 @@ class NativeMenuBar final : public views::View {
   void Enter();
   void Leave();
   void Open(size_t index, bool keyboard);
+  void ResetRunner();
   void Switch(bool forward);
   void Closed();
   void Selected(nncore::ShellMenuSelection selection);

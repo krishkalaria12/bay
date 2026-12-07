@@ -562,9 +562,13 @@ void HostWindow::RemoveMenuBar() {
   menu_generation_.clear();
   if (!menu_bar_)
     return;
-  // Clear the raw pointer before the view is destroyed.
-  auto removed = menu_bar_->parent()->RemoveChildViewT(menu_bar_.get());
+  // Drop MenuContentLayout's raw_ptr to menu_bar_ before destroying the view.
+  auto* parent = menu_bar_->parent();
+  auto removed = parent ? parent->RemoveChildViewT(menu_bar_.get()) : nullptr;
   menu_bar_ = nullptr;
+  if (parent && root_)
+    parent->SetLayoutManager(
+        std::make_unique<MenuContentLayout>(root_, nullptr));
 }
 // BayShell's per-window bar: setMenuBar [items, generation],
 // updateMenuBar [states, generation], removeMenuBar [generation] and
@@ -682,7 +686,8 @@ nncore::ShellMenuActions HostWindow::MenuActions() {
   if (!widget_ || !widget_->IsActive() || !session_ || detached_)
     return actions;
   ObserveKeyFocus();
-  MenuTarget target{.epoch = key_focus_.epoch()};
+  MenuTarget target;
+  target.epoch = key_focus_.epoch();
   for (const auto& [view, lease] : pages_) {
     auto* page = session_->PageForLease(lease);
     auto* native = page ? page->GetRenderWidgetHostView() : nullptr;
@@ -1088,9 +1093,9 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
   ObserveKeyFocus();
   const auto& key = *event.AsKeyEvent();
   menu_event_flags_ = key.flags();
-  // While the bar holds Views focus (Alt, F10 or a mnemonic), it owns the
-  // keyboard: GPUI is not focused, so it gets no first refusal.
-  if (menu_bar_ && menu_bar_->entered()) {
+  // While the bar holds Views focus (Alt, F10 or a mnemonic) or tracks an
+  // open menu, it owns the keyboard: GPUI gets no first refusal.
+  if (menu_bar_ && (menu_bar_->entered() || menu_bar_->tracking())) {
     if (!key.is_char() && menu_bar_->HandleKey(key))
       return DiscardEvent(continuation);
     return SendEvent(continuation, &event);

@@ -117,7 +117,7 @@ NativeMenuBar::~NativeMenuBar() {
   if (GetFocusManager())
     GetFocusManager()->UnregisterAccelerators(this);
   weak_factory_.InvalidateWeakPtrs();
-  runner_.reset();
+  ResetRunner();
 }
 void NativeMenuBar::AddedToWidget() {
   for (const auto& accelerator : model_->Accelerators())
@@ -180,12 +180,19 @@ void NativeMenuBar::SetFullscreen(bool fullscreen) {
   Cancel();
   SetVisible(!fullscreen);
 }
+void NativeMenuBar::ResetRunner() {
+  // MenuRunner owns the active root and every sibling adopted via
+  // GetSiblingMenu; clear raw_ptrs before destroying it.
+  for (auto& entry : entries_)
+    entry->menu = nullptr;
+  runner_.reset();
+}
 void NativeMenuBar::Open(size_t index, bool keyboard) {
   if (index >= entries_.size() || fullscreen_ || tracking())
     return;
   // A preceding closed runner owns every sibling it adopted. Destroy it
   // before adapters or models, after its close callback unwound.
-  runner_.reset();
+  ResetRunner();
   for (auto& entry : entries_) {
     entry->owned_menu.reset();
     entry->adapter.reset();
@@ -241,7 +248,7 @@ void NativeMenuBar::Closed() {
           [](base::WeakPtr<NativeMenuBar> self) {
             if (!self)
               return;
-            self->runner_.reset();
+            self->ResetRunner();
             if (auto next = std::exchange(self->switch_to_, std::nullopt)) {
               self->Open(*next, true);
               return;
@@ -264,6 +271,10 @@ bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
   if (!CanHandleAccelerators() || entries_.empty())
     return false;
   model_->SetModifiers(event.flags());
+  if (tracking()) {
+    navigation_.OtherKey();
+    return false;  // MenuController owns menu navigation and mnemonics.
+  }
   const bool down = event.type() == ui::EventType::kKeyPressed;
   const int flags = event.flags();
   const bool plain = !(flags & (ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN |
@@ -284,8 +295,6 @@ bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
   }
   if (down)
     navigation_.OtherKey();
-  if (tracking())
-    return false;  // MenuController owns menu navigation and mnemonics.
   if (down && event.key_code() == ui::VKEY_F10 && plain && !fullscreen_) {
     entered_ ? Leave() : Enter();
     return true;
@@ -312,9 +321,12 @@ bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
   // accelerators before WM_SYSCHAR: Settings may bind Alt+letter.
   const ui::Accelerator accelerator(event);
   const auto registered = model_->Accelerators();
-  if (std::ranges::find(registered, accelerator) != registered.end() &&
-      GetFocusManager()->ProcessAccelerator(accelerator))
-    return true;
+  if (std::ranges::find(registered, accelerator) != registered.end()) {
+    if (entered_)
+      Leave();
+    if (GetFocusManager()->ProcessAccelerator(accelerator))
+      return true;
+  }
   if (fullscreen_ ||
       !(entered_ || ((flags & ui::EF_ALT_DOWN) &&
                      !(flags & (ui::EF_CONTROL_DOWN | ui::EF_ALTGR_DOWN |
