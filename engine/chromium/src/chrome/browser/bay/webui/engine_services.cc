@@ -26,10 +26,12 @@
 #include "chrome/browser/bay/webui/display_media_picker.h"
 #include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/external_app_prompts.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/icon_fetch.h"
 #include "chrome/browser/bay/webui/permission_prompts.h"
 #include "chrome/browser/bay/webui/profile_data.h"
 #include "chrome/browser/bay/webui/system_state.h"
+#include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 #include "chrome/browser/bay/webui/tracing_session.h"
 #include "chrome/browser/bay/webui/window_registry.h"
@@ -721,7 +723,12 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
                                     "The host profile is no longer available"));
     return true;
   }
-  if ((window_method || method == "exportPasswords") && !context_.window()) {
+  const bool allow_coordinator_tab = !context_.is_window() &&
+                                     !AppRuntime::GetIfStarted() &&
+                                     !HostSession::HasPageViewSink();
+  if (((window_method && !allow_coordinator_tab) ||
+       method == "exportPasswords") &&
+      !context_.window()) {
     std::move(response).Run(
         Failure("window_required", "This operation requires a window host"));
     return true;
@@ -888,11 +895,16 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
   }
   if (module == "BayChromeUI" && (method == "changeCaptureSource" ||
                                   method == "showAutofillSuggestions")) {
-    const auto* first = At(args, 0);
-    auto* contents =
-        first && first->is_int()
-            ? WindowRegistry::Get().FindTab(context_.window(), first->GetInt())
-            : nullptr;
+    auto find_tab = [&](const base::Value* value) -> content::WebContents* {
+      if (!value || !value->is_int())
+        return nullptr;
+      if (context_.window())
+        return WindowRegistry::Get().FindTab(context_.window(), value->GetInt());
+      auto* candidate = TabBroker::Get().ContentsForBrowserId(value->GetInt());
+      return candidate && WindowRegistry::Get().HoldsTab(candidate) ? candidate
+                                                                    : nullptr;
+    };
+    auto* contents = find_tab(At(args, 0));
     if (!contents) {
       std::move(response).Run(
           Failure("tab_unavailable", "This window does not own that tab"));
@@ -908,12 +920,7 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
       std::move(response).Run(Success(
           base::Value(focused && focused->Trigger(passwords->GetBool()))));
     } else {
-      const auto* second = At(args, 1);
-      auto* target =
-          second && second->is_int()
-              ? WindowRegistry::Get().FindTab(context_.window(),
-                                              second->GetInt())
-              : nullptr;
+      auto* target = find_tab(At(args, 1));
       auto* sharing = target ? SharingDelegate(target, contents) : nullptr;
       const bool allowed = sharing &&
                            (sharing->GetButtons() &

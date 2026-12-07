@@ -16,14 +16,24 @@
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/nn_dispatch.h"
+#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/browser_services.h"
+#include "chrome/browser/bay/webui/cast_dialogs.h"
+#include "chrome/browser/bay/webui/context_search.h"
 #include "chrome/browser/bay/webui/desktop_services.h"
+#include "chrome/browser/bay/webui/device_choosers.h"
+#include "chrome/browser/bay/webui/display_media_picker.h"
 #include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/engine_services.h"
+#include "chrome/browser/bay/webui/external_app_prompts.h"
+#include "chrome/browser/bay/webui/form_prompts.h"
 #include "chrome/browser/bay/webui/http_service.h"
+#include "chrome/browser/bay/webui/install_prompts.h"
 #include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/native_contracts.g.h"
+#include "chrome/browser/bay/webui/page_interaction_events.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
+#include "chrome/browser/bay/webui/page_menu.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
 #include "chrome/browser/bay/webui/permission_prompts.h"
 #include "chrome/browser/bay/webui/system_state.h"
@@ -32,6 +42,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -106,6 +117,115 @@ void EmitSystemState(base::DictValue state) {
       host->Emit("BayCEF", "onSystemState", value.Clone());
   }
 }
+HostSession::PageViewSink& ActivePageViewSink() {
+  static base::NoDestructor<HostSession::PageViewSink> sink;
+  return *sink;
+}
+HostSession* SessionShowing(content::WebContents* contents) {
+  if (!contents)
+    return nullptr;
+  for (const auto& session : WindowRegistry::Get().Sessions()) {
+    if (session && !session->is_coordinator() &&
+        session->can_receive_events() && session->ShowsPage(contents)) {
+      return session.get();
+    }
+  }
+  return nullptr;
+}
+// The window that asks about an extension install: the one showing the tab
+// that asked, else the one used last. One window session only, so the prompt
+// is answered once; the coordinator shows no prompts.
+base::WeakPtr<HostSession> PromptWindow(content::WebContents* parent,
+                                        base::DictValue prompt) {
+  const auto sessions = WindowRegistry::Get().Sessions();
+  auto window_session = [&](BrowserWindowInterface* frame) -> HostSession* {
+    for (const auto& session : sessions) {
+      if (session && session->can_receive_events() && frame &&
+          session->browser() == frame && !session->is_coordinator()) {
+        return session.get();
+      }
+    }
+    return nullptr;
+  };
+  HostSession* target = nullptr;
+  if (parent) {
+    if (auto* browser =
+            GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(parent))
+      target = window_session(WindowRegistry::Get().FrameOf(browser));
+  }
+  if (!target) {
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [&](BrowserWindowInterface* browser) {
+          target = window_session(browser);
+          return !target;
+        },
+        BrowserCollection::Order::kActivation);
+  }
+  if (!target)
+    return nullptr;
+  auto weak = target->GetWeakPtr();
+  target->Emit("BayExtensions", "onInstallPrompt",
+               base::Value(std::move(prompt)));
+  return weak;
+}
+bool EmitChromeUI(content::WebContents* contents,
+                  const char* event,
+                  base::DictValue payload) {
+  auto* session = SessionShowing(contents);
+  if (!session)
+    return false;
+  session->Emit("BayChromeUI", event, base::Value(std::move(payload)));
+  return true;
+}
+bool EmitPageEvent(content::WebContents* contents,
+                   const char* event,
+                   base::DictValue payload) {
+  if (auto view_sink = ActivePageViewSink()) {
+    if (view_sink.Run(contents, event, payload.Clone()))
+      return true;
+  }
+  // When WebUI's AppRuntime is active, view-only events never leak to the
+  // coordinator's page-fact stream.
+  if (AppRuntime::GetIfStarted())
+    return false;
+  if (!contents || !TabBroker::Get().HasPageKey(contents) ||
+      !SessionShowing(contents)) {
+    return false;
+  }
+  TabBroker::Get().EmitPageFact(contents, event, std::move(payload));
+  return true;
+}
+bool EmitDisplayMediaRequest(content::WebContents* contents,
+                             base::DictValue request) {
+  return EmitPageEvent(contents, "onDisplayMediaRequest", std::move(request));
+}
+bool EmitPageMessageEvent(content::WebContents* contents,
+                          const char* event,
+                          base::DictValue payload) {
+  const bool is_media = std::string_view(event) == "onMedia";
+  if (auto view_sink = ActivePageViewSink()) {
+    // Media remains a coordinator fact while a tab is parked. The other
+    // channel events replay from their page-owned cache on the next mount.
+    if (is_media)
+      TabBroker::Get().EmitPageFact(contents, event, payload.Clone());
+    return view_sink.Run(contents, event, std::move(payload));
+  }
+  if (AppRuntime::GetIfStarted()) {
+    if (is_media)
+      TabBroker::Get().EmitPageFact(contents, event, std::move(payload));
+    return false;
+  }
+  if (!contents || !TabBroker::Get().HasPageKey(contents))
+    return false;
+  // Media, now-playing and notification closures still update parked GPUI tabs.
+  const bool allow_parked =
+      is_media || std::string_view(event) == "onNowPlaying" ||
+      std::string_view(event) == "onNotificationClose";
+  if (!allow_parked && !SessionShowing(contents))
+    return false;
+  TabBroker::Get().EmitPageFact(contents, event, std::move(payload));
+  return true;
+}
 }  // namespace
 
 void HostSession::EngineEvent(void*, const char* topic, const char* json) {
@@ -174,8 +294,20 @@ HostSession::HostSession(HostContext context,
   TabStripMirror::Get().Start(base::BindRepeating(&EmitTabStrip));
   PermissionPrompts::Start(base::BindRepeating(&EmitPermissionEvent));
   SystemState::Get().Start(base::BindRepeating(&EmitSystemState));
+  InstallPrompts::Get().Start(base::BindRepeating(&PromptWindow));
+  DisplayMediaPicker::Start(base::BindRepeating(&EmitDisplayMediaRequest));
+  ExternalAppPrompts::Start(base::BindRepeating(&EmitPageEvent));
+  ContextSearch::Start(base::BindRepeating(&EmitPageEvent));
+  FormPrompts::Start(
+      base::BindRepeating(base::IgnoreResult(&EmitPageEvent)));
+  PageMessageEvents::Start(base::BindRepeating(&EmitPageMessageEvent));
+  PageLifecycleEvents::Start(base::BindRepeating(&EmitPageEvent));
+  PageMenu::Start();
+  DeviceChoosers::Start(base::BindRepeating(&EmitChromeUI));
+  CastDialogs::Start(base::BindRepeating(&EmitChromeUI));
 }
 HostSession::~HostSession() {
+  InstallPrompts::Get().SessionGone(this);
   weak_factory_.InvalidateWeakPtrs();
   events_.Reset();
   if (desktop_services_)
@@ -201,11 +333,29 @@ TabBroker::Result HostSession::MountPage(const base::DictValue& props) {
       return !session->PageForLease(lease);
     });
     session->page_leases_.insert(result.lease);
+    if (result.contents) {
+      PageInteractionEvents::SetPeekLinks(
+          result.contents, props.FindBool("peekLinks").value_or(false));
+      session->engine_services_->TrackTab(result.contents);
+      if (auto muted = props.FindBool("muted"))
+        result.contents->SetAudioMuted(*muted);
+      if (auto frozen = props.FindBool("frozen"))
+        result.contents->SetPageFrozen(*frozen);
+    }
   }
   return result;
 }
 content::WebContents* HostSession::PageForLease(uint64_t lease) const {
   return TabBroker::Get().ContentsForSessionLease(*this, lease);
+}
+bool HostSession::ShowsPage(content::WebContents* contents) const {
+  if (!contents)
+    return false;
+  for (const uint64_t lease : page_leases_) {
+    if (PageForLease(lease) == contents)
+      return true;
+  }
+  return false;
 }
 bool HostSession::ActivatePage(uint64_t lease) {
   TabStripMirror::AppChange app_change;
@@ -254,6 +404,12 @@ HostSession::PageFocus HostSession::GetPageFocusCallback() {
           session->FocusPage(lease);
       },
       GetWeakPtr());
+}
+void HostSession::SetPageViewSink(PageViewSink sink) {
+  ActivePageViewSink() = std::move(sink);
+}
+bool HostSession::HasPageViewSink() {
+  return !ActivePageViewSink().is_null();
 }
 void HostSession::SetEventSink(EventSink events) {
   events_ = std::move(events);

@@ -36,33 +36,21 @@
 #include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/bay_webui.h"
 #include "chrome/browser/bay/webui/browser_services.h"
-#include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/clear_specks.h"
 #include "chrome/browser/bay/webui/cli_installer.h"
-#include "chrome/browser/bay/webui/context_search.h"
 #include "chrome/browser/bay/webui/desktop_services.h"
 #include "chrome/browser/bay/webui/dev_window.h"
-#include "chrome/browser/bay/webui/device_choosers.h"
 #include "chrome/browser/bay/webui/display_media_picker.h"
-#include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/drag_preview.h"
 #include "chrome/browser/bay/webui/easel_sharing.h"
 #include "chrome/browser/bay/webui/engine_services.h"
-#include "chrome/browser/bay/webui/external_app_prompts.h"
-#include "chrome/browser/bay/webui/form_prompts.h"
-#include "chrome/browser/bay/webui/install_prompts.h"
 #include "chrome/browser/bay/webui/http_service.h"
 #include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
-#include "chrome/browser/bay/webui/page_lifecycle_events.h"
-#include "chrome/browser/bay/webui/page_menu.h"
-#include "chrome/browser/bay/webui/page_message_events.h"
 #include "chrome/browser/bay/webui/page_observer.h"
 #include "chrome/browser/bay/webui/page_services.h"
-#include "chrome/browser/bay/webui/permission_prompts.h"
 #include "chrome/browser/bay/webui/profiling_watch.h"
 #include "chrome/browser/bay/webui/shortcut_recorder.h"
-#include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 #include "chrome/browser/bay/webui/user_scripts.h"
@@ -216,39 +204,6 @@ bool Boolean(const base::ListValue& values,
              bool fallback = false) {
   const auto* value = At(values, index);
   return value && value->is_bool() ? value->GetBool() : fallback;
-}
-// The window that asks about an extension install: the one showing the tab
-// that asked, else the one used last. One window document only, so the prompt
-// is answered once; the coordinator shows no prompts.
-base::WeakPtr<NativeHost> PromptWindow(content::WebContents* parent,
-                                       base::DictValue prompt) {
-  auto window_host = [](BrowserWindowInterface* frame) -> NativeHost* {
-    for (const auto& [raw, host] : Hosts()) {
-      if (host && host->can_receive_events() && frame && host->browser() == frame &&
-          !host->is_coordinator())
-        return host.get();
-    }
-    return nullptr;
-  };
-  NativeHost* target = nullptr;
-  if (parent) {
-    if (auto* browser =
-            GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(parent))
-      target = window_host(WindowRegistry::Get().FrameOf(browser));
-  }
-  if (!target) {
-    GlobalBrowserCollection::GetInstance()->ForEach(
-        [&](BrowserWindowInterface* browser) {
-          target = window_host(browser);
-          return !target;
-        },
-        BrowserCollection::Order::kActivation);
-  }
-  if (!target)
-    return nullptr;
-  target->Emit("BayExtensions", "onInstallPrompt",
-               base::Value(std::move(prompt)));
-  return target->GetWeakPtr();
 }
 int TabId(content::WebContents* contents) {
   return sessions::SessionTabHelper::IdForTab(contents).id();
@@ -711,24 +666,7 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
     return host ? host->session().GetWeakPtr() : base::WeakPtr<HostSession>();
   }));
   Hosts()[this] = GetWeakPtr();
-  // Chrome's extension install prompts are Bay's (macOS nncore
-  // HostExtensionInstallPrompt).
-  InstallPrompts::Get().Start(base::BindRepeating(&PromptWindow));
-  DisplayMediaPicker::Start(base::BindRepeating(&NativeHost::EmitDisplayMediaRequest));
-  ExternalAppPrompts::Start(base::BindRepeating(&NativeHost::EmitToView));
-  ContextSearch::Start(base::BindRepeating(&NativeHost::EmitToView));
-  FormPrompts::Start(
-      base::BindRepeating(base::IgnoreResult(&NativeHost::EmitToView)));
-  PageMessageEvents::Start(base::BindRepeating(
-      [](content::WebContents* contents, const char* event,
-         base::DictValue payload) {
-        // Media remains a coordinator fact while a tab is parked. The other
-        // channel events replay from their page-owned cache on the next mount.
-        if (std::string_view(event) == "onMedia")
-          TabBroker::Get().EmitPageFact(contents, event, payload.Clone());
-        return NativeHost::EmitToView(contents, event, std::move(payload));
-      }));
-  PageLifecycleEvents::Start(base::BindRepeating(&NativeHost::EmitToView));
+  HostSession::SetPageViewSink(base::BindRepeating(&NativeHost::EmitToView));
   TabBroker::Get().SetContentsReplacedCallback(base::BindRepeating(
       [](content::WebContents* old_contents, content::WebContents* contents,
          uint64_t lease) {
@@ -758,9 +696,6 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
           }
         }
       }));
-  PageMenu::Start();
-  DeviceChoosers::Start(base::BindRepeating(&NativeHost::EmitChromeUI));
-  CastDialogs::Start(base::BindRepeating(&NativeHost::EmitChromeUI));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   InstallCloseHooks();
   user_scripts_ = std::make_unique<UserScripts>(
@@ -796,7 +731,6 @@ NativeHost::~NativeHost() {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   WindowKeyWatch::Get().StopSwitcher(this);
 #endif
-  InstallPrompts::Get().HostGone(this);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (PendingQuit().owner.get() == this)
     CompleteQuitPreparation(false);
@@ -804,6 +738,8 @@ NativeHost::~NativeHost() {
   weak_factory_.InvalidateWeakPtrs();
   session_.reset();
   Hosts().erase(this);
+  if (Hosts().empty())
+    HostSession::SetPageViewSink({});
 }
 base::DictValue NativeHost::Info() const {
   const auto& desktop = session_->desktop_services();
@@ -1061,10 +997,6 @@ void NativeHost::SendEvent(const char* module, const char* event,
                       json.size());
   client_->OnNativeEvent(module, event, std::move(json));
 }
-bool NativeHost::EmitDisplayMediaRequest(content::WebContents* contents,
-                                         base::DictValue request) {
-  return EmitToView(contents, "onDisplayMediaRequest", std::move(request));
-}
 NativeHost* NativeHost::HostShowing(content::WebContents* contents, int* tag) {
   for (const auto& [raw, host] : Hosts()) {
     if (!host || !host->client_)
@@ -1077,15 +1009,6 @@ NativeHost* NativeHost::HostShowing(content::WebContents* contents, int* tag) {
     }
   }
   return nullptr;
-}
-bool NativeHost::EmitChromeUI(content::WebContents* contents,
-                              const char* event,
-                              base::DictValue payload) {
-  int tag = 0;
-  auto* host = HostShowing(contents, &tag);
-  if (host)
-    host->Emit("BayChromeUI", event, base::Value(std::move(payload)));
-  return host != nullptr;
 }
 bool NativeHost::EmitToView(content::WebContents* contents,
                             const char* event,
@@ -1486,13 +1409,6 @@ void NativeHost::InvokeView(const std::string& method,
       return;
     }
     content::WebContents* contents = mounted.contents;
-    PageInteractionEvents::SetPeekLinks(
-        contents, props.FindBool("peekLinks").value_or(false));
-    session_->engine_services().TrackTab(contents);
-    if (auto muted = props.FindBool("muted"))
-      contents->SetAudioMuted(*muted);
-    if (auto frozen = props.FindBool("frozen"))
-      contents->SetPageFrozen(*frozen);
     auto* handle =
         guest_contents::GuestContentsHandle::CreateForWebContents(contents);
     const auto* url = props.FindString("url");

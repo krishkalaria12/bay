@@ -18,10 +18,10 @@ class WebContents;
 
 namespace bay {
 
-class NativeHost;
+class HostSession;
 
 // Chrome's "Add <extension>?" (the Web Store, an extension asking for more
-// permissions) on the web desktop host, as macOS nncore's
+// permissions) on the desktop host, as macOS nncore's
 // HostExtensionInstallPrompt: Bay asks with its own UI
 // (BayExtensions.onInstallPrompt) in one window, and Chrome waits for
 // BayExtensions.resolveInstallPrompt. With no Bay window to ask in, Chrome's
@@ -29,7 +29,7 @@ class NativeHost;
 class InstallPrompts {
  public:
   // Sends the prompt to the window that should ask; nullptr when none can.
-  using Sink = base::RepeatingCallback<base::WeakPtr<NativeHost>(
+  using Sink = base::RepeatingCallback<base::WeakPtr<HostSession>(
       content::WebContents* parent,
       base::DictValue prompt)>;
 
@@ -42,9 +42,9 @@ class InstallPrompts {
   void Start(Sink sink);
   // The user's answer. Unknown or answered requests are ignored.
   void Resolve(const std::string& request_id, bool accepted);
-  // A window that was asking went: its prompts are cancelled, as closing
-  // Chrome's dialog would.
-  void HostGone(const NativeHost* host);
+  // A window session that was asking went: its prompts are cancelled, as
+  // closing Chrome's dialog would.
+  void SessionGone(const HostSession* session);
 
   // The JS ExtensionInstallPrompt for |prompt|, with |request_id|.
   static base::DictValue Describe(const std::string& request_id,
@@ -61,7 +61,7 @@ class InstallPrompts {
     ~Pending();
     ExtensionInstallPrompt::DoneCallback done;
     base::WeakPtr<Profile> profile;
-    base::WeakPtr<NativeHost> host;
+    base::WeakPtr<HostSession> session;
   };
 
   InstallPrompts();

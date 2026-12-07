@@ -11,6 +11,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/content_blocker.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/native_host.h"
 #include "chrome/browser/bay/webui/page_services.h"
 #include "chrome/browser/bay/webui/page_media_events.h"
@@ -129,9 +130,13 @@ void TabObserver::EnsureObservers() {
     media_events_ = std::make_unique<PageMediaEvents>(
         web_contents(), base::BindRepeating(&TabObserver::Emit,
                                             base::Unretained(this)));
-  // These are UI interactions, not replayable coordinator facts. One sink
-  // per mounted lease prevents the popup list from receiving duplicates.
-  if (!facts_ && !interaction_events_)
+  // These are UI interactions, not replayable WebUI coordinator facts. One sink
+  // per mounted lease prevents the popup list from receiving duplicates; when
+  // no WebUI document is running (GPUI host), the broker's observer is the only
+  // observer for the page.
+  const bool view_events =
+      !facts_ || (!AppRuntime::GetIfStarted() && !HostSession::HasPageViewSink());
+  if (view_events && !interaction_events_)
     interaction_events_ = std::make_unique<PageInteractionEvents>(
         web_contents(), base::BindRepeating(&TabObserver::Emit,
                                             base::Unretained(this)));
@@ -220,13 +225,17 @@ void TabObserver::State() {
     if (discarded_)
       Emit("onDiscarded", base::DictValue().Set(
           "url", web_contents()->GetLastCommittedURL().spec()));
-    if (!facts_)
+    const bool view_events =
+        !facts_ ||
+        (!AppRuntime::GetIfStarted() && !HostSession::HasPageViewSink());
+    if (view_events)
       PageLifecycleEvents::Replay(web_contents());
     if (interaction_events_)
       interaction_events_->State();
     // Prompt controllers follow the page while it changes window or mount.
-    // Only the mounted view receives sensitive display fields.
-    if (!facts_) {
+    // Only the mounted view (or browser-owned GPUI runtime) receives sensitive
+    // display fields.
+    if (view_events) {
       PageMessageEvents::Replay(web_contents(), base::BindRepeating(
           &TabObserver::Emit, base::Unretained(this)));
       if (auto password = FormPrompts::Password(web_contents()))

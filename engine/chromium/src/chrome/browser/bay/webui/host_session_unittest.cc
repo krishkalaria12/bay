@@ -18,6 +18,7 @@
 #include "base/test/test_future.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/desktop_services.h"
+#include "chrome/browser/bay/webui/install_prompts.h"
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
@@ -568,6 +569,18 @@ TEST_F(HostSessionTest, EventAndHostInfoCallbacksMayDestroyTheirSession) {
       base::BindLambdaForTesting([&] { session_.reset(); }));
   session_->PublishHostInfo();
   EXPECT_FALSE(session_);
+}
+
+TEST_F(HostSessionTest, PageViewSinkTracksWebUIOwnership) {
+  EXPECT_FALSE(HostSession::HasPageViewSink());
+  EXPECT_FALSE(session_->ShowsPage(nullptr));
+  HostSession::SetPageViewSink(base::BindLambdaForTesting(
+      [](content::WebContents*, const char*, base::DictValue) {
+        return false;
+      }));
+  EXPECT_TRUE(HostSession::HasPageViewSink());
+  HostSession::SetPageViewSink({});
+  EXPECT_FALSE(HostSession::HasPageViewSink());
 }
 
 }  // namespace bay

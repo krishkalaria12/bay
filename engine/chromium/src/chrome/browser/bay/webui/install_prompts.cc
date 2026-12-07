@@ -106,14 +106,14 @@ bool InstallPrompts::Handle(Profile* profile,
       parent ? sessions::SessionTabHelper::IdForTab(parent).id() : 0;
   // The event reaches the window asynchronously: the prompt is held before its
   // answer can come.
-  auto host =
+  auto session =
       self.sink_.Run(parent, Describe(request_id, profile, browser_id, prompt));
-  if (!host)
+  if (!session)
     return false;
   Pending pending;
   pending.done = std::move(*done);
   pending.profile = profile->GetWeakPtr();
-  pending.host = std::move(host);
+  pending.session = std::move(session);
   self.pending_[request_id] = std::move(pending);
   return true;
 }
@@ -122,10 +122,10 @@ void InstallPrompts::Resolve(const std::string& request_id, bool accepted) {
   Finish(request_id, accepted);
 }
 
-void InstallPrompts::HostGone(const NativeHost* host) {
+void InstallPrompts::SessionGone(const HostSession* session) {
   std::vector<std::string> cancelled;
   for (const auto& [id, pending] : pending_) {
-    if (!pending.host || pending.host.get() == host)
+    if (!pending.session || pending.session.get() == session)
       cancelled.push_back(id);
   }
   for (const auto& id : cancelled)

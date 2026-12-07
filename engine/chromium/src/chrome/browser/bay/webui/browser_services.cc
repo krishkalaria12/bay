@@ -19,9 +19,12 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/device_choosers.h"
+#include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/install_prompts.h"
+#include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
@@ -686,17 +689,26 @@ bool BrowserServices::DispatchChromeUI(const std::string& method,
         Failure("route_unavailable", "The cast route no longer exists"));
     return true;
   }
-  if (!context_.window()) {
+  const bool allow_coordinator_tab = !context_.is_window() &&
+                                     !AppRuntime::GetIfStarted() &&
+                                     !HostSession::HasPageViewSink();
+  if (!context_.window() && !allow_coordinator_tab) {
     std::move(response).Run(Failure(
         "window_required", "This tab operation requires a window host"));
     return true;
   }
   const auto* browser_id = At(args, 0);
-  auto* contents =
-      browser_id && browser_id->is_int()
-          ? WindowRegistry::Get().FindTab(context_.window(),
-                                          browser_id->GetInt())
-          : nullptr;
+  content::WebContents* contents = nullptr;
+  if (browser_id && browser_id->is_int()) {
+    if (context_.window()) {
+      contents = WindowRegistry::Get().FindTab(context_.window(),
+                                               browser_id->GetInt());
+    } else if (auto* candidate =
+                   TabBroker::Get().ContentsForBrowserId(browser_id->GetInt());
+               candidate && WindowRegistry::Get().HoldsTab(candidate)) {
+      contents = candidate;
+    }
+  }
   if (!contents) {
     std::move(response).Run(
         Failure("tab_unavailable", "This window does not own that tab"));
