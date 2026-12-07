@@ -54,6 +54,7 @@ inline constexpr Method methods[] = {
   {"BayShell", "setWindowCaption", true, 2, 2},
   {"BayShell", "setAppearance", true, 1, 1},
   {"BayShell", "isDarkAppearance", true, 0, 0},
+  {"BayShell", "accessibilityPreferences", true, 0, 0},
   {"BayShell", "setMenuState", true, 1, 1},
   {"BayShell", "setKeyShortcuts", true, 1, 1},
   {"BayShell", "focusSidebarRow", true, 2, 2},

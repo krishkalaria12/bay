@@ -20,6 +20,7 @@
 #include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
+#include "chrome/browser/bay/webui/shell_accessibility.h"
 #include "chrome/browser/bay/webui/shell_appearance.h"
 #include "chrome/browser/bay/webui/shell_ui.h"
 #include "chrome/browser/browser_process.h"
@@ -116,6 +117,7 @@ DesktopServices::DesktopServices(HostContext context,
       changed_(std::move(changed)) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   keychain_ = std::make_unique<Keychain>(context_);
+  accessibility_ = std::make_unique<ShellAccessibility>();
   appearance_ = std::make_unique<ShellAppearance>(context_);
   shell_ui_ = std::make_unique<ShellUI>();
   file_drop_ = std::make_unique<LocalFileDrop>();
@@ -155,6 +157,7 @@ DesktopServices::~DesktopServices() {
   file_drop_.reset();
   shell_ui_.reset();
   appearance_.reset();
+  accessibility_.reset();
   keychain_.reset();
 #endif
 #if BUILDFLAG(IS_WIN)
@@ -241,6 +244,21 @@ void DesktopServices::SetConnected(bool connected) {
                       },
                       events_)
                 : ShellAppearance::EventSink());
+  accessibility_->SetEventSink(
+      connected
+          ? base::BindRepeating(
+                [](EventSink events, bool reduce_motion,
+                   bool increase_contrast) {
+                  events.Run(
+                      "BayShell", "onAppEvent",
+                      base::Value(
+                          base::DictValue()
+                              .Set("type", "accessibility")
+                              .Set("reduceMotion", reduce_motion)
+                              .Set("increaseContrast", increase_contrast)));
+                },
+                events_)
+          : ShellAccessibility::EventSink());
 #if BUILDFLAG(IS_LINUX)
   button_layout_->SetEventSink(
       connected ? base::BindRepeating(
@@ -299,6 +317,8 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
       methods.Append(std::move(value));
   }
   for (auto& value : Keychain::SupportedMethods())
+    methods.Append(std::move(value));
+  for (auto& value : ShellAccessibility::SupportedMethods())
     methods.Append(std::move(value));
   for (const auto& module : data::ModuleNames())
     for (const auto& method : data::MethodNames(module))
@@ -434,6 +454,8 @@ bool DesktopServices::DispatchImpl(const std::string& module,
     return shared_folders_->Dispatch(module, method, args, response);
   }
   if (keychain_->Dispatch(module, method, args, response))
+    return true;
+  if (ShellAccessibility::Dispatch(module, method, args, response))
     return true;
 #endif
 #if BUILDFLAG(IS_LINUX)

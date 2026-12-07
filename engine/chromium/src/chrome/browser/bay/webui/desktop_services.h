@@ -26,6 +26,7 @@ class LocalFileDrop;
 class SharedFolders;
 class PlatformServices;
 class SecretStorage;
+class ShellAccessibility;
 class ShellAppearance;
 class ShellFiles;
 class ShellUI;
@@ -105,6 +106,7 @@ class DesktopServices final {
   std::map<uint64_t, Response> pending_;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   std::unique_ptr<Keychain> keychain_;
+  std::unique_ptr<ShellAccessibility> accessibility_;
   std::unique_ptr<ShellAppearance> appearance_;
   std::unique_ptr<ShellUI> shell_ui_;
   std::unique_ptr<SharedFolders> shared_folders_;

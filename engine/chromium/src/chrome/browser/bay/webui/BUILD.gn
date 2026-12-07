@@ -258,6 +258,7 @@ source_set("impl") {
     deps += [
       ":keychain",
       ":notifications",
+      ":shell_accessibility",
       ":shell_appearance",
       ":shell_files",
       "//cc/paint",
@@ -471,6 +472,23 @@ if (is_linux) {
       "//content/test:test_support",
       "//testing/gtest",
       "//ui/base/clipboard:clipboard_test_support",
+    ]
+  }
+}
+
+if (is_win || is_linux) {
+  source_set("shell_accessibility") {
+    sources = [
+      "shell_accessibility.cc",
+      "shell_accessibility.h",
+    ]
+    deps = [
+      "//ui/color:color_provider_key",
+      "//ui/gfx/animation",
+    ]
+    public_deps = [
+      "//base",
+      "//ui/native_theme",
     ]
   }
 }

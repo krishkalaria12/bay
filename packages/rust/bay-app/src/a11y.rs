@@ -28,10 +28,20 @@ fn publish(value: &Value, cx: &mut App) {
 
 pub fn start(cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded();
+    let initial_to = to.clone();
     services::subscribe("accessibility", move |_, value| {
         let _ = to.unbounded_send(value);
     });
-    publish(&services::ask("accessibility.start", &json!({})), cx);
+    let initial = services::ask("accessibility.start", &json!({}));
+    if !initial.is_null() {
+        publish(&initial, cx);
+    } else {
+        services::call("accessibility.start", &json!({}), move |value| {
+            if !value.is_null() {
+                let _ = initial_to.unbounded_send(value);
+            }
+        });
+    }
     cx.spawn(async move |cx| {
         while let Some(value) = changes.next().await {
             if !OVERRIDE.with(Cell::get) {
@@ -54,7 +64,17 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
         }
         Some("resetPreferences") => {
             OVERRIDE.with(|overridden| overridden.set(false));
-            publish(&services::ask("accessibility.start", &json!({})), cx);
+            let value = services::ask("accessibility.start", &json!({}));
+            if !value.is_null() {
+                publish(&value, cx);
+            } else {
+                let async_cx = cx.to_async();
+                services::call("accessibility.start", &json!({}), move |value| {
+                    if !value.is_null() && !OVERRIDE.with(Cell::get) {
+                        async_cx.update(|cx| publish(&value, cx));
+                    }
+                });
+            }
         }
         _ => {}
     }

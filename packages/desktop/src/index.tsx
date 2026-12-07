@@ -203,6 +203,7 @@ export type AppEvent =
   | { type: "willQuit" }
   | { type: "quitCancelled" }
   | { type: "appearance"; dark: boolean }
+  | { type: "accessibility"; reduceMotion: boolean; increaseContrast: boolean }
   | { type: "windowButtonLayout"; layout: WindowButtonLayout }
   | { type: "quitWarningSuppressed" }
   | { type: "resignActive" }
@@ -338,6 +339,7 @@ const Shell = requireNativeModule<{
   setWindowCaption?(id: string, caption: WindowCaption): Promise<void>;
   setAppearance(mode: "auto" | "light" | "dark"): Promise<void>;
   isDarkAppearance(): Promise<boolean>;
+  accessibilityPreferences?(): Promise<{ reduceMotion: boolean; increaseContrast: boolean }>;
   setMenuState(state: Omit<MenuState, MenuBookmarkKey>): Promise<void>;
   setKeyShortcuts?(shortcuts: KeyShortcut[]): Promise<void>;
   focusSidebarRow?(windowId: string, tag: number): Promise<void>;

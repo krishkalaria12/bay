@@ -67,7 +67,7 @@ impl Capabilities {
         app_icon: false,
         haptics: false,
         recovery_kit_pdf: false,
-        accessibility_state: false,
+        accessibility_state: true,
         little_bay_global: false,
     };
     /// Commands whose native requirements exist under this capability set.

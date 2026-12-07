@@ -1,3 +1,7 @@
+#[allow(dead_code)]
+#[path = "../src/platform/capabilities.rs"]
+mod capabilities;
+
 #[path = "../src/platform/services/routes.rs"]
 mod routes;
 
@@ -51,6 +55,7 @@ fn routed_calls_match_the_chromium_contract_and_argument_count() {
         );
     };
     for verb in [
+        "accessibility.start",
         "notifications.permission",
         "notifications.request",
         "notifications.post",
@@ -96,4 +101,43 @@ fn routed_calls_match_the_chromium_contract_and_argument_count() {
         check(&call);
         check(&next);
     }
+}
+
+#[test]
+fn accessibility_preferences_are_routed_and_enabled_on_chromium_desktop() {
+    use routes::{HostCall, HostEvent, Reply, Route};
+    use serde_json::json;
+
+    const {
+        assert!(capabilities::Capabilities::CHROMIUM_DESKTOP.accessibility_state);
+    }
+    assert_eq!(
+        routes::route("accessibility.start", &json!({})),
+        Route::Host {
+            call: HostCall {
+                module: "BayShell",
+                method: "accessibilityPreferences",
+                args: json!([]),
+            },
+            reply: Reply::Answer,
+        }
+    );
+    assert_eq!(routes::event_modules("accessibility"), ["BayShell"]);
+    let event = json!({
+        "type": "accessibility",
+        "reduceMotion": true,
+        "increaseContrast": true,
+    });
+    assert_eq!(
+        routes::host_event("BayShell", "onAppEvent", event.clone()),
+        Some(HostEvent::Deliver("accessibility.changed", event))
+    );
+    assert_eq!(
+        routes::host_event(
+            "BayShell",
+            "onAppEvent",
+            json!({"type": "appearance", "dark": false}),
+        ),
+        None
+    );
 }

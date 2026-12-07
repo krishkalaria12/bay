@@ -103,6 +103,8 @@ pub fn route(verb: &str, args: &Value) -> Route {
         "import.begin" | "import.list" | "import.chooseFile" | "import.read" | "import.write"
         | "import.unlock" | "import.forget" | "import.extensions" | "import.extension"
         | "import.debug" => Route::Import,
+        "accessibility.start" => host("BayShell", "accessibilityPreferences", json!([])),
+
         // Registering a native notification sink still needs extraction from NativeHost.
         "notifications.start" => Route::Unsupported,
         "notifications.permission" => host("BayApp", "notificationPermission", json!([])),
@@ -425,6 +427,7 @@ pub fn extension_call(method: &str, profile: &str, args: &Value) -> Option<HostC
 /// The host modules whose events an app area hears.
 pub fn event_modules(area: &str) -> &'static [&'static str] {
     match area {
+        "accessibility" => &["BayShell"],
         "notifications" | "updater" => &["BayApp"],
         "sharing" => &["BaySharedFolders"],
         "engine" => &["BayCEF"],
@@ -445,6 +448,9 @@ pub enum HostEvent {
 /// Translates the host's `event` from `module`; None for events no app area hears.
 pub fn host_event(module: &str, event: &str, payload: Value) -> Option<HostEvent> {
     Some(match (module, event) {
+        ("BayShell", "onAppEvent") if payload["type"] == "accessibility" => {
+            HostEvent::Deliver("accessibility.changed", payload)
+        }
         ("BayImport", "onImportEvent") => HostEvent::Deliver("import.progress", payload),
         ("BayCEF", "onTabStrip") => HostEvent::Deliver("engine.tabStrip", payload),
         ("BayApp", "onNotificationResponse") => {
@@ -759,6 +765,36 @@ mod tests {
         assert_eq!(area("notifications.response"), "notifications");
         assert_eq!(event_modules("updater"), ["BayApp"]);
         assert!(event_modules("translate").is_empty());
+    }
+
+    #[test]
+    fn accessibility_preferences_route_and_adapt_app_events() {
+        assert_eq!(
+            route("accessibility.start", &json!({})),
+            Route::Host {
+                call: HostCall::new("BayShell", "accessibilityPreferences", json!([])),
+                reply: Reply::Answer,
+            }
+        );
+        assert_eq!(event_modules("accessibility"), ["BayShell"]);
+        let prefs = json!({
+            "type": "accessibility",
+            "reduceMotion": true,
+            "increaseContrast": false,
+        });
+        assert_eq!(
+            host_event("BayShell", "onAppEvent", prefs.clone()),
+            Some(HostEvent::Deliver("accessibility.changed", prefs))
+        );
+        assert_eq!(
+            host_event(
+                "BayShell",
+                "onAppEvent",
+                json!({"type": "appearance", "dark": true}),
+            ),
+            None
+        );
+        assert_eq!(area("accessibility.changed"), "accessibility");
     }
     #[test]
     fn reconnect_distinguishes_native_grants_cancellation_and_invalid_replies() {
