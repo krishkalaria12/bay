@@ -126,6 +126,10 @@ launch_failed() {
       echo "==> $report" >&2
       head -n 120 "$report" >&2
     done
+  # A runner's memory pressure takes an app without a crash report (jetsam); the log is where that shows.
+  echo "==> Kills and memory pressure" >&2
+  log show --last 10m --style compact --predicate 'eventMessage CONTAINS "jetsam" OR eventMessage CONTAINS "Bay.app"' 2>/dev/null \
+    | tail -n 20 >&2 || true
   die "$1"
 }
 
@@ -134,6 +138,22 @@ launch_check() {
   # Running the app must leave its bundle as signed: anything written into it breaks the signature (Chrome indexing
   # an extension's rulesets next to it did, in 0.1.0). Launch it hidden with a throwaway data dir, wait for the content
   # blocker to block an ad request, quit, verify again.
+  #
+  # A cold machine can take the app in its first seconds while Chrome starts: on a runner it went with no crash report
+  # and nothing left to read, and the same build launched and answered a minute later. A launch that dies is made
+  # again before the app is called broken (a changed bundle, which is not about timing, still fails at once).
+  for attempt in 1 2 3; do
+    if launch_attempt; then
+      echo "Launch check passed: $app"
+      return 0
+    fi
+    echo "==> No launch on attempt $attempt: $failure (DevTools ${devtools_port:-never}, asked ${check_port:-none})" >&2
+    if [ "$attempt" -lt 3 ]; then sleep 15; fi
+  done
+  launch_failed "$failure"
+}
+
+launch_attempt() {
   check_data="$(mktemp -d "${TMPDIR:-/tmp}/nn-release.XXXXXX")"
   # pgrep matches the command line as a regex, and a path can be a symlink (macOS's /tmp is /private/tmp) or carry a
   # metacharacter: match the app's path anywhere in it instead of anchoring at the start.
@@ -157,18 +177,18 @@ launch_check() {
     ps -E -ww -o command= -p "$p" 2>/dev/null | grep -qF "BAY_DATA_DIR=$check_data" && { pid="$p"; break; }
   done
   [ -n "$pid" ] || pid="$(comm -13 <(echo "$before") <(pgrep -f "$app/Contents/MacOS/Bay" | sort || true) | head -1)"
-  [ -n "$pid" ] || launch_failed "the app didn't start (or quit)"
+  [ -n "$pid" ] || { failure="the app didn't start (or quit)"; return 1; }
   kill -TERM "$pid"
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -KILL "$pid" 2>/dev/null || true
   codesign --verify --deep --strict "$app" || die "running the app changed its bundle"
-  [ "$blocker_ok" = 1 ] || launch_failed "the content blocker wasn't blocking in the exported app (90 s)"
+  [ "$blocker_ok" = 1 ] || { failure="the content blocker wasn't blocking in the exported app (90 s)"; return 1; }
   rm -rf "$check_data" "$check_data.start" "$check_log"
+  return 0
 }
 if [ "$phase" = check ]; then
   [ -d "$app" ] || die "no $app: run --phase sign first"
   launch_check
-  echo "Launch check passed: $app"
   exit 0
 fi
 

@@ -109,7 +109,11 @@ jobs:
             sleep 2
           }
           probe open
-          probe exec
+          probe open
+          probe open
+          probe open
+          probe open
+          probe open
           echo "== Gatekeeper"; spctl -a -vvv "$app" 2>&1 | head -5
           echo "== Entitlements"; codesign -d --entitlements - --xml "$app" 2>/dev/null | head -60
           echo "== Reports"; ls -lt "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports 2>/dev/null | head -20
