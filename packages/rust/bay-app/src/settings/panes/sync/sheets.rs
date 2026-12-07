@@ -201,33 +201,39 @@ fn kit_sheet(
         .when_some(preview, |d, image| {
             d.child(gpui::img(image).w(px(168.)).h(px(217.)))
         });
-    let more = sheet_button(
+    let more = probe::track(
         "sync-kit-more",
-        "Other Options",
-        Kind::Plain,
-        true,
-        theme,
-        cx,
-        |view, cx| {
-            let items = [
-                MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
-                MenuItem::action("share", "Share…")
-                    .symbol("square.and.arrow.up")
-                    .enabled(
-                        crate::platform::capabilities::CURRENT.share_sheet
-                            && crate::platform::capabilities::CURRENT.recovery_kit_pdf,
-                    ),
-                MenuItem::separator(),
-                MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
-            ];
-            match show_menu(&items).as_deref() {
-                Some("copy") => crate::sync::kit::copy_kit(cx),
-                Some("share") => crate::sync::kit::share_kit(cx),
-                Some("text") => save_kit(view, true, cx),
-                _ => {}
-            }
-        },
-    );
+        kit::button("sync-kit-more", "Other Options", Kind::Plain, true, theme),
+    )
+    .on_click(cx.listener(|_, _, window, cx| {
+        let items = [
+            MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
+            MenuItem::action("share", "Share…")
+                .symbol("square.and.arrow.up")
+                .enabled(
+                    crate::platform::capabilities::CURRENT.share_sheet
+                        && crate::platform::capabilities::CURRENT.recovery_kit_pdf,
+                ),
+            MenuItem::separator(),
+            MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
+        ];
+        let this = cx.weak_entity();
+        crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
+            let Ok(choice) = answer else { return };
+            let _ = this.update(cx, |view, cx| {
+                if !matches!(view.pane_state.sync_sheet, Some(SyncSheet::Kit { .. })) {
+                    return;
+                };
+                match choice.as_deref() {
+                    Some("copy") => crate::sync::kit::copy_kit(cx),
+                    Some("share") => crate::sync::kit::share_kit(cx),
+                    Some("text") => save_kit(view, true, cx),
+                    _ => {}
+                }
+            });
+        });
+    }))
+    .into_any_element();
     vec![
         div()
             .flex()

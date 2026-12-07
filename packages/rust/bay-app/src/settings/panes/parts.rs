@@ -4,7 +4,7 @@
 
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
@@ -183,6 +183,7 @@ pub fn pop_up_control(
     theme: &Theme,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let chosen = std::rc::Rc::new(chosen);
     let shown = options
         .iter()
         .find_map(|c| match c {
@@ -194,7 +195,7 @@ pub fn pop_up_control(
     crate::settings::controls::pop_up_enabled(id.into(), &shown, min_width, !disabled, theme)
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
-            d.on_click(move |_, _, cx| {
+            d.on_click(move |_, window, cx| {
                 let items: Vec<MenuItem> = options
                     .iter()
                     .map(|c| match c {
@@ -204,9 +205,14 @@ pub fn pop_up_control(
                         Choice::Separator => MenuItem::separator(),
                     })
                     .collect();
-                if let Some(choice) = show_menu(&items).filter(|c| *c != current) {
-                    chosen(&choice, cx);
-                }
+                let (chosen, current) = (chosen.clone(), current.clone());
+                crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                    if let Ok(Some(choice)) = answer
+                        && choice != current
+                    {
+                        chosen(&choice, cx);
+                    }
+                });
             })
         })
 }

@@ -7,7 +7,7 @@ use base64::Engine as _;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, Image, ImageFormat, InteractiveElement,
     IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
@@ -132,20 +132,26 @@ pub fn pop_up(
     theme: &Theme,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> AnyElement {
+    let chosen = std::rc::Rc::new(chosen);
     let shown = options
         .iter()
         .find(|(v, _)| v == current)
         .map_or(String::new(), |(_, t)| t.clone());
     let current = current.to_owned();
     crate::settings::controls::pop_up(id, &shown, min_width, theme)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             let items: Vec<MenuItem> = options
                 .iter()
                 .map(|(v, t)| MenuItem::action(v.clone(), t.clone()).checked(*v == current))
                 .collect();
-            if let Some(choice) = show_menu(&items).filter(|c| *c != current) {
-                chosen(&choice, cx);
-            }
+            let (chosen, current) = (chosen.clone(), current.clone());
+            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                if let Ok(Some(choice)) = answer
+                    && choice != current
+                {
+                    chosen(&choice, cx);
+                }
+            });
         })
         .into_any_element()
 }

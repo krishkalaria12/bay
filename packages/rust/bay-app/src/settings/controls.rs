@@ -3,7 +3,7 @@
 
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -448,6 +448,7 @@ pub fn pop_up_row(
     min_width: f32,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> AnyElement {
+    let chosen = std::rc::Rc::new(chosen);
     let shown = options
         .iter()
         .find(|(v, _)| *v == current)
@@ -464,14 +465,19 @@ pub fn pop_up_row(
     .when_some(description, |d, hint| {
         d.aria_description(SharedString::from(hint.to_owned()))
     })
-    .on_click(move |_, _, cx| {
+    .on_click(move |_, window, cx| {
         let items: Vec<MenuItem> = options
             .iter()
             .map(|(v, t)| MenuItem::action(*v, *t).checked(*v == current))
             .collect();
-        if let Some(choice) = show_menu(&items).filter(|c| *c != current) {
-            chosen(&choice, cx);
-        }
+        let (chosen, current) = (chosen.clone(), current.clone());
+        crate::platform::menus::show(window, items, cx, move |answer, cx| {
+            if let Ok(Some(choice)) = answer
+                && choice != current
+            {
+                chosen(&choice, cx);
+            }
+        });
     })
     .into_any_element();
     row(theme, title, description, Some(control))

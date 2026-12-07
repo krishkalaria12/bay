@@ -78,7 +78,7 @@ pub(super) fn spaces(
     let picker = {
         let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
         crate::settings::controls::pop_up("default-space", &default_name, 160., theme)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
                     .map(|(id, name, ..)| {
@@ -86,9 +86,14 @@ pub(super) fn spaces(
                             .checked(*id == default)
                     })
                     .collect();
-                if let Some(id) = bay_widgets::show_menu(&items) {
-                    update_store(&shell, cx, |b| b.set_default_space(&id));
-                }
+                let weak = shell.downgrade();
+                crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                    let Ok(Some(id)) = answer else { return };
+                    let Some(shell) = weak.upgrade() else { return };
+                    if shell.read(cx).store.spaces.contains_key(&id) {
+                        update_store(&shell, cx, |b| b.set_default_space(&id));
+                    }
+                });
             })
             .into_any_element()
     };
@@ -150,7 +155,7 @@ pub(super) fn spaces(
                 }))
                 .on_mouse_down(
                     gpui::MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |_, _, window, cx| {
                         let only = shell_menu.read(cx).store.space_order.len() <= 1;
                         let items = [
                             bay_widgets::MenuItem::action("details", "Show Space Details"),
@@ -159,17 +164,37 @@ pub(super) fn spaces(
                             bay_widgets::MenuItem::separator(),
                             bay_widgets::MenuItem::action("delete", "Delete Space…").enabled(!only),
                         ];
-                        match bay_widgets::show_menu(&items).as_deref() {
-                            Some("details") => this.nav.go("spaces", Some(&menu_id)),
-                            Some("default") => {
-                                update_store(&shell_menu, cx, |b| b.set_default_space(&menu_id))
-                            }
-                            Some("delete") => {
-                                crate::prompts::delete_space(&this.shell, SETTINGS, &menu_id, cx);
-                            }
-                            _ => {}
-                        }
-                        cx.notify();
+                        let this = cx.weak_entity();
+                        let menu_id = menu_id.clone();
+                        crate::platform::menus::show(
+                            window,
+                            items.into(),
+                            cx,
+                            move |answer, cx| {
+                                let Ok(choice) = answer else { return };
+                                let _ = this.update(cx, |this, cx| {
+                                    if !this.shell.read(cx).store.spaces.contains_key(&menu_id) {
+                                        return;
+                                    };
+                                    match choice.as_deref() {
+                                        Some("details") => this.nav.go("spaces", Some(&menu_id)),
+                                        Some("default") => update_store(&this.shell, cx, |b| {
+                                            b.set_default_space(&menu_id)
+                                        }),
+                                        Some("delete") => {
+                                            crate::prompts::delete_space(
+                                                &this.shell,
+                                                SETTINGS,
+                                                &menu_id,
+                                                cx,
+                                            );
+                                        }
+                                        _ => {}
+                                    }
+                                    cx.notify();
+                                });
+                            },
+                        );
                     }),
                 )
                 .child(

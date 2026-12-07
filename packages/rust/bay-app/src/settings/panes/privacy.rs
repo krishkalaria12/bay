@@ -8,8 +8,8 @@ use bay_runtime::settings_panes::privacy::{
 use bay_runtime::settings_panes::without_scheme;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
+use bay_widgets::MenuItem;
 use bay_widgets::text_input::{TextInput, TextSubmitted};
-use bay_widgets::{MenuItem, show_menu};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -562,20 +562,26 @@ fn secure_dns(
                         .chain([MenuItem::action(v, t).checked(v == choice)])
                 })
                 .collect();
-            let Some(next) = show_menu(&items).filter(|c| *c != choice) else {
-                return;
-            };
-            let current = current.clone();
-            let _ = this.update(cx, |this, cx| match next.as_str() {
-                "off" | "automatic" => apply_dns(this, &next, "", cx),
-                "nextdns" | "custom" => {
-                    open_dns_sheet(this, next == "nextdns", current, window, cx)
-                }
-                provider => {
-                    if let Some(t) = model::provider_template(provider) {
-                        apply_dns(this, "secure", t, cx);
-                    }
-                }
+            let origin = window.window_handle();
+            let (this, current, choice) = (this.clone(), current.clone(), choice.clone());
+            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                let Ok(selection) = answer else { return };
+                let _ = origin.update(cx, |_, window, cx| {
+                    let Some(next) = selection.filter(|c| *c != choice) else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| match next.as_str() {
+                        "off" | "automatic" => apply_dns(this, &next, "", cx),
+                        "nextdns" | "custom" => {
+                            open_dns_sheet(this, next == "nextdns", current, window, cx)
+                        }
+                        provider => {
+                            if let Some(t) = model::provider_template(provider) {
+                                apply_dns(this, "secure", t, cx);
+                            }
+                        }
+                    });
+                });
             });
         });
     }

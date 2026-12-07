@@ -9,7 +9,7 @@ use bay_runtime::import_flow::{
 };
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnimationExt, AppContext, Focusable};
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
@@ -237,16 +237,26 @@ impl ImportWindow {
                     .child("Import into"),
             )
             .child(
-                pop_up("import-target", &current, 130., theme).on_click(move |_, _, cx| {
+                pop_up("import-target", &current, 130., theme).on_click(move |_, window, cx| {
                     let items: Vec<MenuItem> = spaces
                         .iter()
                         .map(|(id, name)| {
                             MenuItem::action(id.clone(), name.clone()).checked(*id == target)
                         })
                         .collect();
-                    if let Some(id) = show_menu(&items) {
-                        flow.update(cx, |f, cx| f.set_target(&id, cx));
-                    }
+                    let step = flow.read(cx).step;
+                    let flow = flow.downgrade();
+                    crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                        if let Ok(Some(id)) = answer {
+                            let _ = flow.update(cx, |f, cx| {
+                                if f.step == step
+                                    && f.shell().read(cx).store.spaces.contains_key(&id)
+                                {
+                                    f.set_target(&id, cx);
+                                }
+                            });
+                        }
+                    });
                 }),
             )
             .into_any_element()

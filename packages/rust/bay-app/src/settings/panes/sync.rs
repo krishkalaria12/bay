@@ -16,10 +16,10 @@ use bay_sync_engine::{FolderInfo, PhraseOutcome, SyncStatus, SyncUi};
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, Context, Entity, Image, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use super::kit::{self, Kind};
@@ -380,17 +380,26 @@ fn off(
             .gap(px(12.))
             .child(
                 kit::button("sync-other", "Other Options", Kind::Plain, true, theme).on_click(
-                    cx.listener(move |view, _, _, cx| {
+                    cx.listener(move |_, _, window, cx| {
                         let items = [
                             MenuItem::action("new", "Set Up Without Another Device")
                                 .enabled(!no_icloud),
                             MenuItem::action("phrase", "Enter Recovery Phrase"),
                         ];
-                        match show_menu(&items).as_deref() {
-                            Some("new") => turn_on(view, cx),
-                            Some("phrase") => show(view, "phrase", cx),
-                            _ => {}
-                        }
+                        let this = cx.weak_entity();
+                        crate::platform::menus::show(
+                            window,
+                            items.into(),
+                            cx,
+                            move |answer, cx| {
+                                let Ok(choice) = answer else { return };
+                                let _ = this.update(cx, |view, cx| match choice.as_deref() {
+                                    Some("new") => turn_on(view, cx),
+                                    Some("phrase") => show(view, "phrase", cx),
+                                    _ => {}
+                                });
+                            },
+                        );
                     }),
                 ),
             )
@@ -471,7 +480,7 @@ fn off(
 
 // MARK: On
 
-fn advanced(info_exists: bool, view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+fn advanced(info_exists: bool, window: &Window, cx: &mut Context<SettingsWindow>) {
     let items = [
         MenuItem::action("kit", "Save Recovery Kit…").symbol("arrow.down.doc"),
         MenuItem::action("copy", "Copy Recovery Code").symbol("doc.on.doc"),
@@ -483,21 +492,25 @@ fn advanced(info_exists: bool, view: &mut SettingsWindow, cx: &mut Context<Setti
         MenuItem::separator(),
         MenuItem::action("stop", "Stop Syncing…").symbol("xmark.circle"),
     ];
-    match show_menu(&items).as_deref() {
-        Some("kit") => show(view, "kit", cx),
-        Some("copy") => crate::sync::kit::copy_words(cx),
-        Some("now") => {
-            if let Some(handle) = crate::sync::handle() {
-                drop(handle.sync_now());
+    let this = cx.weak_entity();
+    crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let _ = this.update(cx, |view, cx| match choice.as_deref() {
+            Some("kit") => show(view, "kit", cx),
+            Some("copy") => crate::sync::kit::copy_words(cx),
+            Some("now") => {
+                if let Some(handle) = crate::sync::handle() {
+                    drop(handle.sync_now());
+                }
             }
-        }
-        Some("reveal") => {
-            let path = crate::sync::folder_info().path;
-            cx.reveal_path(std::path::Path::new(&path));
-        }
-        Some("stop") => show(view, "stop", cx),
-        _ => {}
-    }
+            Some("reveal") => {
+                let path = crate::sync::folder_info().path;
+                cx.reveal_path(std::path::Path::new(&path));
+            }
+            Some("stop") => show(view, "stop", cx),
+            _ => {}
+        });
+    });
 }
 
 fn on(
@@ -532,7 +545,7 @@ fn on(
     };
     let buttons = div().flex().gap(px(12.)).child(first).child(
         kit::button("sync-advanced", "Advanced…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |view, _, _, cx| advanced(exists, view, cx))),
+            .on_click(cx.listener(move |_, _, window, cx| advanced(exists, window, cx))),
     );
     let mut out = vec![
         div()
