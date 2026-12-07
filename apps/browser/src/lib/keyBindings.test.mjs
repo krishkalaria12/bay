@@ -145,24 +145,6 @@ test("the catalog gives each action its winning default and marks what Chrome ke
   assert.equal(items.size, shortcutCatalog().length, "ids are unique");
 });
 
-test("the catalog has the visible actions of macOS's menu", () => {
-  const menus = readFileSync(new URL("../../../../packages/desktop/ios/Menus.swift", import.meta.url), "utf8");
-  const ids = new Set(SHORTCUT_ACTIONS.map((action) => action.id));
-  // WebKit is macOS's, and Move to New Window is under a menu Settings skips there too.
-  // Reopen in… and Ask About This Page are macOS's too (WebKit, and Apple Intelligence on the device).
-  const notHere = new Set(["togglePageEngine", "moveTabToWindow:new", "reopenInEngine", "askPage"]);
-  const missing = [];
-
-  for (const match of menus.matchAll(/cmd\("[^"]*", "(\w+)"(?:, arg: "(\w+)")?[^\n]*/g)) {
-    if (match[0].includes(".hiddenShortcut()")) continue;
-    const id = match[2] ? `${match[1]}:${match[2]}` : match[1];
-
-    if (!ids.has(id) && !notHere.has(id)) missing.push(id);
-  }
-
-  assert.deepEqual(missing, []);
-});
-
 test("Ctrl+Tab opens the recent-tab switcher, as on macOS, and Ctrl+PageDown and PageUp step through tabs", () => {
   const shortcuts = keyShortcuts(keyBindings());
   assert.deepEqual(

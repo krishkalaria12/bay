@@ -2,12 +2,9 @@
 
 The command is implemented in `packages/rust/bay-cli`. Release builds produce a standalone Rust executable.
 
-From this directory, `node bin/bay.mjs --help` runs the Rust command through Cargo. The source-tree `bin/bay.ts`
-entry also forwards to Rust for existing callers. Both launchers use the toolchain pinned in `packages/rust`.
+From this directory, `node bin/bay.mjs --help` runs the Rust command through Cargo using the toolchain pinned in `packages/rust`.
 
-Run `pnpm test` for Rust unit and integration tests, or `pnpm typecheck` for Cargo checks. The older TypeScript
-implementation remains as a behavior reference. `bun run test:reference` runs its suites, including CLI entry
-tests against the Rust launcher; `bun run typecheck:reference` checks that reference code.
+Run `npm test` for Rust unit and integration tests, or `npm run typecheck` for Cargo checks.
 
 ## Snippet runtime
 

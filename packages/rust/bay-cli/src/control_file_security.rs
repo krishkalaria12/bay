@@ -176,3 +176,57 @@ fn check_windows_acl(file: &std::fs::File) -> Result<(), String> {
 
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs::{File, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use tempfile::tempdir;
+
+    use super::check_control_file;
+
+    #[test]
+    fn accepts_owner_only_regular_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("cli-control.json");
+        std::fs::write(&path, r#"{"url":"ws://127.0.0.1:1","token":"secret"}"#).unwrap();
+        std::fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let file = File::open(&path).unwrap();
+        let meta = file.metadata().unwrap();
+        assert_eq!(check_control_file(&path, &meta, &file), Ok(()));
+    }
+
+    #[test]
+    fn rejects_world_or_group_readable_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("cli-control.json");
+        std::fs::write(&path, r#"{"url":"ws://127.0.0.1:1","token":"secret"}"#).unwrap();
+        std::fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        let file = File::open(&path).unwrap();
+        let meta = file.metadata().unwrap();
+        assert!(check_control_file(&path, &meta, &file).is_err());
+    }
+
+    #[test]
+    fn rejects_symlink_and_replaced_file() {
+        let dir = tempdir().unwrap();
+        let real = dir.path().join("real.json");
+        let link = dir.path().join("link.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, &link).unwrap();
+        let file = File::open(&link).unwrap();
+        let meta = file.metadata().unwrap();
+        assert!(check_control_file(&link, &meta, &file).is_err());
+
+        // Replacing the file between open and stat must fail the inode check.
+        let opened = File::open(&real).unwrap();
+        let opened_meta = opened.metadata().unwrap();
+        let replacement = dir.path().join("replacement.json");
+        std::fs::write(&replacement, "{}").unwrap();
+        std::fs::set_permissions(&replacement, Permissions::from_mode(0o600)).unwrap();
+        std::fs::rename(&replacement, &real).unwrap();
+        assert!(check_control_file(&real, &opened_meta, &opened).is_err());
+    }
+}

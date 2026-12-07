@@ -11,17 +11,6 @@
     "dev": "node bin/bay.mjs",
     "build": "bash scripts/build.sh",
     "test": "node scripts/cargo.mjs test --locked -p bay-cli",
-    "test:reference": "node scripts/cargo.mjs build --locked -p bay-cli --bin bay && bun test tests/",
-    "typecheck": "node scripts/cargo.mjs check --locked -p bay-cli --all-targets",
-    "typecheck:reference": "tsc -p ."
-  },
-  "dependencies": {
-    "@effect/platform-bun": "4.1.3",
-    "effect": "4.1.3",
-    "typescript": "~5.9.2",
-    "valibot": "^1.5.0"
-  },
-  "devDependencies": {
-    "bun-types": "1.3.14"
+    "typecheck": "node scripts/cargo.mjs check --locked -p bay-cli --all-targets"
   }
 }

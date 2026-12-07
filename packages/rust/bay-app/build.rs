@@ -32,9 +32,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BAY_DISTRIBUTION");
     let sparkle = std::env::var_os("SPARKLE_FRAMEWORK")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            manifest.join("../../../apps/browser/macos/Pods/Sparkle/Sparkle.framework")
-        });
+        .unwrap_or_else(|| manifest.join("../target/sparkle/Sparkle.framework"));
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
         && sparkle.join("Sparkle").is_file()
         && let Some(parent) = sparkle.parent()

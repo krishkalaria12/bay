@@ -177,7 +177,7 @@ fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
 fn sparkle_path(packages: &Path) -> PathBuf {
     env::var_os("SPARKLE_FRAMEWORK")
         .map(PathBuf::from)
-        .unwrap_or_else(|| packages.join("../apps/browser/macos/Pods/Sparkle/Sparkle.framework"))
+        .unwrap_or_else(|| packages.join("rust/target/sparkle/Sparkle.framework"))
 }
 
 /// Compiles the Swift library (swift/ and SHARED_SWIFT) and links it. The glue can call its `@objc` classes through
