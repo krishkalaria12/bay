@@ -224,6 +224,8 @@ source_set("impl") {
       "local_files.h",
       "native_file_drag.cc",
       "native_file_drag.h",
+      "shell_menu_keys.cc",
+      "shell_menu_keys.h",
       "shell_ui.cc",
       "shell_ui_options.cc",
       "window_key_rules.cc",
@@ -862,6 +864,41 @@ if (is_win || is_linux) {
         "//chrome/test:test_support_unit",
       ]
     }
+  }
+}
+
+if (is_win || is_linux) {
+  # Keys sent to a running Views menu, with only the sources the popup's key
+  # handling and the shared menu model need.
+  test("shell_menu_keys_unittests") {
+    sources = [
+      "//bay/core/nn_shell_menu.cc",
+      "//bay/core/nn_shell_menu.h",
+      "//ui/views/run_all_unittests_main.cc",
+      "shell_menu_keys.cc",
+      "shell_menu_keys.h",
+      "shell_menu_keys_unittest.cc",
+    ]
+    deps = [
+      "//base",
+      "//base/test:test_support",
+      "//bay/core:shell_menu_types",
+      "//cc/paint",
+      "//components/vector_icons",
+      "//mojo/core/embedder",
+      "//skia",
+      "//testing/gtest",
+      "//ui/aura",
+      "//ui/base",
+      "//ui/color",
+      "//ui/events",
+      "//ui/events:test_support",
+      "//ui/gfx",
+      "//ui/gfx/codec",
+      "//ui/menus",
+      "//ui/views",
+      "//ui/views:test_support",
+    ]
   }
 }
 

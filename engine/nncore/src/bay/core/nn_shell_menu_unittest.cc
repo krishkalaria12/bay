@@ -98,7 +98,11 @@ TEST(ShellMenuModelTest, HiddenEquivalentExecutesAndAlternateReplacesItsBase) {
   EXPECT_TRUE(menu.model().IsVisibleAt(0));
   EXPECT_FALSE(menu.model().IsVisibleAt(1));
   EXPECT_FALSE(menu.model().IsVisibleAt(2));
-  menu.SetModifiers(ui::EF_ALT_DOWN);
+  const int original_id = menu.model().GetCommandIdAt(0);
+  const int alternate_id = menu.model().GetCommandIdAt(1);
+  EXPECT_EQ(menu.ApplyModifiers(ui::EF_ALT_DOWN),
+            (std::map<int, bool>{{original_id, false}, {alternate_id, true}}));
+  EXPECT_TRUE(menu.ApplyModifiers(ui::EF_ALT_DOWN).empty());
   EXPECT_FALSE(menu.model().IsVisibleAt(0));
   EXPECT_TRUE(menu.model().IsVisibleAt(1));
   EXPECT_FALSE(menu.model().IsVisibleAt(2));

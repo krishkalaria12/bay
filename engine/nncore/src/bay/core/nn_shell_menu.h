@@ -55,7 +55,13 @@ class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
   std::vector<ui::Accelerator> Accelerators() const;
   // Changes every occurrence of an application command, including hidden ones.
   void Update(const base::DictValue& states);
+  // Shows the alternates these held modifiers reveal. Notifies the menu
+  // delegate, which rebuilds a Views menu: only while the menu isn't showing.
   void SetModifiers(int event_flags);
+  // The same without notifying. Returns each native ID whose visibility
+  // changed, with its new visibility, for a showing menu to apply in place: a
+  // rebuild would leave an open submenu and the selection on deleted items.
+  std::map<int, bool> ApplyModifiers(int event_flags);
   // Includes hidden shortcuts. First enabled occurrence wins a collision.
   bool ActivateAccelerator(const ui::Accelerator& accelerator);
   void DispatchSelection(const ShellMenuSelection& selection) const;

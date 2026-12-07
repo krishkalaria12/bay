@@ -524,6 +524,11 @@ bool ShellMenuModel::ActivateAccelerator(const ui::Accelerator& accelerator) {
 }
 
 void ShellMenuModel::SetModifiers(int flags) {
+  if (!ApplyModifiers(flags).empty() && model_.menu_model_delegate())
+    model_.menu_model_delegate()->OnMenuStructureChanged();
+}
+
+std::map<int, bool> ShellMenuModel::ApplyModifiers(int flags) {
   std::map<int, bool> replaced;
   std::map<int, bool> alternates;
   for (const auto& [id, command] : commands_) {
@@ -535,16 +540,16 @@ void ShellMenuModel::SetModifiers(int flags) {
     alternates[id] = visible;
     replaced[command.alternate_base] |= visible;
   }
-  bool changed = false;
+  std::map<int, bool> changed;
   for (const auto& [id, command] : commands_) {
     const bool visible =
         !command.item.hidden &&
         (command.item.alternate ? alternates[id] : !replaced[id]);
-    changed |= command.model->IsVisibleAt(command.index) != visible;
+    if (command.model->IsVisibleAt(command.index) != visible)
+      changed.emplace(id, visible);
     command.model->SetVisibleAt(command.index, visible);
   }
-  if (changed && model_.menu_model_delegate())
-    model_.menu_model_delegate()->OnMenuStructureChanged();
+  return changed;
 }
 
 void ShellMenuModel::Update(const base::DictValue& states) {

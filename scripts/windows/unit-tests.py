@@ -32,6 +32,7 @@ SHARED_TESTS = [
     "search_suggestions_policy_unittests",
     "shell_appearance_unittests",
     "shell_clipboard_unittests",
+    "shell_menu_keys_unittests",
     "shell_ui_options_unittests",
     "shortcut_recorder_unittests",
     "window_key_watch_unittests",

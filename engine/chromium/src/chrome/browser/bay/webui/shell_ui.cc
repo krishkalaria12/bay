@@ -20,6 +20,7 @@
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/plugins.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
+#include "chrome/browser/bay/webui/shell_menu_keys.h"
 #include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/icon_loader.h"
@@ -43,13 +44,12 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
-#include "ui/aura/env.h"
-#include "ui/events/event.h"
-#include "ui/events/event_handler.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/menu/menu_item_view.h"
+#include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/message_box_view.h"
 #include "ui/views/controls/textfield/textfield.h"
@@ -474,8 +474,7 @@ class ShellUI::FilePicker final : public base::RefCounted<FilePicker>,
 
 // Anchored at the pointer. Wayland reports it relative to the window, which
 // is how Chrome's own context menus are placed there.
-class ShellUI::ContextMenu final : public views::WidgetObserver,
-                                   public ui::EventHandler {
+class ShellUI::ContextMenu final : public views::WidgetObserver {
  public:
   ContextMenu(const std::vector<ShellMenuItem>& items,
               nncore::ShellMenuActions actions,
@@ -506,15 +505,16 @@ class ShellUI::ContextMenu final : public views::WidgetObserver,
       Closed();
       return;
     }
-    runner_ = std::make_unique<views::MenuRunner>(
-        &model_.model(), views::MenuRunner::CONTEXT_MENU,
+    // The same adapter MenuRunner makes for a model, owned here so the keys
+    // can reach the item views. Destroyed after the runner.
+    adapter_ = std::make_unique<views::MenuModelAdapter>(
+        &model_.model(),
         base::BindRepeating(&ContextMenu::Closed, base::Unretained(this)));
-    // Menu tracking owns keyboard input. This handler exists only for that
-    // tracking lifetime, and includes hidden equivalent keys. Bar shortcut
-    // registration/focus arbitration belongs to the native window host.
-    aura::Env::GetInstance()->AddPreTargetHandler(
-        this, ui::EventTarget::Priority::kSystem);
-    watching_keys_ = true;
+    std::unique_ptr<views::MenuItemView> menu = adapter_->CreateMenu();
+    views::MenuItemView& root = *menu;
+    runner_ = std::make_unique<views::MenuRunner>(
+        std::move(menu), views::MenuRunner::CONTEXT_MENU);
+    const auto alive = weak_factory_.GetWeakPtr();
     const gfx::Point origin = parent->GetClientAreaBoundsInScreen().origin();
     runner_->RunMenuAt(
         parent, nullptr,
@@ -524,12 +524,22 @@ class ShellUI::ContextMenu final : public views::WidgetObserver,
         views::MenuAnchorPosition::kTopLeft,
         anchor ? ui::mojom::MenuSourceType::kKeyboard
                : ui::mojom::MenuSourceType::kMouse);
+    // Views menus run asynchronously, yet one can close within RunMenuAt.
+    // Menu tracking owns keyboard input, so keys are watched for exactly that
+    // lifetime. Bar shortcut registration/focus arbitration belongs to the
+    // native window host.
+    if (alive && completion_.pending() && runner_ && runner_->IsRunning())
+      keys_ = std::make_unique<ShellMenuKeys>(
+          model_, root,
+          base::BindRepeating(&ContextMenu::Activated,
+                              base::Unretained(this)));
   }
   void Cancel() {
     StopObserving();
     // MenuRunner's destructor suppresses its close callback. Settle that path
     // explicitly, and destroy tracking before invoking reentrant client code.
     runner_.reset();
+    adapter_.reset();
     completion_.Cancel();
   }
 
@@ -540,21 +550,14 @@ class ShellUI::ContextMenu final : public views::WidgetObserver,
       Cancel();
   }
   void OnWidgetDestroying(views::Widget*) override { Cancel(); }
-  void OnKeyEvent(ui::KeyEvent* event) override {
-    if (!completion_.pending() || !runner_ || !runner_->IsRunning())
-      return;
-    model_.SetModifiers(event->flags());
-    if (event->type() != ui::EventType::kKeyPressed)
-      return;
-    if (model_.ActivateAccelerator(ui::Accelerator(*event))) {
-      event->StopPropagation();
+  // A shortcut chose its command, which the close callback reports.
+  void Activated() {
+    if (runner_)
       runner_->Cancel();
-    }
   }
   void StopObserving() {
     observation_.Reset();
-    if (std::exchange(watching_keys_, false))
-      aura::Env::GetInstance()->RemovePreTargetHandler(this);
+    keys_.reset();
   }
   void Selected(nncore::ShellMenuSelection selection) {
     completion_.Select(std::move(selection));
@@ -568,9 +571,12 @@ class ShellUI::ContextMenu final : public views::WidgetObserver,
   nncore::ShellMenuModel model_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
       this};
-  bool watching_keys_ = false;
-  // Destroy the runner before its model, delegate and observation.
+  // Destroy the keys, then the runner and its adapter, before the model,
+  // delegate and observation.
+  std::unique_ptr<views::MenuModelAdapter> adapter_;
   std::unique_ptr<views::MenuRunner> runner_;
+  std::unique_ptr<ShellMenuKeys> keys_;
+  base::WeakPtrFactory<ContextMenu> weak_factory_{this};
 };
 
 struct ShellUI::PendingDialog {
