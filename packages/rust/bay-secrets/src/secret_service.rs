@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use libloading::Library;
 
 use crate::names::{self, Kind};
+use crate::session::{SessionSyncKeys, SyncKeyBackend};
 use crate::{SecretError, sync_key_namespace, wipe};
 
 const SECRET_SCHEMA_NONE: c_int = 0;
@@ -195,6 +196,14 @@ impl Query {
             Kind::ConnectedAccount => String::new(),
             Kind::SyncKey => sync_key_namespace().ok_or(SecretError::Unavailable)?,
         };
+        Self::with_profile(item, account, &profile)
+    }
+
+    fn for_sync_key(account: &str, profile: &str) -> Result<Self, SecretError> {
+        Self::with_profile(Kind::SyncKey, account, profile)
+    }
+
+    fn with_profile(item: Kind, account: &str, profile: &str) -> Result<Self, SecretError> {
         Ok(Self {
             schema: Schema::new(item),
             account: CString::new(account).map_err(|_| SecretError::Invalid)?,
@@ -277,9 +286,32 @@ impl Query {
     }
 }
 
-pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
-    let api = Api::get()?;
-    Query::new(item, account)?.with_items(api, |items| {
+static SESSION_SYNC_KEYS: SessionSyncKeys = SessionSyncKeys::new();
+
+struct LibsecretSyncBackend;
+
+impl SyncKeyBackend for LibsecretSyncBackend {
+    fn get(&self, namespace: &str, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+        let api = Api::get()?;
+        let query = Query::for_sync_key(account, namespace)?;
+        get_with_query(api, Kind::SyncKey, &query)
+    }
+
+    fn set(&self, namespace: &str, account: &str, secret: &[u8]) -> Result<(), SecretError> {
+        let api = Api::get()?;
+        let query = Query::for_sync_key(account, namespace)?;
+        set_with_query(api, Kind::SyncKey, &query, secret)
+    }
+
+    fn delete(&self, namespace: &str, account: &str) -> Result<(), SecretError> {
+        let api = Api::get()?;
+        let query = Query::for_sync_key(account, namespace)?;
+        delete_with_query(api, &query)
+    }
+}
+
+fn get_with_query(api: &Api, item: Kind, query: &Query) -> Result<Option<Vec<u8>>, SecretError> {
+    query.with_items(api, |items| {
         let Some(&first) = items.first() else {
             return Ok(None);
         };
@@ -316,13 +348,8 @@ pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
     })
 }
 
-pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
-    let (Ok(api), Ok(query)) = (Api::get(), Query::new(item, account)) else {
-        return false;
-    };
-    let Some(encoded) = names::linux_encode(item, secret) else {
-        return false;
-    };
+fn set_with_query(api: &Api, item: Kind, query: &Query, secret: &[u8]) -> Result<(), SecretError> {
+    let encoded = names::linux_encode(item, secret).ok_or(SecretError::Invalid)?;
     // A C copy, made before either is wiped, so no reallocation leaves the secret behind.
     let mut text = Vec::with_capacity(encoded.len() + 1);
     text.extend_from_slice(encoded.as_bytes());
@@ -332,7 +359,7 @@ pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
     let attributes = query.attributes(api);
     if attributes.is_null() {
         wipe(&mut text);
-        return false;
+        return Err(SecretError::Invalid);
     }
     let mut error = std::ptr::null_mut();
     // SAFETY: the schema, its attributes and NUL-terminated strings, all outliving the call; the table is freed after.
@@ -350,27 +377,63 @@ pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
         saved
     };
     wipe(&mut text);
-    api.take_error(error).is_none() && saved != 0
+    if let Some(e) = api.take_error(error) {
+        return Err(e);
+    }
+    if saved == 0 {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
 }
 
-pub fn delete(item: Kind, account: &str) -> bool {
+fn delete_with_query(api: &Api, query: &Query) -> Result<(), SecretError> {
+    query.with_items(api, |items| {
+        for &found in items {
+            let mut error = std::ptr::null_mut();
+            // SAFETY: an unlocked SecretItem from the search.
+            let removed =
+                unsafe { (api.item_delete_sync)(found, std::ptr::null_mut(), &mut error) };
+            if let Some(e) = api.take_error(error) {
+                return Err(e);
+            }
+            if removed == 0 {
+                return Err(SecretError::Unavailable);
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+    if item == Kind::SyncKey {
+        let namespace = sync_key_namespace();
+        return SESSION_SYNC_KEYS.get(namespace.as_deref(), account, &LibsecretSyncBackend);
+    }
+    let api = Api::get()?;
+    let query = Query::new(item, account)?;
+    get_with_query(api, item, &query)
+}
+
+pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
+    if item == Kind::SyncKey {
+        let namespace = sync_key_namespace();
+        return SESSION_SYNC_KEYS.set(namespace.as_deref(), account, secret, &LibsecretSyncBackend);
+    }
     let (Ok(api), Ok(query)) = (Api::get(), Query::new(item, account)) else {
         return false;
     };
-    query
-        .with_items(api, |items| {
-            for &found in items {
-                let mut error = std::ptr::null_mut();
-                // SAFETY: an unlocked SecretItem from the search.
-                let removed =
-                    unsafe { (api.item_delete_sync)(found, std::ptr::null_mut(), &mut error) };
-                if api.take_error(error).is_some() || removed == 0 {
-                    return Err(SecretError::Unavailable);
-                }
-            }
-            Ok(())
-        })
-        .is_ok()
+    set_with_query(api, item, &query, secret).is_ok()
+}
+
+pub fn delete(item: Kind, account: &str) -> bool {
+    if item == Kind::SyncKey {
+        let namespace = sync_key_namespace();
+        return SESSION_SYNC_KEYS.delete(namespace.as_deref(), account, &LibsecretSyncBackend);
+    }
+    let (Ok(api), Ok(query)) = (Api::get(), Query::new(item, account)) else {
+        return false;
+    };
+    delete_with_query(api, &query).is_ok()
 }
 
 #[cfg(test)]

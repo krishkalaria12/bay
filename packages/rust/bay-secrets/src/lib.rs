@@ -21,6 +21,8 @@ mod keychain;
 pub mod names;
 #[cfg(target_os = "linux")]
 mod secret_service;
+#[cfg(any(target_os = "linux", test))]
+mod session;
 
 use names::Kind;
 pub use names::{CONNECTED_ACCOUNTS, SYNC_KEY};
@@ -61,7 +63,7 @@ pub fn set_sync_key_namespace(namespace: impl Into<String>) {
 }
 
 /// Overwrites a secret's bytes before they're freed, as the engine's backends do.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn wipe(bytes: &mut [u8]) {
     for byte in bytes.iter_mut() {
         // SAFETY: a valid, aligned byte of the slice.
