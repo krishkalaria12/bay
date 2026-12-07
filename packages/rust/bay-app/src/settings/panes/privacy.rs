@@ -280,7 +280,11 @@ pub(super) fn pane(
     let mut out = vec![section_header(
         theme,
         "Content blocking",
-        Some("Built on EasyList and EasyPrivacy. Blocking happens on this Mac."),
+        Some(if cfg!(target_os = "macos") {
+            "Built on EasyList and EasyPrivacy. Blocking happens on this Mac."
+        } else {
+            "Built on EasyList and EasyPrivacy. Blocking happens on this device."
+        }),
     )];
     let mut rows: Vec<AnyElement> = CATEGORIES
         .iter()
@@ -825,7 +829,11 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                     row(
                         theme,
                         WHATS_SENT,
-                        Some("Every field, and what never leaves this Mac."),
+                        Some(if cfg!(target_os = "macos") {
+                            "Every field, and what never leaves this Mac."
+                        } else {
+                            "Every field, and what never leaves this device."
+                        }),
                         None,
                     ),
                 )
@@ -1070,7 +1078,7 @@ fn my_filters_sheet(
             .bg(bay_widgets::color(form.field))
             .border(px(1.))
             .border_color(bay_widgets::color(form.field_border))
-            .font_family("Menlo")
+            .font_family(crate::tokens::mono_font())
             .text_color(bay_widgets::color(&theme.text_primary))
             .child(input)
             .into_any_element(),
@@ -1534,7 +1542,11 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
             .gap(px(10.))
             .child(
                 kit::note(
-                    "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.",
+                    if cfg!(target_os = "macos") {
+                        "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync."
+                    } else {
+                        "Sent to baybrowser.in with a random ID made on this device, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync."
+                    },
                     11.5,
                     &theme.text_tertiary,
                 )

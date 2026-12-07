@@ -539,9 +539,26 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
         .into_any_element()
 }
 
+/// Platform-appropriate Boost font tiles: the site's own, then four faces installed by default.
+fn boost_tile_fonts() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        tile_fonts()
+    } else if cfg!(target_os = "windows") {
+        &["", "Georgia", "Segoe UI", "Trebuchet MS", "Consolas"]
+    } else {
+        &[
+            "",
+            "DejaVu Serif",
+            "DejaVu Sans",
+            "Liberation Sans",
+            "DejaVu Sans Mono",
+        ]
+    }
+}
+
 /// The fonts' row (Fonts): the site's own and four faces as tiles, the rest in a menu.
 fn fonts(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
-    let shown = tile_fonts();
+    let shown = boost_tile_fonts();
     let custom = (!b.font.is_empty() && !shown.contains(&b.font.as_str())).then(|| b.font.clone());
     let tiles = shown.iter().map(|f| {
         let on = b.font == *f;
@@ -636,7 +653,7 @@ fn zap_row(e: &Editor, selector: &str, theme: &Theme, cx: &mut Context<Editor>) 
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family("Menlo")
+                .font_family(crate::tokens::mono_font())
                 .text_size(px(10.5))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(selector.to_owned())),
@@ -875,7 +892,7 @@ fn code_field(field: AnyElement, theme: &Theme) -> AnyElement {
         } else {
             "rgba(0,0,0,0.04)"
         }))
-        .font_family("Menlo")
+        .font_family(crate::tokens::mono_font())
         .text_size(px(11.))
         .line_height(px(15.))
         .text_color(color(&theme.text_primary))

@@ -36,6 +36,13 @@ fn symbol_name(name: &str) -> &str {
         "puzzlepiece" => "puzzlepiece.extension",
         "lock.open.trianglebadge.exclamationmark" => "lock.open",
         "circle.slash" => "nosign",
+        "circle.dotted" => "circle.dashed",
+        "doc.text.magnifyingglass" => "text.magnifyingglass",
+        "magnifyingglass.circle" | "1.magnifyingglass" => "magnifyingglass",
+        "plus.square" => "macwindow.badge.plus",
+        "hifispeaker" | "hifispeaker.2" => "speaker.wave.2",
+        "cable.connector" => "link",
+        "questionmark" => "questionmark.circle",
         _ => {
             for (prefix, mapped) in [
                 ("gobackward", "arrow.counterclockwise"),
@@ -312,6 +319,166 @@ mod tests {
     #[test]
     fn heavier_weights_cover_more_pixels() {
         assert!(ink(&draw_icon("xmark", 700, [1.; 4])) > ink(&draw_icon("xmark", 300, [1.; 4])));
+    }
+
+    #[test]
+    fn critical_ui_symbols_resolve_without_warning_fallback() {
+        let warning = draw_icon("exclamationmark.circle", 400, [1.; 4]);
+        let critical = [
+            // Window controls
+            "window.minimize",
+            "window.maximize",
+            "window.restore",
+            "window.close",
+            // Sidebar
+            "sidebar.left",
+            "sidebar.right",
+            "plus",
+            "folder",
+            "folder.badge.plus",
+            "pin",
+            "pin.slash",
+            "circle.dotted",
+            "ellipsis",
+            "ellipsis.circle",
+            "rectangle.stack",
+            "macwindow",
+            "macwindow.badge.plus",
+            "square.on.square",
+            "square.stack",
+            "line.3.horizontal",
+            // Toolbar & command bar
+            "chevron.left",
+            "chevron.right",
+            "arrow.clockwise",
+            "arrow.counterclockwise",
+            "lock",
+            "lock.open",
+            "lock.open.trianglebadge.exclamationmark",
+            "magnifyingglass",
+            "magnifyingglass.circle",
+            "doc.text.magnifyingglass",
+            "1.magnifyingglass",
+            "plus.magnifyingglass",
+            "minus.magnifyingglass",
+            "plus.square",
+            "link",
+            "slider.horizontal.3",
+            "square.and.arrow.up",
+            "translate",
+            "star",
+            "bookmark",
+            // Settings
+            "gearshape",
+            "paintpalette",
+            "shield",
+            "key",
+            "keyboard",
+            "puzzlepiece.extension",
+            "macbook.and.iphone",
+            "calendar",
+            "bell",
+            "externaldrive",
+            "person.crop.circle",
+            "info.circle",
+            // Library
+            "books.vertical",
+            "clock",
+            "arrow.down.circle",
+            "photo",
+            "doc.text",
+            "archivebox",
+            "trash",
+            // Media & cast
+            "play",
+            "pause",
+            "forward",
+            "backward",
+            "forward.end",
+            "backward.end",
+            "speaker.wave.2",
+            "speaker.wave.3",
+            "speaker.slash",
+            "pip.enter",
+            "pip.exit",
+            "tv",
+            "tv.and.mediabox",
+            "hifispeaker",
+            "hifispeaker.2",
+            "gobackward.15",
+            "goforward.15",
+            // Boosts
+            "paintbrush",
+            "wand.and.stars",
+            "sparkles",
+            "scope",
+            "textformat",
+            "dice",
+            "curlybraces",
+            "arrow.uturn.backward",
+            "arrow.uturn.forward",
+            // Downloads
+            "arrow.down.doc",
+            "square.and.arrow.down",
+            "finder",
+            "xmark.circle",
+            "checkmark.circle",
+            "stop.circle",
+            // Sync
+            "arrow.triangle.2.circlepath",
+            "arrow.triangle.pull",
+            "arrow.triangle.swap",
+            "exclamationmark.icloud",
+            "doc.on.doc",
+            "doc.plaintext",
+            "laptopcomputer",
+            "iphone",
+            // Extensions
+            "puzzlepiece",
+            "hammer",
+            "wrench.and.screwdriver",
+            "terminal",
+            // Prompts & import
+            "questionmark",
+            "questionmark.circle",
+            "cable.connector",
+            "dot.radiowaves.left.and.right",
+            "camera",
+            "mic",
+            "location",
+            "exclamationmark.triangle",
+            "hand.raised",
+        ];
+        for name in critical {
+            let base = name.strip_suffix(".fill").unwrap_or(name);
+            let resolved = symbol_name(base);
+            assert!(
+                ASSETS.symbols.contains_key(resolved),
+                "critical UI symbol {name:?} (resolved {resolved:?}) is unmapped in lucide-symbols.json"
+            );
+            assert_ne!(
+                resolved, "exclamationmark.circle",
+                "critical UI symbol {name:?} must not resolve to the warning fallback"
+            );
+            let drawn = draw_icon(name, 400, [1.; 4]);
+            assert!(ink(&drawn) > 0, "critical UI symbol {name:?} drew blank");
+            assert_ne!(
+                drawn, warning,
+                "critical UI symbol {name:?} unexpectedly rendered as the warning icon"
+            );
+        }
+        // An arbitrary saved SF Symbol name still renders the warning fallback without losing its identifier.
+        for unmapped in ["unknown.user.symbol", "custom.saved.sf.symbol"] {
+            assert!(!ASSETS.symbols.contains_key(symbol_name(unmapped)));
+            assert_eq!(draw_icon(unmapped, 400, [1.; 4]), warning);
+        }
+    }
+
+    #[test]
+    fn lucide_attribution_is_preserved() {
+        assert!(crate::LUCIDE_LICENSE.contains("ISC License"));
+        assert!(crate::LUCIDE_LICENSE.contains("Lucide Icons and Contributors"));
+        assert!(crate::LUCIDE_LICENSE.contains("Feather"));
     }
 
     #[test]

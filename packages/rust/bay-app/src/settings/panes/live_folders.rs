@@ -335,7 +335,7 @@ pub(super) fn connect_sheet(
                     .justify_center()
                     .text_size(px(26.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .font_family("Menlo")
+                    .font_family(crate::tokens::mono_font())
                     .text_color(gpui::rgb(if theme.dark { 0xffffff } else { 0x000000 }))
                     .child(SharedString::from(code))
                     .into_any_element(),

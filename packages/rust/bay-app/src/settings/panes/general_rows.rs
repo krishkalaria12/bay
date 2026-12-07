@@ -187,7 +187,11 @@ pub(super) fn spelling(
             vec![row(
                 theme,
                 "Check spelling as you type",
-                Some("Uses the languages in System Settings › Keyboard › Text Input."),
+                Some(if cfg!(target_os = "macos") {
+                    "Uses the languages in System Settings › Keyboard › Text Input."
+                } else {
+                    "Uses the languages in your system settings."
+                }),
                 Some(switch),
             )],
         ),

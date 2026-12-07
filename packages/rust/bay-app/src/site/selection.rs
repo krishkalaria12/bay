@@ -24,7 +24,7 @@ use crate::window::BrowserWindow;
 
 /// The buttons' shaped text and fixed insets, matching `button` below.
 fn bar_width(quote: bool, cx: &App) -> f64 {
-    let mut font = gpui::font(".AppleSystemUIFont");
+    let mut font = gpui::font(crate::tokens::ui_font());
     font.weight = FontWeight::MEDIUM;
     let width = |text: &str| {
         let run = gpui::TextRun {
@@ -176,7 +176,7 @@ fn button(
             div()
                 .text_size(px(13.))
                 .line_height(gpui::relative(1.2))
-                .font_family(".AppleSystemUIFont")
+                .font_family(crate::tokens::ui_font())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(&theme.text_primary))
                 .child(title),
@@ -281,10 +281,14 @@ pub fn bar(
                             .inset_0()
                             .rounded(px(10.))
                             .pointer_events_none()
-                            .bg(color(if theme.dark {
-                                "rgba(38,36,37,0.72)"
+                            .bg(color(if cfg!(target_os = "macos") {
+                                if theme.dark {
+                                    "rgba(38,36,37,0.72)"
+                                } else {
+                                    "rgba(252,251,252,0.7)"
+                                }
                             } else {
-                                "rgba(252,251,252,0.7)"
+                                super::popover::fill(theme)
                             })),
                     )
                     .child(search_button)

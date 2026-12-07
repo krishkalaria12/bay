@@ -173,13 +173,15 @@ impl Render for ImportWindow {
             .line_height(gpui::relative(1.2))
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
             .text_color(color(&theme.text_primary))
-            .child(
-                gpui::visual_effect(gpui::VisualEffectMaterial::WindowBackground)
-                    .blending(gpui::VisualEffectBlending::BehindWindow)
-                    .state(gpui::VisualEffectState::Active)
-                    .absolute()
-                    .inset_0(),
-            )
+            .when(cfg!(target_os = "macos"), |d| {
+                d.child(
+                    gpui::visual_effect(gpui::VisualEffectMaterial::WindowBackground)
+                        .blending(gpui::VisualEffectBlending::BehindWindow)
+                        .state(gpui::VisualEffectState::Active)
+                        .absolute()
+                        .inset_0(),
+                )
+            })
             .child(
                 div()
                     .id("import-step")

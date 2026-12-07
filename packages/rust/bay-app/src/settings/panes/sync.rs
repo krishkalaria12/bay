@@ -497,9 +497,18 @@ fn advanced(info_exists: bool, window: &Window, cx: &mut Context<SettingsWindow>
         MenuItem::action("copy", "Copy Recovery Code").symbol("doc.on.doc"),
         MenuItem::separator(),
         MenuItem::action("now", "Sync Now").symbol("arrow.triangle.2.circlepath"),
-        MenuItem::action("reveal", "Show Sync Folder in Finder")
-            .symbol("folder")
-            .enabled(info_exists),
+        MenuItem::action(
+            "reveal",
+            if cfg!(target_os = "macos") {
+                "Show Sync Folder in Finder"
+            } else if cfg!(target_os = "windows") {
+                "Show Sync Folder in File Explorer"
+            } else {
+                "Show Sync Folder in Files"
+            },
+        )
+        .symbol("folder")
+        .enabled(info_exists),
         MenuItem::separator(),
         MenuItem::action("stop", "Stop Syncing…").symbol("xmark.circle"),
     ];
@@ -641,7 +650,11 @@ fn on(
                 theme,
                 "Sync Through Bay’s Relay",
                 Some(if relay_on {
-                    "On: phones see what this Mac syncs."
+                    if cfg!(target_os = "macos") {
+                        "On: phones see what this Mac syncs."
+                    } else {
+                        "On: phones see what this device syncs."
+                    }
                 } else {
                     "Off: only devices on your sync folder sync."
                 }),
@@ -664,7 +677,11 @@ fn on(
     out.push(section_header(
         theme,
         "Spaces",
-        Some("Choose which spaces sync on this Mac. Each syncs on its own."),
+        Some(if cfg!(target_os = "macos") {
+            "Choose which spaces sync on this Mac. Each syncs on its own."
+        } else {
+            "Choose which spaces sync on this device. Each syncs on its own."
+        }),
     ));
     type SpaceSummary = (String, String, String, Option<String>, Option<String>);
     let spaces: Vec<SpaceSummary> = {
@@ -726,7 +743,11 @@ fn on(
             Some("On your other devices"),
             kit::button(
                 SharedString::from(format!("sync-add-{}", p.sync_id)),
-                "Add to This Mac",
+                if cfg!(target_os = "macos") {
+                    "Add to This Mac"
+                } else {
+                    "Add to This Device"
+                },
                 Kind::Plain,
                 true,
                 theme,
@@ -778,7 +799,11 @@ fn on(
     let device_rows: Vec<AnyElement> = if ui.devices.is_empty() {
         vec![row(
             theme,
-            "Just this Mac so far",
+            if cfg!(target_os = "macos") {
+                "Just this Mac so far"
+            } else {
+                "Just this device so far"
+            },
             Some("Other devices show here once they sync."),
             None,
         )]
@@ -787,7 +812,11 @@ fn on(
             .iter()
             .map(|d| {
                 let title = if d.current {
-                    format!("{} (This Mac)", d.name)
+                    if cfg!(target_os = "macos") {
+                        format!("{} (This Mac)", d.name)
+                    } else {
+                        format!("{} (This Device)", d.name)
+                    }
                 } else {
                     d.name.clone()
                 };

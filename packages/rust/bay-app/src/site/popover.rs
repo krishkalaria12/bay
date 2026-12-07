@@ -43,16 +43,19 @@ pub fn surface_with_arrow(theme: &Theme, width: f32, arrow_at: Option<f32>) -> g
             spread_radius: px(0.),
             inset: false,
         }])
-        .child(layer(if theme.dark {
-            "rgba(38,36,37,0.94)"
-        } else {
-            "rgba(252,251,252,0.96)"
-        }))
-        .child(layer(if theme.dark {
-            "rgba(38,36,37,0.72)"
-        } else {
-            "rgba(252,251,252,0.7)"
-        }))
+        .when(cfg!(target_os = "macos"), |d| {
+            d.child(layer(if theme.dark {
+                "rgba(38,36,37,0.94)"
+            } else {
+                "rgba(252,251,252,0.96)"
+            }))
+            .child(layer(if theme.dark {
+                "rgba(38,36,37,0.72)"
+            } else {
+                "rgba(252,251,252,0.7)"
+            }))
+        })
+        .when(!cfg!(target_os = "macos"), |d| d.child(layer(fill(theme))))
         .children(arrow_at.map(|at| arrow(theme, at)))
         .occlude()
 }

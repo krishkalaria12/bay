@@ -362,7 +362,7 @@ fn phrase_sheet(
             } else {
                 form.field_border
             }))
-            .font_family("Menlo")
+            .font_family(crate::tokens::mono_font())
             .child(input.clone())
             .into_any_element(),
         div()
@@ -492,7 +492,7 @@ fn connect_sheet(
                         .flex()
                         .gap(px(7.5))
                         .text_size(px(12.5))
-                        .font_family("Menlo")
+                        .font_family(crate::tokens::mono_font())
                         .child(
                             div()
                                 .text_color(color(&theme.text_tertiary))
@@ -580,7 +580,11 @@ fn phone_sheet(
         return vec![
             kit::sheet_title("Your Phone Is In"),
             body(
-                "It syncs in a moment. This Mac now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history.",
+                if cfg!(target_os = "macos") {
+                    "It syncs in a moment. This Mac now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history."
+                } else {
+                    "It syncs in a moment. This device now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history."
+                },
                 theme,
             ),
             kit::buttons(
@@ -702,7 +706,7 @@ fn phone_sheet(
                     } else {
                         form.field_border
                     }))
-                    .font_family("Menlo")
+                    .font_family(crate::tokens::mono_font())
                     .child(input.clone()),
             )
             .into_any_element(),
@@ -781,7 +785,11 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
     vec![
         kit::sheet_title("Stop Syncing This Device?"),
         body(
-            "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this Mac stays as it is.",
+            if cfg!(target_os = "macos") {
+                "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this Mac stays as it is."
+            } else {
+                "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this device stays as it is."
+            },
             theme,
         ),
         kit::buttons(

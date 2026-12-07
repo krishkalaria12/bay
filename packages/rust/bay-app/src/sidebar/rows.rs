@@ -428,7 +428,8 @@ impl RowContext {
                         }),
                     )
                 };
-                let glass = theme.glass && window.liquid_glass_available();
+                let glass =
+                    cfg!(target_os = "macos") && theme.glass && window.liquid_glass_available();
                 let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
                 let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
                 let badge = self.badges.value(id, crate::motion::now()) as f32;

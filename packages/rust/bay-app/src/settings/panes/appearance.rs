@@ -205,9 +205,11 @@ pub(super) fn appearance(
         section_header(
             theme,
             "Window",
-            Some(
-                "Solid fills the window with the page\u{2019}s colour, or your space\u{2019}s when it has none. Glass lets the desktop show through it.",
-            ),
+            Some(if cfg!(target_os = "macos") {
+                "Solid fills the window with the page\u{2019}s colour, or your space\u{2019}s when it has none. Glass lets the desktop show through it."
+            } else {
+                "Solid fills the window with the page\u{2019}s colour, or your space\u{2019}s when it has none. Translucent Glass is available on macOS; this platform renders an opaque surface while keeping your choice."
+            }),
         ),
         row_of(materials.into_iter().collect()),
         section_header(
@@ -215,37 +217,38 @@ pub(super) fn appearance(
             "Sidebar",
             Some(if top {
                 "Tabs are across the top of the window. With tabs in the sidebar, it docks on the side you choose."
-            } else {
+            } else if cfg!(target_os = "macos") {
                 "Choose which side of the window the sidebar docks on. On the right, the page runs up to the window\u{2019}s top, and the window buttons show when you point there."
+            } else {
+                "Choose which side of the window the sidebar docks on."
             }),
         ),
         row_of(sides.into_iter().collect()),
     ];
     if !top {
+        let mut sidebar_rows = Vec::new();
+        if cfg!(target_os = "macos") {
+            sidebar_rows.push(setting_toggle(
+                &shell,
+                theme,
+                "showSidebarOnOption",
+                "Hold Option to show the hidden sidebar",
+                Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."),
+                cx,
+            ));
+        }
+        sidebar_rows.push(setting_toggle(
+            &shell,
+            theme,
+            "hideSingleSpaceHeader",
+            "Hide the space header with only one space",
+            Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."),
+            cx,
+        ));
         out.push(
             div()
                 .mt(px(14.))
-                .child(group(
-                    theme,
-                    vec![
-                        setting_toggle(
-                            &shell,
-                            theme,
-                            "showSidebarOnOption",
-                            "Hold Option to show the hidden sidebar",
-                            Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."),
-                            cx,
-                        ),
-                        setting_toggle(
-                            &shell,
-                            theme,
-                            "hideSingleSpaceHeader",
-                            "Hide the space header with only one space",
-                            Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."),
-                            cx,
-                        ),
-                    ],
-                ))
+                .child(group(theme, sidebar_rows))
                 .into_any_element(),
         );
     }

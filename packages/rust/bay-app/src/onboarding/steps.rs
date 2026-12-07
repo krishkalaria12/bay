@@ -1057,7 +1057,11 @@ const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your
 
 /// The receipt of what's sent and what never is (Receipt).
 fn receipt(colors: &Colors, on: bool) -> AnyElement {
-    let mono = |size: f32| div().font_family("Menlo").text_size(px(size));
+    let mono = |size: f32| {
+        div()
+            .font_family(crate::tokens::mono_font())
+            .text_size(px(size))
+    };
     let line = |label: &str, mark: &str, dim: bool| {
         div()
             .flex()

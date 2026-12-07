@@ -470,17 +470,21 @@ impl Render for OnboardingView {
         let colors = Colors::of(self.dark(window, cx));
         if self.intro.is_some() {
             let intro = intro::render(self, &colors, window, cx);
+            let backdrop = if cfg!(target_os = "macos") {
+                gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
+                    .blending(gpui::VisualEffectBlending::WithinWindow)
+                    .state(gpui::VisualEffectState::Active)
+                    .absolute()
+                    .inset_0()
+                    .into_any_element()
+            } else {
+                self.blurred_window(colors.dark, cx).into_any_element()
+            };
             return div()
                 .id("onboarding")
                 .absolute()
                 .inset_0()
-                .child(
-                    gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
-                        .blending(gpui::VisualEffectBlending::WithinWindow)
-                        .state(gpui::VisualEffectState::Active)
-                        .absolute()
-                        .inset_0(),
-                )
+                .child(backdrop)
                 .child(div().absolute().inset_0().bg(colors.overlay))
                 .child(intro)
                 .into_any_element();

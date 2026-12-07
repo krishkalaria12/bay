@@ -56,7 +56,8 @@ impl RenderOnce for PaletteSurface {
             .border(px(0.5))
             .border_color(color(if t.dark { "#FFFFFF24" } else { "#00000020" }))
             .pointer_events_none();
-        if t.glass && window.liquid_glass_available() {
+        let mac_glass = cfg!(target_os = "macos") && t.glass;
+        if mac_glass && window.liquid_glass_available() {
             let tint = match (t.dark, self.raised) {
                 (true, true) => "#353238A0",
                 (true, false) => "#1E1C24B0",
@@ -71,7 +72,7 @@ impl RenderOnce for PaletteSurface {
                 .child(edge)
                 .into_any_element();
         }
-        let fill = match (t.glass, t.dark) {
+        let fill = match (mac_glass, t.dark) {
             (true, true) => color("#232127D1"),
             (true, false) => color("#FAF9FCD9"),
             (false, _) => color(&t.panel),

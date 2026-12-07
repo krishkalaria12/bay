@@ -343,10 +343,16 @@ pub fn toast_layer(
         .items_center()
         .gap(px(10.))
         .rounded(px(14.))
-        .bg(color(if theme.dark {
-            "rgba(44,42,43,0.9)"
+        .bg(color(if cfg!(target_os = "macos") {
+            if theme.dark {
+                "rgba(44,42,43,0.9)"
+            } else {
+                "rgba(255,255,255,0.92)"
+            }
+        } else if theme.dark {
+            "#2C2A2B"
         } else {
-            "rgba(255,255,255,0.92)"
+            "#FFFFFF"
         }))
         .border(px(0.5))
         .border_color(color(border))
