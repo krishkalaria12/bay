@@ -159,16 +159,9 @@ impl Parent {
                 }
                 let done = wire::PendingReply::new(done);
                 let items = portable_items(items);
-                let choice = items
-                    .as_ref()
-                    .ok()
-                    .and_then(|items| bay_widgets::take_menu_choice(items));
+                let choice = bay_widgets::take_menu_choice(&items);
                 // This is a real native host task. cx.defer still runs inside App's borrow.
                 bay_engine::chromium::defer(move || {
-                    let items = match items {
-                        Ok(items) => items,
-                        Err(error) => return done.finish(Err(error)),
-                    };
                     let Some(parent) = parent.filter(|parent| parent.is_live()) else {
                         return done.finish(Ok(None));
                     };

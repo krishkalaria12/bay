@@ -52,33 +52,33 @@ impl Drop for PendingReply {
     }
 }
 
-/// The app's Command shortcuts mean Control on these hosts. Reject ambiguous chords.
+/// The app's Command shortcuts mean Control on these hosts. A chord with no single Control/Alt equivalent (Command with
+/// Control, or Function) keeps its item and only loses the shortcut hint; popup hints never register accelerators.
 #[cfg(any(
     target_os = "windows",
     target_os = "linux",
     feature = "chromium-host-tests",
     test
 ))]
-pub(super) fn portable_items(mut items: Vec<MenuItem>) -> Result<Vec<MenuItem>, String> {
+pub(super) fn portable_items(mut items: Vec<MenuItem>) -> Vec<MenuItem> {
     for item in &mut items {
-        if item.modifiers.iter().any(|m| m == "command")
-            && item.modifiers.iter().any(|m| m == "control")
-        {
-            return Err("menu shortcut combines Command and Control".into());
+        let has = |name: &str| item.modifiers.iter().any(|m| m == name);
+        if (has("command") && has("control")) || has("function") {
+            item.key.clear();
+            item.modifiers.clear();
         }
         for modifier in &mut item.modifiers {
             match modifier.as_str() {
                 "command" => *modifier = "control".into(),
                 "option" => *modifier = "alt".into(),
-                "function" => return Err("Function menu shortcuts are unsupported".into()),
                 _ => {}
             }
         }
         if let Some(children) = item.children.take() {
-            item.children = Some(portable_items(children)?);
+            item.children = Some(portable_items(children));
         }
     }
-    Ok(items)
+    items
 }
 
 #[cfg(any(
@@ -120,23 +120,31 @@ mod tests {
         let items = portable_items(vec![MenuItem::submenu(
             "More",
             vec![MenuItem::action("open", "Open").shortcut("o", &["command", "option"])],
-        )])
-        .unwrap();
+        )]);
         assert_eq!(
             items[0].children.as_ref().unwrap()[0].modifiers,
             ["control", "alt"]
         );
-        assert!(
-            portable_items(vec![
-                MenuItem::action("open", "Open").shortcut("o", &["command", "control"])
-            ])
-            .is_err()
-        );
-        assert!(
-            portable_items(vec![
-                MenuItem::action("open", "Open").shortcut("o", &["function"])
-            ])
-            .is_err()
+    }
+
+    #[test]
+    fn an_inexpressible_shortcut_drops_only_its_hint() {
+        let items = portable_items(vec![
+            MenuItem::action("full", "Full Screen").shortcut("f", &["command", "control"]),
+            MenuItem::submenu(
+                "More",
+                vec![MenuItem::action("emoji", "Emoji").shortcut("e", &["function"])],
+            ),
+            MenuItem::action("close", "Close").shortcut("w", &["command"]),
+        ]);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].id.as_deref(), Some("full"));
+        assert!(items[0].key.is_empty() && items[0].modifiers.is_empty());
+        let emoji = &items[1].children.as_ref().unwrap()[0];
+        assert!(emoji.key.is_empty() && emoji.modifiers.is_empty());
+        assert_eq!(
+            (items[2].key.as_str(), items[2].modifiers.as_slice()),
+            ("w", &["control".to_owned()][..])
         );
     }
 
