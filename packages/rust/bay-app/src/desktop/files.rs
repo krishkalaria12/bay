@@ -208,24 +208,34 @@ fn locate(place: &Place, pin_id: &str, cx: &mut App) {
     let Some(pin) = pin else {
         return;
     };
+    let parent = services::ServiceParent::capture(cx, Some(&place.window_id));
+    let (root, kind) = (pin.path.clone(), pin.kind.clone());
     let place = place.clone();
-    cx.spawn(async move |cx| {
-        let args = json!({ "root": pin.path, "kind": pin.kind });
-        let answer = ask("localFiles.reconnect", args).await;
-        cx.update(|cx| {
-            if answer.get("located") == Some(&json!(true)) {
-                retry(&place.shell, &pin.id, cx);
-            } else if answer.get("error").is_some() {
-                say(
+    crate::platform::answer(
+        cx,
+        |done| crate::platform::files::reconnect(parent, &root, &kind, done),
+        move |answer, cx| {
+            let store = &place.shell.read(cx).store;
+            if !store.windows.contains_key(&place.window_id)
+                || !store
+                    .local_files
+                    .get(&pin.id)
+                    .is_some_and(|current| current.path == pin.path && current.kind == pin.kind)
+            {
+                return;
+            }
+            match answer {
+                Ok(true) => retry(&place.shell, &pin.id, cx),
+                Ok(false) => {}
+                Err(_) => say(
                     &place.shell,
                     &pin.id,
                     "Couldn't grant access. Try again.",
                     cx,
-                );
+                ),
             }
-        });
-    })
-    .detach();
+        },
+    );
 }
 
 fn retry(shell: &Entity<Shell>, pin_id: &str, cx: &mut App) {

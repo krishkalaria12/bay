@@ -7,6 +7,20 @@
 
 use serde_json::{Value, json};
 
+/// Native reconnect grants a descriptor under the original root alias; null is cancellation.
+pub fn reconnect_answer(answer: Value) -> Result<bool, String> {
+    if answer.is_null() {
+        return Ok(false);
+    }
+    if answer["path"].as_str().is_some_and(|path| !path.is_empty())
+        && matches!(answer["kind"].as_str(), Some("file" | "folder"))
+    {
+        Ok(true)
+    } else {
+        Err("Invalid local-file grant response".into())
+    }
+}
+
 /// One call to the host's service bus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostCall {
@@ -745,5 +759,22 @@ mod tests {
         assert_eq!(area("notifications.response"), "notifications");
         assert_eq!(event_modules("updater"), ["BayApp"]);
         assert!(event_modules("translate").is_empty());
+    }
+    #[test]
+    fn reconnect_distinguishes_native_grants_cancellation_and_invalid_replies() {
+        assert_eq!(reconnect_answer(Value::Null), Ok(false));
+        for kind in ["file", "folder"] {
+            assert_eq!(
+                reconnect_answer(json!({"path":"/new/location", "name":"location", "kind":kind})),
+                Ok(true)
+            );
+        }
+        for invalid in [
+            json!({"located":true}),
+            json!({"path":"", "kind":"folder"}),
+            json!({"path":"/file", "kind":"unknown"}),
+        ] {
+            assert!(reconnect_answer(invalid).is_err());
+        }
     }
 }

@@ -40,6 +40,31 @@ pub(crate) fn perform(action: FileAction, path: &str, done: impl FnOnce(bool) + 
     done(bay_engine::macos::shell::file_action(action, path));
 }
 
+/// Reconnect a saved pin through its captured native parent without changing its root alias.
+#[cfg(target_os = "macos")]
+pub(crate) fn reconnect(
+    parent: ServiceParent,
+    root: &str,
+    kind: &str,
+    done: impl FnOnce(Result<bool, String>) + 'static,
+) {
+    let _ = parent;
+    super::services::call(
+        "localFiles.reconnect",
+        &serde_json::json!({"root":root,"kind":kind}),
+        move |answer| {
+            if let Some(error) = answer.get("error") {
+                done(Err(error
+                    .as_str()
+                    .unwrap_or("Local-file reconnect failed")
+                    .into()));
+            } else {
+                done(Ok(answer["located"] == true));
+            }
+        },
+    );
+}
+
 /// Opens a local file and reports a failed host operation after it completes.
 pub(crate) fn open_with_feedback(
     path: &str,
@@ -88,6 +113,22 @@ mod chromium {
             .as_str()
             .or_else(|| value["path"].as_str())
             .map(str::to_owned)
+    }
+
+    pub(crate) fn reconnect(
+        parent: ServiceParent,
+        root: &str,
+        kind: &str,
+        done: impl FnOnce(Result<bool, String>) + 'static,
+    ) {
+        parent.call(
+            "BayLocalFiles",
+            "reconnect",
+            &json!([root, kind]),
+            move |answer| {
+                done(answer.and_then(super::super::services::routes::reconnect_answer));
+            },
+        );
     }
 
     pub(crate) fn choose_files(parent: ServiceParent, done: impl FnOnce(Vec<String>) + 'static) {
