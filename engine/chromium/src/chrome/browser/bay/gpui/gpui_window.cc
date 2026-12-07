@@ -68,8 +68,11 @@ class InputView final : public views::Textfield {
     SetAccessibleName(u"Bay");
   }
   gfx::Size GetMinimumSize() const override {
-    return owner_->minimum_size_.IsEmpty() ? views::Textfield::GetMinimumSize()
-                                          : owner_->minimum_size_;
+    const auto fallback = views::Textfield::GetMinimumSize();
+    const auto& requested = owner_->minimum_size_;
+    return gfx::Size(requested.width() > 0 ? requested.width() : fallback.width(),
+                     requested.height() > 0 ? requested.height()
+                                            : fallback.height());
   }
   void OnPaint(gfx::Canvas*) override {}
   void OnBoundsChanged(const gfx::Rect&) override {
