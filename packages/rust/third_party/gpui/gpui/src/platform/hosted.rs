@@ -122,6 +122,7 @@ pub enum HostedWindowCommand {
     Decorations(WindowDecorations),
     StartWindowMove,
     ShowWindowMenu(Point<Pixels>),
+    A11yTreeUpdate(String),
 }
 
 /// Borrowed Chromium/OS resources and scheduling supplied by the host adapter.
@@ -189,6 +190,9 @@ struct Inner {
     closed: Cell<bool>,
     background: Cell<WindowBackgroundAppearance>,
     title: RefCell<String>,
+    a11y: RefCell<Option<A11yCallbacks>>,
+    a11y_active: Cell<bool>,
+    a11y_pending_activate: Cell<bool>,
 }
 
 impl Inner {
@@ -223,10 +227,42 @@ impl Inner {
         if self.closed.replace(true) {
             return;
         }
+        self.deactivate_a11y();
         self.reservation.borrow_mut().take();
         self.host.detach();
         if let Some(callback) = self.callbacks.close.borrow_mut().take() {
             self.host.defer(callback);
+        }
+    }
+
+    fn activate_a11y(&self) {
+        if self.closed.get() || self.a11y_active.get() {
+            return;
+        }
+        let initial = {
+            let callbacks = self.a11y.borrow();
+            let Some(callbacks) = callbacks.as_ref() else {
+                self.a11y_pending_activate.set(true);
+                return;
+            };
+            self.a11y_pending_activate.set(false);
+            self.a11y_active.set(true);
+            (callbacks.activation)()
+        };
+        if let Some(tree_update) = initial {
+            let scale = self.state.borrow().scale_factor;
+            let json = serialize_a11y_tree_update(&tree_update, scale);
+            self.command(HostedWindowCommand::A11yTreeUpdate(json));
+        }
+    }
+
+    fn deactivate_a11y(&self) {
+        self.a11y_pending_activate.set(false);
+        if !self.a11y_active.replace(false) {
+            return;
+        }
+        if let Some(callbacks) = self.a11y.borrow().as_ref() {
+            (callbacks.deactivation)();
         }
     }
 
@@ -348,6 +384,9 @@ impl HostedWindow {
             closed: Cell::new(false),
             background: Cell::new(WindowBackgroundAppearance::Transparent),
             title: RefCell::default(),
+            a11y: RefCell::default(),
+            a11y_active: Cell::new(false),
+            a11y_pending_activate: Cell::new(false),
         });
         let handle = HostedWindowHandle(Rc::downgrade(&inner));
         Ok((Self(inner), handle))
@@ -652,6 +691,27 @@ impl HostedWindowHandle {
         self.enqueue(move |inner| notify(&inner.callbacks.native_focus, id));
     }
 
+    /// Activates GPUI accessibility tree updates for this hosted window.
+    /// Safe to call before or after `PlatformWindow::a11y_init`.
+    pub fn activate_a11y(&self) {
+        self.enqueue(Inner::activate_a11y);
+    }
+
+    /// Deactivates GPUI accessibility tree updates for this hosted window.
+    pub fn deactivate_a11y(&self) {
+        self.enqueue(Inner::deactivate_a11y);
+    }
+
+    /// Dispatches an accessibility action requested by the host onto GPUI's
+    /// registered `A11yCallbacks::action`.
+    pub fn dispatch_a11y_action(&self, request: accesskit::ActionRequest) {
+        self.enqueue(move |inner| {
+            if let Some(callbacks) = inner.a11y.borrow().as_ref() {
+                (callbacks.action)(request);
+            }
+        });
+    }
+
     /// Runs an IME edit/query outside App borrows and restores the handler unless
     /// its callback detached the window. The reply is delivered exactly once.
     pub fn with_input_handler<T: 'static>(
@@ -929,6 +989,172 @@ impl PlatformWindow for HostedWindow {
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
         self.0.callbacks.close.replace(Some(callback));
     }
+    fn a11y_init(&self, callbacks: A11yCallbacks) {
+        self.0.a11y.replace(Some(callbacks));
+        if self.0.a11y_pending_activate.get() {
+            let weak = self.0.weak_self.clone();
+            self.0.host.defer(Box::new(move || {
+                if let Some(inner) = weak.upgrade()
+                    && !inner.closed.get()
+                {
+                    inner.activate_a11y();
+                }
+            }));
+        }
+    }
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        let scale = self.0.state.borrow().scale_factor;
+        let json = serialize_a11y_tree_update(&tree_update, scale);
+        self.0.command(HostedWindowCommand::A11yTreeUpdate(json));
+    }
+}
+
+/// Serializes an AccessKit [`accesskit::TreeUpdate`] into a compact JSON
+/// snapshot for external accessibility bridges. Node IDs are encoded as decimal
+/// strings so 64-bit hashes survive JSON parsing without precision loss, and
+/// node bounds are converted from physical pixels into content-relative DIPs.
+pub fn serialize_a11y_tree_update(update: &accesskit::TreeUpdate, scale_factor: f32) -> String {
+    use serde_json::{Map, Value, json};
+
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        f64::from(scale_factor)
+    } else {
+        1.0
+    };
+
+    let mut nodes = Vec::with_capacity(update.nodes.len());
+    for (id, node) in &update.nodes {
+        let mut entry = Map::new();
+        entry.insert("id".into(), Value::String(id.0.to_string()));
+        entry.insert("role".into(), Value::String(format!("{:?}", node.role())));
+        if let Some(label) = node.label() {
+            entry.insert("label".into(), Value::String(label.to_owned()));
+        }
+        if let Some(value) = node.value() {
+            entry.insert("value".into(), Value::String(value.to_owned()));
+        }
+        if let Some(description) = node.description() {
+            entry.insert("description".into(), Value::String(description.to_owned()));
+        }
+        if let Some(placeholder) = node.placeholder() {
+            entry.insert("placeholder".into(), Value::String(placeholder.to_owned()));
+        }
+        if let Some(role_desc) = node.role_description() {
+            entry.insert(
+                "roleDescription".into(),
+                Value::String(role_desc.to_owned()),
+            );
+        }
+        if let Some(bounds) = node.bounds() {
+            entry.insert(
+                "bounds".into(),
+                json!([
+                    bounds.x0 / scale,
+                    bounds.y0 / scale,
+                    bounds.width() / scale,
+                    bounds.height() / scale,
+                ]),
+            );
+        }
+        if !node.children().is_empty() {
+            let children: Vec<Value> = node
+                .children()
+                .iter()
+                .map(|child| Value::String(child.0.to_string()))
+                .collect();
+            entry.insert("children".into(), Value::Array(children));
+        }
+        if node.supports_action(accesskit::Action::Focus) {
+            entry.insert("focusable".into(), Value::Bool(true));
+        }
+        if node.is_disabled() {
+            entry.insert("disabled".into(), Value::Bool(true));
+        }
+        if let Some(toggled) = node.toggled() {
+            entry.insert("toggled".into(), Value::String(format!("{toggled:?}")));
+        }
+        if let Some(expanded) = node.is_expanded() {
+            entry.insert("expanded".into(), Value::Bool(expanded));
+        }
+        if let Some(selected) = node.is_selected() {
+            entry.insert("selected".into(), Value::Bool(selected));
+        }
+        if node.role() == accesskit::Role::PasswordInput {
+            entry.insert("protected".into(), Value::Bool(true));
+        }
+        if let Some(value) = node.numeric_value() {
+            entry.insert("numericValue".into(), json!(value));
+        }
+        if let Some(value) = node.min_numeric_value() {
+            entry.insert("minNumericValue".into(), json!(value));
+        }
+        if let Some(value) = node.max_numeric_value() {
+            entry.insert("maxNumericValue".into(), json!(value));
+        }
+        if let Some(level) = node.level() {
+            entry.insert("level".into(), json!(level));
+        }
+        if let Some(pos) = node.position_in_set() {
+            entry.insert("posInSet".into(), json!(pos));
+        }
+        if let Some(size) = node.size_of_set() {
+            entry.insert("setSize".into(), json!(size));
+        }
+        let mut actions = Vec::new();
+        for (action, name) in [
+            (accesskit::Action::Click, "click"),
+            (accesskit::Action::Focus, "focus"),
+            (accesskit::Action::Blur, "blur"),
+            (accesskit::Action::SetValue, "setValue"),
+        ] {
+            if node.supports_action(action) {
+                actions.push(Value::String(name.to_owned()));
+            }
+        }
+        if !actions.is_empty() {
+            entry.insert("actions".into(), Value::Array(actions));
+        }
+        nodes.push(Value::Object(entry));
+    }
+
+    let root = update
+        .tree
+        .as_ref()
+        .map_or(0u64, |tree| tree.root.0)
+        .to_string();
+    json!({
+        "root": root,
+        "focus": update.focus.0.to_string(),
+        "nodes": nodes,
+    })
+    .to_string()
+}
+
+/// Decodes a compact JSON action envelope from the host accessibility bridge
+/// into an AccessKit [`accesskit::ActionRequest`].
+pub fn decode_a11y_action(node_id: u64, action_json: &str) -> Option<accesskit::ActionRequest> {
+    let payload: serde_json::Value = serde_json::from_str(action_json).ok()?;
+    let (action, data) = match payload["action"].as_str()? {
+        "click" => (accesskit::Action::Click, None),
+        "focus" => (accesskit::Action::Focus, None),
+        "blur" => (accesskit::Action::Blur, None),
+        "setValue" => {
+            let value = payload["value"].as_str()?;
+            (
+                accesskit::Action::SetValue,
+                Some(accesskit::ActionData::Value(
+                    value.to_owned().into_boxed_str(),
+                )),
+            )
+        }
+        _ => return None,
+    };
+    Some(accesskit::ActionRequest {
+        action,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node: accesskit::NodeId(node_id),
+        data,
+    })
 }
 
 #[cfg(test)]

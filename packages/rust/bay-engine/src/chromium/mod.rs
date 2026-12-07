@@ -34,15 +34,25 @@ pub unsafe fn install(
     }
     // Read only the common prefix before accessing the complete versioned table.
     let prefix = host.cast::<u32>();
+    let advertised_size = unsafe { *prefix.add(1) } as usize;
     if unsafe { *prefix } != ffi::ABI_VERSION
-        || unsafe { *prefix.add(1) } < size_of::<ffi::HostApi>() as u32
+        || advertised_size < std::mem::offset_of!(ffi::HostApi, window_set_a11y_tree)
     {
         return Err("incompatible GPUI host ABI".into());
     }
     if unsafe { *params.cast::<u32>() } < size_of::<ffi::StartParams>() as u32 {
         return Err("incomplete GPUI startup parameters".into());
     }
-    let host = unsafe { *host };
+    let mut host_copy: ffi::HostApi = unsafe { std::mem::zeroed() };
+    let copy_len = advertised_size.min(size_of::<ffi::HostApi>());
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            host.cast::<u8>(),
+            (&raw mut host_copy).cast::<u8>(),
+            copy_len,
+        );
+    }
+    let host = host_copy;
     macro_rules! required { ($($field:ident),+ $(,)?) => { $(if host.$field.is_none() { return Err(concat!("missing host call: ", stringify!($field)).into()); })+ }; }
     required!(
         post_task,

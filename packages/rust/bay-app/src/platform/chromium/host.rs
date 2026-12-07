@@ -39,6 +39,7 @@ pub(super) struct Adapter {
     next_view: Cell<u64>,
     pages: RefCell<HashMap<NativeViewId, shell::PageView>>,
     text_input: Cell<ffi::TextInput>,
+    a11y_active: Cell<bool>,
     detached: Cell<bool>,
     close_pending: Cell<bool>,
     registration: Cell<Option<AnyWindowHandle>>,
@@ -56,6 +57,7 @@ impl Adapter {
             next_view: Cell::new(0),
             pages: RefCell::new(HashMap::new()),
             text_input: Cell::new(ffi::TextInput::default()),
+            a11y_active: Cell::new(false),
             detached: Cell::new(false),
             close_pending: Cell::new(false),
             registration: Cell::new(None),
@@ -75,8 +77,13 @@ impl Adapter {
         self: &Rc<Self>,
         renderer: Box<dyn HostedRenderer>,
     ) -> gpui::Result<Box<dyn PlatformWindow>> {
+        let initial_state = self.chrome.state();
         let (window, handle) =
-            HostedWindow::new(self.clone(), renderer, hosted_state(self.chrome.state()))?;
+            HostedWindow::new(self.clone(), renderer, hosted_state(initial_state))?;
+        if initial_state.flags & ffi::WINDOW_A11Y_ACTIVE != 0 {
+            self.a11y_active.set(true);
+            handle.activate_a11y();
+        }
         *self.handle.borrow_mut() = Some(handle);
         self.chrome.set_listener(self.clone());
         Ok(Box::new(window))
@@ -400,6 +407,10 @@ impl HostedWindowHost for Adapter {
                 return Ok(());
             }
             HostedWindowCommand::Decorations(_) => return Ok(()),
+            HostedWindowCommand::A11yTreeUpdate(tree_json) => {
+                self.chrome.set_a11y_tree(&tree_json);
+                return Ok(());
+            }
         };
         anyhow::ensure!(self.chrome.command(command), "native window command failed");
         Ok(())
@@ -445,10 +456,13 @@ impl shell::WindowListener for Adapter {
         });
     }
     fn state(&self, state: ffi::WindowState) {
-        if let Some(h) = self.handle()
-            && let Err(e) = h.update_state(hosted_state(state))
-        {
-            self.operation_failed(e);
+        if let Some(h) = self.handle() {
+            if state.flags & ffi::WINDOW_A11Y_ACTIVE != 0 && !self.a11y_active.replace(true) {
+                h.activate_a11y();
+            }
+            if let Err(e) = h.update_state(hosted_state(state)) {
+                self.operation_failed(e);
+            }
         }
     }
     fn frame(&self) {
@@ -503,6 +517,13 @@ impl shell::WindowListener for Adapter {
             _ => return,
         };
         self.input(PlatformInput::FileDrop(drop));
+    }
+    fn a11y_action(&self, node_id: u64, action_json: String) {
+        if let Some(handle) = self.handle()
+            && let Some(request) = decode_a11y_action(node_id, &action_json)
+        {
+            handle.dispatch_a11y_action(request);
+        }
     }
     fn wheel(&self, e: ffi::WheelEvent) {
         let delta = if e.unit == ffi::WHEEL_PIXELS {

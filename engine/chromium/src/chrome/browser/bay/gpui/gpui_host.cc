@@ -379,6 +379,11 @@ Host::Host() {
     if (w)
       W(w)->Detach();
   };
+  api_.window_set_a11y_tree = [](void*, nncore_gpui_window* w,
+                                 nncore_gpui_str tree_json) {
+    if (w)
+      W(w)->SetA11yTree(Text(tree_json));
+  };
 }
 Host::~Host() = default;
 void Host::Start(Profile*) {

@@ -85,6 +85,8 @@ if (is_win || is_linux) {
 
   source_set("host") {
     sources = [
+      "gpui_a11y.cc",
+      "gpui_a11y.h",
       "gpui_host.cc",
       "gpui_host.h",
       "gpui_input.cc",
@@ -111,6 +113,7 @@ if (is_win || is_linux) {
       "//components/input",
       "//components/keep_alive_registry",
       "//content/public/browser",
+      "//ui/accessibility",
       "//ui/aura",
       "//ui/base",
       "//ui/compositor",

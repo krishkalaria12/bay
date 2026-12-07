@@ -15,6 +15,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/composition_host.h"
+#include "chrome/browser/bay/gpui/gpui_a11y.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
 #include "chrome/browser/bay/gpui/native_menu_bar.h"
 #include "chrome/browser/bay/webui/engine_services.h"
@@ -133,6 +134,7 @@ class InputView final : public views::Textfield {
                                             : fallback.height());
   }
   void OnPaint(gfx::Canvas*) override {}
+  void OnAccessibilityInitializing(ui::AXNodeData*) override {}
   void OnBoundsChanged(const gfx::Rect&) override {
     owner_->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
   }
@@ -552,6 +554,12 @@ bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
   root_ = parent->AddChildView(std::make_unique<InputView>(*this));
+  a11y_ = std::make_unique<GpuiA11y>(
+      root_,
+      base::BindRepeating(&HostWindow::DispatchA11yAction,
+                          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(&HostWindow::OnA11yModeChanged,
+                          weak_factory_.GetWeakPtr()));
   LayoutContent();
   session_ = std::make_unique<HostSession>(HostContext::ForWindow(*browser));
   // Popups from this window's ShellUI share the bar's standard actions.
@@ -627,6 +635,7 @@ void HostWindow::Detach() {
   CancelSystemMenu();
   RemoveMenuBar();
   caption_.reset();
+  a11y_.reset();
   if (root_ && root_->parent())
     root_->parent()->SetLayoutManager(std::make_unique<views::FillLayout>());
   auto removed = root_ && root_->parent()
@@ -1148,7 +1157,9 @@ nncore_gpui_window_state HostWindow::State() const {
                      : 0) |
                 (widget_->GetZOrderLevel() != ui::ZOrderLevel::kNormal
                      ? NNCORE_GPUI_WINDOW_ON_TOP
-                     : 0);
+                     : 0) |
+                (GpuiA11y::IsPlatformActive() ? NNCORE_GPUI_WINDOW_A11Y_ACTIVE
+                                              : 0);
   if (auto* screen = display::Screen::Get()) {
     auto cursor = screen->GetCursorScreenPoint();
     views::View::ConvertPointFromScreen(root_, &cursor);
@@ -1234,6 +1245,25 @@ void HostWindow::SetTextInput(const nncore_gpui_text_input& input) {
   }
   if (root_)
     root_->Configure(input);
+}
+void HostWindow::SetA11yTree(const std::string& tree_json) {
+  if (!detached_ && a11y_)
+    a11y_->ApplyTreeJson(tree_json);
+}
+void HostWindow::DispatchA11yAction(uint64_t node_id,
+                                    const std::string& action_json) {
+  if (detached_ ||
+      delegate_.struct_size <
+          offsetof(nncore_gpui_window_delegate, a11y_action) +
+              sizeof(delegate_.a11y_action) ||
+      !delegate_.a11y_action) {
+    return;
+  }
+  delegate_.a11y_action(delegate_.context, node_id, Borrow(action_json));
+}
+void HostWindow::OnA11yModeChanged() {
+  if (!detached_ && widget_)
+    Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
 }
 void HostWindow::RequestFrame() {
   if (!widget_ || !pacer_.Request())

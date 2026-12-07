@@ -82,6 +82,7 @@ enum {
   NNCORE_GPUI_WINDOW_FULLSCREEN = 1u << 5,
   NNCORE_GPUI_WINDOW_DARK = 1u << 6,
   NNCORE_GPUI_WINDOW_ON_TOP = 1u << 7,
+  NNCORE_GPUI_WINDOW_A11Y_ACTIVE = 1u << 8,
 };
 
 // Authoritative geometry and focus, captured by the host on the UI thread.
@@ -364,6 +365,12 @@ typedef struct nncore_gpui_window_delegate {
   // Optional tail. Native OS file drag/drop in content DIP coordinates. On
   // SUBMIT the host has already recorded the trusted OS paths in HostSession.
   void (*file_drop)(void* context, const nncore_gpui_file_drop_event* event);
+  // Optional tail. Accessibility action requested by assistive tech on a GPUI
+  // AccessKit node. action_json is a compact JSON object (click/focus/blur/
+  // setValue).
+  void (*a11y_action)(void* context,
+                      uint64_t node_id,
+                      nncore_gpui_str action_json);
 } nncore_gpui_window_delegate;
 
 // Classification only. The host still supplies the creation authority.
@@ -566,6 +573,11 @@ typedef struct nncore_gpui_host_api {
   void (*window_detach)(void* host, nncore_gpui_window* window);
   // Reject an unconsumed Chrome page offer. Consumed tokens are harmless.
   void (*page_release_offer)(void* host, nncore_gpui_str adopt_id);
+  // Optional tail. Publishes a compact JSON snapshot of GPUI's AccessKit tree
+  // to the window's Chromium Views AXVirtualView subtree.
+  void (*window_set_a11y_tree)(void* host,
+                               nncore_gpui_window* window,
+                               nncore_gpui_str tree_json);
 } nncore_gpui_host_api;
 
 // ---------------------------------------------------------------------------

@@ -773,3 +773,64 @@ fn utility_events_bypass_browser_store_but_browser_close_keeps_its_route() {
     }
     uninstall();
 }
+
+thread_local! {
+    static A11Y_TREE_SNAPSHOTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+unsafe extern "C" fn record_a11y_tree(_: *mut c_void, _: *mut ffi::Window, json: ffi::Str) {
+    A11Y_TREE_SNAPSHOTS.with_borrow_mut(|all| all.push(unsafe { json.to_string() }));
+}
+#[derive(Default)]
+struct A11yListener(RefCell<Vec<(u64, String)>>);
+impl shell::WindowListener for A11yListener {
+    fn state(&self, _: ffi::WindowState) {}
+    fn frame(&self) {}
+    fn frame_ready(&self) {}
+    fn hit_test(&self, _: f32, _: f32) -> Option<u64> {
+        None
+    }
+    fn focused(&self, _: u64) {}
+    fn pointer(&self, _: ffi::PointerEvent) {}
+    fn page_pointer(&self, _: ffi::PointerEvent, _: u64) {}
+    fn wheel(&self, _: ffi::WheelEvent) {}
+    fn key(&self, _: shell::KeyEvent, _: Option<u64>) {}
+    fn dispatch_key(&self, _: shell::KeyEvent, _: u64) {}
+    fn composition(&self, _: String, _: Option<std::ops::Range<usize>>) {}
+    fn commit(&self, _: String) {}
+    fn detached(&self) {}
+    fn ime_edit(&self, _: shell::ImeEdit) {}
+    fn a11y_action(&self, node_id: u64, action_json: String) {
+        self.0.borrow_mut().push((node_id, action_json));
+    }
+}
+#[test]
+fn a11y_abi_forwards_tree_updates_and_actions() {
+    setup();
+    A11Y_TREE_SNAPSHOTS.with_borrow_mut(Vec::clear);
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+        api.window_set_a11y_tree = Some(record_a11y_tree);
+    });
+    let window = shell::ChromeWindow::make("a11y", "", false, false).unwrap();
+    let listener = Rc::new(A11yListener::default());
+    window.set_listener(listener.clone());
+    window.set_a11y_tree(r#"{"root":"0","focus":"1","nodes":[]}"#);
+    assert_eq!(
+        A11Y_TREE_SNAPSHOTS.with_borrow(Clone::clone),
+        vec![r#"{"root":"0","focus":"1","nodes":[]}"#.to_owned()]
+    );
+    let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+    unsafe {
+        delegate.a11y_action.unwrap()(delegate.context, 42, ffi::Str::new(r#"{"action":"click"}"#));
+    }
+    assert_eq!(
+        *listener.0.borrow(),
+        vec![(42, r#"{"action":"click"}"#.to_owned())]
+    );
+    unsafe { delegate.detached.unwrap()(delegate.context) };
+    drop(window);
+    uninstall();
+}

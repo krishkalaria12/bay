@@ -45,6 +45,7 @@ class HostSession;
 
 namespace bay::gpui {
 class CompositionHost;
+class GpuiA11y;
 class Host;
 class InputView;
 class NativeMenuBar;
@@ -73,6 +74,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void SetMinimumSize(double width, double height);
   void SetOpacity(float opacity);
   void SetTextInput(const nncore_gpui_text_input& input);
+  void SetA11yTree(const std::string& tree_json);
   void RequestFrame();
   bool ReplyKey(uint64_t token, bool handled);
   void DispatchKey(const ui::KeyEvent& event, bool before_page, uint64_t token);
@@ -129,6 +131,8 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void CancelSystemMenu();
   void ApplyCaption();
   void LayoutContent();
+  void DispatchA11yAction(uint64_t node_id, const std::string& action_json);
+  void OnA11yModeChanged();
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
@@ -163,6 +167,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   raw_ptr<ui::Compositor> observing_compositor_ = nullptr;
   std::unique_ptr<HostSession> session_;
   std::unique_ptr<CompositionHost> composition_;
+  std::unique_ptr<GpuiA11y> a11y_;
   std::map<uint64_t, uint64_t> pages_;
   HeldKeys<HeldKey> keys_;
   KeyFocus key_focus_;

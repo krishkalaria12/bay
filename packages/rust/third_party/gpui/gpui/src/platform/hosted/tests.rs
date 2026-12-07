@@ -12,6 +12,7 @@ struct HostState {
     reservations: Cell<usize>,
     cancellations: Cell<usize>,
     submissions: RefCell<Vec<HostedFrameParams>>,
+    a11y_trees: RefCell<Vec<String>>,
     detached: Cell<usize>,
     errors: RefCell<Vec<String>>,
 }
@@ -79,8 +80,11 @@ impl HostedWindowHost for Host {
             }) as Box<dyn HostedFrameReservation>
         }))
     }
-    fn command(&self, _: HostedWindowCommand) -> Result<()> {
+    fn command(&self, command: HostedWindowCommand) -> Result<()> {
         self.0.commands.set(self.0.commands.get() + 1);
+        if let HostedWindowCommand::A11yTreeUpdate(json) = command {
+            self.0.a11y_trees.borrow_mut().push(json);
+        }
         Ok(())
     }
     fn operation_failed(&self, error: anyhow::Error) {
@@ -623,4 +627,161 @@ fn core_keeps_callbacks_hits_and_leases_until_an_accepted_successor(cx: &mut Tes
         2,
         "precommit submission must not be presented twice"
     );
+}
+
+#[test]
+fn a11y_tree_serialization_and_action_decoding_roundtrip() {
+    let root_id = accesskit::NodeId(0);
+    let button_id = accesskit::NodeId(0x9000_0000_0000_0042);
+    let input_id = accesskit::NodeId(42);
+    let switch_id = accesskit::NodeId(99);
+
+    let mut root = accesskit::Node::new(accesskit::Role::Window);
+    root.set_label("Bay Browser");
+    root.set_children(vec![button_id, input_id, switch_id]);
+
+    let mut button = accesskit::Node::new(accesskit::Role::Button);
+    button.set_label("New Tab");
+    button.set_description("Opens a new tab");
+    button.set_bounds(accesskit::Rect {
+        x0: 20.0,
+        y0: 40.0,
+        x1: 220.0,
+        y1: 100.0,
+    });
+    button.add_action(accesskit::Action::Click);
+    button.add_action(accesskit::Action::Focus);
+    button.add_action(accesskit::Action::Blur);
+
+    let mut input = accesskit::Node::new(accesskit::Role::PasswordInput);
+    input.set_label("Passphrase");
+    input.set_value("secret");
+    input.set_placeholder("Enter passphrase");
+    input.add_action(accesskit::Action::Focus);
+    input.add_action(accesskit::Action::SetValue);
+
+    let mut switch = accesskit::Node::new(accesskit::Role::Switch);
+    switch.set_label("High Contrast");
+    switch.set_toggled(accesskit::Toggled::True);
+    switch.set_expanded(false);
+    switch.set_selected(true);
+    switch.set_disabled();
+
+    let update = accesskit::TreeUpdate {
+        nodes: vec![
+            (root_id, root),
+            (button_id, button),
+            (input_id, input),
+            (switch_id, switch),
+        ],
+        tree: Some(accesskit::Tree::new(root_id)),
+        tree_id: accesskit::TreeId::ROOT,
+        focus: button_id,
+    };
+
+    let json_text = serialize_a11y_tree_update(&update, 2.0);
+    let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(parsed["root"], "0");
+    assert_eq!(parsed["focus"], button_id.0.to_string());
+
+    let nodes = parsed["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 4);
+    assert_eq!(nodes[0]["children"][0], button_id.0.to_string());
+
+    assert_eq!(nodes[1]["id"], button_id.0.to_string());
+    assert_eq!(nodes[1]["role"], "Button");
+    assert_eq!(nodes[1]["label"], "New Tab");
+    assert_eq!(nodes[1]["description"], "Opens a new tab");
+    assert_eq!(
+        nodes[1]["bounds"],
+        serde_json::json!([10.0, 20.0, 100.0, 30.0])
+    );
+    assert_eq!(nodes[1]["focusable"], true);
+    assert_eq!(
+        nodes[1]["actions"],
+        serde_json::json!(["click", "focus", "blur"])
+    );
+
+    assert_eq!(nodes[2]["role"], "PasswordInput");
+    assert_eq!(nodes[2]["value"], "secret");
+    assert_eq!(nodes[2]["placeholder"], "Enter passphrase");
+    assert_eq!(nodes[2]["protected"], true);
+    assert_eq!(
+        nodes[2]["actions"],
+        serde_json::json!(["focus", "setValue"])
+    );
+
+    assert_eq!(nodes[3]["toggled"], "True");
+    assert_eq!(nodes[3]["expanded"], false);
+    assert_eq!(nodes[3]["selected"], true);
+    assert_eq!(nodes[3]["disabled"], true);
+
+    for (raw, expected_action, expected_data) in [
+        (r#"{"action":"click"}"#, accesskit::Action::Click, None),
+        (r#"{"action":"focus"}"#, accesskit::Action::Focus, None),
+        (r#"{"action":"blur"}"#, accesskit::Action::Blur, None),
+        (
+            r#"{"action":"setValue","value":"hello world"}"#,
+            accesskit::Action::SetValue,
+            Some(accesskit::ActionData::Value("hello world".into())),
+        ),
+    ] {
+        let req = decode_a11y_action(button_id.0, raw).unwrap();
+        assert_eq!(req.action, expected_action);
+        assert_eq!(req.target_tree, accesskit::TreeId::ROOT);
+        assert_eq!(req.target_node, button_id);
+        assert_eq!(req.data, expected_data);
+    }
+
+    assert!(decode_a11y_action(1, r#"{"action":"setValue"}"#).is_none());
+    assert!(decode_a11y_action(1, r#"{"action":"unknown"}"#).is_none());
+    assert!(decode_a11y_action(1, "not-json").is_none());
+}
+
+#[test]
+fn hosted_window_a11y_activation_updates_and_actions() {
+    let host = Host::new();
+    let (window, handle, _) = backend(&host);
+
+    // Request activation before a11y_init to verify deferred activation once initialized.
+    handle.activate_a11y();
+    host.drain();
+
+    let activations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let deactivations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let actions = Arc::new(std::sync::Mutex::new(Vec::<accesskit::ActionRequest>::new()));
+
+    let act_count = activations.clone();
+    let deact_count = deactivations.clone();
+    let recorded_actions = actions.clone();
+    window.a11y_init(A11yCallbacks {
+        activation: Box::new(move || {
+            act_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let root = accesskit::Node::new(accesskit::Role::Window);
+            Some(accesskit::TreeUpdate {
+                nodes: vec![(accesskit::NodeId(0), root)],
+                tree: Some(accesskit::Tree::new(accesskit::NodeId(0))),
+                tree_id: accesskit::TreeId::ROOT,
+                focus: accesskit::NodeId(0),
+            })
+        }),
+        action: Box::new(move |req| {
+            recorded_actions.lock().unwrap().push(req);
+        }),
+        deactivation: Box::new(move || {
+            deact_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+    });
+    host.drain();
+
+    assert_eq!(activations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(host.0.a11y_trees.borrow().len(), 1);
+
+    let req = decode_a11y_action(7, r#"{"action":"setValue","value":"abc"}"#).unwrap();
+    handle.dispatch_a11y_action(req.clone());
+    host.drain();
+    assert_eq!(*actions.lock().unwrap(), vec![req]);
+
+    drop(window);
+    assert_eq!(deactivations.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

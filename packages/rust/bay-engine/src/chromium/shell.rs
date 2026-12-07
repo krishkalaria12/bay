@@ -58,6 +58,7 @@ pub trait WindowListener {
     fn pointer(&self, event: ffi::PointerEvent);
     fn page_pointer(&self, event: ffi::PointerEvent, generation: u64);
     fn file_drop(&self, _event: FileDrop) {}
+    fn a11y_action(&self, _node_id: u64, _action_json: String) {}
     fn wheel(&self, event: ffi::WheelEvent);
     fn key(&self, event: KeyEvent, reply: Option<u64>);
     fn dispatch_key(&self, event: KeyEvent, token: u64);
@@ -188,6 +189,7 @@ impl ChromeWindow {
             key_dispatch: Some(key_dispatch),
             page_pointer: Some(page_pointer),
             file_drop: Some(file_drop),
+            a11y_action: Some(a11y_action),
         };
         let native = unsafe { h.window_create.unwrap()(h.host, params, &delegate) };
         if native.is_null() {
@@ -311,6 +313,13 @@ impl ChromeWindow {
     pub fn reply_key(&self, token: u64, handled: bool) {
         if let Some(h) = host() {
             unsafe { h.reply_key.unwrap()(h.host, self.native(), token, handled.into()) };
+        }
+    }
+    pub fn set_a11y_tree(&self, tree_json: &str) {
+        if let Some(h) = host()
+            && let Some(set_tree) = h.window_set_a11y_tree
+        {
+            unsafe { set_tree(h.host, self.native(), ffi::Str::new(tree_json)) };
         }
     }
     /// Reports an unexpected renderer/composition detach so the app can recover this window.
@@ -456,6 +465,11 @@ unsafe extern "C" fn file_drop(c: *mut c_void, e: *const ffi::FileDropEvent) {
             y: e.y,
             paths,
         });
+    }
+}
+unsafe extern "C" fn a11y_action(c: *mut c_void, node_id: u64, action_json: ffi::Str) {
+    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
+        l.a11y_action(node_id, unsafe { action_json.to_string() });
     }
 }
 unsafe extern "C" fn pointer(c: *mut c_void, e: *const ffi::PointerEvent) {

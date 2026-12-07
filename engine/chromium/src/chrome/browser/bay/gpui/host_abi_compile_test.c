@@ -14,6 +14,7 @@ _Static_assert(NNCORE_GPUI_SUBMIT_ACCEPTED == 0 &&
                "submit results");
 _Static_assert(NNCORE_GPUI_MOD_CAPS_LOCK == 32u, "modifier bits");
 _Static_assert(NNCORE_GPUI_WINDOW_EVENT_CLOSED == 64u, "window event bits");
+_Static_assert(NNCORE_GPUI_WINDOW_A11Y_ACTIVE == 256u, "window a11y flag");
 _Static_assert(NNCORE_GPUI_APP_OPEN_URLS == 6 &&
                    NNCORE_GPUI_APP_ADOPT_PAGE == 8,
                "app event kinds");
@@ -58,18 +59,22 @@ _Static_assert(offsetof(nncore_gpui_window_params, min_height) == 160,
 _Static_assert(sizeof(nncore_gpui_text_input) == 80, "text input snapshot ABI");
 _Static_assert(sizeof(nncore_gpui_ime_edit) == 56, "text edit ABI");
 _Static_assert(sizeof(nncore_gpui_file_drop_event) == 32, "file drop ABI");
-_Static_assert(sizeof(nncore_gpui_window_delegate) == 144, "64-bit delegate");
+_Static_assert(sizeof(nncore_gpui_window_delegate) == 152, "64-bit delegate");
 _Static_assert(offsetof(nncore_gpui_window_delegate, detached) == 104,
                "delegate tail");
 _Static_assert(offsetof(nncore_gpui_window_delegate, page_pointer) == 128,
                "passive input tail");
 _Static_assert(offsetof(nncore_gpui_window_delegate, file_drop) == 136,
                "file drop tail");
-_Static_assert(sizeof(nncore_gpui_host_api) == 272, "64-bit host table");
+_Static_assert(offsetof(nncore_gpui_window_delegate, a11y_action) == 144,
+               "a11y action tail");
+_Static_assert(sizeof(nncore_gpui_host_api) == 280, "64-bit host table");
 _Static_assert(offsetof(nncore_gpui_host_api, page_command) == 248,
                "host table tail");
 _Static_assert(offsetof(nncore_gpui_host_api, page_release_offer) == 264,
                "offer release tail");
+_Static_assert(offsetof(nncore_gpui_host_api, window_set_a11y_tree) == 272,
+               "a11y tree tail");
 _Static_assert(sizeof(nncore_gpui_app_api) == 48, "64-bit app table");
 _Static_assert(sizeof(nncore_gpui_start_params) == 56, "64-bit start params");
 #endif

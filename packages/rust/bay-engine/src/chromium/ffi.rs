@@ -180,6 +180,7 @@ pub struct WindowDelegate {
     pub key_dispatch: Option<unsafe extern "C" fn(*mut c_void, *const KeyEvent, u64)>,
     pub page_pointer: Option<unsafe extern "C" fn(*mut c_void, *const PointerEvent, u64)>,
     pub file_drop: Option<unsafe extern "C" fn(*mut c_void, *const FileDropEvent)>,
+    pub a11y_action: Option<unsafe extern "C" fn(*mut c_void, u64, Str)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -259,6 +260,7 @@ pub struct HostApi {
         Option<unsafe extern "C" fn(*mut c_void, *mut Window, u64, Str, Str, ReplyFn, *mut c_void)>,
     pub window_detach: Option<unsafe extern "C" fn(*mut c_void, *mut Window)>,
     pub page_release_offer: Option<unsafe extern "C" fn(*mut c_void, Str)>,
+    pub window_set_a11y_tree: Option<unsafe extern "C" fn(*mut c_void, *mut Window, Str)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -294,6 +296,7 @@ pub const WINDOW_MINIMIZED: u32 = 16;
 pub const WINDOW_FULLSCREEN: u32 = 32;
 pub const WINDOW_DARK: u32 = 64;
 pub const WINDOW_ON_TOP: u32 = 128;
+pub const WINDOW_A11Y_ACTIVE: u32 = 256;
 pub const WINDOW_EVENT_STATE: u32 = 1;
 pub const WINDOW_EVENT_FOCUS: u32 = 2;
 pub const WINDOW_EVENT_FRAME: u32 = 4;
@@ -388,13 +391,15 @@ const _: () = {
     assert!(std::mem::offset_of!(WindowParams, min_width) == 152);
     assert!(std::mem::offset_of!(WindowParams, min_height) == 160);
     assert!(size_of::<FileDropEvent>() == 32);
-    assert!(size_of::<WindowDelegate>() == 144);
+    assert!(size_of::<WindowDelegate>() == 152);
     assert!(std::mem::offset_of!(WindowDelegate, page_pointer) == 128);
     assert!(std::mem::offset_of!(WindowDelegate, file_drop) == 136);
+    assert!(std::mem::offset_of!(WindowDelegate, a11y_action) == 144);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
-    assert!(size_of::<HostApi>() == 272);
+    assert!(size_of::<HostApi>() == 280);
     assert!(std::mem::offset_of!(HostApi, page_release_offer) == 264);
+    assert!(std::mem::offset_of!(HostApi, window_set_a11y_tree) == 272);
     assert!(std::mem::offset_of!(HostApi, page_command) == 248);
     assert!(size_of::<AppApi>() == 48);
     assert!(size_of::<StartParams>() == 56);
