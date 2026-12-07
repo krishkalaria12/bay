@@ -40,17 +40,30 @@
 #include "bay/core/nn_page_channel.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/bay/webui/library_files.h"
+#include "chrome/browser/extensions/extension_action_runner.h"
+#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "extensions/browser/extension_action.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
+#include "extensions/browser/view_type_utils.h"
+#include "extensions/common/constants.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/mojom/view_type.mojom.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/jpeg_codec.h"
@@ -287,6 +300,140 @@ void CaptureImage(content::WebContents* contents,
   }
   TakeImage(contents, std::move(clip),
             options->FindBool("beyond").value_or(false), std::move(callback));
+}
+void RequestVideoPictureInPicture(content::WebContents* contents,
+                                  base::OnceCallback<void(bool)> done) {
+  base::DictValue request;
+  request.Set("expression",
+              "(async()=>{const v=[...document.querySelectorAll('video')]"
+              ".filter(v=>v.readyState>0&&!v.disablePictureInPicture);"
+              "v.sort((a,b)=>Number(!b.paused)-Number(!a.paused)||"
+              "b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight);"
+              "if(!v.length)return false;"
+              "if(document.pictureInPictureElement===v[0])return true;"
+              "try{await v[0].requestPictureInPicture();return true;}"
+              "catch{return false;}})()");
+  request.Set("userGesture", true);
+  request.Set("awaitPromise", true);
+  request.Set("returnByValue", true);
+  nncore::CallDevTools(
+      contents, "Runtime.evaluate", std::move(request), base::Seconds(5),
+      base::BindOnce(
+          [](base::OnceCallback<void(bool)> done,
+             std::optional<base::DictValue> result,
+             std::optional<std::string> error) {
+            const auto* remote =
+                result && !error ? result->FindDict("result") : nullptr;
+            std::move(done).Run(
+                remote && remote->FindBool("value").value_or(false));
+          },
+          std::move(done)));
+}
+
+class PageAutoPictureInPicture final
+    : public content::WebContentsObserver,
+      public content::WebContentsUserData<PageAutoPictureInPicture> {
+ public:
+  static void SetEnabled(content::WebContents* contents, bool enabled) {
+    CreateForWebContents(contents);
+    FromWebContents(contents)->SetEnabledInternal(enabled);
+  }
+  ~PageAutoPictureInPicture() override = default;
+
+ private:
+  friend class content::WebContentsUserData<PageAutoPictureInPicture>;
+  explicit PageAutoPictureInPicture(content::WebContents* contents)
+      : content::WebContentsObserver(contents),
+        content::WebContentsUserData<PageAutoPictureInPicture>(*contents) {}
+
+  void SetEnabledInternal(bool enabled) {
+    enabled_ = enabled;
+    if (!enabled_ && auto_pip_active_) {
+      auto_pip_active_ = false;
+      if (auto* session = content::MediaSession::Get(web_contents()))
+        session->ExitPictureInPicture();
+    }
+  }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    auto* contents = web_contents();
+    if (!contents)
+      return;
+    if (visibility == content::Visibility::VISIBLE) {
+      if (auto_pip_active_) {
+        auto_pip_active_ = false;
+        if (auto* session = content::MediaSession::Get(contents))
+          session->ExitPictureInPicture();
+      }
+      return;
+    }
+    if (visibility != content::Visibility::HIDDEN || !enabled_ ||
+        auto_pip_active_ || contents->HasPictureInPictureVideo() ||
+        contents->HasPictureInPictureDocument()) {
+      return;
+    }
+    // Leave auto-PiP to Chrome when its tab helper is already handling it.
+    if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents);
+        helper && (helper->IsInAutoPictureInPicture() ||
+                   helper->AreAutoPictureInPicturePreconditionsMet())) {
+      return;
+    }
+    auto_pip_active_ = true;
+    RequestVideoPictureInPicture(
+        contents,
+        base::BindOnce(
+            [](base::WeakPtr<PageAutoPictureInPicture> self, bool entered) {
+              if (!self || !self->web_contents())
+                return;
+              if (!entered) {
+                self->auto_pip_active_ = false;
+                return;
+              }
+              if (!self->enabled_ ||
+                  self->web_contents()->GetVisibility() ==
+                      content::Visibility::VISIBLE) {
+                self->auto_pip_active_ = false;
+                if (auto* session =
+                        content::MediaSession::Get(self->web_contents()))
+                  session->ExitPictureInPicture();
+              }
+            },
+            weak_factory_.GetWeakPtr()));
+  }
+
+  void MediaPictureInPictureChanged(bool is_in_picture_in_picture) override {
+    if (!is_in_picture_in_picture)
+      auto_pip_active_ = false;
+  }
+
+  bool enabled_ = false;
+  bool auto_pip_active_ = false;
+  base::WeakPtrFactory<PageAutoPictureInPicture> weak_factory_{this};
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+WEB_CONTENTS_USER_DATA_KEY_IMPL(PageAutoPictureInPicture);
+
+const char* ExecuteExtensionAction(content::WebContents* contents,
+                                   const std::string& extension_id) {
+  auto* context = contents->GetBrowserContext();
+  const auto* extension = extensions::ExtensionRegistry::Get(context)
+                              ->enabled_extensions()
+                              .GetByID(extension_id);
+  auto* runner = extensions::ExtensionActionRunner::GetForWebContents(contents);
+  if (!extension || !runner ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return "none";
+  }
+  switch (runner->RunAction(extension, /*grant_tab_permissions=*/true)) {
+    case extensions::ExtensionAction::ShowAction::kShowPopup:
+      return "popup";
+    case extensions::ExtensionAction::ShowAction::kToggleSidePanel:
+      return "sidePanel";
+    case extensions::ExtensionAction::ShowAction::kNone:
+      return "none";
+  }
+  return "none";
 }
 }  // namespace
 
@@ -610,30 +757,51 @@ bool DispatchPageMethod(content::WebContents* contents,
     }
     std::move(callback).Run(Success());
   } else if (command == "requestPictureInPicture") {
-    base::DictValue request;
-    request.Set("expression",
-                "(async()=>{const v=[...document.querySelectorAll('video')]"
-                ".filter(v=>v.readyState>0&&!v.disablePictureInPicture);"
-                "v.sort((a,b)=>Number(!b.paused)-Number(!a.paused)||"
-                "b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight);"
-                "if(!v.length)return false;"
-                "if(document.pictureInPictureElement===v[0])return true;"
-                "try{await v[0].requestPictureInPicture();return true;}"
-                "catch{return false;}})()");
-    request.Set("userGesture", true);
-    request.Set("awaitPromise", true);
-    request.Set("returnByValue", true);
-    nncore::CallDevTools(
-        contents, "Runtime.evaluate", std::move(request), base::Seconds(5),
-        base::BindOnce(
-            [](PageResponse callback, std::optional<base::DictValue> result,
-               std::optional<std::string> error) {
-              const auto* remote =
-                  result && !error ? result->FindDict("result") : nullptr;
-              std::move(callback).Run(Success(base::Value(
-                  remote && remote->FindBool("value").value_or(false))));
-            },
-            std::move(callback)));
+    RequestVideoPictureInPicture(
+        contents, base::BindOnce(
+                      [](PageResponse callback, bool entered) {
+                        std::move(callback).Run(Success(base::Value(entered)));
+                      },
+                      std::move(callback)));
+  } else if (command == "setAutoPictureInPicture") {
+    if (params.size() != 1 || !params[0].is_bool()) {
+      std::move(callback).Run(
+          Failure("invalid_args", "Auto Picture in Picture flag required"));
+      return true;
+    }
+    PageAutoPictureInPicture::SetEnabled(contents, params[0].GetBool());
+    std::move(callback).Run(Success());
+  } else if (command == "executeExtensionAction") {
+    if (params.size() != 1 || !params[0].is_string()) {
+      std::move(callback).Run(
+          Failure("invalid_args", "Extension ID required"));
+      return true;
+    }
+    std::move(callback).Run(Success(
+        base::Value(ExecuteExtensionAction(contents, params[0].GetString()))));
+  } else if (command == "setExtensionHost") {
+    if (params.size() != 1 || !params[0].is_string()) {
+      std::move(callback).Run(
+          Failure("invalid_args", "Extension host kind required"));
+      return true;
+    }
+    const std::string& kind = params[0].GetString();
+    extensions::mojom::ViewType view_type;
+    if (kind == "popup") {
+      view_type = extensions::mojom::ViewType::kExtensionPopup;
+    } else if (kind == "sidePanel") {
+      view_type = extensions::mojom::ViewType::kExtensionSidePanel;
+    } else {
+      std::move(callback).Run(Failure(
+          "invalid_args", "Extension host kind must be popup or sidePanel"));
+      return true;
+    }
+    if (contents->GetVisibleURL().SchemeIs(extensions::kExtensionScheme) ||
+        contents->GetLastCommittedURL().SchemeIs(
+            extensions::kExtensionScheme)) {
+      extensions::SetViewType(contents, view_type);
+    }
+    std::move(callback).Run(Success());
   } else {
     return false;
   }
