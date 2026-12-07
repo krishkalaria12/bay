@@ -1601,7 +1601,7 @@ try {
   });
 
   await check("window-size", async () => {
-    // AppKit constrains CEF's 1360 × 860 frame to the screen's usable height.
+    // Windows.place fills the usable screen on a fresh profile with no remembered window frame.
     const frame = await evalApp(`return nn.shell.windowFrame(${JSON.stringify(mainWindow)})`);
 
     const screens = JSON.parse(
@@ -1613,7 +1613,7 @@ try {
           "-e",
           `ObjC.import("AppKit");
       JSON.stringify(ObjC.unwrap($.NSScreen.screens).map(s => {
-        const f = s.frame; return [f.origin.x, f.origin.y, f.size.width, f.size.height, s.visibleFrame.size.height];
+        const f = s.frame, v = s.visibleFrame; return [f.origin.x, f.origin.y, f.size.width, f.size.height, v.size.width, v.size.height];
       }));`,
         ],
         { encoding: "utf8" },
@@ -1626,9 +1626,10 @@ try {
         ([x, y, w, h]) => frame[0] + frame[2] / 2 >= x && frame[0] + frame[2] / 2 <= x + w && frame[1] + frame[3] / 2 >= y && frame[1] + frame[3] / 2 <= y + h,
       );
 
-    const height = screen && Math.min(860, screen[4]);
+    const width = screen && screen[4];
+    const height = screen && screen[5];
 
-    if (frame?.[2] !== 1360 || frame?.[3] !== height) throw new Error(`frame ${JSON.stringify(frame)}, expected 1360 × ${height}`);
+    if (frame?.[2] !== width || frame?.[3] !== height) throw new Error(`frame ${JSON.stringify(frame)}, expected ${width} × ${height}`);
 
     return { frame };
   });
