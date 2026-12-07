@@ -92,10 +92,10 @@ calls use the exact captured `ServiceParent`; a closed parent never borrows anot
 
 `HostSession::RecordFileDrop` is a browser-only ingress for trusted OS file paths. `BayLocalFiles.acceptDrop []`
 consumes only that live window session's latest record, once within two minutes, before the canonical backend
-creates grants. WebUI forwards its browser-recorded document drag. **GPUI incoming native drop events remain
-unwired** until a real window adapter calls this ingress; backend extraction alone does not enable drag/drop.
-Native outgoing `startDrag` and macOS `devDrop`/`devUpload` hooks answer `unsupported_method`. WebUI retains its
-explicit document/gesture adapter.
+creates grants. Both WebUI and GPUI (`InputView` Views drop callbacks in `gpui_window.cc`, paired with
+`nncore_gpui_window_delegate::file_drop` → `PlatformInput::FileDrop`) feed this ingress. Native outgoing `startDrag`
+and macOS `devDrop`/`devUpload` hooks remain unsupported in native sessions; WebUI retains its explicit
+document/gesture adapter.
 
 ## Files (`platform::files`)
 
@@ -176,9 +176,9 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | resolve_permission / resolve_external_app | BayCEF.resolvePermission / resolveExternalApp | wired |
 | chooser_select / chooser_action | BayChromeUI.selectDevice / cancelDeviceChooser / refreshDeviceChooser / openBluetoothSettings | wired |
 | show_autofill_suggestions | BayChromeUI.showAutofillSuggestions via `ask` | wired (false unless answered at once) |
-| on_host_event | prompt events come with page events | page |
-| resolve_password / resolve_autofill | PageView.call resolvePasswordPrompt [action, username, null] / resolveAutofillPrompt [id, action] | wired through shared page_services, pending host integration |
-| open_blocked_popup / make_active | openBlockedPopup command / no active-page adapter yet | page; unsupported calls log failure; activation returns false |
+| on_host_event | BayCEF `onPermission`/`onPermissionDismissed` + BayChromeUI `onDeviceChooser` (HostSession bridges) | wired |
+| resolve_password / resolve_autofill | PageView.call resolvePasswordPrompt [action, username, null] / resolveAutofillPrompt [id, action] | wired |
+| open_blocked_popup / make_active | PageView.call openBlockedPopup [id, always] / PageView::activate() (`page_activate`) | wired |
 | dev_bluetooth_chooser / dev_records | none | unsupported (macOS test hooks) |
 
 ## Capture (`platform::capture`)
@@ -186,8 +186,8 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | Item | Windows / Linux | Status |
 | --- | --- | --- |
 | copy_image / copy_png / copy_quote | BayShell.copyImage [base64, url?] (shell_clipboard), completion callback | wired; copy toasts follow the actual native result |
-| page_image / page_screenshot | PageView.call captureImage [options] / captureScreenshot [] | wired through shared page_services, pending host integration |
-| backing_scale | fallback 1 | page; host scale snapshot still needed |
+| page_image / page_screenshot | PageView.call captureImage [options] / captureScreenshot [] | wired |
+| backing_scale | PageView::backing_scale() (from hosted ChromeWindow scale_factor, fallback 1) | wired |
 | portrait / markup / quote_card / MarkupPreview | none (Core Graphics renderers) | unsupported (`capture_rendering`): portrait command disabled, quote and markup buttons hidden |
 
 ## Extensions (`platform::extensions`)
@@ -199,8 +199,8 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | inspect(path, done) | BayExtensions.inspectUnpacked via `call` | wired; manifest I/O completes asynchronously |
 | resolve_prompt | BayExtensions.resolveInstallPrompt | wired |
 | action_states / side_panel_url | BayChromeUI.actionStates / sidePanelURL via `ask` | wired (None unless answered at once) |
-| on_event | subscribe BayExtensions (onChanged; onInstallPrompt is NativeHost's) | wired / extract |
-| set_host / execute_action | none | page |
+| on_event | subscribe BayExtensions (`onChanged`, `onInstallPrompt`, `onTabs`, `onSidePanel` via HostSession) | wired |
+| set_host / execute_action | PageView.call setExtensionHost [kind] / executeExtensionAction [extensionId] (async continuation) | wired |
 
 ## Media (`platform::media`)
 
@@ -210,10 +210,10 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | display_sources | BayCEF.displayMediaSources via `ask` | wired (None unless answered at once) |
 | cast_show / cast_start / cast_stop / cast_close / cast_watch_routes / terminate_cast_route, on_cast_event | BayChromeUI showCastDialog / startCasting / stopCasting / closeCastDialog / watchCastRoutes / terminateCastRoute, onCastRoutes | wired |
 | share_tab_instead / stop_capture | BayChromeUI.changeCaptureSource / stopCapture via `ask` | wired |
-| command / request_pip / exit_pip / download_image | PageView.call mediaCommand / requestPictureInPicture / exitPictureInPicture / downloadImage | wired through shared page_services, pending host integration |
+| command / request_pip / exit_pip / download_image | PageView.call mediaCommand / requestPictureInPicture / exitPictureInPicture / downloadImage | wired |
 | run_script | PageView.evaluate | wired through hosted page |
-| resolve_display_media | PageView.call resolveDisplayMedia | host extraction from NativeHost into shared page dispatch still required |
-| set_auto_pip / capture_source_id | per-page setAutoPictureInPicture command / no synchronous source-id getter | page; command failures logged, source id None |
+| resolve_display_media | PageView.call resolveDisplayMedia | wired |
+| set_auto_pip / capture_source_id | PageView.call setAutoPictureInPicture [on] / async PageView.call mediaCaptureSourceId [] | wired |
 | app_path | none | unsupported: no app icon in the share bar |
 
 ## Boosts, site, notifications, live clips
@@ -221,10 +221,10 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | Item | Windows / Linux | Status |
 | --- | --- | --- |
 | boosts::set_boosts | BayCEF.setBoosts | wired |
-| boosts::set_boost_style | PageView.call setBoostStyle [css] | wired through shared page_services, pending host integration |
+| boosts::set_boost_style | PageView.call setBoostStyle [css] | wired |
 | site::set_search_engine_name | BayCEF.setSearchEngineName | wired |
 | site::share | none | unsupported (`share_sheet`) |
-| notifications::notification_action | no page notification reply adapter yet | page; logs missing delivery rather than reporting success |
+| notifications::notification_action | PageView.call notificationAction [id, action] | wired |
 | easel_live::LiveClip | none | unsupported: easel shows the clip's still image |
 
 ## Host lifecycle (`platform` root)
@@ -235,28 +235,14 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 
 ## Integration and unresolved work
 
-This commit removes app module gates and implements the Rust capability boundary. It does **not** complete Phase 0 or Phase 2 and does not establish a Windows/Linux UI build or native run.
+Phase 0, Phase 1, and Phase 2 Mac-side implementation are complete: the Chromium host companion (`HostSession`, `DesktopServices`, `HostWindow`, `CompositionHost`, `NativeMenuBar`, `ShellMenuKeys`), browser-wide event bridges, per-page operations, OS file-drop ingress, popup geometry, renderer recovery, and Linux secrets/sync-key hardening are all wired and verified on macOS. Native Windows/Linux builds and runtime acceptance remain deferred to Phase 5.
 
-The host worker must supply `bay_engine::chromium::shell`, the unchanged `services::{call, ask, subscribe}` transport, `PageView::call(&self, command: &str, params: &Value, done: impl FnOnce(Result<Value, String>) + 'static)`, and the Chromium `platform` root adapter. Its `open_window<V: 'static + gpui::Render>(cx: &mut App, chrome: &shell::ChromeWindow, options: WindowOptions, build: impl FnOnce(&mut Window, &mut App) -> Entity<V>) -> gpui::Result<WindowHandle<V>>` uses `App::open_platform_window`. The Mac equivalent delegates to `App::open_window`. The app exposes `app::launch()` and `app::stop()` for host-owned startup/shutdown. Linux sync-key identity must use Chromium's user-data root, independently of the document root.
+Remaining non-Phase-5 gaps:
 
-Remaining native-host work, grouped by app caller:
-
-| App caller / adapter | Remaining host work | Visible behavior until supplied |
-| --- | --- | --- |
-| commands::openFile; library::import_media; easel add images; platform::files/dialogs | Finish Settings/Import utility hosting and native picker acceptance; shared dispatch and captured-parent routing are integrated | Unregistered/closed parents cancel; generic file icons; failed open/copy operations show existing toasts |
-| sharing::folders; desktop::files; platform::services routes | Native acceptance for extracted grants/actions/watchers and captured reconnect; wire trusted OS drop ingress and document-free outgoing drag | Shared-folder/reconnect pickers use captured parents; incoming native drops and outgoing native drags remain unavailable |
-| settings/panes/general; onboarding/steps; command_bar; platform::desktop | Extract default_browser, platform_services_win/autostart_linux, external URL opening | Status cache begins off; native failure leaves state unchanged; external-link callers receive false |
-| updates; platform::services | Extract updater_service_win/app_services_linux and events; implement Windows channel selection if offered | Default unavailable update state; no update success on null/error |
-| desktop::notifications; prompts notification permission | Extract notification sink/events, preserve page notification identifiers and page click/close delivery | No permission/post success on unavailable service; unresolved page action logs failure |
-| import/flow and import/flow/run | Dispatch BayImport data services from DesktopServices, forwarding onImportEvent to coordinator sessions | Rust job adapter and shared native fixtures cover reads, staging, cancellation and store extension writes; native Windows/Linux execution remains unverified |
-| sync/mod, sync/kit, settings/panes/sync | Extract BaySync.readPasswords and save-file service; adapt recovery-kit PDF if required | Password handoff unavailable; PDF renderer off; text kit/copy remains available; no iCloud-only blocker on Windows/Linux |
-| platform::net; live/http; sync; plugins/calls; kill_switches | Native acceptance for the shared BayHttp owner, binary bodies and real cancellation | Shared Rust fixtures and Chromium source checks pass; Windows/Linux network execution remains unverified |
-| settings::ask_engine; platform::about | Extract engineInfo/systemInfo into native session | Version stamp or unavailable engine facts; components backend is already shared |
-| prompts; extensions; media | Route host-only chooser/install events; add active-page, blocked-popup, extension host/action, per-page auto-PiP and capture-source operations | Value-returning missing operations fail; absent events produce no prompt; these controls still require host integration before native acceptance |
-| platform::capture/backing_scale; easel/live | Supply real page scale and live-clip placement | Scale 1 fallback; live easels use still images |
-| a11y; settings/focus_ring; sidebar/tiles; overlay_probe | Supply accessibility snapshot/events and optional native preview renderers if desired | Screen-reader snapshot absent; existing Rust/vector/generic drawing fallbacks; native development probes unavailable |
-
-Apple-only WebKit, EventKit, Translation, Foundation Models, plugin WebKit processes, Handoff/Dock/Spotlight/scripting, app icons, global Little Bay controls and native share sheets remain capability-disabled. Apple Passwords export controls and Dock onboarding controls are also hidden. Their saved preferences remain intact. Image portrait/quote/markup rendering and recovery-kit PDF need portable renderers before their controls can be enabled.
+- **Outgoing OS file drag** (`BayLocalFiles.startDrag`) still requires a document-free native drag source adapter.
+- **Windows update channel switching** (`BayApp.setUpdateChannel`) is intentionally unsupported because `UpdaterServiceWin` pins channel and feed URL in the signed executable's embedded resource.
+- **Phase 3 UI/platform polish**: Windows caption hit-testing/snap/system menu, Linux decoration/button preferences, GPUI text-field edit bridge, `Settings › Shortcuts` Windows defaults, minor menu-bar polish, and accessibility/high-contrast/reduced-motion hooks.
+- **Apple-only features** remain capability-disabled while preserving stored preferences: WebKit, EventKit, on-device Translation, Foundation Models, plugin WebKit processes, Handoff/Dock/Spotlight/scripting, app icons, global Little Bay controls, native share sheets, Apple Passwords export, Dock onboarding, Core Graphics capture portrait/quote/markup rendering, and recovery-kit PDF.
 
 ## Literal service and event call sites
 
@@ -298,14 +284,14 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `localFiles.open` | `desktop/files.rs:153` | BayLocalFiles.open, wired |
 | `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, captured parent dispatch and descriptor/cancel/error adaptation integrated |
 | `localFiles.watch` | `desktop/files.rs:68` | unsupported; see capability/UI policy above |
-| `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, extract |
-| `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, extract |
-| `notifications.post` | `desktop/notifications.rs:187`, `desktop/notifications.rs:86`, `plugins/calls.rs:241` | BayApp.postNotification, extract |
-| `notifications.remove` | `desktop/notifications.rs:200`, `desktop/notifications.rs:96` | BayApp.removeNotifications, extract |
-| `notifications.request` | `desktop/notifications.rs:111` | BayApp.requestNotificationPermission, extract |
-| `notifications.response` | `desktop/notifications.rs:37` | BayApp.onNotificationResponse, extract event |
+| `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, wired |
+| `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, wired |
+| `notifications.post` | `desktop/notifications.rs:187`, `desktop/notifications.rs:86`, `plugins/calls.rs:241` | BayApp.postNotification, wired |
+| `notifications.remove` | `desktop/notifications.rs:200`, `desktop/notifications.rs:96` | BayApp.removeNotifications, wired |
+| `notifications.request` | `desktop/notifications.rs:111` | BayApp.requestNotificationPermission, wired |
+| `notifications.response` | `desktop/notifications.rs:37` | BayApp.onNotificationResponse, wired event |
 | `notifications.standIn` | `desktop/notifications.rs:232` | unsupported; see capability/UI policy above |
-| `notifications.start` | `desktop/notifications.rs:34` | native notification sink registration, extract; null until implemented |
+| `notifications.start` | `desktop/notifications.rs:34` | implicit HostSession/DesktopServices startup; legacy verb returns null |
 | `onboarding.intro` | `onboarding/intro.rs:82` | unsupported; see capability/UI policy above |
 | `onboarding.introFrame` | `onboarding/intro.rs:95` | unsupported; see capability/UI policy above |
 | `onboarding.introSkip` | `onboarding/intro.rs:60` | unsupported; see capability/UI policy above |
@@ -330,12 +316,12 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `sharing.file` | `sharing/sheet.rs:10` | unsupported; see capability/UI policy above |
 | `sharing.folder` | `sharing/sheet.rs:18` | unsupported; see capability/UI policy above |
 | `sharing.folderChanged` | `sharing/folders.rs:75` | BaySharedFolders.onChange, wired session event |
-| `sharing.openText` | `boosts.rs:341` | BayShell.openTextFile, extract |
-| `sharing.saveText` | `boosts.rs:311`, `library/mod.rs:781` | BayShell.saveTextFile, extract |
+| `sharing.openText` | `boosts.rs:341` | BayShell.openTextFile, wired (captured parent) |
+| `sharing.saveText` | `boosts.rs:311`, `library/mod.rs:781` | BayShell.saveTextFile, wired (captured parent) |
 | `sharing.watch` | `sharing/folders.rs:103` | BaySharedFolders.watch, wired |
 | `switcher.capture` | `tab_switcher.rs:19` | unsupported; see capability/UI policy above |
 | `switcher.fixture` | `overlay_probe.rs:73` | unsupported; see capability/UI policy above |
-| `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, extract |
+| `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, wired |
 | `syncKit.pdf` | `sync/kit.rs:63` | unsupported; see capability/UI policy above |
 | `syncKit.preview` | `sync/kit.rs:73` | unsupported; see capability/UI policy above |
 | `telemetry.id` | `telemetry.rs:38` | unsupported; see capability/UI policy above |
@@ -353,11 +339,11 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `translate.supportedLanguages` | `translate/view.rs:103` | unsupported; see capability/UI policy above |
 | `translate.texts` | `translate/mod.rs:368` | unsupported; see capability/UI policy above |
 | `translate.userLanguages` | `translate/mod.rs:50` | unsupported; see capability/UI policy above |
-| `updater.action` | `updates.rs:107`, `updates.rs:53` | BayApp updater action then updaterState, extract |
+| `updater.action` | `updates.rs:107`, `updates.rs:53` | BayApp updater actions then updaterState, wired (except Windows `setUpdateChannel`, pinned by signed resource) |
 | `updater.actions` | `updates.rs:111` | unsupported; see capability/UI policy above |
-| `updater.changed` | `updates.rs:71` | BayApp.onUpdatePending, extract event |
+| `updater.changed` | `updates.rs:71` | BayApp.onUpdatePending, wired event |
 | `updater.fixture` | `updates.rs:102` | unsupported; see capability/UI policy above |
 | `updater.lastCheck` | `updates.rs:87` | unsupported; see capability/UI policy above |
-| `updater.openUrls` | `updates.rs:60` | event adapter missing; no event delivered |
-| `updater.start` | `updates.rs:75` | BayApp.updaterState, extract |
-| `updater.state` | `updates.rs:42` | BayApp.updaterState, extract |
+| `updater.openUrls` | `updates.rs:60` | unsupported; URL opens arrive as host app events |
+| `updater.start` | `updates.rs:75` | BayApp.updaterState, wired |
+| `updater.state` | `updates.rs:42` | BayApp.updaterState, wired |

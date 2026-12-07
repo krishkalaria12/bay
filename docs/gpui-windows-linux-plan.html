@@ -731,9 +731,8 @@
               build. Windows checking stopped in SQLite before reaching the app because the Windows SDK headers were unavailable; Linux cross-checking was not
               run without its C toolchain. The build-script relocation fix in
               <a href="https://github.com/krishkalaria12/bay/commit/1a92d760c"><code>1a92d760c</code></a> reads Cargo's runtime checkout path; its regression
-              passed again in the integration worktree. The Chromium host companion is now integrated below. Phase 0 and Phase 2 remain in progress pending
-              native service/menu extraction and page-operation wiring. Shared module enablement alone does not establish a Windows/Linux UI build or native
-              run.
+              passed again in the integration worktree. The Chromium host companion, native services, menus and page-operation wiring are now integrated in
+              Phases 1 and 2 below, completing Phase 0 on Mac; native Windows/Linux compilation and runtime runs remain deferred to Phase 5.
             </p>
             <p>
               <strong>Facade review corrections:</strong>
@@ -859,10 +858,19 @@
               scheduling and Windows/Linux IME execution remain Phase 5 work.
             </p>
             <p>
-              Phase 1 remains in progress. Separate implementation worktrees are finishing popup and external-launch adoption, exact private-session transfers
-              and passive page-pointer notifications. Browser-owned desktop services are integrated in Phase 2 below. Menus, remaining service/page operations,
-              renderer recovery and native acceptance are still open. Capacity deferral must retain the accepted input state; unexpected post-paint failure must
-              detach the window. Compositor submission does not establish display presentation.
+              <strong>Phase 1 Mac-side implementation complete:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/1f67b62c9"><code>1f67b62c9</code></a> adds Views file-drop ingress (<code
+                >nncore_gpui_file_drop_event</code
+              >
+              + <code>HostSession::RecordFileDrop</code>), requested popup <code>frame</code>/<code>size</code> delivery in <code>Host::OfferPage</code> and
+              <code>TabBroker::SetContentsReplacedCallback</code> -> <code>CompositionHost::ReplacePage</code> for in-place
+              <code>WebContents</code> replacement. <a href="https://github.com/krishkalaria12/bay/commit/37263d8ac"><code>37263d8ac</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/89ede69b8"><code>89ede69b8</code></a> wire
+              <code>WindowEventKind::RendererLost</code> recovery (bounded to 3 retries per 30 s per window, parking live tabs through
+              <code>shell::prepare_transfer</code> across window reopen), popup bounds in <code>CreateWindow</code>, native file-drop delivery,
+              <code>PageView::activate</code> and <code>PageView::backing_scale</code> (used by <code>capture::backing_scale</code>). C11 ABI checks, Linux/Aura
+              syntax checks and Mac Rust workspace/host-feature checks pass; native Windows/Linux linking, rendering and runtime acceptance remain scheduled for
+              Phase 5.
             </p>
             <p>
               Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
@@ -911,9 +919,16 @@
               Clippy pass for the crate; neither store has run natively.
             </p>
             <p>
-              The integrated host calls <code>set_sync_key_namespace</code> with Chromium's user-data directory before Linux sync keys resolve. Remaining
-              secrets work: keep Linux unlock prompts off the UI thread. Move the sync engine's unlock to <code>try_sync_key</code> so a locked keyring is not
-              reported as a missing key. Decide whether Linux without a Secret Service keeps the sync key in memory for the session, as the engine does.
+              <strong>Linux secrets and sync unlock hardened:</strong> The integrated host calls <code>set_sync_key_namespace</code> with Chromium's user-data
+              directory before Linux sync keys resolve. <a href="https://github.com/krishkalaria12/bay/commit/52085aa2f"><code>52085aa2f</code></a> adds a
+              zeroized session-memory fallback in <code>bay-secrets</code> when Secret Service is <code>Unavailable</code> while preserving
+              <code>Locked</code> and unset-namespace errors (six cross-platform tests).
+              <a href="https://github.com/krishkalaria12/bay/commit/2d55e7cf6"><code>2d55e7cf6</code></a> updates <code>bay-sync-engine</code>
+              <code>KeyStore::load</code> to call <code>try_sync_key</code> and return <code>Result&lt;Option&lt;Vec&lt;u8&gt;&gt;, SecretError&gt;</code> so
+              locked or unavailable keyrings are never treated as missing keys.
+              <a href="https://github.com/krishkalaria12/bay/commit/c2a384511"><code>c2a384511</code></a> moves <code>bay-app</code> <code>live/</code> and
+              <code>plugins/</code> secret calls onto background FIFO executors off the UI thread (<code>sync/</code> and <code>sharing/easels.rs</code> were
+              already off-thread).
             </p>
             <p>
               <strong>Native desktop services integrated:</strong>
@@ -967,8 +982,6 @@
               routing/protocol tests and targeted Clippy pass. Native incoming drop-event injection and document-free outgoing drag remain unwired.
             </p>
             <p>
-              Remaining native-service work includes plugins/userscripts, Easel sharing/CLI, shortcut recording, Little Bay/tray and document-dependent
-              view/prompt adapters.
               <strong>Popup menus integrated:</strong> <code>d2d30b948</code>, <code>414ce1969</code> and <code>007d1936a</code> add the queued popup API and
               core browser continuations; <code>2ab8f7160</code>, <code>ec5582535</code> and <code>8d553b581</code> migrate the remaining 40 consumers;
               <code>7d21678eb</code> shares the native popup model and cancellation. Review fixes: <code>5e66ad717</code> keeps an item whose shortcut has no
@@ -991,8 +1004,20 @@
               › Shortcuts defaults, underlined mnemonics, Little Bay bar filtering) remain open for Phase 5.
             </p>
             <p>
-              Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and
-              cancellation into the existing shared UI states.
+              <strong>Shared page hooks and page operations integrated (Phase 2 Mac-side implementation complete):</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/834eabb6d"><code>834eabb6d</code></a> moves all ten browser-wide singleton event bridges
+              (install prompts, display-media picker, external-app prompts, context search, form prompts, page messages/lifecycle/menu, device choosers and cast
+              dialogs) from <code>NativeHost</code> into <code>HostSession</code> with WebUI deduplication, enables <code>PageInteractionEvents</code> and mount
+              replays for GPUI, and allows GPUI sessions to call <code>displayMediaSources</code> and <code>BayChromeUI</code> tab methods.
+              <a href="https://github.com/krishkalaria12/bay/commit/bd0c54d23"><code>bd0c54d23</code></a> adds per-page <code>setAutoPictureInPicture</code>,
+              <code>executeExtensionAction</code> and <code>setExtensionHost</code> in <code>page_services.cc</code>.
+              <a href="https://github.com/krishkalaria12/bay/commit/b67cfa964"><code>b67cfa964</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/4cb1c3888"><code>4cb1c3888</code></a> switch <code>extensions/pages.rs</code> to
+              <code>attach_page</code>, wire notifications, prompts (including <code>make_active</code>), cast/capture-source media replies and async extension
+              actions, and update <a href="../packages/rust/bay-app/src/platform/SERVICES.md"><code>SERVICES.md</code></a
+              >. Mac Rust formatting, strict Clippy (plain and <code>chromium-host-tests</code>), full <code>bay-app</code> host-feature tests, repository
+              lint/typecheck/slop and Linux/Aura C++ syntax checks pass; UI/chrome polish (Phase 3) and Windows/Linux native builds and runtime acceptance
+              (Phase 5) remain open.
             </p>
             <p class="deliverable">
               <strong>Deliverable:</strong> real native-service implementations behind every supported shared call, with existing data and credential identities
