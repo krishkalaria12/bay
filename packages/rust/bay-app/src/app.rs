@@ -1930,7 +1930,7 @@ impl Shell {
                         .cloned()
                         .collect();
                     for tab_id in &tabs {
-                        host::prepare_transfer(tab_id);
+                        shell::prepare_transfer(tab_id);
                     }
                     let _ = open
                         .handle
