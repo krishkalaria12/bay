@@ -13,7 +13,7 @@ Status:
 - **parent**: `HostSession` dispatches the native operation, but the GPUI caller must supply its originating window.
   Callers capture the exact registered native window before async work; closed or unregistered parents cancel without a coordinator/last-active fallback. Settings and Import still need native utility hosting.
 - **extract**: the Rust adapter calls the right contract method, but only the WebUI `NativeHost` dispatches it
-  (local_files, shared_folders, plugins and the remaining document adapters). Move that dispatch into `HostSession` (or a native
+  (plugins and the remaining document adapters). Move that dispatch into `HostSession` (or a native
   session adapter) so a GPUI session reaches it without a WebUI document. No Rust change is needed afterwards.
 - **page**: needs a per-page host operation keyed by the hosted page's lease. The host worker exposes `PageView::call` for lease-bound operations. Rows marked **page** still need an additional page command or event adapter; failure is logged and value-returning adapters return None/false.
 - **unsupported**: no Windows/Linux equivalent. The adapter answers failure (null, false, None or `{error}`), never
@@ -41,13 +41,13 @@ routed verbs use `call`/`services::answer`.
 | updater.action check / installPending / automaticChecks / automaticDownloads / channel | BayApp.checkForUpdates / installPendingUpdate / setAutomaticUpdateChecks / setAutomaticUpdateDownloads / setUpdateChannel, then updaterState | Linux answers failure → null | wired except setUpdateChannel, which still has no Windows handler; Linux actions remain unavailable |
 | updater.changed (event) | BayApp onUpdatePending → refetch updaterState | same | wired |
 | updater.lastCheck / fixture / actions, updater.openUrls | none | none | unsupported; Settings shows "Not checked yet."; URL opens arrive as host app events |
-| localFiles.inspect / list / open | BayLocalFiles.inspect / list / open [root, relative] | same | extract |
-| localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | extract |
-| localFiles.drag | BayLocalFiles.startDrag [root, relativePathOrNull] | same | extract |
-| localFiles.devDrop | BayLocalFiles.devDrop [window, paths] | same | extract (test harness) |
+| localFiles.inspect / list / open | BayLocalFiles.inspect / list / open [root, relative] | same | wired |
+| localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | parent; desktop/files.rs::locate still needs to pass its captured ServiceParent |
+| localFiles.drag | BayLocalFiles.startDrag [root, relativePathOrNull] | same | unsupported in native sessions; outgoing OS drag still requires the WebUI document and held gesture |
+| localFiles.devDrop | BayLocalFiles.devDrop [window, paths] | same | unsupported in native sessions; macOS test harness only |
 | localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
 | sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | parent |
-| sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | extract |
+| sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | wired; session-owned watchers and events |
 | sharing.file / folder | none | none | unsupported (`share_sheet`): Share hidden |
 | sync.readPasswords | BaySync.readPasswords [profile] | same | wired through shared native data dispatch |
 | syncKit.pdf / preview | none (BaySync.recoveryKitPreview / saveRecoveryKit have other shapes) | same | unsupported (`recovery_kit_pdf`) |
@@ -85,12 +85,24 @@ extension discovery and preparation remain unavailable in this backend. macOS ke
 `release_transfer`, `simulate_mouse_in_view`: macOS `bay_engine::macos::shell`; Windows/Linux
 `bay_engine::chromium::shell` (hosting worker, same names and signatures). Host worker owns this contract. These imports are the only window/page backend dependency of the shared UI.
 
+Shared-folder actions and local-file inspect/list/open/reconnect/acceptDrop dispatch through `DesktopServices`,
+which owns their native picker callbacks, watcher lifetime, events and pending reply cancellation. Existing
+`SharedFolders` and `LocalFileGrants` backends retain persistent grants and path/symlink checks. Native picker
+calls use the exact captured `ServiceParent`; a closed parent never borrows another window.
+
+`HostSession::RecordFileDrop` is a browser-only ingress for trusted OS file paths. `BayLocalFiles.acceptDrop []`
+consumes only that live window session's latest record, once within two minutes, before the canonical backend
+creates grants. WebUI forwards its browser-recorded document drag. **GPUI incoming native drop events remain
+unwired** until a real window adapter calls this ingress; backend extraction alone does not enable drag/drop.
+Native outgoing `startDrag` and macOS `devDrop`/`devUpload` hooks answer `unsupported_method`. WebUI retains its
+explicit document/gesture adapter.
+
 ## Files (`platform::files`)
 
 | Item | macOS | Windows / Linux | Status |
 | --- | --- | --- | --- |
 | choose_files(done) | shell::choose_files (sync, wrapped) | BayShell.pickFiles → file:// list | parent |
-| choose_folder(done) | shell::choose_folder | BaySharedFolders.pick → granted folder | extract |
+| choose_folder(done) | shell::choose_folder | BaySharedFolders.pick → granted folder | parent |
 | choose_folder_titled(prompt, message, done) | system::choose_folder | BayExtensions.chooseFolder (host title) | wired |
 | file_action(Exists) | shell::file_action | `Path::exists` in Rust | wired |
 | perform(Open / Reveal / Trash / Copy, done), file_action | shell::file_action | BaySystem.openFile / revealFile / moveToTrash / copyFile | wired; result-dependent UI uses completion callbacks; fire-and-forget calls log failure and never report pending as success |
@@ -232,7 +244,7 @@ Remaining native-host work, grouped by app caller:
 | App caller / adapter | Remaining host work | Visible behavior until supplied |
 | --- | --- | --- |
 | commands::openFile; library::import_media; easel add images; platform::files/dialogs | Finish Settings/Import utility hosting and native picker acceptance; shared dispatch and captured-parent routing are integrated | Unregistered/closed parents cancel; generic file icons; failed open/copy operations show existing toasts |
-| sharing::folders; desktop::files; platform::services routes | Extract shared_folders and local_files, including folder grants/drop acceptance and watches | Picker/bind operations fail; local-file drop grant remains unsupported; pinned-folder refresh occurs on focus |
+| sharing::folders; desktop::files; platform::services routes | Native acceptance for extracted grants/actions/watchers; route locate/reconnect through its captured ServiceParent; wire trusted OS drop ingress and document-free outgoing drag | Shared-folder pick uses captured parents; reconnect's generic coordinator call fails window_required; incoming native drops and outgoing native drags remain unavailable |
 | settings/panes/general; onboarding/steps; command_bar; platform::desktop | Extract default_browser, platform_services_win/autostart_linux, external URL opening | Status cache begins off; native failure leaves state unchanged; external-link callers receive false |
 | updates; platform::services | Extract updater_service_win/app_services_linux and events; implement Windows channel selection if offered | Default unavailable update state; no update success on null/error |
 | desktop::notifications; prompts notification permission | Extract notification sink/events, preserve page notification identifiers and page click/close delivery | No permission/post success on unavailable service; unresolved page action logs failure |
@@ -278,13 +290,13 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `integration.publish` | `mac/integration.rs:57` | unsupported; see capability/UI policy above |
 | `integration.reply` | `mac/integration.rs:82` | unsupported; see capability/UI policy above |
 | `integration.start` | `mac/integration.rs:20` | unsupported; see capability/UI policy above |
-| `localFiles.devDrop` | `desktop/files.rs:640` | BayLocalFiles.devDrop, extract |
-| `localFiles.drag` | `desktop/files.rs:422` | BayLocalFiles.startDrag, extract |
+| `localFiles.devDrop` | `desktop/files.rs:640` | BayLocalFiles.devDrop, unsupported native hook |
+| `localFiles.drag` | `desktop/files.rs:422` | BayLocalFiles.startDrag, unsupported native document adapter |
 | `localFiles.grant` | `desktop/files.rs:388`, `desktop/files.rs:658` | unsupported; see capability/UI policy above |
-| `localFiles.inspect` | `desktop/files.rs:173`, `desktop/files.rs:196`, `desktop/files.rs:85` | BayLocalFiles.inspect, extract |
-| `localFiles.list` | `desktop/files.rs:90` | BayLocalFiles.list, extract |
-| `localFiles.open` | `desktop/files.rs:153` | BayLocalFiles.open, extract |
-| `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, extract |
+| `localFiles.inspect` | `desktop/files.rs:173`, `desktop/files.rs:196`, `desktop/files.rs:85` | BayLocalFiles.inspect, wired |
+| `localFiles.list` | `desktop/files.rs:90` | BayLocalFiles.list, wired |
+| `localFiles.open` | `desktop/files.rs:153` | BayLocalFiles.open, wired |
+| `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, host parent dispatch extracted; caller still needs captured ServiceParent |
 | `localFiles.watch` | `desktop/files.rs:68` | unsupported; see capability/UI policy above |
 | `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, extract |
 | `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, extract |
@@ -317,10 +329,10 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `settings.watch` | `settings/mod.rs:234` | unsupported; see capability/UI policy above |
 | `sharing.file` | `sharing/sheet.rs:10` | unsupported; see capability/UI policy above |
 | `sharing.folder` | `sharing/sheet.rs:18` | unsupported; see capability/UI policy above |
-| `sharing.folderChanged` | `sharing/folders.rs:75` | BaySharedFolders.onChange, extract event |
+| `sharing.folderChanged` | `sharing/folders.rs:75` | BaySharedFolders.onChange, wired session event |
 | `sharing.openText` | `boosts.rs:341` | BayShell.openTextFile, extract |
 | `sharing.saveText` | `boosts.rs:311`, `library/mod.rs:781` | BayShell.saveTextFile, extract |
-| `sharing.watch` | `sharing/folders.rs:103` | BaySharedFolders.watch, extract |
+| `sharing.watch` | `sharing/folders.rs:103` | BaySharedFolders.watch, wired |
 | `switcher.capture` | `tab_switcher.rs:19` | unsupported; see capability/UI policy above |
 | `switcher.fixture` | `overlay_probe.rs:73` | unsupported; see capability/UI policy above |
 | `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, extract |

@@ -51,6 +51,26 @@ bool Hidden(const base::FilePath& path) {
 }
 }  // namespace
 
+void LocalFileDrop::Record(std::vector<base::FilePath> files,
+                           base::TimeTicks now) {
+  at_ = now;
+  files_ = std::move(files);
+}
+std::vector<base::FilePath> LocalFileDrop::Take(base::TimeTicks now) {
+  auto files = std::exchange(files_, {});
+  const auto at = std::exchange(at_, {});
+  if (at.is_null() || now < at || now - at >= base::Minutes(2))
+    return {};
+  return files;
+}
+base::ListValue LocalFileGrants::SupportedMethods() {
+  base::ListValue methods;
+  for (const char* method :
+       {"inspect", "list", "open", "reconnect", "acceptDrop"})
+    methods.Append(std::string("BayLocalFiles.") + method);
+  return methods;
+}
+
 LocalFileGrants::LocalFileGrants(base::FilePath store)
     : store_(std::move(store)) {}
 LocalFileGrants::~LocalFileGrants() = default;

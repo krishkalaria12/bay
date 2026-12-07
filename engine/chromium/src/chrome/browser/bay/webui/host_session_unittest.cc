@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -17,6 +18,10 @@
 #include "base/test/test_future.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/desktop_services.h"
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/bay/webui/local_files.h"
+#include "chrome/browser/bay/webui/shared_folders.h"
+#endif
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/common/chrome_paths.h"
@@ -180,6 +185,132 @@ TEST_F(HostSessionTest, UnhandledDesktopDispatchLeavesTheResponseUntouched) {
   std::move(response).Run("untouched");
   EXPECT_EQ(result.Get(), "untouched");
 }
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+TEST_F(HostSessionTest, SharedFolderAndLocalFileBackendsNeedNoDocument) {
+  const auto folder = base::MakeAbsoluteFilePath(
+      base::PathService::CheckedGet(chrome::DIR_USER_DATA));
+  const auto file = folder.AppendASCII("native.txt");
+  ASSERT_TRUE(base::WriteFile(file, "native"));
+  const auto args =
+      base::WriteJson(base::ListValue().Append(file.AsUTF8Unsafe()).Append(""));
+  ASSERT_TRUE(args);
+  auto result = base::JSONReader::ReadDict(
+      Invoke("BayLocalFiles", "inspect", args->c_str()), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result->FindStringByDottedPath("value.status"), "inaccessible");
+  ASSERT_TRUE(LocalFileGrants::Get().Grant(file, std::nullopt));
+  result = base::JSONReader::ReadDict(
+      Invoke("BayLocalFiles", "inspect", args->c_str()), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result->FindStringByDottedPath("value.status"), "available");
+  const auto write = base::WriteJson(base::ListValue()
+                                         .Append(folder.AsUTF8Unsafe())
+                                         .Append("link.url")
+                                         .Append("https://bay.test"));
+  ASSERT_TRUE(write);
+  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
+            R"({"value":false})");
+  ASSERT_TRUE(SharedFolders::Grant(folder));
+  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
+            R"({"value":true})");
+  const auto read =
+      base::WriteJson(base::ListValue().Append(folder.AsUTF8Unsafe()));
+  ASSERT_TRUE(read);
+  result = base::JSONReader::ReadDict(
+      Invoke("BaySharedFolders", "read", read->c_str()), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  const auto* entries = result->FindListByDottedPath("value.entries");
+  ASSERT_TRUE(entries);
+  ASSERT_EQ(entries->size(), 1u);
+  EXPECT_EQ(*(*entries)[0].GetDict().FindString("text"), "https://bay.test");
+  EXPECT_EQ(Invoke("BaySharedFolders", "forget", read->c_str()),
+            R"({"value":null})");
+  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
+            R"({"value":false})");
+  EXPECT_FALSE(session_->document_contents());
+  EXPECT_TRUE(calls_.empty());
+}
+
+TEST_F(HostSessionTest, FilePromptsAndDropsCannotBorrowAWindow) {
+  EXPECT_FALSE(session_->RecordFileDrop({}));
+  ExpectError(Invoke("BaySharedFolders", "pick", "[]"), "window_required");
+  ExpectError(Invoke("BayLocalFiles", "reconnect", R"(["/old", "folder"])"),
+              "window_required");
+  ExpectError(Invoke("BayLocalFiles", "acceptDrop", R"([["/untrusted"]])"),
+              "invalid_args");
+  EXPECT_EQ(Invoke("BayLocalFiles", "acceptDrop", "[]"),
+            R"({"value":{"errors":[],"files":[]}})");
+  ExpectError(Invoke("BayLocalFiles", "startDrag", R"(["/untrusted", null])"),
+              "unsupported_method");
+  ExpectError(Invoke("BayLocalFiles", "devDrop", R"(["window", []])"),
+              "unsupported_method");
+}
+
+TEST_F(HostSessionTest, NativeDropBelongsToItsLiveOriginatingSession) {
+  class Window : public MockBrowserWindowInterface {
+   public:
+    bool IsNormalBrowser() const override { return true; }
+  };
+  testing::NiceMock<Window> first;
+  testing::NiceMock<Window> second;
+  base::WeakPtrFactory<BrowserWindowInterface> first_weak(&first);
+  base::WeakPtrFactory<BrowserWindowInterface> second_weak(&second);
+  ON_CALL(first, GetProfile()).WillByDefault(testing::Return(&profile_));
+  ON_CALL(second, GetProfile()).WillByDefault(testing::Return(&profile_));
+  ON_CALL(first, GetWeakPtr())
+      .WillByDefault(testing::Return(first_weak.GetWeakPtr()));
+  ON_CALL(second, GetWeakPtr())
+      .WillByDefault(testing::Return(second_weak.GetWeakPtr()));
+  auto origin = std::make_unique<HostSession>(HostContext::ForWindow(first));
+  HostSession other(HostContext::ForWindow(second));
+  const auto file = base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+                        .AppendASCII("drop.txt");
+  ASSERT_TRUE(base::WriteFile(file, "drop"));
+  ASSERT_TRUE(origin->RecordFileDrop({file}));
+  base::test::TestFuture<const std::string&> other_drop;
+  other.Invoke("BayLocalFiles", "acceptDrop", "[]", other_drop.GetCallback());
+  EXPECT_EQ(other_drop.Get(), R"({"value":{"errors":[],"files":[]}})");
+  base::test::TestFuture<const std::string&> accepted;
+  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", accepted.GetCallback());
+  const auto result =
+      base::JSONReader::ReadDict(accepted.Get(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  const auto* files = result->FindListByDottedPath("value.files");
+  ASSERT_TRUE(files);
+  ASSERT_EQ(files->size(), 1u);
+  EXPECT_EQ(*(*files)[0].GetDict().FindString("name"), "drop.txt");
+  base::test::TestFuture<const std::string&> repeated;
+  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", repeated.GetCallback());
+  EXPECT_EQ(repeated.Get(), R"({"value":{"errors":[],"files":[]}})");
+  ASSERT_TRUE(origin->RecordFileDrop({file}));
+  first_weak.InvalidateWeakPtrs();
+  EXPECT_FALSE(origin->RecordFileDrop({file}));
+  base::test::TestFuture<const std::string&> closed;
+  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", closed.GetCallback());
+  ExpectError(closed.Get(), "window_required");
+  origin.reset();
+  base::test::TestFuture<const std::string&> replacement;
+  other.Invoke("BayLocalFiles", "acceptDrop", "[]", replacement.GetCallback());
+  EXPECT_EQ(replacement.Get(), R"({"value":{"errors":[],"files":[]}})");
+}
+
+TEST_F(HostSessionTest, FolderAndFileRepliesCancelOnceOnSessionTeardown) {
+  int replies = 0;
+  auto cancelled = base::BindLambdaForTesting([&](const std::string& result) {
+    ++replies;
+    ExpectError(result, "host_closed");
+  });
+  session_->Invoke("BayLocalFiles", "inspect", R"(["/missing", ""])",
+                   cancelled);
+  session_->Invoke("BaySharedFolders", "read", R"(["/missing"])", cancelled);
+  EXPECT_EQ(replies, 0);
+  session_.reset();
+  EXPECT_EQ(replies, 2);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(replies, 2);
+}
+#endif
 
 #if BUILDFLAG(IS_LINUX)
 TEST_F(HostSessionTest, NativeAuthorityAndValidationWorkWithoutADocument) {

@@ -33,7 +33,6 @@ class TabObserver;
 class BrowserServices;
 class EngineServices;
 class ShellUI;
-class SharedFolders;
 class UserScripts;
 class EaselSharing;
 class CliInstallerService;
@@ -119,10 +118,9 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
   std::map<int, std::unique_ptr<TabObserver>> tabs_;
   std::vector<KeyShortcut> key_shortcuts_;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  // Reconnecting a pin's file asks in its own picker (shell_ui.h).
+  // Document-only plugin picker (shell_ui.h).
   std::unique_ptr<ShellUI> local_files_ui_;
   std::unique_ptr<UserScripts> user_scripts_;
-  std::unique_ptr<SharedFolders> shared_folders_;
   std::unique_ptr<EaselSharing> easel_sharing_;
   std::unique_ptr<CliInstallerService> cli_installer_;
 #endif
@@ -131,10 +129,10 @@ class NativeHost final : public content::DocumentService<mojom::NativeHost> {
   void SwitcherCapture(bool active);
   // The dragged tab's floating preview (drag_preview.h).
   void DragPreviewCall(const std::string& method, const base::ListValue& args);
-  // BayLocalFiles (local_files.h).
-  void LocalFilesCall(const std::string& method,
-                      const base::ListValue& args,
-                      InvokeCallback callback);
+  // Outgoing OS drag needs this authenticated document and held gesture.
+  void LocalFilesDocumentCall(const std::string& method,
+                              const base::ListValue& args,
+                              InvokeCallback callback);
   // BayApp's test harness hooks (dev_window.h).
   void DevHarness(const std::string& method,
                   const base::ListValue& args,

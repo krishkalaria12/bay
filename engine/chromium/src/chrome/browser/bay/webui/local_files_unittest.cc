@@ -8,6 +8,38 @@
 
 namespace bay {
 namespace {
+TEST(LocalFileDropTest, ConsumesOnlyTheLatestDropOnce) {
+  LocalFileDrop drop;
+  const auto now = base::TimeTicks::Now();
+  const auto first = base::FilePath::FromUTF8Unsafe("/first.txt");
+  const auto second = base::FilePath::FromUTF8Unsafe("/second.txt");
+  drop.Record({first}, now);
+  drop.Record({second}, now);
+  EXPECT_EQ(drop.Take(now + base::Seconds(119)),
+            std::vector<base::FilePath>({second}));
+  EXPECT_TRUE(drop.Take(now + base::Seconds(119)).empty());
+}
+TEST(LocalFileDropTest, ExpiredAndFutureRecordsAreDiscarded) {
+  LocalFileDrop drop;
+  const auto now = base::TimeTicks::Now();
+  const auto file = base::FilePath::FromUTF8Unsafe("/file.txt");
+  drop.Record({file}, now);
+  EXPECT_TRUE(drop.Take(now + base::Minutes(2)).empty());
+  EXPECT_TRUE(drop.Take(now).empty());
+  drop.Record({file}, now);
+  EXPECT_TRUE(drop.Take(now - base::Seconds(1)).empty());
+  EXPECT_TRUE(drop.Take(now).empty());
+}
+TEST(LocalFileDropTest, AnotherOwnerAndAnEmptyDragCannotReusePaths) {
+  LocalFileDrop first;
+  LocalFileDrop other;
+  const auto now = base::TimeTicks::Now();
+  first.Record({base::FilePath::FromUTF8Unsafe("/file.txt")}, now);
+  EXPECT_TRUE(other.Take(now).empty());
+  first.Record({}, now);
+  EXPECT_TRUE(first.Take(now).empty());
+}
+
 class LocalFileGrantsTest : public testing::Test {
  protected:
   void SetUp() override {

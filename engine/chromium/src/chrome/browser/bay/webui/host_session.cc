@@ -375,6 +375,11 @@ void HostSession::Invoke(const std::string& module,
   std::move(response).Run(Failure(
       "unsupported_method", module + "." + method + " is not implemented"));
 }
+bool HostSession::RecordFileDrop(std::vector<base::FilePath> files) {
+  if (!context_.profile() || !context_.is_window() || !context_.window())
+    return false;
+  return desktop_services().RecordFileDrop(std::move(files));
+}
 DesktopServices& HostSession::desktop_services() {
   if (!desktop_services_) {
     desktop_services_ = std::make_unique<DesktopServices>(

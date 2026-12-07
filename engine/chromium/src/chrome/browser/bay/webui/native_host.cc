@@ -72,13 +72,11 @@
 #include "chrome/browser/bay/data/data_services.h"
 #include "chrome/browser/bay/webui/crash_reports.h"
 #include "chrome/browser/bay/webui/little_bay_access.h"
-#include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/native_file_drag.h"
 #include "chrome/browser/bay/webui/content_blocker.h"
 #include "chrome/browser/bay/webui/window_key_watch.h"
 #include "ui/views/widget/widget.h"
 #include "chrome/browser/bay/webui/plugins.h"
-#include "chrome/browser/bay/webui/shared_folders.h"
 #include "chrome/browser/bay/webui/shell_ui.h"
 #include "chrome/browser/platform_util.h"
 #include "content/public/common/drop_data.h"
@@ -400,43 +398,24 @@ void NativeHost::DragPreviewCall(const std::string& method,
     preview.Cancel();
   }
 }
-// Files the document was last dragged over with (chromium-bay-document-file-
-// drop.patch): the browser's own record of a desktop drag, so a drop on a
-// pinned-files area grants what was really dropped, never paths a page names.
-struct DocumentDrag {
-  base::TimeTicks at;
-  std::vector<base::FilePath> files;
-};
-std::map<const content::WebContents*, DocumentDrag>& DocumentDrags() {
-  static base::NoDestructor<std::map<const content::WebContents*, DocumentDrag>>
-      drags;
-  return *drags;
-}
+// Browser-recorded desktop paths go only to the session serving this exact
+// document. Native windows call HostSession::RecordFileDrop from their own OS
+// adapter; neither path accepts filenames from service JSON.
 void RecordDocumentDrag(content::WebContents* source,
                         const content::DropData& data) {
-  auto& drag = DocumentDrags()[source];
-  drag.at = base::TimeTicks::Now();
-  drag.files.clear();
-  for (const auto& file : data.filenames)
-    drag.files.push_back(file.path);
-}
-void NativeHost::LocalFilesCall(const std::string& method,
-                                const base::ListValue& args,
-                                InvokeCallback callback) {
-  const std::string root = Text(args, 0);
-  const std::string relative = Text(args, 1);
-  const base::TaskTraits disk = {base::MayBlock(),
-                                 base::TaskPriority::USER_VISIBLE};
-  if (method == "reconnect") {
-    if (!local_files_ui_)
-      local_files_ui_ = std::make_unique<ShellUI>();
-    const auto* kind = At(args, 1);
-    local_files_ui_->PickLocalFileGrant(
-        context_, root,
-        kind && kind->is_string() && kind->GetString() == "folder",
-        std::move(callback));
-    return;
+  for (const auto& [raw, host] : Hosts()) {
+    if (!host || host->document_contents() != source)
+      continue;
+    std::vector<base::FilePath> files;
+    for (const auto& file : data.filenames)
+      files.push_back(file.path);
+    host->session().RecordFileDrop(std::move(files));
   }
+}
+void NativeHost::LocalFilesDocumentCall(const std::string& method,
+                                        const base::ListValue& args,
+                                        InvokeCallback callback) {
+  const std::string root = Text(args, 0);
   auto reply = base::BindOnce(
       [](InvokeCallback callback, base::Value value) {
         std::move(callback).Run(Success(std::move(value)));
@@ -460,78 +439,6 @@ void NativeHost::LocalFilesCall(const std::string& method,
               std::move(reply).Run(base::Value(std::move(value)));
             },
             std::move(reply)));
-    return;
-  }
-  if (method == "acceptDrop") {
-    // Only once, and only soon after the drag came in.
-    std::vector<base::FilePath> files;
-    auto& drags = DocumentDrags();
-    if (const auto found = drags.find(document_contents());
-        context_.is_window() && found != drags.end()) {
-      if (base::TimeTicks::Now() - found->second.at < base::Minutes(2))
-        files = std::move(found->second.files);
-      drags.erase(found);
-    }
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce(
-            [](std::vector<base::FilePath> files) {
-              base::ListValue pins;
-              base::ListValue errors;
-              for (const auto& file : files) {
-                if (auto pin = LocalFileGrants::Get().Grant(file, std::nullopt))
-                  pins.Append(std::move(*pin));
-                else
-                  errors.Append("Could not pin " +
-                                file.BaseName().AsUTF8Unsafe());
-              }
-              return base::Value(base::DictValue()
-                                     .Set("files", std::move(pins))
-                                     .Set("errors", std::move(errors)));
-            },
-            std::move(files)),
-        std::move(reply));
-    return;
-  }
-  if (method == "inspect" || method == "list") {
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce(
-            [](bool list, std::string root, std::string relative) {
-              auto& grants = LocalFileGrants::Get();
-              return base::Value(list ? grants.List(root, relative)
-                                      : grants.Inspect(root, relative));
-            },
-            method == "list", root, relative),
-        std::move(reply));
-    return;
-  }
-  if (method == "open") {
-    // A tab shows what it can read; anything else opens in its own app.
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce(&LocalFileGrants::Inspect,
-                       base::Unretained(&LocalFileGrants::Get()), root,
-                       relative),
-        base::BindOnce(
-            [](base::WeakPtr<NativeHost> host,
-               base::OnceCallback<void(base::Value)> reply,
-               base::DictValue access) {
-              const auto* status = access.FindString("status");
-              const auto* path = access.FindString("path");
-              const auto* kind = access.FindString("kind");
-              Profile* profile = host ? host->context_.profile() : nullptr;
-              if (profile && status && *status == "available" && path &&
-                  !access.FindBool("browserReadable").value_or(false)) {
-                platform_util::OpenItem(
-                    profile, base::FilePath::FromUTF8Unsafe(*path),
-                    kind && *kind == "folder" ? platform_util::OPEN_FOLDER
-                                              : platform_util::OPEN_FILE,
-                    base::DoNothing());
-              }
-              std::move(reply).Run(base::Value(std::move(access)));
-            },
-            GetWeakPtr(), std::move(reply)));
     return;
   }
   // devDrop and devUpload drive AppKit's drag destinations.
@@ -862,13 +769,6 @@ NativeHost::NativeHost(content::RenderFrameHost& frame,
         if (host)
           host->Emit("BayUserScripts", "onChange", base::Value(base::DictValue()));
       }, GetWeakPtr()));
-  shared_folders_ = std::make_unique<SharedFolders>(base::BindRepeating(
-      [](base::WeakPtr<NativeHost> host, const std::string& path) {
-        if (host)
-          host->Emit("BaySharedFolders", "onChange",
-                     base::Value(base::DictValue().Set("path", path)));
-      },
-      GetWeakPtr()));
   easel_sharing_ = std::make_unique<EaselSharing>(context_.profile());
   easel_sharing_->Prepare(
       base::BindOnce(&NativeHost::PlatformReady, GetWeakPtr()));
@@ -895,7 +795,6 @@ NativeHost::~NativeHost() {
   FinishShortcutRecording(base::Value());
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   WindowKeyWatch::Get().StopSwitcher(this);
-  DocumentDrags().erase(document_contents());
 #endif
   InstallPrompts::Get().HostGone(this);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -918,9 +817,7 @@ base::DictValue NativeHost::Info() const {
   for (auto& module : HttpService::Modules())
     modules.Append(std::move(module));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  modules.Append("BayLocalFiles");
   modules.Append("BayUserScripts");
-  modules.Append("BaySharedFolders");
   modules.Append("BayPlugins");
   modules.Append("BayCli");
 #endif
@@ -1084,8 +981,6 @@ base::DictValue NativeHost::Info() const {
     host_methods->Append(std::move(method));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   for (auto& method : UserScripts::SupportedMethods())
-    host_methods->Append(std::move(method));
-  for (auto& method : SharedFolders::SupportedMethods())
     host_methods->Append(std::move(method));
   for (auto& method : Plugins::SupportedMethods())
     host_methods->Append(std::move(method));
@@ -1313,30 +1208,11 @@ void NativeHost::Invoke(const std::string& module,
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (user_scripts_->Dispatch(module, method, args, callback))
     return;
-  if (module == "BaySharedFolders" && method == "pick") {
-    if (!local_files_ui_)
-      local_files_ui_ = std::make_unique<ShellUI>();
-    local_files_ui_->PickSharedFolder(context_, std::move(callback));
+  if (module == "BaySharedFolders") {
+    std::move(callback).Run(
+        Failure("unsupported_method", "Unknown shared folder method"));
     return;
   }
-  if (module == "BaySharedFolders" && method == "reveal") {
-    const base::FilePath folder = base::FilePath::FromUTF8Unsafe(Text(args, 0));
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&SharedFolders::Granted, folder),
-        base::BindOnce(
-            [](base::WeakPtr<NativeHost> host, base::FilePath folder,
-               InvokeCallback callback, bool granted) {
-              Profile* profile = host ? host->context_.profile() : nullptr;
-              if (granted && profile)
-                platform_util::ShowItemInFolder(profile, folder);
-              std::move(callback).Run(Success(base::Value(granted && profile)));
-            },
-            GetWeakPtr(), folder, std::move(callback)));
-    return;
-  }
-  if (shared_folders_->Dispatch(module, method, args, callback))
-    return;
   if (module == "BayPlugins" && method == "install") {
     if (!local_files_ui_)
       local_files_ui_ = std::make_unique<ShellUI>();
@@ -1371,7 +1247,7 @@ void NativeHost::Invoke(const std::string& module,
   if (cli_installer_->Dispatch(module, method, args, callback))
     return;
   if (module == "BayLocalFiles") {
-    LocalFilesCall(method, args, std::move(callback));
+    LocalFilesDocumentCall(method, args, std::move(callback));
     return;
   }
   if (module == "BayApp" && method == "crashReports") {

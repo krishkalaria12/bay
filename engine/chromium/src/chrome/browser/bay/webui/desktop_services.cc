@@ -17,9 +17,13 @@
 #include "chrome/browser/bay/data/data_services.h"
 #include "chrome/browser/bay/webui/data_bridge.h"
 #include "chrome/browser/bay/webui/keychain.h"
+#include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/notifications.h"
+#include "chrome/browser/bay/webui/shared_folders.h"
 #include "chrome/browser/bay/webui/shell_appearance.h"
+#include "chrome/browser/bay/webui/shell_ui.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
@@ -40,7 +44,6 @@
 #include "chrome/browser/bay/webui/secret_storage_linux.h"
 #include "chrome/browser/bay/webui/shell_clipboard.h"
 #include "chrome/browser/bay/webui/shell_files.h"
-#include "chrome/browser/bay/webui/shell_ui.h"
 #include "chrome/browser/bay/webui/sync_ui_linux.h"
 #include "chrome/browser/bay/webui/window_button_layout_linux.h"
 #include "net/base/filename_util.h"
@@ -62,7 +65,7 @@ std::string Failure(const char* code, const std::string& message) {
                  base::DictValue().Set("code", code).Set("message", message)))
       .value_or("{}");
 }
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 std::string Text(const base::ListValue& args, size_t index) {
   const auto* value = index < args.size() ? args[index].GetIfString() : nullptr;
   return value ? *value : "";
@@ -103,6 +106,18 @@ DesktopServices::DesktopServices(HostContext context,
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   keychain_ = std::make_unique<Keychain>(context_);
   appearance_ = std::make_unique<ShellAppearance>(context_);
+  shell_ui_ = std::make_unique<ShellUI>();
+  file_drop_ = std::make_unique<LocalFileDrop>();
+  shared_folders_ = std::make_unique<SharedFolders>(base::BindRepeating(
+      [](base::WeakPtr<DesktopServices> owner, const std::string& path) {
+        if (!owner || owner->closing_ || !owner->context_.profile() ||
+            (owner->context_.is_window() && !owner->context_.window()))
+          return;
+        auto events = owner->events_;
+        events.Run("BaySharedFolders", "onChange",
+                   base::Value(base::DictValue().Set("path", path)));
+      },
+      weak_factory_.GetWeakPtr()));
 #endif
 #if BUILDFLAG(IS_WIN)
   platform_services_ = std::make_unique<PlatformServices>(context_, changed_);
@@ -114,7 +129,6 @@ DesktopServices::DesktopServices(HostContext context,
   app_services_ = std::make_unique<AppServicesLinux>(
       context_, g_browser_process->GetApplicationLocale());
   files_ = std::make_unique<ShellFiles>(context_);
-  shell_ui_ = std::make_unique<ShellUI>();
   sync_ui_ = std::make_unique<SyncUI>();
   secret_storage_ = std::make_unique<SecretStorage>();
   documents_ = std::make_unique<DocumentStore>(
@@ -126,6 +140,9 @@ DesktopServices::~DesktopServices() {
   // Let backend owners return their established cancellation envelopes before
   // canceling app-lifetime work that cannot be detached with this session.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  shared_folders_.reset();
+  file_drop_.reset();
+  shell_ui_.reset();
   appearance_.reset();
   keychain_.reset();
 #endif
@@ -134,7 +151,6 @@ DesktopServices::~DesktopServices() {
 #endif
 #if BUILDFLAG(IS_LINUX)
   button_layout_.reset();
-  shell_ui_.reset();
   sync_ui_.reset();
   secret_storage_.reset();
   documents_.reset();
@@ -263,6 +279,14 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
   }
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  for (auto& value : LocalFileGrants::SupportedMethods()) {
+    if (window || value.GetString() != "BayLocalFiles.reconnect")
+      methods.Append(std::move(value));
+  }
+  for (auto& value : SharedFolders::SupportedMethods()) {
+    if (window || value.GetString() != "BaySharedFolders.pick")
+      methods.Append(std::move(value));
+  }
   for (auto& value : Keychain::SupportedMethods())
     methods.Append(std::move(value));
   for (const auto& module : data::ModuleNames())
@@ -288,6 +312,8 @@ base::ListValue DesktopServices::Modules() const {
   modules.Append("BaySystem");
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  modules.Append("BayLocalFiles");
+  modules.Append("BaySharedFolders");
   modules.Append("BayKeychain");
   for (const auto& module : data::ModuleNames())
     modules.Append(module);
@@ -360,6 +386,42 @@ bool DesktopServices::DispatchImpl(const std::string& module,
                                    const base::ListValue& args,
                                    Response& response) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  if (module == "BayLocalFiles" || module == "BaySharedFolders") {
+    if (context_.is_window() && !context_.window()) {
+      std::move(response).Run(
+          Failure("window_required", "The originating window is closed"));
+      return true;
+    }
+    if (module == "BayLocalFiles") {
+      LocalFilesCall(method, args, std::move(response));
+      return true;
+    }
+    if (method == "pick") {
+      shell_ui_->PickSharedFolder(context_, std::move(response));
+      return true;
+    }
+    if (method == "reveal") {
+      const auto folder = base::FilePath::FromUTF8Unsafe(Text(args, 0));
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&SharedFolders::Granted, folder),
+          base::BindOnce(
+              [](base::WeakPtr<DesktopServices> owner, base::FilePath folder,
+                 Response response, bool granted) {
+                if (!owner)
+                  return;
+                Profile* profile = owner->context_.profile();
+                const bool live = profile && (!owner->context_.is_window() ||
+                                              owner->context_.window());
+                if (granted && live)
+                  platform_util::ShowItemInFolder(profile, folder);
+                std::move(response).Run(Success(base::Value(granted && live)));
+              },
+              weak_factory_.GetWeakPtr(), folder, std::move(response)));
+      return true;
+    }
+    return shared_folders_->Dispatch(module, method, args, response);
+  }
   if (keychain_->Dispatch(module, method, args, response))
     return true;
 #endif
@@ -491,7 +553,120 @@ bool DesktopServices::DispatchImpl(const std::string& module,
 #endif
   return false;
 }
+bool DesktopServices::RecordFileDrop(std::vector<base::FilePath> files) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  if (!closing_ && context_.profile() && context_.is_window() &&
+      context_.window()) {
+    file_drop_->Record(std::move(files), base::TimeTicks::Now());
+    return true;
+  }
+#endif
+  return false;
+}
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+void DesktopServices::LocalFilesCall(const std::string& method,
+                                     const base::ListValue& args,
+                                     Response callback) {
+  const std::string root = Text(args, 0);
+  const std::string relative = Text(args, 1);
+  const base::TaskTraits disk = {base::MayBlock(),
+                                 base::TaskPriority::USER_VISIBLE};
+  if (method == "reconnect") {
+    const auto* kind = args.size() > 1 ? &args[1] : nullptr;
+    shell_ui_->PickLocalFileGrant(
+        context_, root,
+        kind && kind->is_string() && kind->GetString() == "folder",
+        std::move(callback));
+    return;
+  }
+  if (method == "open") {
+    // A tab shows what it can read; anything else opens in its own app.
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, disk,
+        base::BindOnce(&LocalFileGrants::Inspect,
+                       base::Unretained(&LocalFileGrants::Get()), root,
+                       relative),
+        base::BindOnce(
+            [](base::WeakPtr<DesktopServices> owner, Response callback,
+               base::DictValue access) {
+              if (!owner)
+                return;
+              Profile* profile = owner->context_.profile();
+              if (!profile) {
+                std::move(callback).Run(
+                    Failure("profile_unavailable",
+                            "The host profile is no longer available"));
+                return;
+              }
+              if (owner->context_.is_window() && !owner->context_.window()) {
+                std::move(callback).Run(Failure(
+                    "window_required", "The originating window is closed"));
+                return;
+              }
+              const auto* status = access.FindString("status");
+              const auto* path = access.FindString("path");
+              const auto* kind = access.FindString("kind");
+              if (status && *status == "available" && path &&
+                  !access.FindBool("browserReadable").value_or(false)) {
+                platform_util::OpenItem(
+                    profile, base::FilePath::FromUTF8Unsafe(*path),
+                    kind && *kind == "folder" ? platform_util::OPEN_FOLDER
+                                              : platform_util::OPEN_FILE,
+                    base::DoNothing());
+              }
+              std::move(callback).Run(Success(base::Value(std::move(access))));
+            },
+            weak_factory_.GetWeakPtr(), std::move(callback)));
+    return;
+  }
+  if (method != "acceptDrop" && method != "inspect" && method != "list") {
+    std::move(callback).Run(
+        Failure("unsupported_method", "Unknown local file method"));
+    return;
+  }
+  auto reply = base::BindOnce(
+      [](Response callback, base::Value value) {
+        std::move(callback).Run(Success(std::move(value)));
+      },
+      std::move(callback));
+  if (method == "acceptDrop") {
+    auto files = file_drop_->Take(base::TimeTicks::Now());
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, disk,
+        base::BindOnce(
+            [](std::vector<base::FilePath> files) {
+              base::ListValue pins;
+              base::ListValue errors;
+              for (const auto& file : files) {
+                if (auto pin = LocalFileGrants::Get().Grant(file, std::nullopt))
+                  pins.Append(std::move(*pin));
+                else
+                  errors.Append("Could not pin " +
+                                file.BaseName().AsUTF8Unsafe());
+              }
+              return base::Value(base::DictValue()
+                                     .Set("files", std::move(pins))
+                                     .Set("errors", std::move(errors)));
+            },
+            std::move(files)),
+        std::move(reply));
+    return;
+  }
+  if (method == "inspect" || method == "list") {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, disk,
+        base::BindOnce(
+            [](bool list, std::string root, std::string relative) {
+              auto& grants = LocalFileGrants::Get();
+              return base::Value(list ? grants.List(root, relative)
+                                      : grants.Inspect(root, relative));
+            },
+            method == "list", root, relative),
+        std::move(reply));
+    return;
+  }
+}
+
 void DesktopServices::DispatchData(const std::string& module,
                                    const std::string& method,
                                    const std::string& json,

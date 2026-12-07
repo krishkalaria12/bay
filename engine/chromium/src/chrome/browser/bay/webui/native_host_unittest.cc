@@ -51,6 +51,7 @@
 #include "chrome/browser/ui/media_router/ui_media_sink.h"
 #include "components/permissions/chooser_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/drop_data.h"
 #include "extensions/browser/install_prompt_data.h"
 #include "extensions/common/extension_builder.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -68,6 +69,9 @@
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/views/window/window_button_order_provider.h"
 #include "url/gurl.h"
+
+extern void (*g_bay_document_drag_enter)(content::WebContents*,
+                                         const content::DropData&);
 
 namespace bay {
 namespace {
@@ -1094,6 +1098,36 @@ class WindowClipboardHostTest : public ClipboardHostTest {
   testing::NiceMock<PickerWindow> window_;
   base::WeakPtrFactory<BrowserWindowInterface> window_weak_factory_{&window_};
 };
+
+TEST_F(WindowClipboardHostTest, BrowserFileDropUsesOnlyItsDocumentSession) {
+  const auto file = base::PathService::CheckedGet(chrome::DIR_USER_DATA)
+                        .AppendASCII("drop.txt");
+  ASSERT_TRUE(base::WriteFile(file, "drop"));
+  content::DropData data;
+  data.filenames.emplace_back(file, file.BaseName());
+  ASSERT_TRUE(g_bay_document_drag_enter);
+  auto unrelated = content::WebContents::Create(
+      content::WebContents::CreateParams(profile()));
+  g_bay_document_drag_enter(unrelated.get(), data);
+  EXPECT_EQ(Invoke("BayLocalFiles", "acceptDrop", "[]"),
+            R"({"value":{"errors":[],"files":[]}})");
+  g_bay_document_drag_enter(web_contents(), data);
+  const auto accepted = base::JSONReader::ReadDict(
+      Invoke("BayLocalFiles", "acceptDrop", "[]"), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(accepted);
+  const auto* files = accepted->FindListByDottedPath("value.files");
+  ASSERT_TRUE(files);
+  ASSERT_EQ(files->size(), 1u);
+  EXPECT_EQ(*(*files)[0].GetDict().FindString("name"), "drop.txt");
+  EXPECT_EQ(Invoke("BayLocalFiles", "acceptDrop", "[]"),
+            R"({"value":{"errors":[],"files":[]}})");
+  const auto info = HostInfo();
+  const auto* modules = info.FindList("modules");
+  ASSERT_TRUE(modules);
+  for (const char* module : {"BayLocalFiles", "BaySharedFolders"})
+    EXPECT_EQ(std::count(modules->begin(), modules->end(), base::Value(module)),
+              1);
+}
 
 TEST_F(WindowClipboardHostTest, WindowAdvertisesLayoutAndCaptionMethods) {
   const auto info = HostInfo();

@@ -10,7 +10,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -104,6 +106,10 @@ class HostSession final {
                              const base::ListValue& args,
                              Response& response);
   DesktopServices& desktop_services();
+  // Trusted browser/native-window drop ingress. Retains only this session's
+  // latest OS paths for a single acceptDrop within two minutes. No document is
+  // required; service JSON cannot create a grant. False for an expired parent.
+  bool RecordFileDrop(std::vector<base::FilePath> files);
   // Starts native snapshot reads without a document. Callers can wait before
   // publishing startup state; pending readiness callbacks cancel on teardown.
   void PrepareDesktopServices(base::OnceClosure ready = {});

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -20,6 +21,8 @@ class Autostart;
 class DefaultBrowser;
 class DocumentStore;
 class Keychain;
+class LocalFileDrop;
+class SharedFolders;
 class PlatformServices;
 class SecretStorage;
 class ShellAppearance;
@@ -47,6 +50,9 @@ class DesktopServices final {
   void Prepare(base::OnceClosure ready);
   bool ready() const;
   void SetConnected(bool connected);
+  // Browser-only ingress. The native window adapter supplies paths from its
+  // actual OS drop, never a renderer/service request or another window.
+  bool RecordFileDrop(std::vector<base::FilePath> files);
   static base::ListValue SupportedMethods(bool window);
   static bool SupportsMethod(const std::string& module,
                              const std::string& method);
@@ -72,6 +78,9 @@ class DesktopServices final {
   void Prepared();
   void Complete(uint64_t request, const std::string& response);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  void LocalFilesCall(const std::string& method,
+                      const base::ListValue& args,
+                      Response response);
   void DispatchData(const std::string& module,
                     const std::string& method,
                     const std::string& json,
@@ -91,6 +100,9 @@ class DesktopServices final {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   std::unique_ptr<Keychain> keychain_;
   std::unique_ptr<ShellAppearance> appearance_;
+  std::unique_ptr<ShellUI> shell_ui_;
+  std::unique_ptr<SharedFolders> shared_folders_;
+  std::unique_ptr<LocalFileDrop> file_drop_;
 #endif
 #if BUILDFLAG(IS_WIN)
   std::unique_ptr<PlatformServices> platform_services_;
@@ -101,7 +113,6 @@ class DesktopServices final {
   std::unique_ptr<DefaultBrowser> default_browser_;
   std::unique_ptr<Autostart> autostart_;
   std::unique_ptr<AppServicesLinux> app_services_;
-  std::unique_ptr<ShellUI> shell_ui_;
   std::unique_ptr<SyncUI> sync_ui_;
   std::unique_ptr<SecretStorage> secret_storage_;
   std::unique_ptr<DocumentStore> documents_;
