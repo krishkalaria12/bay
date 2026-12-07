@@ -20,6 +20,7 @@
 #include "chrome/browser/bay/webui/desktop_services.h"
 #include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/engine_services.h"
+#include "chrome/browser/bay/webui/http_service.h"
 #include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/native_contracts.g.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
@@ -28,6 +29,8 @@
 #include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
 #include "chrome/browser/bay/webui/window_registry.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -35,6 +38,7 @@
 #include "chrome/common/chrome_paths.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/web_contents.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 
 extern "C" void nn_engine_set_event_sink(nn_engine_event_t sink, void* context);
 
@@ -177,6 +181,7 @@ HostSession::~HostSession() {
   if (desktop_services_)
     desktop_services_->SetConnected(false);
   desktop_services_.reset();
+  http_service_.reset();
   for (const auto& [token, reply] : pending_)
     PendingOwners().erase(token);
   WindowRegistry::Get().UnregisterSession(this);
@@ -302,6 +307,10 @@ std::optional<base::ListValue> HostSession::ParseArguments(
                                     "The host profile is no longer available"));
     return std::nullopt;
   }
+  if (module == "BayHttp" && args_json.size() > HttpService::kMaxWireBytes) {
+    std::move(callback).Run(Failure("invalid_args", "HTTP arguments exceed 8 MB"));
+    return std::nullopt;
+  }
   auto parsed = base::JSONReader::Read(args_json, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) {
     std::move(callback).Run(
@@ -392,6 +401,16 @@ bool HostSession::DispatchDesktopModule(const std::string& module,
                                         const std::string& method,
                                         const base::ListValue& args,
                                         Response& response) {
+  if (module == "BayHttp") {
+    if (!http_service_) {
+      auto* manager = g_browser_process
+                          ? g_browser_process->system_network_context_manager()
+                          : nullptr;
+      http_service_ = std::make_unique<HttpService>(
+          manager ? manager->GetSharedURLLoaderFactory() : nullptr);
+    }
+    return http_service_->Dispatch(module, method, args, response);
+  }
   return DesktopServices::SupportsMethod(module, method) &&
          desktop_services().Dispatch(module, method, args, response);
 }

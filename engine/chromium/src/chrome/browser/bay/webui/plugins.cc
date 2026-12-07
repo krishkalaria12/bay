@@ -15,6 +15,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/bay/webui/bay_plugins.h"
+#include "chrome/browser/bay/webui/http_fetch.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/common/chrome_paths.h"
@@ -22,11 +23,8 @@
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/url_constants.h"
-#include "net/base/load_flags.h"
-#include "net/http/http_response_headers.h"
 #include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
-#include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
@@ -133,28 +131,17 @@ void Fetch(const base::ListValue& args, Plugins::Response response) {
     std::move(response).Run(Failure("invalid_args", "Invalid plugin request"));
     return;
   }
-  auto request = std::make_unique<network::ResourceRequest>();
-  request->url = url;
-  request->method = *method;
-  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-  request->load_flags = net::LOAD_DISABLE_CACHE;
-  std::string content_type = "text/plain;charset=UTF-8";
-  for (const auto [name, value] : *headers) {
-    if (!value.is_string() || !net::HttpUtil::IsValidHeaderName(name) ||
-        !net::HttpUtil::IsValidHeaderValue(value.GetString()) ||
-        !net::HttpUtil::IsSafeHeader(name, value.GetString()))
-      continue;
-    if (base::EqualsCaseInsensitiveASCII(name, "content-type"))
-      content_type = value.GetString();
-    else
-      request->headers.SetHeader(name, value.GetString());
-  }
-  auto loader =
-      network::SimpleURLLoader::Create(std::move(request), kFetchAnnotation);
+  HttpFetchOptions options;
+  options.url = url;
+  options.method = *method;
+  options.keep_content_type_without_body = false;
   if (body)
-    loader->AttachStringForUpload(*body, content_type);
-  loader->SetAllowHttpErrorResults(true);
-  loader->SetTimeoutDuration(base::Seconds(60));
+    options.body = *body;
+  for (const auto [name, value] : *headers) {
+    if (value.is_string())
+      options.headers.emplace_back(name, value.GetString());
+  }
+  auto loader = CreateHttpLoader(options, kFetchAnnotation, base::Seconds(60));
   auto* raw = loader.get();
   raw->DownloadToString(
       g_browser_process->system_network_context_manager()
@@ -174,27 +161,11 @@ void Fetch(const base::ListValue& args, Plugins::Response response) {
                   Failure("too_big", "The answer is bigger than 5 MB"));
               return;
             }
-            base::DictValue headers;
-            size_t iterator = 0;
-            std::string name;
-            std::string value;
-            while (
-                head->headers->EnumerateHeaderLines(&iterator, &name, &value)) {
-              const std::string key = base::ToLowerASCII(name);
-              if (key == "set-cookie" || key == "set-cookie2")
-                continue;
-              const std::string* earlier = headers.FindString(key);
-              headers.Set(key, earlier ? *earlier + ", " + value : value);
-            }
             const GURL final_url = loader->GetFinalURL().is_valid()
                                        ? loader->GetFinalURL()
                                        : requested;
-            std::move(response).Run(Success(
-                base::Value(base::DictValue()
-                                .Set("status", head->headers->response_code())
-                                .Set("url", final_url.spec())
-                                .Set("headers", std::move(headers))
-                                .Set("body", std::move(*text)))));
+            std::move(response).Run(Success(base::Value(
+                HttpResponse(*head->headers, final_url, std::move(*text), false))));
           },
           std::move(loader), url, std::move(response)),
       kMaxFetchBody);

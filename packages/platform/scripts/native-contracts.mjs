@@ -7,6 +7,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 
 const files = [
   "platform/src/webViewHost.ts",
+  "platform/src/http.ts",
   "desktop/src/index.tsx",
   "desktop/src/appMenu.ts",
   "desktop/src/system.tsx",

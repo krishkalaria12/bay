@@ -29,6 +29,7 @@ const WINDOWS_AND_LINUX = "Windows and Linux only: the WebUI host's own window, 
 
 const MAC_ABSENT = {
   BayWebView: "the WebUI host's embedded tabs; macOS embeds native views",
+  BayHttp: "Chromium host HTTP; macOS uses the native shell request bridge",
   "BayShell.minimizeWindow": WINDOWS_AND_LINUX,
   "BayShell.toggleMaximizeWindow": WINDOWS_AND_LINUX,
   "BayShell.windowState": WINDOWS_AND_LINUX,

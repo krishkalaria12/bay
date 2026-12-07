@@ -25,6 +25,7 @@ namespace bay {
 class BrowserServices;
 class DesktopServices;
 class EngineServices;
+class HttpService;
 
 // Browser-owned, UI-sequence session shared by WebUI and native hosts. No
 // RenderFrameHost or renderer document is required. The owner keeps the profile
@@ -131,6 +132,7 @@ class HostSession final {
   base::RepeatingClosure host_info_changed_;
   base::WeakPtr<content::WebContents> document_;
   std::unique_ptr<DesktopServices> desktop_services_;
+  std::unique_ptr<HttpService> http_service_;
   std::set<uint64_t> page_leases_;
   std::unique_ptr<BrowserServices> browser_services_;
   std::unique_ptr<EngineServices> engine_services_;

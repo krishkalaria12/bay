@@ -277,39 +277,94 @@ pub fn content_blocker(command: &str, args: &Value) -> Option<(HostCall, Blocker
     Some((HostCall::new("BayCEF", method, call_args), reply))
 }
 
-/// An HTTP request described as the macOS bridge takes it (`{url, method, headers: [[name, value]…], body}`) as the
-/// host's cookie-less, cache-less fetch (`BayPlugins.fetch`: text bodies up to 5 MB, 60 s, safe headers only). Binary
-/// bodies and answers need a host HTTP service that doesn't exist yet: the error says so.
-pub fn http_request(json: &str) -> Result<HostCall, String> {
-    let spec: Value = serde_json::from_str(json).map_err(|_| "invalid request".to_owned())?;
-    if spec["binary"] == true || spec.get("bodyBase64").is_some() {
-        return Err("unsupported: binary HTTP bodies need a host HTTP service".to_owned());
+/// The Mac request spec, preserved as header pairs and optional binary bodies.
+/// The native service validates URL/header policy again before starting a loader.
+pub fn http_request(id: u64, json: &str) -> Result<HostCall, String> {
+    const MAX_BODY: usize = 5 * 1024 * 1024;
+    if id == 0 || json.len() > 8 * 1024 * 1024 {
+        return Err("invalid HTTP id or oversized request".into());
     }
-    let url = spec["url"].as_str().ok_or("invalid request: no url")?;
-    let mut headers = serde_json::Map::new();
-    for pair in spec["headers"].as_array().into_iter().flatten() {
-        if let (Some(name), Some(value)) = (pair[0].as_str(), pair[1].as_str()) {
-            headers.insert(name.to_owned(), Value::String(value.to_owned()));
+    let spec: Value = serde_json::from_str(json).map_err(|_| "invalid HTTP request")?;
+    let object = spec.as_object().ok_or("HTTP request must be an object")?;
+    let url = spec["url"].as_str().ok_or("invalid HTTP URL")?;
+    if url.len() > 8192 || url.is_empty() {
+        return Err("invalid HTTP URL".into());
+    }
+    for key in ["binary", "redirects", "anonymous"] {
+        if let Some(value) = object.get(key)
+            && !value.is_boolean()
+        {
+            return Err(format!("{key} must be boolean"));
+        }
+    }
+    if let Some(method) = object.get("method")
+        && !method
+            .as_str()
+            .is_some_and(|value| !value.is_empty() && value.len() <= 64)
+    {
+        return Err("invalid HTTP method".into());
+    }
+    let text_body = object.get("body").filter(|value| !value.is_null());
+    let encoded_body = object.get("bodyBase64").filter(|value| !value.is_null());
+    if text_body.is_some() && encoded_body.is_some() {
+        return Err("specify body or bodyBase64, not both".into());
+    }
+    if let Some(body) = text_body
+        && !body.as_str().is_some_and(|value| value.len() <= MAX_BODY)
+    {
+        return Err("HTTP body must be text up to 5 MB".into());
+    }
+    if let Some(body) = encoded_body {
+        use base64::Engine as _;
+        let encoded = body.as_str().ok_or("HTTP bodyBase64 must be text")?;
+        if encoded.len() > MAX_BODY.div_ceil(3) * 4
+            || base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_or(true, |bytes| bytes.len() > MAX_BODY)
+        {
+            return Err("HTTP bodyBase64 must encode at most 5 MB".into());
+        }
+    }
+    if let Some(limit) = object.get("maxResponseBytes")
+        && !limit.as_u64().is_some_and(|value| value <= MAX_BODY as u64)
+    {
+        return Err("maxResponseBytes must be between 0 and 5242880".into());
+    }
+    if let Some(headers) = object.get("headers") {
+        let pairs = headers.as_array().ok_or("HTTP headers must be pairs")?;
+        let mut bytes = 0usize;
+        if pairs.len() > 128 {
+            return Err("too many HTTP headers".into());
+        }
+        for pair in pairs {
+            let pair = pair.as_array().ok_or("invalid HTTP header pair")?;
+            if pair.len() != 2 {
+                return Err("invalid HTTP header pair".into());
+            }
+            let name = pair[0].as_str().ok_or("invalid HTTP header name")?;
+            let value = pair[1].as_str().ok_or("invalid HTTP header value")?;
+            bytes += name.len() + value.len();
+            if bytes > 64 * 1024 {
+                return Err("HTTP headers exceed 64 KB".into());
+            }
         }
     }
     Ok(HostCall::new(
-        "BayPlugins",
-        "fetch",
-        json!([
-            url,
-            spec["method"].as_str().unwrap_or("GET"),
-            headers,
-            spec["body"].as_str()
-        ]),
+        "BayHttp",
+        "request",
+        json!([id.to_string(), spec]),
     ))
 }
 
-/// The bridge's answer for the host's fetch result: `{status, headers, body}`, or `{error}`.
+/// Cancels the native loader for this id. Completed/unknown ids are harmless.
+pub fn http_cancel(id: u64) -> HostCall {
+    HostCall::new("BayHttp", "cancel", json!([id.to_string()]))
+}
+
+/// Preserve the complete Mac-shaped answer, including final URL and binary body.
 pub fn http_answer(answer: Result<Value, String>) -> String {
     match answer {
-        Ok(value) => {
-            json!({ "status": value["status"], "headers": value["headers"], "body": value["body"] })
-        }
+        Ok(value) => value,
         Err(error) => json!({ "error": error }),
     }
     .to_string()
@@ -579,37 +634,72 @@ mod tests {
     }
 
     #[test]
-    fn http_requests_use_the_host_fetch() {
-        let call = http_request(r#"{"url":"https://a.test/x","method":"POST","headers":[["Accept","text/plain"]],"body":"hi"}"#)
-            .unwrap();
+    fn http_preserves_text_binary_and_policy_options() {
+        for spec in [
+            json!({"url":"https://a.test/x", "body":null}),
+            json!({"url":"https://a.test/x", "method":"POST", "headers":[["Accept","text/plain"]], "body":"hi"}),
+            json!({"url":"https://a.test/x", "bodyBase64":"AP+A", "binary":true,
+                "headers":[["X-Test","one"],["X-Test","two"]], "anonymous":true,
+                "redirects":false, "maxResponseBytes":1024}),
+        ] {
+            let call = http_request(u64::MAX, &spec.to_string()).unwrap();
+            assert_eq!(
+                call,
+                HostCall::new("BayHttp", "request", json!([u64::MAX.to_string(), spec]))
+            );
+        }
         assert_eq!(
-            call,
-            HostCall::new(
-                "BayPlugins",
-                "fetch",
-                json!(["https://a.test/x", "POST", {"Accept": "text/plain"}, "hi"])
-            )
+            http_cancel(42),
+            HostCall::new("BayHttp", "cancel", json!(["42"]))
         );
+        for answer in [
+            json!({"status":404,"url":"https://a.test","headers":{},"body":"no"}),
+            json!({"status":200,"url":"https://a.test","headers":{},"bodyBase64":"AP+A"}),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Value>(&http_answer(Ok(answer.clone()))).unwrap(),
+                answer
+            );
+        }
         assert_eq!(
-            http_request(r#"{"url":"https://a.test"}"#).unwrap().args[3],
-            Value::Null
+            http_answer(Err("cancelled".into())),
+            r#"{"error":"cancelled"}"#
         );
-        assert!(
-            http_request(r#"{"url":"https://a.test","binary":true}"#)
-                .unwrap_err()
-                .starts_with("unsupported")
-        );
-        assert!(http_request("{").is_err());
-        let answer = json!({"status": 404, "url": "https://a.test", "headers": {}, "body": "no"});
+        assert_eq!(http_body(Ok(json!({"status":404,"body":"failure"}))), None);
         assert_eq!(
-            serde_json::from_str::<Value>(&http_answer(Ok(answer.clone()))).unwrap(),
-            json!({"status": 404, "headers": {}, "body": "no"})
-        );
-        assert_eq!(http_answer(Err("network".into())), r#"{"error":"network"}"#);
-        assert_eq!(http_body(Ok(answer)), None);
-        assert_eq!(
-            http_body(Ok(json!({"status": 200, "body": "ok"}))),
+            http_body(Ok(json!({"status":200,"body":"ok"}))),
             Some("ok".into())
+        );
+    }
+
+    #[test]
+    fn http_rejects_malformed_specs_and_limits() {
+        for spec in [
+            "{",
+            "null",
+            "[]",
+            "{}",
+            r#"{"url":1}"#,
+            r#"{"url":"https://a.test","headers":[["x"]]}"#,
+            r#"{"url":"https://a.test","headers":[["x",1]]}"#,
+            r#"{"url":"https://a.test","body":1}"#,
+            r#"{"url":"https://a.test","body":"x","bodyBase64":"eA=="}"#,
+            r#"{"url":"https://a.test","bodyBase64":"!"}"#,
+            r#"{"url":"https://a.test","binary":1}"#,
+            r#"{"url":"https://a.test","redirects":"false"}"#,
+            r#"{"url":"https://a.test","anonymous":null}"#,
+            r#"{"url":"https://a.test","maxResponseBytes":-1}"#,
+            r#"{"url":"https://a.test","maxResponseBytes":5242881}"#,
+        ] {
+            assert!(http_request(1, spec).is_err(), "{spec}");
+        }
+        assert!(http_request(0, r#"{"url":"https://a.test"}"#).is_err());
+        assert!(
+            http_request(
+                1,
+                &json!({"url":"https://a.test", "body":"x".repeat(5*1024*1024+1)}).to_string()
+            )
+            .is_err()
         );
     }
 

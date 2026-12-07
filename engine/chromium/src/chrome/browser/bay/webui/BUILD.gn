@@ -77,6 +77,10 @@ source_set("impl") {
     "form_prompts.h",
     "host_context.cc",
     "host_session.cc",
+    "http_fetch.cc",
+    "http_fetch.h",
+    "http_service.cc",
+    "http_service.h",
     "icon_fetch.cc",
     "icon_fetch.h",
     "install_prompts.cc",
@@ -1090,6 +1094,31 @@ if (is_win || is_linux) {
       "//base/test:run_all_unittests",
       "//testing/gtest",
       "//third_party/re2",
+    ]
+  }
+}
+
+# No browser process or external network is needed by these loader fixtures.
+if (is_win || is_linux) {
+  test("http_service_unittests") {
+    sources = [
+      "http_fetch.cc",
+      "http_fetch.h",
+      "http_service.cc",
+      "http_service.h",
+      "http_service_unittest.cc",
+    ]
+    deps = [
+      "//base",
+      "//base/test:run_all_unittests",
+      "//base/test:test_support",
+      "//mojo/core/embedder",
+      "//net",
+      "//services/network:test_support",
+      "//services/network/public/cpp",
+      "//services/network/public/mojom",
+      "//testing/gtest",
+      "//url",
     ]
   }
 }

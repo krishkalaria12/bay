@@ -51,6 +51,7 @@
 #include "chrome/browser/bay/webui/external_app_prompts.h"
 #include "chrome/browser/bay/webui/form_prompts.h"
 #include "chrome/browser/bay/webui/install_prompts.h"
+#include "chrome/browser/bay/webui/http_service.h"
 #include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
@@ -914,6 +915,8 @@ base::DictValue NativeHost::Info() const {
     modules.Append(name);
   for (const auto& module : session_->browser_services().Modules())
     modules.Append(module.Clone());
+  for (auto& module : HttpService::Modules())
+    modules.Append(std::move(module));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   modules.Append("BayLocalFiles");
   modules.Append("BayUserScripts");
@@ -988,6 +991,8 @@ base::DictValue NativeHost::Info() const {
   for (const auto& method : session_->engine_services().SupportedMethods())
     engine_methods.Append(method.Clone());
   for (auto& method : DesktopServices::SupportedMethods(context_.is_window()))
+    engine_methods.Append(std::move(method));
+  for (auto& method : HttpService::SupportedMethods())
     engine_methods.Append(std::move(method));
 #if BUILDFLAG(IS_LINUX)
   for (const char* method :
