@@ -10,6 +10,7 @@
 
 #include "base/files/file_path.h"
 #include "base/values.h"
+#include "bay/core/nn_shell_menu_types.h"
 
 namespace bay {
 struct ShellPromptOptions {
@@ -30,20 +31,7 @@ struct ShellConfirmOptions {
   std::optional<std::u16string> suppression;
   std::optional<std::string> window_id;
 };
-struct ShellMenuItem {
-  bool separator = false;
-  std::string id;
-  std::u16string title;
-  // The trailing hint, already formatted for the platform ("Ctrl+Shift+C").
-  std::u16string shortcut;
-  // A color dot before the title, as 0xAARRGGBB.
-  std::optional<uint32_t> swatch;
-  bool enabled = true;
-  // Present makes a check item.
-  std::optional<bool> checked;
-  // Present makes a submenu.
-  std::optional<std::vector<ShellMenuItem>> children;
-};
+using ShellMenuItem = nncore::ShellMenuItem;
 struct ShellIconRequest {
   base::FilePath path;
   int pixels;
@@ -56,8 +44,8 @@ std::optional<ShellPromptOptions> ParseShellPromptOptions(
     const base::DictValue& options);
 std::optional<ShellConfirmOptions> ParseShellConfirmOptions(
     const base::DictValue& options);
-// A menu placed by the app rather than at the pointer, opened from the keyboard:
-// its top left in the window, from the window's top left.
+// A menu placed by the app rather than at the pointer, opened from the
+// keyboard: its top left in the window, from the window's top left.
 struct ShellMenuAnchor {
   int x;
   int y;
@@ -65,8 +53,7 @@ struct ShellMenuAnchor {
 // BayShell.showMenu's optional second argument.
 std::optional<ShellMenuAnchor> ParseShellMenuAnchor(
     const base::ListValue& args);
-// BayShell.showMenu's items. Fields only macOS draws (symbol, key and modifiers)
-// are ignored.
+// BayShell.showMenu's legacy WebUI and shared Rust item descriptions.
 std::optional<std::vector<ShellMenuItem>> ParseShellMenuArgs(
     const base::ListValue& args);
 // "#RRGGBB" or "#RRGGBBAA", with or without the "#", as macOS reads swatches.

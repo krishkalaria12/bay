@@ -22,7 +22,18 @@ source_set("engine_api") {
   ]
 }
 
+# Description types are shared with shell service headers without depending on
+# the portable implementation's browser services.
+source_set("shell_menu_types") {
+  sources = [ "nn_shell_menu_types.h" ]
+  public_deps = [ "//base" ]
+}
+
 source_set("portable") {
+  public_deps = [
+    ":shell_menu_types",
+    "//ui/menus",
+  ]
   sources = [
     "nn_cast_dialogs.cc",
     "nn_cast_dialogs.h",
@@ -44,21 +55,30 @@ source_set("portable") {
     "nn_permission_flow.h",
     "nn_permission_prompts.cc",
     "nn_permission_prompts.h",
+    "nn_shell_menu.cc",
+    "nn_shell_menu.h",
   ]
   deps = [
     "//base",
+    "//cc/paint",
     "//chrome/app:command_ids",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/media_router",
     "//components/media_router/browser",
     "//components/media_router/common",
     "//components/permissions",
+    "//components/vector_icons",
     "//content/public/browser",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+    "//skia",
     "//third_party/blink/public/common",
-    "//ui/menus",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/gfx/codec",
     "//url",
   ]
   if (!is_mac) {
@@ -334,15 +354,28 @@ test("bay_core_unittests") {
     "nn_permission_flow.cc",
     "nn_permission_flow.h",
     "nn_permission_flow_unittest.cc",
+    "nn_shell_menu.cc",
+    "nn_shell_menu.h",
+    "nn_shell_menu_unittest.cc",
   ]
   deps = [
+    ":shell_menu_types",
     "//base",
     "//base/test:run_all_unittests",
+    "//base/test:test_support",
+    "//cc/paint",
     "//chrome/app:command_ids",
     "//components/permissions",
+    "//components/vector_icons",
     "//content/public/browser",
     "//net",
+    "//skia",
     "//testing/gtest",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/gfx/codec",
     "//ui/menus",
     "//url",
   ]

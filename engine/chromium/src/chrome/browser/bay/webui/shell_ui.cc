@@ -10,12 +10,13 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/scoped_observation.h"
+#include "bay/core/nn_shell_menu.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
-#include "cc/paint/paint_flags.h"
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/plugins.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
@@ -32,22 +33,19 @@
 #include "net/base/filename_util.h"
 #include "skia/ext/image_operations.h"
 #include "third_party/skia/include/core/SkBitmap.h"
-#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/base_window.h"
-#include "ui/base/models/image_model.h"
-#include "ui/base/models/menu_separator_types.h"
+#include "ui/base/models/menu_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom.h"
 #include "ui/display/screen.h"
-#include "ui/gfx/canvas.h"
 #include "ui/gfx/codec/png_codec.h"
-#include "ui/gfx/geometry/point_f.h"
-#include "ui/gfx/image/canvas_image_source.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
-#include "ui/menus/simple_menu_model.h"
+#include "ui/aura/env.h"
+#include "ui/events/event.h"
+#include "ui/events/event_handler.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
@@ -57,6 +55,7 @@
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
 
@@ -203,29 +202,6 @@ class ConfirmDialog final : public views::DialogDelegate {
       std::move(completion_).Run(ConfirmResult(confirmed, suppressed));
   }
   Completion completion_;
-};
-
-// A menu item's color dot, drawn as macOS draws it: filled, with a 15% black
-// outline.
-class SwatchImage final : public gfx::CanvasImageSource {
- public:
-  explicit SwatchImage(SkColor color)
-      : CanvasImageSource(gfx::Size(12, 12)), color_(color) {}
-
-  void Draw(gfx::Canvas* canvas) override {
-    const gfx::PointF center(6, 6);
-    cc::PaintFlags flags;
-    flags.setAntiAlias(true);
-    flags.setColor(color_);
-    canvas->DrawCircle(center, 5.5f, flags);
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(1);
-    flags.setColor(SkColorSetA(SK_ColorBLACK, 0x26));
-    canvas->DrawCircle(center, 5.5f, flags);
-  }
-
- private:
-  const SkColor color_;
 };
 
 // Builds `Dialog` from a copy of its options once ShellUI has its token.
@@ -498,23 +474,47 @@ class ShellUI::FilePicker final : public base::RefCounted<FilePicker>,
 
 // Anchored at the pointer. Wayland reports it relative to the window, which
 // is how Chrome's own context menus are placed there.
-class ShellUI::ContextMenu final : public ui::SimpleMenuModel::Delegate {
+class ShellUI::ContextMenu final : public views::WidgetObserver,
+                                   public ui::EventHandler {
  public:
   ContextMenu(const std::vector<ShellMenuItem>& items,
+              nncore::ShellMenuActions actions,
               Response response,
               base::OnceClosure done)
-      : response_(std::move(response)), done_(std::move(done)), model_(this) {
-    Build(items, model_);
-  }
+      : completion_(std::move(response), std::move(done), actions),
+        model_(items,
+               std::move(actions),
+               base::BindRepeating(&ContextMenu::Selected,
+                                   base::Unretained(this))) {}
+  ~ContextMenu() override { Cancel(); }
 
   void Show(views::Widget* parent, std::optional<ShellMenuAnchor> anchor) {
-    if (model_.GetItemCount() == 0) {
+    if (parent->IsClosed()) {
+      Cancel();
+      return;
+    }
+    observation_.Observe(parent);
+    bool visible = false;
+    for (size_t index = 0; index < model_.model().GetItemCount(); ++index) {
+      if (model_.model().IsVisibleAt(index) &&
+          model_.model().GetTypeAt(index) != ui::MenuModel::TYPE_SEPARATOR) {
+        visible = true;
+        break;
+      }
+    }
+    if (!visible) {
       Closed();
       return;
     }
     runner_ = std::make_unique<views::MenuRunner>(
-        &model_, views::MenuRunner::CONTEXT_MENU,
+        &model_.model(), views::MenuRunner::CONTEXT_MENU,
         base::BindRepeating(&ContextMenu::Closed, base::Unretained(this)));
+    // Menu tracking owns keyboard input. This handler exists only for that
+    // tracking lifetime, and includes hidden equivalent keys. Bar shortcut
+    // registration/focus arbitration belongs to the native window host.
+    aura::Env::GetInstance()->AddPreTargetHandler(
+        this, ui::EventTarget::Priority::kSystem);
+    watching_keys_ = true;
     const gfx::Point origin = parent->GetClientAreaBoundsInScreen().origin();
     runner_->RunMenuAt(
         parent, nullptr,
@@ -525,80 +525,51 @@ class ShellUI::ContextMenu final : public ui::SimpleMenuModel::Delegate {
         anchor ? ui::mojom::MenuSourceType::kKeyboard
                : ui::mojom::MenuSourceType::kMouse);
   }
-  // The owner is going away. Releasing the runner detaches it from this
-  // delegate, so Closed() cannot run afterwards.
   void Cancel() {
-    if (response_)
-      std::move(response_).Run(Success(std::nullopt));
-  }
-
-  bool IsCommandIdEnabled(int command_id) const override {
-    auto it = commands_.find(command_id);
-    return it != commands_.end() && it->second.enabled;
-  }
-  bool IsCommandIdChecked(int command_id) const override {
-    auto it = commands_.find(command_id);
-    return it != commands_.end() && it->second.checked;
-  }
-  void ExecuteCommand(int command_id, int) override {
-    auto it = commands_.find(command_id);
-    if (it != commands_.end() && it->second.enabled)
-      selected_ = it->second.id;
+    StopObserving();
+    // MenuRunner's destructor suppresses its close callback. Settle that path
+    // explicitly, and destroy tracking before invoking reentrant client code.
+    runner_.reset();
+    completion_.Cancel();
   }
 
  private:
-  struct Command {
-    std::string id;
-    bool enabled;
-    bool checked;
-  };
-
-  void Build(const std::vector<ShellMenuItem>& items,
-             ui::SimpleMenuModel& model) {
-    for (const auto& item : items) {
-      if (item.separator) {
-        model.AddSeparator(ui::NORMAL_SEPARATOR);
-        continue;
-      }
-      const int command_id = static_cast<int>(commands_.size()) + 1;
-      commands_.emplace(command_id, Command{item.id, item.enabled,
-                                            item.checked.value_or(false)});
-      if (item.children) {
-        auto submenu = std::make_unique<ui::SimpleMenuModel>(this);
-        Build(*item.children, *submenu);
-        model.AddSubMenu(command_id, item.title, submenu.get());
-        submenus_.push_back(std::move(submenu));
-      } else if (item.checked) {
-        model.AddCheckItem(command_id, item.title);
-      } else {
-        model.AddItem(command_id, item.title);
-      }
-      const size_t index = model.GetItemCount() - 1;
-      if (!item.shortcut.empty())
-        model.SetMinorText(index, item.shortcut);
-      if (item.swatch)
-        model.SetIcon(index,
-                      ui::ImageModel::FromImageSkia(
-                          gfx::CanvasImageSource::MakeImageSkia<SwatchImage>(
-                              static_cast<SkColor>(*item.swatch))));
+  void OnWidgetClosing(views::Widget*) override { Cancel(); }
+  void OnWidgetActivationChanged(views::Widget*, bool active) override {
+    if (!active)
+      Cancel();
+  }
+  void OnWidgetDestroying(views::Widget*) override { Cancel(); }
+  void OnKeyEvent(ui::KeyEvent* event) override {
+    if (!completion_.pending() || !runner_ || !runner_->IsRunning())
+      return;
+    model_.SetModifiers(event->flags());
+    if (event->type() != ui::EventType::kKeyPressed)
+      return;
+    if (model_.ActivateAccelerator(ui::Accelerator(*event))) {
+      event->StopPropagation();
+      runner_->Cancel();
     }
   }
+  void StopObserving() {
+    observation_.Reset();
+    if (std::exchange(watching_keys_, false))
+      aura::Env::GetInstance()->RemovePreTargetHandler(this);
+  }
+  void Selected(nncore::ShellMenuSelection selection) {
+    completion_.Select(std::move(selection));
+  }
   void Closed() {
-    if (!response_)
-      return;
-    // The runner calls this from its own stack; release it afterwards.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                             std::move(done_));
-    std::move(response_).Run(Success(selected_));
+    StopObserving();
+    completion_.Close();
   }
 
-  Response response_;
-  base::OnceClosure done_;
-  std::map<int, Command> commands_;
-  std::optional<std::string> selected_;
-  std::vector<std::unique_ptr<ui::SimpleMenuModel>> submenus_;
-  ui::SimpleMenuModel model_;
-  // Destroy the runner before its model and delegate.
+  nncore::ShellMenuCompletion completion_;
+  nncore::ShellMenuModel model_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
+      this};
+  bool watching_keys_ = false;
+  // Destroy the runner before its model, delegate and observation.
   std::unique_ptr<views::MenuRunner> runner_;
 };
 
@@ -616,8 +587,7 @@ ShellUI::ShellUI() = default;
 ShellUI::~ShellUI() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   weak_factory_.InvalidateWeakPtrs();
-  if (auto menu = std::move(context_menu_))
-    menu->Cancel();
+  CancelMenu();
   auto picker = std::move(file_picker_);
   if (picker)
     picker->FileSelectionCanceled();
@@ -742,10 +712,15 @@ bool ShellUI::Dispatch(const HostContext& context,
           Failure("menu_busy", "A context menu is already open"));
       return true;
     }
+    const uint64_t token = next_token_++;
+    context_menu_token_ = token;
     context_menu_ = std::make_unique<ContextMenu>(
-        *items, std::move(callback),
+        *items,
+        menu_action_factory_ ? menu_action_factory_.Run(context)
+                             : nncore::ShellMenuActions(),
+        std::move(callback),
         base::BindOnce(&ShellUI::ContextMenuFinished,
-                       weak_factory_.GetWeakPtr()));
+                       weak_factory_.GetWeakPtr(), token));
     context_menu_->Show(widget, ParseShellMenuAnchor(args));
     return true;
   }
@@ -875,9 +850,19 @@ void ShellUI::ShowDialog(const HostContext& context,
   found->second->widget = widget->GetWeakPtr();
   widget->Show();
 }
-void ShellUI::ContextMenuFinished() {
+void ShellUI::SetMenuActionFactory(MenuActionFactory factory) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  context_menu_.reset();
+  menu_action_factory_ = std::move(factory);
+}
+void ShellUI::CancelMenu() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (auto menu = std::move(context_menu_))
+    menu->Cancel();
+}
+void ShellUI::ContextMenuFinished(uint64_t token) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (context_menu_token_ == token)
+    context_menu_.reset();
 }
 void ShellUI::FilePickerFinished(FilePicker* picker) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);

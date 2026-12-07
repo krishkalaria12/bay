@@ -48,6 +48,18 @@ class ShellUI {
                 const base::ListValue& args,
                 Response& callback);
 
+  using MenuActionFactory =
+      base::RepeatingCallback<nncore::ShellMenuActions(const HostContext&)>;
+  // Called on the UI sequence before presentation, after the GPUI borrow has
+  // ended. The factory may only read native/cached focus state. Its dispatch
+  // callback must enqueue into the captured parent and revalidate the target;
+  // it must never synchronously borrow GPUI. Replacing this factory affects
+  // future menus only. Captured callbacks must hold weak session references.
+  void SetMenuActionFactory(MenuActionFactory factory);
+  // HostWindow/session detachment must call this even if its Widget survives.
+  // Parent Widget closure/destruction and ShellUI destruction also cancel.
+  void CancelMenu();
+
   // Native-only single-file adapter. Shares the public picker's authority,
   // busy slot, URL response and cancellation lifecycle.
   void PickImportFile(const HostContext& context,
@@ -88,7 +100,7 @@ class ShellUI {
                   std::string cancelled,
                   Response& callback,
                   DialogFactory create);
-  void ContextMenuFinished();
+  void ContextMenuFinished(uint64_t token);
   void FilePickerFinished(FilePicker* picker);
   void DialogFinished(uint64_t token, std::string response);
   void FontsLoaded(base::ListValue fonts);
@@ -97,6 +109,8 @@ class ShellUI {
 
   uint64_t next_token_ = 1;
   std::unique_ptr<ContextMenu> context_menu_;
+  MenuActionFactory menu_action_factory_;
+  uint64_t context_menu_token_ = 0;
   scoped_refptr<FilePicker> file_picker_;
   std::map<uint64_t, std::unique_ptr<PendingDialog>> dialogs_;
   std::map<uint64_t, std::unique_ptr<PendingIcon>> icons_;

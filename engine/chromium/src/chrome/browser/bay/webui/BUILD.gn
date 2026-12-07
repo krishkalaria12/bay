@@ -31,6 +31,7 @@ source_set("webui") {
   public_deps = [
     ":mojom",
     "//base",
+    "//bay/core:shell_menu_types",
     "//chrome/browser/ui/webui_browser",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
@@ -832,6 +833,7 @@ test("shell_ui_options_unittests") {
   deps = [
     "//base",
     "//base/test:run_all_unittests",
+    "//bay/core:shell_menu_types",
     "//testing/gtest",
   ]
 }

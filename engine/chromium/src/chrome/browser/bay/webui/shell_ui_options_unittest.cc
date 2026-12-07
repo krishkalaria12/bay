@@ -164,6 +164,83 @@ TEST(ShellUIOptionsTest, RejectsMalformedMenus) {
     many.Append(base::DictValue().Set("separator", true));
   EXPECT_FALSE(ParseShellMenuArgs(base::ListValue().Append(std::move(many))));
 }
+TEST(ShellUIOptionsTest, AcceptsRustSubmenusAndStandardActionsWithoutIds) {
+  auto items = base::ListValue().Append(
+      base::DictValue()
+          .Set("title", "Edit")
+          .Set("enabled", true)
+          .Set("children",
+               base::ListValue().Append(
+                   base::DictValue()
+                       .Set("title", "Copy")
+                       .Set("enabled", true)
+                       .Set("selector", "copy:")
+                       .Set("key", "c")
+                       .Set("modifiers", base::ListValue().Append("control"))
+                       .Set("hidden", true)
+                       .Set("alternate", false))));
+  auto parsed = ParseShellMenuArgs(base::ListValue().Append(std::move(items)));
+  ASSERT_TRUE(parsed);
+  ASSERT_TRUE(parsed->front().children);
+  EXPECT_TRUE(parsed->front().id.empty());
+  const auto& copy = parsed->front().children->front();
+  EXPECT_TRUE(copy.id.empty());
+  EXPECT_EQ(copy.selector, "copy:");
+  EXPECT_EQ(copy.key, u"c");
+  EXPECT_EQ(copy.modifiers, std::vector<std::string>{"control"});
+  EXPECT_TRUE(copy.hidden);
+}
+TEST(ShellUIOptionsTest, PreservesSharedImagesSymbolsAndRoles) {
+  auto parsed =
+      ParseShellMenuArgs(base::ListValue().Append(base::ListValue().Append(
+          base::DictValue()
+              .Set("title", "Help")
+              .Set("children", base::ListValue())
+              .Set("role", "help")
+              .Set("symbol", "globe")
+              .Set("image", "data:image/png;base64,invalid"))));
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->front().role, "help");
+  EXPECT_EQ(parsed->front().symbol, "globe");
+  EXPECT_EQ(parsed->front().image, "data:image/png;base64,invalid");
+}
+TEST(ShellUIOptionsTest, BoundsSharedMenuFieldsAndImageBudget) {
+  const auto parse = [](base::DictValue item) {
+    return ParseShellMenuArgs(
+        base::ListValue().Append(base::ListValue().Append(std::move(item))));
+  };
+  const auto item = [] {
+    return base::DictValue().Set("id", "a").Set("title", "A");
+  };
+  for (const char* field : {"hidden", "alternate", "separator"})
+    EXPECT_FALSE(parse(item().Set(field, "yes"))) << field;
+  for (const char* field : {"key", "selector", "symbol", "image", "role"})
+    EXPECT_FALSE(parse(item().Set(field, 1))) << field;
+  EXPECT_FALSE(parse(item().Set("modifiers", "control")));
+  EXPECT_FALSE(parse(item().Set("modifiers", base::ListValue().Append(1))));
+  EXPECT_FALSE(parse(
+      item().Set("selector", "copy:").Set("children", base::ListValue())));
+  EXPECT_FALSE(parse(item().Set("id", std::string("a\0b", 3))));
+  EXPECT_FALSE(parse(item().Set("image", std::string(350001, 'x'))));
+  base::ListValue large;
+  for (int i = 0; i < 24; ++i)
+    large.Append(item().Set("image", std::string(350000, 'x')));
+  EXPECT_FALSE(ParseShellMenuArgs(base::ListValue().Append(std::move(large))));
+  // Unknown WebUI extension fields remain compatible.
+  EXPECT_TRUE(parse(item().Set("extensionField", true)));
+}
+TEST(ShellUIOptionsTest, RejectsCoordinatesBeforeIntegerConversionOverflow) {
+  auto items = base::ListValue().Append(
+      base::DictValue().Set("id", "a").Set("title", "A"));
+  EXPECT_FALSE(ParseShellMenuArgs(
+      base::ListValue()
+          .Append(items.Clone())
+          .Append(base::ListValue().Append(1e100).Append(1))));
+  EXPECT_FALSE(ParseShellMenuArgs(
+      base::ListValue()
+          .Append(items.Clone())
+          .Append(base::ListValue().Append(1).Append(-1e100))));
+}
 TEST(ShellUIOptionsTest, ReadsSwatchesLikeMacOS) {
   EXPECT_EQ(ParseShellSwatch("#8E8E93"), 0xFF8E8E93u);
   EXPECT_EQ(ParseShellSwatch("8e8e93"), 0xFF8E8E93u);
