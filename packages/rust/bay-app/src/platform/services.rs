@@ -50,6 +50,17 @@ impl ServiceParent {
             feature = "chromium-host-tests"
         ))]
         if let Some(name) = name {
+            if name == crate::prompts::SETTINGS {
+                // Settings has a unique native ID per lifetime. Resolve its logical name
+                // by the existing typed GPUI window, without borrowing the view or Shell.
+                let mut settings = cx.windows().into_iter().filter(|handle| {
+                    handle
+                        .downcast::<crate::settings::SettingsWindow>()
+                        .is_some()
+                });
+                let handle = settings.next().filter(|_| settings.next().is_none());
+                return Self::from_handle(handle);
+            }
             return Self {
                 window: cx.windows().into_iter().find_map(|handle| {
                     super::chromium::registered_window(handle).filter(|window| window.id() == name)
