@@ -56,6 +56,7 @@ pub enum Reply {
     /// An open share picker's screens are due again.
     Sources { tab_id: String, request_id: String },
     /// A tab's capture source id came back asynchronously (Windows/Linux).
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     CaptureSource {
         tab_id: String,
         request_id: String,
@@ -336,6 +337,7 @@ pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
             }
             sources_later(shell, &tab_id, &request_id, cx);
         }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         Reply::CaptureSource {
             tab_id,
             request_id,

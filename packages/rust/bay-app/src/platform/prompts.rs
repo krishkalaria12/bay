@@ -81,9 +81,8 @@ mod chromium {
         crate::platform::page_host::send_page(page, "openBlockedPopup", json!([id, always]));
     }
 
-    pub(crate) fn make_active(_page: &PageView) -> bool {
-        // TODO(root): call `page.activate()` once exposed on `bay_engine::chromium::shell::PageView`.
-        false
+    pub(crate) fn make_active(page: &PageView) -> bool {
+        page.activate()
     }
 
     pub(crate) fn dev_bluetooth_chooser(_browser_id: i64, _unauthorized: bool) -> bool {
