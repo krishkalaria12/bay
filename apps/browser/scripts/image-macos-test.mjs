@@ -13,6 +13,11 @@ const imageDirectory = new URL("../../../node_modules/expo-image/ios/", import.m
 const readImageSource = (name) => readFileSync(new URL(name, imageDirectory), "utf8");
 const withoutExpoImport = (source) => source.replace("import ExpoModulesCore", "");
 const utilities = readImageSource("ImageUtils.swift");
+const imageView = readImageSource("ImageView.swift");
+const lifecycleStart = imageView.indexOf("  public override var bounds: CGRect {");
+const lifecycleEnd = imageView.indexOf("  public required init(", lifecycleStart);
+
+assert(lifecycleStart >= 0 && lifecycleEnd > lifecycleStart, "Expo Image lifecycle boundaries changed");
 
 const between = (start, end) => {
   const from = utilities.indexOf(start);
@@ -22,8 +27,8 @@ const between = (start, end) => {
   return utilities.slice(from, to);
 };
 
-// Compile the installed implementation, including its macOS branches. The fixture only replaces
-// Expo's record-conversion types, which are irrelevant to geometry and AppKit bitmap drawing.
+// Compile the installed helpers and layout callbacks, including their macOS branches. The fixture replaces
+// Expo's record-conversion types and image loading, keeping AppKit geometry and bitmap drawing real.
 const fixture = readFileSync(new URL("./image-macos-fixture.swift", import.meta.url), "utf8");
 const [support, checks] = fixture.split("// IMAGE_IMPLEMENTATION");
 
@@ -38,6 +43,15 @@ const source = [
   withoutExpoImport(readImageSource("ContentPosition.swift")),
   between("func idealSize(", "/**\n The image source that fits best"),
   between("extension CGSize {", "func makeNSError("),
+  `class ImageLayoutProbe: NSView {
+    var reloads = 0
+    let imageView = NSImageView(frame: .zero)
+    func reload() {
+      reloads += 1
+      imageView.frame = bounds
+    }
+    ${imageView.slice(lifecycleStart, lifecycleEnd)}
+  }`,
   checks,
 ].join("\n");
 

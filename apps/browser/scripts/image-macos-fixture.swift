@@ -116,7 +116,30 @@ let thumb = thumbHash(fromImage: sourceImage)
 let thumbImage = imageFromThumbhashForTest(thumb)
 check(thumbImage.size.width > thumbImage.size.height, "thumbhash retains landscape aspect ratio")
 check(thumbImage.cgImage != nil, "thumbhash decodes into an AppKit image")
-print("26 macOS image checks passed")
+// React Native macOS applies Yoga geometry through NSView.frame, not the bounds setter.
+// Cached icons can finish loading while the Expo view still has zero bounds.
+let iconView = ImageLayoutProbe(frame: .zero)
+iconView.reload()
+check(iconView.imageView.frame.isEmpty, "an icon loaded before Yoga layout has no drawing area")
+iconView.setFrameSize(CGSize(width: 32, height: 32))
+check(
+  iconView.imageView.frame == CGRect(x: 0, y: 0, width: 32, height: 32),
+  "first macOS frame assignment reloads a cached favicon without a click")
+iconView.frame = CGRect(x: 8, y: 4, width: 16, height: 16)
+check(
+  iconView.imageView.frame == CGRect(x: 0, y: 0, width: 16, height: 16),
+  "resizing an icon updates its drawing area")
+let reloads = iconView.reloads
+iconView.setFrameOrigin(CGPoint(x: 20, y: 20))
+check(iconView.reloads == reloads, "moving an icon does not reload it")
+iconView.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
+check(
+  iconView.imageView.frame.size == CGSize(width: 24, height: 24),
+  "explicit bounds changes still update images")
+let beforeEmpty = iconView.reloads
+iconView.setFrameSize(.zero)
+check(iconView.reloads == beforeEmpty, "empty frames do not start another image load")
+print("macOS image geometry, bitmap and layout checks passed")
 
 func imageFromBlurhashForTest(_ hash: String) -> CGImage {
   image(fromBlurhash: hash, size: CGSize(width: 40, height: 20))!

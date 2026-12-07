@@ -311,7 +311,7 @@ index be40a77ec73eb1c4e676392faea8ae10aeb8e803..8a0a60b384641da41d535a9a240e9aa4
  
  /**
 diff --git a/ios/ImageView.swift b/ios/ImageView.swift
-index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d01bfab077 100644
+index c33ec335e6afad5f0d58110950c80b313caf694e..f6e41f615d7298617116f4e51d5ee02ba2ef8f5b 100644
 --- a/ios/ImageView.swift
 +++ b/ios/ImageView.swift
 @@ -2,7 +2,7 @@
@@ -342,7 +342,22 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
    // Custom image manager doesn't use shared loaders managers by default,
    // so make sure it is provided here.
    let imageManager = SDWebImageManager(
-@@ -106,13 +118,20 @@ public final class ImageView: ExpoView {
+@@ -102,17 +114,35 @@ public final class ImageView: ExpoView {
+     }
+   }
+ 
++  #if os(macOS)
++  public override func setFrameSize(_ newSize: NSSize) {
++    let previousSize = bounds.size
++    super.setFrameSize(newSize)
++    // AppKit updates bounds internally when React Native sets the frame, bypassing its setter.
++    if previousSize != bounds.size && !bounds.isEmpty {
++      reload()
++    }
++  }
++  #endif
++
+   public required init(appContext: AppContext? = nil) {
      super.init(appContext: appContext)
  
      clipsToBounds = true
@@ -366,7 +381,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
  
      addSubview(sdImageView)
    }
-@@ -122,6 +141,7 @@ public final class ImageView: ExpoView {
+@@ -122,6 +152,7 @@ public final class ImageView: ExpoView {
      cancelPendingOperation()
    }
  
@@ -374,7 +389,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
      super.traitCollectionDidChange(previousTraitCollection)
      if self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-@@ -131,6 +151,8 @@ public final class ImageView: ExpoView {
+@@ -131,6 +162,8 @@ public final class ImageView: ExpoView {
      }
    }
  
@@ -383,7 +398,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
    // MARK: - Implementation
  
    func reload(force: Bool = false) {
-@@ -145,7 +167,11 @@ public final class ImageView: ExpoView {
+@@ -145,7 +178,11 @@ public final class ImageView: ExpoView {
        return
      }
      if sdImageView.image == nil {
@@ -395,7 +410,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
      }
      var context = createSDWebImageContext(forSource: source, cachePolicy: cachePolicy, useAppleWebpCodec: useAppleWebpCodec)
  
-@@ -243,7 +269,7 @@ public final class ImageView: ExpoView {
+@@ -243,7 +280,7 @@ public final class ImageView: ExpoView {
          ]
        ])
  
@@ -404,7 +419,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
        imageIdealSize = idealSize(
          contentPixelSize: image.size * image.scale,
          containerSize: frame.size,
-@@ -270,7 +296,12 @@ public final class ImageView: ExpoView {
+@@ -270,7 +307,12 @@ public final class ImageView: ExpoView {
        return nil
      }()
  
@@ -418,7 +433,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
        renderSourceImage(local)
        return true
      }
-@@ -377,7 +408,7 @@ public final class ImageView: ExpoView {
+@@ -377,7 +419,7 @@ public final class ImageView: ExpoView {
          sdImageView.animationTransformer = SDImageResizingTransformer(size: size, scaleMode: .fill)
          return image
        }
@@ -427,7 +442,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
      }
      return image
    }
-@@ -388,8 +419,12 @@ public final class ImageView: ExpoView {
+@@ -388,8 +430,12 @@ public final class ImageView: ExpoView {
     Moves the layer on which the image is rendered to respect the `contentPosition` prop.
     */
    private func applyContentPosition(contentSize: CGSize, containerSize: CGSize) {
@@ -441,7 +456,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
        // In New Architecture mode, React Native adds a mask layer to image subviews.
        // When moving the layer frame, we must move the mask layer with a compensation value.
        // This prevents the layer from being cropped.
-@@ -397,12 +432,13 @@ public final class ImageView: ExpoView {
+@@ -397,12 +443,13 @@ public final class ImageView: ExpoView {
        // and https://github.com/facebook/react-native/blob/c72d4c5ee97/packages/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm#L1066-L1076
        CATransaction.begin()
        CATransaction.setDisableActions(true)
@@ -458,7 +473,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
    }
  
    internal func renderSourceImage(_ image: UIImage?) {
-@@ -410,6 +446,19 @@ public final class ImageView: ExpoView {
+@@ -410,6 +457,19 @@ public final class ImageView: ExpoView {
      sourceImage = image
  
      if let transition = transition, transition.duration > 0 {
@@ -478,7 +493,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
        let options = transition.toAnimationOptions()
        let seconds = transition.duration / 1000
  
-@@ -418,13 +467,18 @@ public final class ImageView: ExpoView {
+@@ -418,13 +478,18 @@ public final class ImageView: ExpoView {
            self.setImage(image, contentFit: self.contentFit, isPlaceholder: false)
          }
        }
@@ -497,7 +512,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
  
      if isPlaceholder {
        sdImageView.autoPlayAnimatedImage = true
-@@ -432,6 +486,22 @@ public final class ImageView: ExpoView {
+@@ -432,6 +497,22 @@ public final class ImageView: ExpoView {
        sdImageView.autoPlayAnimatedImage = autoplay
      }
  
@@ -520,7 +535,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
      if let imageTintColor, !isPlaceholder {
        sdImageView.tintColor = imageTintColor
        sdImageView.image = image?.withRenderingMode(.alwaysTemplate)
-@@ -440,11 +510,13 @@ public final class ImageView: ExpoView {
+@@ -440,11 +521,13 @@ public final class ImageView: ExpoView {
        sdImageView.image = image
      }
  
@@ -535,7 +550,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
      if enableLiveTextInteraction {
        analyzeImage()
      }
-@@ -463,7 +535,11 @@ public final class ImageView: ExpoView {
+@@ -463,7 +546,11 @@ public final class ImageView: ExpoView {
     or the main scale if the view is not mounted yet.
     */
    var screenScale: Double {
@@ -547,7 +562,7 @@ index c33ec335e6afad5f0d58110950c80b313caf694e..5c91de303d20dab137a3d3b553b012d0
    }
  
    /**
-@@ -488,7 +564,7 @@ public final class ImageView: ExpoView {
+@@ -488,7 +575,7 @@ public final class ImageView: ExpoView {
    }
  
    // MARK: - Live Text Interaction
