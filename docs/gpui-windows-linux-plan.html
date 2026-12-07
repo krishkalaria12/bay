@@ -938,10 +938,24 @@
               Safari/Dia and unavailable protected-source or extension operations remain explicitly unsupported.
             </p>
             <p>
-              Remaining native-service work includes HTTP, local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
-              recording, Little Bay/tray and document-dependent view/prompt adapters. HTTP and explicit native window parenting for GPUI dialogs and pickers are
-              being implemented in separate worktrees. The native dialog backend exists, but coordinator calls must not borrow a last-active window. Native
-              execution of the integrated services remains scheduled after implementation.
+              <strong>HTTP and captured dialog parents integrated:</strong>
+              <code>4b76ce1c3</code> adds HostSession-owned binary HTTP requests and real cancellation. It retains explicit body/header/pending limits;
+              disabled redirects return empty 3xx bodies and GET/HEAD uploads are rejected. The HTTP review found no introduced issues.
+              <code>0e9f94c76</code> and <code>da3f14bd0</code> capture exact picker/dialog parents before async work and reject closed or unregistered handles.
+              Their independent review found no introduced issues. Settings and Import still need registered native utility windows, now being implemented
+              in a separate worktree. No operation borrows the coordinator's last-active window.
+            </p>
+            <p>
+              <strong>Original-page adoption integrated:</strong> <code>d385987c1</code> preserves WebContents, POST/opener state, exact private contexts and
+              separate private-frame tab lists. <code>0ca790ab3</code> corrects reviewed failure paths: expired external offers cancel their provisional tab
+              without detaching the destination frame, and failed window creation releases offers and reconciles the store/window planner.
+              Sixteen pure adoption regressions, workspace all-target host-feature Clippy and C11 ABI checks pass on Mac. The correction is under independent
+              review and combined workspace tests are running. Requested popup geometry still uses the default GPUI frame. Native Windows/Linux acceptance
+              remains scheduled after implementation.
+            </p>
+            <p>
+              Remaining native-service work includes local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
+              recording, Little Bay/tray and document-dependent view/prompt adapters. Native menus and auxiliary-window lifecycle are still implementation gaps.
             </p>
             <p>
               Connect pickers, files, clipboard, notifications, launch/deep-link handling, HTTP, watches, system state and updates. Map permission failures and

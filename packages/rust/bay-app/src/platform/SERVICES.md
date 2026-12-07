@@ -11,7 +11,7 @@ Status:
 - **wired**: the Rust adapter calls a host method whose dispatch `HostSession::Invoke` already serves (shared
   engine/browser services, `LibraryFiles`, window methods).
 - **parent**: `HostSession` dispatches the native operation, but the GPUI caller must supply its originating window.
-  Coordinators cannot borrow a last-active window for a picker or dialog. Explicit parent routing is being implemented.
+  Callers capture the exact registered native window before async work; closed or unregistered parents cancel without a coordinator/last-active fallback. Settings and Import still need native utility hosting.
 - **extract**: the Rust adapter calls the right contract method, but only the WebUI `NativeHost` dispatches it
   (local_files, shared_folders, plugins and the remaining document adapters). Move that dispatch into `HostSession` (or a native
   session adapter) so a GPUI session reaches it without a WebUI document. No Rust change is needed afterwards.
@@ -109,8 +109,12 @@ extension discovery and preparation remain unavailable in this backend. macOS ke
 
 | Item | macOS | Windows / Linux | Status |
 | --- | --- | --- | --- |
-| request / request_cancellable / cancel_request | shell::request* (NSURLSession, binary bodies, real cancel) | BayPlugins.fetch [url, method, headers, body]: cookie-less, text only, 5 MB, 60 s; cancel answers `{"error":"cancelled"}` and drops the late reply | extract (plugins.cc in NativeHost); binary bodies and real cancellation need a host HTTP service |
-| fetch(url, done) | shell::fetch | BayPlugins.fetch GET; 2xx body | extract |
+| request / request_cancellable / cancel_request | shell::request* (NSURLSession, binary bodies, real cancel) | HostSession-owned BayHttp.request [id, spec] / cancel [id], binary bodies, cookie-less requests and native cancellation | wired; 5 MiB bodies, 8 MiB wire, 128 headers / 64 KiB, 64 pending requests and 30 s timeout |
+| fetch(url, done) | shell::fetch | BayHttp GET; 2xx body | wired |
+
+Disabled redirects return the original 3xx status, headers and URL with an empty body. GET/HEAD uploads are rejected.
+4xx/5xx response bodies are retained. Plugins reuse the native helper with their existing 5 MiB / 60 s limits.
+Native Windows/Linux execution remains unverified.
 
 ## About (`platform::about`)
 
@@ -227,14 +231,14 @@ Remaining native-host work, grouped by app caller:
 
 | App caller / adapter | Remaining host work | Visible behavior until supplied |
 | --- | --- | --- |
-| commands::openFile; library::import_media; easel add images; platform::files/dialogs | Extract shell_files, shell_ui, shell_clipboard, shell_appearance into native-session dispatch with window parenting | Cancel/failure replies; generic file icons; failed open/copy operations show existing toasts |
+| commands::openFile; library::import_media; easel add images; platform::files/dialogs | Finish Settings/Import utility hosting and native picker acceptance; shared dispatch and captured-parent routing are integrated | Unregistered/closed parents cancel; generic file icons; failed open/copy operations show existing toasts |
 | sharing::folders; desktop::files; platform::services routes | Extract shared_folders and local_files, including folder grants/drop acceptance and watches | Picker/bind operations fail; local-file drop grant remains unsupported; pinned-folder refresh occurs on focus |
 | settings/panes/general; onboarding/steps; command_bar; platform::desktop | Extract default_browser, platform_services_win/autostart_linux, external URL opening | Status cache begins off; native failure leaves state unchanged; external-link callers receive false |
 | updates; platform::services | Extract updater_service_win/app_services_linux and events; implement Windows channel selection if offered | Default unavailable update state; no update success on null/error |
 | desktop::notifications; prompts notification permission | Extract notification sink/events, preserve page notification identifiers and page click/close delivery | No permission/post success on unavailable service; unresolved page action logs failure |
 | import/flow and import/flow/run | Dispatch BayImport data services from DesktopServices, forwarding onImportEvent to coordinator sessions | Rust job adapter and shared native fixtures cover reads, staging, cancellation and store extension writes; native Windows/Linux execution remains unverified |
 | sync/mod, sync/kit, settings/panes/sync | Extract BaySync.readPasswords and save-file service; adapt recovery-kit PDF if required | Password handoff unavailable; PDF renderer off; text kit/copy remains available; no iCloud-only blocker on Windows/Linux |
-| platform::net; live/http; sync; plugins/calls; kill_switches | Extract BayPlugins.fetch or supply general host HTTP with binary bodies and actual network cancellation | Text requests return errors when unavailable; binary requests explicitly fail; cancellation drops late replies but does not cancel host network work |
+| platform::net; live/http; sync; plugins/calls; kill_switches | Native acceptance for the shared BayHttp owner, binary bodies and real cancellation | Shared Rust fixtures and Chromium source checks pass; Windows/Linux network execution remains unverified |
 | settings::ask_engine; platform::about | Extract engineInfo/systemInfo into native session | Version stamp or unavailable engine facts; components backend is already shared |
 | prompts; extensions; media | Route host-only chooser/install events; add active-page, blocked-popup, extension host/action, per-page auto-PiP and capture-source operations | Value-returning missing operations fail; absent events produce no prompt; these controls still require host integration before native acceptance |
 | platform::capture/backing_scale; easel/live | Supply real page scale and live-clip placement | Scale 1 fallback; live easels use still images |
