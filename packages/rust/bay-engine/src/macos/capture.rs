@@ -84,6 +84,7 @@ mod stub {
     ) -> *mut c_void {
         ptr::null_mut()
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn bay_capture_preview_prepare(
         _: *const u8,
         _: usize,

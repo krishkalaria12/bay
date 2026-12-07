@@ -41,13 +41,13 @@ class BundleIdentityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     BUNDLE.distribution_info(version, build, channel)
 
-    def test_gpui_stable_release_stops_before_build_or_signing(self):
+    def test_release_rejects_unknown_channel(self):
         result = subprocess.run(
-            ["bash", str(BUNDLE.ROOT / "scripts/release.sh"), "1.7.1", "--runtime", "gpui", "--channel", "stable", "--phase", "build"],
+            ["bash", str(BUNDLE.ROOT / "scripts/release.sh"), "1.7.1", "--channel", "beta", "--phase", "build"],
             capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("GPUI releases are nightly-only", result.stderr)
+        self.assertIn("stable or nightly", result.stderr)
 
     def test_entitlements_keep_existing_chromium_keychain_groups(self):
         path = BUNDLE.ROOT / "apps/browser/macos/Bay-macOS/Bay.entitlements"

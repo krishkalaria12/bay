@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const shell = resolve(import.meta.dirname, "..");
-const frameworks = resolve(shell, "../../apps/browser/macos/Pods/Sparkle");
+const frameworks = process.env.SPARKLE_DIR ? resolve(process.env.SPARKLE_DIR) : resolve(shell, "../rust/target/sparkle");
 const root = mkdtempSync(join(tmpdir(), "bay-updater-test-"));
 
 try {

@@ -17,13 +17,8 @@ on:
         type: choice
         options: [nightly, stable]
         default: nightly
-      runtime:
-        description: "Nightly app implementation (GPUI remains opt-in)"
-        type: choice
-        options: [react-native, gpui]
-        default: react-native
       version:
-        description: "Stable: the version committed in MARKETING_VERSION (1.5.3). Nightly: leave empty for the next one"
+        description: "Stable: the version committed in scripts/gpui/version.env (1.7.0). Nightly: leave empty for the next one"
         type: string
         required: false
       dry_run:
@@ -72,14 +67,12 @@ jobs:
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
           FORCE: ${{ inputs.force && 'true' || 'false' }}
-          RUNTIME: ${{ inputs.runtime || vars.BAY_NIGHTLY_RUNTIME || 'react-native' }}
+          RUNTIME: gpui
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           check() { if [ "$DRY_RUN" = true ]; then echo "::warning::$* (a real release would stop here)"; else fail "$*"; fi; }
           skip=false
-          case "$RUNTIME" in react-native|gpui) ;; *) fail "runtime must be react-native or gpui" ;; esac
-          [ "$RUNTIME" != gpui ] || [ "$CHANNEL" = nightly ] || fail "GPUI rollout is nightly-only until the gates pass"
           [ "$GITHUB_REF" = refs/heads/main ] || check "releases are made from main, not $GITHUB_REF"
           if [ "$CHANNEL" = nightly ]; then
             [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]] || fail "a nightly is <next stable>-nightly.<n>, not $VERSION (or leave it empty)"
@@ -91,8 +84,8 @@ jobs:
             fi
           else
             [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "a stable version is <major>.<minor>.<patch>, not '$VERSION'"
-            project="$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' apps/browser/macos/Bay.xcodeproj/project.pbxproj | sort -u)"
-            [ "$project" = "$VERSION" ] || check "MARKETING_VERSION is $project: commit the bump to $VERSION first"
+            project="$(sed -n 's/^MARKETING_VERSION=//p' scripts/gpui/version.env | head -1)"
+            [ "$project" = "$VERSION" ] || check "MARKETING_VERSION is $project: commit the bump to $VERSION in scripts/gpui/version.env first"
             [ -f "release-notes/mac/$VERSION.md" ] || check "no release-notes/mac/$VERSION.md: write and commit the notes first"
           fi
           if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then check "v$VERSION is already published"; fi
@@ -190,31 +183,22 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v6
-        with:
-          path: |
-            apps/browser/macos/Pods
-            ~/Library/Caches/CocoaPods
-          key: pods-${{ runner.os }}-${{ hashFiles('apps/browser/macos/Podfile', 'apps/browser/macos/Podfile.lock', 'pnpm-lock.yaml', 'patches/**') }}
-          restore-keys: pods-${{ runner.os }}-
       - name: Rust (the desktop library, packages/rust)
         run: rustup target add aarch64-apple-darwin
-      - name: Pods
-        run: pnpm pods
+      - uses: actions/cache@v6
+        with:
+          path: packages/rust/target/sparkle
+          key: sparkle-2.9.6-${{ runner.os }}
+      - name: Sparkle
+        run: |
+          sparkle_dir="$(scripts/gpui/fetch-sparkle.sh)"
+          echo "SPARKLE_DIR=$sparkle_dir" >> "$GITHUB_ENV"
+          echo "SPARKLE_FRAMEWORK=$sparkle_dir/Sparkle.framework" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
       - name: Tree is clean
         run: |
-          # BayNNCore's podspec reads a path under this checkout, so its checksum in Podfile.lock differs here: that
-          # alone isn't a change.
-          lock=apps/browser/macos/Podfile.lock
-          if [ -n "$(git diff -U0 -- "$lock" | grep '^[-+] ' | grep -v '^[-+]  BayNNCore: [0-9a-f]\{40\}$' || true)" ]; then
-            git diff -- "$lock" | head -50
-          elif ! git diff --quiet -- "$lock"; then
-            echo "::notice::pod install only rehashed BayNNCore's podspec (its checksum includes this checkout's path)"
-            git update-index --assume-unchanged "$lock"
-          fi
           dirty="$(git status --porcelain -- apps/browser apps/cli packages engine | grep -v ' apps/browser/build' || true)"
           [ -z "$dirty" ] || { echo "::error::installing changed tracked files, so release.sh would refuse the tree:"; echo "$dirty"; exit 1; }
       - name: Update channels

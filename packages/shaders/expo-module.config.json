@@ -1,6 +1,0 @@
-{
-  "platforms": ["apple"],
-  "apple": {
-    "modules": ["AreaLightModule", "WindowBackdropModule", "EdgeLightModule", "PowerUpModule"]
-  }
-}

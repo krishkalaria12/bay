@@ -43,7 +43,12 @@ if [ "$distribution" = 1 ]; then
   : "${BAY_BUILD:?distribution builds require BAY_BUILD}"
   : "${BAY_UPDATE_CHANNEL:?distribution builds require BAY_UPDATE_CHANNEL}"
   export BAY_DISTRIBUTION=1
-  sparkle=${SPARKLE_FRAMEWORK:-$repo/apps/browser/macos/Pods/Sparkle/Sparkle.framework}
+  if [[ -z "${SPARKLE_FRAMEWORK:-}" ]]; then
+    sparkle_dir=$("$here/fetch-sparkle.sh")
+    sparkle="$sparkle_dir/Sparkle.framework"
+  else
+    sparkle="$SPARKLE_FRAMEWORK"
+  fi
   [[ -f "$sparkle/Sparkle" ]] || { echo "build-app: distribution requires Sparkle.framework" >&2; exit 1; }
   export SPARKLE_FRAMEWORK="$sparkle"
 else
