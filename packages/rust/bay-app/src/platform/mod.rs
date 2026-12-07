@@ -26,6 +26,16 @@ pub(crate) mod easel_live;
 pub(crate) mod extensions;
 pub(crate) mod files;
 pub(crate) mod media;
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
+pub(crate) mod menu_bar;
 pub(crate) mod menus;
 pub(crate) mod net;
 pub(crate) mod notifications;

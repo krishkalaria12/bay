@@ -40,7 +40,8 @@ pub use install::{
     SETTINGS_WINDOW, add_from_web_store, cancel_install, confirm_install, load_unpacked,
 };
 pub use menus::{
-    close_pin_dialog, command, extension_menu, menu_bar_items, open_pin_dialog, overflow_menu,
+    close_pin_dialog, command, extension_menu, menu_bar_items, menu_bar_items_for_window,
+    open_pin_dialog, overflow_menu,
 };
 pub use pages::page_event;
 use pages::{drop_page, page_view};

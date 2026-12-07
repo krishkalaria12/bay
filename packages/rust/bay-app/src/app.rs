@@ -85,6 +85,12 @@ pub enum Inbound {
         json: String,
     },
     Menu(String),
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    BarMenu(crate::platform::menu_bar::MenuReply),
     Popup(crate::commands::PopupRequest),
     PopupChosen(crate::commands::PopupReply),
     /// A check's menu command, run with this window in front (test instances never make a window key).
@@ -360,7 +366,7 @@ pub struct Shell {
     live: HashMap<String, Live>,
     tokens: HashMap<u64, String>,
     next_token: u64,
-    menu: MenuBar,
+    pub(crate) menu: MenuBar,
     pub engine: crate::engine::EngineLink,
     /// The tab a window's last plain or ⌘ click was on, for ⇧'s range (sidebar/actions.ts anchors).
     pub anchors: HashMap<String, String>,
@@ -470,7 +476,9 @@ impl Shell {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
         };
-        self.menu.install(&self.store, &app);
+        self.menu.install(&self.store, &app, &|id| {
+            open.get(id).map(|o| o.handle.into())
+        });
         crate::onboarding::at_launch(self, cx);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
@@ -711,6 +719,11 @@ impl Shell {
 
     /// ⌘Q (Windows.swift confirmQuit): "Are you sure?" when the setting asks, then the quit.
     pub fn quit_asking(&mut self, cx: &mut App) {
+        self.quit_asking_in(None, cx);
+    }
+
+    /// Asks over an exact window. A closed origin cancels the dialog; it never moves to another window.
+    pub fn quit_asking_in(&mut self, window: Option<&str>, cx: &mut App) {
         if self
             .store
             .settings
@@ -718,7 +731,7 @@ impl Shell {
             .and_then(|v| v.as_bool())
             == Some(true)
         {
-            let parent = host::services::ServiceParent::capture(cx, None);
+            let parent = host::services::ServiceParent::capture(cx, window);
             host::answer(
                 cx,
                 |done| {
@@ -1189,7 +1202,9 @@ impl Shell {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
         };
-        self.menu.refresh(&self.store, &app);
+        self.menu.refresh(&self.store, &app, &|id| {
+            open.get(id).map(|o| o.handle.into())
+        });
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
@@ -1695,6 +1710,12 @@ impl Shell {
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            Inbound::BarMenu(reply) => crate::menu_bar::MenuBar::run_reply(self, reply, cx),
             Inbound::Popup(request) => request.show(self, cx),
             Inbound::PopupChosen(reply) => reply.apply(self),
             Inbound::MenuIn(window, id) => {

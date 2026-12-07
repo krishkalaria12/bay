@@ -191,6 +191,14 @@ pub fn menu_bar_items(b: &Browser) -> Vec<(String, String, String)> {
     let Some(window_id) = b.resolve_window_id(None) else {
         return Vec::new();
     };
+    menu_bar_items_for_window(b, &window_id)
+}
+
+/// The exact owning window's extension items. A closed origin has no items.
+pub fn menu_bar_items_for_window(b: &Browser, window_id: &str) -> Vec<(String, String, String)> {
+    if !b.windows.contains_key(window_id) {
+        return Vec::new();
+    }
     MENU_LISTS
-        .with_borrow(|lists| model::menu_bar_items(&model::window_extensions(lists, b, &window_id)))
+        .with_borrow(|lists| model::menu_bar_items(&model::window_extensions(lists, b, window_id)))
 }

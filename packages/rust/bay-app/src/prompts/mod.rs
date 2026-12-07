@@ -590,11 +590,19 @@ pub fn toggle_popups(tab_id: &str, cx: &mut App) {
 /// Edit › AutoFill (Autofill.tsx requestAutofill): Chrome's suggestions under the focused field, else Settings'
 /// Passwords or Autofill pane.
 pub fn request_autofill(shell: &mut Shell, arg: Option<&str>, cx: &mut App) {
+    let window = shell.store.resolve_window_id(None);
+    request_autofill_in(shell, window.as_deref(), arg, cx);
+}
+
+/// Autofill for an exact window's shown tab; no window means Settings' pane alone.
+pub fn request_autofill_in(
+    shell: &mut Shell,
+    window: Option<&str>,
+    arg: Option<&str>,
+    cx: &mut App,
+) {
     let passwords = arg == Some("passwords");
-    let tab = shell
-        .store
-        .resolve_window_id(None)
-        .and_then(|w| shell.store.active_tab_id(&w, None));
+    let tab = window.and_then(|w| shell.store.active_tab_id(w, None));
     let browser = tab
         .as_ref()
         .map(|t| shell.page_facts(t).browser_id)

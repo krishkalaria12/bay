@@ -8,7 +8,9 @@ use std::rc::Rc;
 use bay_runtime::menu_lists::BookmarkMenus;
 use bay_state::Browser;
 use bay_state::store::Bookmarks;
-use bay_widgets::{MenuItem, MenuState, set_menu_bar, update_menu_bar};
+use bay_widgets::{MenuItem, MenuState};
+#[cfg(target_os = "macos")]
+use bay_widgets::{set_menu_bar, update_menu_bar};
 use futures::channel::mpsc::UnboundedSender;
 
 use crate::app::Inbound;
@@ -73,12 +75,22 @@ struct Dynamic {
 type BookmarkCache = Option<(String, Bookmarks, Rc<BookmarkMenus>)>;
 
 impl Dynamic {
+    /// The Mac bar's: the focused window's space, the front window's bookmarks and extensions.
     fn of(b: &Browser, cache: &mut BookmarkCache) -> Self {
-        let current =
-            b.ui.focused_window_id
-                .as_ref()
-                .and_then(|id| b.windows.get(id))
-                .map(|w| w.space_id.clone());
+        Self::build(b, cache, None)
+    }
+
+    /// One window's own bar: everything for `owner`, focused or not.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    fn for_window(b: &Browser, cache: &mut BookmarkCache, owner: &str) -> Self {
+        Self::build(b, cache, Some(owner))
+    }
+
+    fn build(b: &Browser, cache: &mut BookmarkCache, owner: Option<&str>) -> Self {
+        let current = owner
+            .or(b.ui.focused_window_id.as_deref())
+            .and_then(|id| b.windows.get(id))
+            .map(|w| w.space_id.clone());
         let spaces = b
             .space_order
             .iter()
@@ -97,17 +109,22 @@ impl Dynamic {
             .filter(|id| b.windows.get(*id).is_some_and(|w| !w.is_small()))
             .map(|id| (id.clone(), b.window_title(id)))
             .collect();
-        let bookmarks = b
-            .resolve_window_id(None)
-            .map(|w| bookmark_menus(b, &w, cache))
-            .unwrap_or_default();
+        let bookmarks = match owner {
+            Some(id) => b.windows.contains_key(id).then(|| id.to_owned()),
+            None => b.resolve_window_id(None),
+        }
+        .map(|id| bookmark_menus(b, &id, cache))
+        .unwrap_or_default();
         Self {
             spaces,
             windows,
             closed: bay_runtime::menu_lists::recently_closed(b),
             closed_groups: bay_runtime::menu_lists::recently_closed_groups(b),
             bookmarks,
-            extensions: crate::extensions::menu_bar_items(b),
+            extensions: owner.map_or_else(
+                || crate::extensions::menu_bar_items(b),
+                |id| crate::extensions::menu_bar_items_for_window(b, id),
+            ),
             shortcuts: bay_runtime::shortcuts::overrides_of(b.settings.value("shortcuts")),
         }
     }
@@ -144,8 +161,22 @@ fn bookmark_menus(b: &Browser, window_id: &str, cache: &mut BookmarkCache) -> Rc
     menus
 }
 
+/// The Mac's one application menu, or each Windows/Linux browser window's own bar. Either way a bar's state
+/// follows the window it acts in: the focused one on the Mac, its owner on Windows and Linux.
 pub struct MenuBar {
     sender: UnboundedSender<Inbound>,
+    #[cfg(target_os = "macos")]
+    application: BarState,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    windows: BTreeMap<String, (crate::platform::menu_bar::NativeBar, BarState)>,
+}
+
+#[derive(Default)]
+struct BarState {
     built: Option<Dynamic>,
     /// Every command id the built bar holds, sorted, for crate::commands::states.
     ids: Vec<String>,
@@ -154,14 +185,29 @@ pub struct MenuBar {
     bookmarks: BookmarkCache,
 }
 
+/// Where a bar goes.
+enum BarTarget<'a> {
+    #[cfg(target_os = "macos")]
+    Application(&'a UnboundedSender<Inbound>),
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    Window(&'a crate::platform::menu_bar::NativeBar),
+}
+
+/// The GPUI window each open browser window draws in.
+pub type WindowHandles<'a> = &'a dyn Fn(&str) -> Option<gpui::AnyWindowHandle>;
+
 impl MenuBar {
     pub fn new(sender: UnboundedSender<Inbound>) -> Self {
         Self {
             sender,
-            built: None,
-            ids: Vec::new(),
-            states: Vec::new(),
-            bookmarks: None,
+            #[cfg(target_os = "macos")]
+            application: BarState::default(),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            windows: BTreeMap::new(),
         }
     }
 
@@ -170,37 +216,106 @@ impl MenuBar {
         self.sender.clone()
     }
 
-    /// Builds the bar.
-    pub fn install(&mut self, b: &Browser, app: &commands::AppFacts) {
-        let dynamic = Dynamic::of(b, &mut self.bookmarks);
-        self.build(dynamic, b, app);
+    /// Builds the bar, or each open window's.
+    pub fn install(&mut self, b: &Browser, app: &commands::AppFacts, handles: WindowHandles) {
+        self.refresh(b, app, handles);
     }
 
-    fn build(&mut self, dynamic: Dynamic, b: &Browser, app: &commands::AppFacts) {
-        let to = self.sender.clone();
-        let items = bar(&dynamic);
-        self.ids = command_ids(&items);
-        let items = with_shortcuts(items, &dynamic.shortcuts);
-        set_menu_bar(&items, move |id| {
-            let _ = to.unbounded_send(Inbound::Menu(id.to_owned()));
-        });
-        self.built = Some(dynamic.clone());
-        self.states.clear();
-        self.update_states(dynamic, b, app);
-    }
-
-    /// Follows the store: the bar is built again when its spaces or windows changed, and its commands' states change
+    /// Follows the store: a bar is built again when its spaces or windows changed, and its commands' states change
     /// in place otherwise.
-    pub fn refresh(&mut self, b: &Browser, app: &commands::AppFacts) {
-        let dynamic = Dynamic::of(b, &mut self.bookmarks);
-        if self.built.as_ref() != Some(&dynamic) {
-            return self.build(dynamic, b, app);
+    pub fn refresh(&mut self, b: &Browser, app: &commands::AppFacts, handles: WindowHandles) {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = handles;
+            let dynamic = Dynamic::of(b, &mut self.application.bookmarks);
+            self.application
+                .refresh(dynamic, b, app, BarTarget::Application(&self.sender));
         }
-        self.update_states(dynamic, b, app);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            // A closed or replaced window's bar goes, and a new one is built for its replacement.
+            self.windows.retain(|id, (native, _)| {
+                b.windows.contains_key(id) && native.is_current(handles(id))
+            });
+            for id in &b.window_order {
+                if !self.windows.contains_key(id)
+                    && let Some(origin) = handles(id)
+                    && let Some(native) =
+                        crate::platform::menu_bar::NativeBar::capture(id, origin, &self.sender)
+                {
+                    self.windows
+                        .insert(id.clone(), (native, BarState::default()));
+                }
+                if let Some((native, state)) = self.windows.get_mut(id) {
+                    let dynamic = Dynamic::for_window(b, &mut state.bookmarks, id);
+                    state.refresh(dynamic, b, app, BarTarget::Window(native));
+                }
+            }
+        }
     }
 
-    fn update_states(&mut self, dynamic: Dynamic, b: &Browser, app: &commands::AppFacts) {
-        let mut states = commands::states(b, app, &self.ids);
+    /// Runs a native bar's queued choice in the window whose bar offered it, while that bar and window are
+    /// still the ones it was chosen in. Anything else drops it: it never moves to the focused window.
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    pub fn run_reply(
+        shell: &mut crate::app::Shell,
+        reply: crate::platform::menu_bar::MenuReply,
+        cx: &mut gpui::App,
+    ) {
+        let origin = shell.window_handle(&reply.window);
+        let current = shell
+            .menu
+            .windows
+            .get(&reply.window)
+            .is_some_and(|(native, _)| native.accepts(&reply, origin));
+        if current {
+            commands::run_for_window(shell, &reply.window, &reply.id, cx);
+        }
+    }
+}
+
+impl BarState {
+    fn refresh(
+        &mut self,
+        dynamic: Dynamic,
+        b: &Browser,
+        app: &commands::AppFacts,
+        target: BarTarget<'_>,
+    ) {
+        if self.built.as_ref() != Some(&dynamic) {
+            let items = bar(&dynamic);
+            self.ids = command_ids(&items);
+            match &target {
+                #[cfg(target_os = "macos")]
+                BarTarget::Application(sender) => {
+                    let items = with_shortcuts(items, &dynamic.shortcuts);
+                    let sender = (*sender).clone();
+                    set_menu_bar(&items, move |id| {
+                        let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
+                    });
+                }
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                BarTarget::Window(native) => native.set(&native_items(
+                    items,
+                    b.settings.value("shortcuts"),
+                    cfg!(target_os = "linux"),
+                )),
+            }
+            self.built = Some(dynamic.clone());
+            self.states.clear();
+        }
+        let mut states = match &target {
+            #[cfg(target_os = "macos")]
+            BarTarget::Application(_) => commands::states(b, app, &self.ids),
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            BarTarget::Window(native) => {
+                commands::states_for_window(b, app, &self.ids, native.id())
+            }
+        };
         // Every window has its item in Move to Window.
         for (id, title) in dynamic.windows {
             if let Ok(at) = self.ids.binary_search(&format!("moveTabToWindow|{id}")) {
@@ -216,7 +331,12 @@ impl MenuBar {
             .map(|(_, (id, state))| (id.clone(), state.clone()))
             .collect();
         if !changed.is_empty() {
-            update_menu_bar(&changed);
+            match &target {
+                #[cfg(target_os = "macos")]
+                BarTarget::Application(_) => update_menu_bar(&changed),
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                BarTarget::Window(native) => native.update(&changed),
+            }
             self.states = states;
         }
     }
@@ -823,6 +943,7 @@ pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
 }
 
 /// The bar with the person's keys on its commands (Menus.swift applyShortcuts).
+#[cfg(target_os = "macos")]
 fn with_shortcuts(
     mut items: Vec<MenuItem>,
     overrides: &bay_runtime::shortcuts::Overrides,
@@ -870,4 +991,176 @@ fn with_shortcuts(
         apply(&mut items, overrides, &shown);
     }
     items
+}
+
+/// Windows/Linux keys (keyBindings.ts): a command's from Settings and @bay/platform's desktop table, an editing
+/// action's fixed key (FIXED_SHORTCUTS there), and none for the Mac's other keys, which would steal the
+/// desktop's (⌘H, ⌘M). Each key goes to the first shown item that runs it, and no key goes to two items.
+/// A saved chord with both Command and Control keeps both; the host reports it as a shortcut it can't take.
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+fn native_items(
+    mut items: Vec<MenuItem>,
+    setting: Option<&serde_json::Value>,
+    linux: bool,
+) -> Vec<MenuItem> {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+
+    use bay_runtime::shortcuts::{Combo, combo_id};
+
+    /// What a leaf runs: its standard action, else its command.
+    fn name(item: &MenuItem) -> Option<&String> {
+        item.selector.as_ref().or(item.id.as_ref())
+    }
+    fn scan(items: &[MenuItem], commands: &mut BTreeSet<String>, shown: &mut HashSet<String>) {
+        for item in items {
+            if let Some(children) = &item.children {
+                scan(children, commands, shown);
+            } else if let Some(name) = name(item) {
+                if item.selector.is_none() {
+                    commands.insert(name.clone());
+                }
+                if !item.hidden {
+                    shown.insert(name.clone());
+                }
+            }
+        }
+    }
+    fn apply(items: &mut [MenuItem], keys: &mut HashMap<String, Combo>, shown: &HashSet<String>) {
+        for item in items {
+            if let Some(children) = item.children.as_mut() {
+                apply(children, keys, shown);
+                continue;
+            }
+            let Some(name) = name(item).cloned() else {
+                continue;
+            };
+            item.key.clear();
+            item.modifiers.clear();
+            if item.hidden && shown.contains(&name) {
+                continue;
+            }
+            if let Some(combo) = keys.remove(&name) {
+                item.key = combo.key;
+                item.modifiers = combo.modifiers;
+            }
+        }
+    }
+
+    let mut commands = BTreeSet::new();
+    let mut shown = HashSet::new();
+    scan(&items, &mut commands, &mut shown);
+    let bindings = bay_runtime::desktop_shortcuts::effective(setting, &commands);
+    let taken: HashSet<String> = bindings.iter().map(|b| combo_id(&b.combo)).collect();
+    let mut keys: HashMap<String, Combo> = bindings
+        .into_iter()
+        .filter(|b| !b.id.is_empty())
+        .map(|b| (b.id, b.combo))
+        .collect();
+    let control = &["control"][..];
+    let fixed = [
+        ("undo:", "z", control),
+        ("redo:", "z", &["control", "shift"][..]),
+        ("cut:", "x", control),
+        ("copy:", "c", control),
+        ("paste:", "v", control),
+        ("selectAll:", "a", control),
+        ("toggleFullScreen:", "\u{F70E}", &[][..]),
+    ];
+    let quit = linux.then_some(("quit", "q", control));
+    for (name, key, modifiers) in fixed.into_iter().chain(quit) {
+        let combo = Combo::new(key, modifiers);
+        if !taken.contains(&combo_id(&combo)) {
+            keys.entry(name.to_owned()).or_insert(combo);
+        }
+    }
+    apply(&mut items, &mut keys, &shown);
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaves<'a>(items: &'a [MenuItem], out: &mut Vec<&'a MenuItem>) {
+        for item in items {
+            match &item.children {
+                Some(children) => leaves(children, out),
+                None => out.push(item),
+            }
+        }
+    }
+
+    fn keyed(items: &[MenuItem]) -> Vec<&MenuItem> {
+        let mut all = Vec::new();
+        leaves(items, &mut all);
+        all.retain(|item| !item.key.is_empty());
+        all
+    }
+
+    fn key_of<'a>(items: &'a [MenuItem], name: &str) -> Vec<(&'a str, Vec<&'a str>, bool)> {
+        keyed(items)
+            .into_iter()
+            .filter(|item| item.selector.as_deref().or(item.id.as_deref()) == Some(name))
+            .map(|item| {
+                let modifiers = item.modifiers.iter().map(String::as_str).collect();
+                (item.key.as_str(), modifiers, item.hidden)
+            })
+            .collect()
+    }
+
+    fn native(setting: serde_json::Value, linux: bool) -> Vec<MenuItem> {
+        native_items(bar(&Dynamic::default()), Some(&setting), linux)
+    }
+
+    #[test]
+    fn the_desktop_table_keys_the_bar_and_no_key_runs_two_items() {
+        let items = native(serde_json::json!({}), false);
+        assert_eq!(key_of(&items, "newTab"), [("t", vec!["control"], false)]);
+        assert_eq!(
+            key_of(&items, "copyUrl"),
+            [("c", vec!["control", "shift"], false)]
+        );
+        assert_eq!(key_of(&items, "copy:"), [("c", vec!["control"], false)]);
+        // One Enter Full Screen and one Zoom In shown with F11 and Ctrl+=; their hidden twins have none.
+        assert_eq!(
+            key_of(&items, "toggleFullScreen:"),
+            [("\u{F70E}", vec![], false)]
+        );
+        assert_eq!(key_of(&items, "zoomIn"), [("=", vec!["control"], false)]);
+        // The Mac's own keys that the desktop keeps for itself are gone.
+        assert!(key_of(&items, "performMiniaturize:").is_empty());
+        assert!(key_of(&items, "quit").is_empty());
+        let chords: Vec<String> = keyed(&items)
+            .iter()
+            .map(|item| {
+                bay_runtime::shortcuts::combo_id(&bay_runtime::shortcuts::Combo {
+                    key: item.key.clone(),
+                    modifiers: item.modifiers.clone(),
+                })
+            })
+            .collect();
+        let unique: std::collections::BTreeSet<_> = chords.iter().collect();
+        assert_eq!(unique.len(), chords.len());
+    }
+
+    #[test]
+    fn linux_quits_with_control_q() {
+        let items = native(serde_json::json!({}), true);
+        assert_eq!(key_of(&items, "quit"), [("q", vec!["control"], false)]);
+    }
+
+    #[test]
+    fn settings_choices_win_and_keep_command_with_control_distinct() {
+        let items = native(
+            serde_json::json!({ "newTab": ["c", "command"], "duplicateTab": ["d", "command", "control"] }),
+            false,
+        );
+        assert_eq!(key_of(&items, "newTab"), [("c", vec!["control"], false)]);
+        // Ctrl+C went to New Tab, so Copy has no key rather than two items sharing one.
+        assert!(key_of(&items, "copy:").is_empty());
+        assert_eq!(
+            key_of(&items, "duplicateTab"),
+            [("d", vec!["command", "control"], false)]
+        );
+    }
 }

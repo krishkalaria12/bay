@@ -433,6 +433,13 @@ pub fn meeting_to_join(now: f64) -> Option<CalendarEvent> {
 /// ⌃⌘J (joinMeetingNow): joins the meeting on now, or about to start, in the front main window (a new one when there's
 /// none). False when there's no such meeting.
 pub fn join_now(b: &mut Browser, cx: &mut App) -> bool {
+    let window = front_window(b);
+    join_now_in(b, window, cx)
+}
+
+/// Joins in an exact main window. A missing, private or Little Bay origin opens a new main window, never the front
+/// one.
+pub fn join_now_in(b: &mut Browser, window: Option<String>, cx: &mut App) -> bool {
     let now = b.now();
     let Some(event) = with(|cal| {
         meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS).cloned()
@@ -442,7 +449,13 @@ pub fn join_now(b: &mut Browser, cx: &mut App) -> bool {
     let Some((url, _)) = meetings::join_link(&event) else {
         return false;
     };
-    let window = front_window(b).unwrap_or_else(|| b.create_window(CreateWindow::default()));
+    let window = window
+        .filter(|id| {
+            b.windows
+                .get(id)
+                .is_some_and(|w| !w.incognito && !w.is_small())
+        })
+        .unwrap_or_else(|| b.create_window(CreateWindow::default()));
     join_in(b, &window, &event, &url, false);
     dismiss(&event, cx);
     true

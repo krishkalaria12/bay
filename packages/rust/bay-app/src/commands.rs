@@ -155,6 +155,25 @@ fn window_of(b: &Browser) -> Option<String> {
 }
 
 pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
+    run_in(shell, id, None, cx);
+}
+
+/// Runs in a captured owning window, as a native window's own menu bar does. A closed origin runs nothing; it never
+/// resolves to the focused or front window. A Little Bay origin keeps its usual routing to the main window.
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::App) {
+    if shell.store.windows.contains_key(window) {
+        run_in(shell, id, Some(window), cx);
+    }
+}
+
+/// `owner` None is the focused-window path the Mac bar and keys use, unchanged.
+fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) {
+    let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
     let (command, arg) = split(id);
     if !crate::platform::capabilities::command(command) {
         return;
@@ -163,7 +182,10 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         return crate::onboarding::start_tour(shell, cx);
     }
     if command == "quit" {
-        return shell.quit_asking(cx);
+        return match owner {
+            Some(_) => shell.quit_asking_in(owner, cx),
+            None => shell.quit_asking(cx),
+        };
     }
     // The app's own queued work, not menu items.
     if command == "reloadTab" {
@@ -189,11 +211,13 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         return crate::import::open(arg.map(str::to_owned), cx);
     }
     if command == "cast" {
-        return crate::media::toggle_cast(shell, None);
+        return crate::media::toggle_cast(shell, owner);
     }
     // Reopen in <the other engine>, and Always Open <site> in <engine> (pageEngines.ts).
     if command == "reopenInEngine" || command == "alwaysOpenSiteIn" {
-        let tab = window_of(&shell.store).and_then(|w| shell.store.active_tab_id(&w, None));
+        let tab = target
+            .as_ref()
+            .and_then(|w| shell.store.active_tab_id(w, None));
         if let Some(tab) = tab
             && let Some(switch) = shell.store.engine_switch_for(&tab)
         {
@@ -205,14 +229,20 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         return;
     }
     if command == "autofill" {
-        return crate::prompts::request_autofill(shell, arg, cx);
+        return match owner {
+            Some(_) => crate::prompts::request_autofill_in(shell, owner, arg, cx),
+            None => crate::prompts::request_autofill(shell, arg, cx),
+        };
     }
     if command == "joinMeeting" {
-        crate::calendar::join_now(&mut shell.store, cx);
+        match owner {
+            Some(w) => crate::calendar::join_now_in(&mut shell.store, Some(w.to_owned()), cx),
+            None => crate::calendar::join_now(&mut shell.store, cx),
+        };
         return;
     }
     if command == "newEasel" {
-        if let Some(w) = shell.store.resolve_window_id(None) {
+        if let Some(w) = shell.store.resolve_window_id(owner) {
             crate::easel::new_easel_in(&mut shell.store, &w, cx);
         }
         return;
@@ -222,7 +252,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     }
     // Clear Browsing Data…: History, with its dialog.
     if command == "clearBrowsingData" {
-        if let Some(w) = shell.store.resolve_window_id(None) {
+        if let Some(w) = shell.store.resolve_window_id(owner) {
             open_internal_page(&mut shell.store, &w, "history");
             shell.clear_data_request = Some(w);
         }
@@ -232,9 +262,9 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
     if command == "bookmarkPage" || command == "bookmarkAllTabs" {
         let b = &mut shell.store;
         let request = if command == "bookmarkPage" {
-            bay_runtime::bookmark_dialog::bookmark_tab(b, None)
+            bay_runtime::bookmark_dialog::bookmark_tab(b, owner)
         } else {
-            bay_runtime::bookmark_dialog::bookmark_all_tabs(b, None)
+            bay_runtime::bookmark_dialog::bookmark_all_tabs(b, owner)
         };
         if request.is_some() {
             shell.bookmark_dialog = request;
@@ -315,7 +345,7 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         _ => {}
     }
     // A Little Bay in front answers ⌘W, ⌘L and ⌘O itself and runs its page's commands; the rest go to the main window.
-    let window = match window_of(b) {
+    let window = match target {
         Some(w) if b.windows.get(&w).is_some_and(|w| w.is_small()) => {
             use bay_runtime::little_bay::{Routed, route_command};
             match route_command(b, command, &w) {
@@ -775,7 +805,31 @@ pub struct AppFacts<'a> {
 
 /// Each id's state, in `ids`' order.
 pub fn states(b: &Browser, app: &AppFacts, ids: &[String]) -> Vec<MenuState> {
-    let window = window_of(b);
+    states_in(b, app, ids, window_of(b))
+}
+
+/// State for a native bar's exact owner, including a non-focused owner.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn states_for_window(
+    b: &Browser,
+    app: &AppFacts,
+    ids: &[String],
+    window: &str,
+) -> Vec<MenuState> {
+    states_in(
+        b,
+        app,
+        ids,
+        b.windows.contains_key(window).then(|| window.to_owned()),
+    )
+}
+
+fn states_in(
+    b: &Browser,
+    app: &AppFacts,
+    ids: &[String],
+    window: Option<String>,
+) -> Vec<MenuState> {
     let tab = window
         .as_ref()
         .and_then(|w| b.active_tab_id(w, None))
