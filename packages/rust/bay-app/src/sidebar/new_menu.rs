@@ -259,11 +259,26 @@ impl Render for Panel {
             .map_or(52., |(_, y, _, _)| (height - y + 6.).max(8.));
         let rows = [
             ("space", "New Space", "plus.square.on.square", ""),
-            ("easel", "New Easel", "scribble.variable", "⌃⇧E"),
+            (
+                "easel",
+                "New Easel",
+                "scribble.variable",
+                crate::tokens::hint("⌃⇧E", "Ctrl+Shift+E"),
+            ),
             ("library", "Library", "books.vertical", ""),
             ("folder", "New Folder", "folder.badge.plus", ""),
-            ("split", "Split View", "rectangle.split.2x1", "⌃⇧="),
-            ("tab", "New Tab", "plus", "⌘T"),
+            (
+                "split",
+                "Split View",
+                "rectangle.split.2x1",
+                crate::tokens::hint("⌃⇧=", "Ctrl+Shift+="),
+            ),
+            (
+                "tab",
+                "New Tab",
+                "plus",
+                crate::tokens::hint("⌘T", "Ctrl+T"),
+            ),
         ];
         let update_title = crate::updates::state(cx)
             .pending
@@ -367,18 +382,18 @@ impl Render for Panel {
                             .child(SharedString::from(title.to_owned())),
                     )
                     .when(!shortcut.is_empty(), |d| {
-                        d.child(
+                        let label = div()
+                            .text_size(px(12.))
+                            .line_height(px(15.))
+                            .text_color(color(&theme.text_tertiary));
+                        d.child(if cfg!(target_os = "macos") {
                             // letterSpacing 1: GPUI text has no tracking, so each key is spaced.
-                            div()
-                                .flex()
-                                .gap(px(1.))
-                                .text_size(px(12.))
-                                .line_height(px(15.))
-                                .text_color(color(&theme.text_tertiary))
-                                .children(
-                                    shortcut.chars().map(|c| SharedString::from(c.to_string())),
-                                ),
-                        )
+                            label.flex().gap(px(1.)).children(
+                                shortcut.chars().map(|c| SharedString::from(c.to_string())),
+                            )
+                        } else {
+                            label.child(SharedString::from(shortcut))
+                        })
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.close(Some(id), cx)))
                     .into_any_element();

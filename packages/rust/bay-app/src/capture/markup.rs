@@ -82,6 +82,22 @@ pub struct Editor {
     controls: super::probe::Controls,
 }
 
+fn markup_key_bindings(macos: bool) -> Vec<KeyBinding> {
+    let c = Some("MarkUp && !TextInput");
+    if macos {
+        vec![
+            KeyBinding::new("cmd-z", Undo, c),
+            KeyBinding::new("cmd-shift-z", Redo, c),
+        ]
+    } else {
+        vec![
+            KeyBinding::new("ctrl-z", Undo, c),
+            KeyBinding::new("ctrl-shift-z", Redo, c),
+            KeyBinding::new("ctrl-y", Redo, c),
+        ]
+    }
+}
+
 fn hsla(hex: &str, alpha: f32) -> Hsla {
     let mut c: Hsla = color(hex).into();
     c.a *= alpha;
@@ -90,10 +106,7 @@ fn hsla(hex: &str, alpha: f32) -> Hsla {
 
 impl Editor {
     pub fn new(tab_id: String, image: CapturedImage, cx: &mut Context<Self>) -> Self {
-        cx.bind_keys([
-            KeyBinding::new("cmd-z", Undo, Some("MarkUp && !TextInput")),
-            KeyBinding::new("cmd-shift-z", Redo, Some("MarkUp && !TextInput")),
-        ]);
+        cx.bind_keys(markup_key_bindings(cfg!(target_os = "macos")));
         let pixels = (image.width, image.height);
         cx.on_release(|editor, cx| {
             let images = [
@@ -523,7 +536,7 @@ impl Editor {
                 self.icon_button(
                     "markup-undo",
                     "arrow.uturn.backward",
-                    "Undo (⌘Z)",
+                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
                     undo,
                     false,
                     theme,
@@ -540,7 +553,7 @@ impl Editor {
                 self.icon_button(
                     "markup-redo",
                     "arrow.uturn.forward",
-                    "Redo (⇧⌘Z)",
+                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
                     redo,
                     false,
                     theme,
@@ -935,5 +948,33 @@ impl Render for Editor {
             }))
             .child(panel)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        markup_key_bindings(macos).iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
+    }
+
+    #[test]
+    fn desktop_markup_uses_control_and_ctrl_y_redo() {
+        assert!(has::<Undo>(false, "ctrl-z"));
+        assert!(has::<Redo>(false, "ctrl-shift-z"));
+        assert!(has::<Redo>(false, "ctrl-y"));
+        assert!(!has::<Undo>(false, "cmd-z"));
+    }
+
+    #[test]
+    fn macos_markup_keeps_command_undo_redo() {
+        assert!(has::<Undo>(true, "cmd-z"));
+        assert!(has::<Redo>(true, "cmd-shift-z"));
+        assert!(!has::<Redo>(true, "ctrl-y"));
     }
 }

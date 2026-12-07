@@ -25,15 +25,31 @@ pub fn bind_keys(cx: &mut App) {
     let context = Some("PaletteMenu");
     cx.bind_keys([
         KeyBinding::new("escape", MenuClose, context),
-        KeyBinding::new("cmd-k", MenuClose, context),
-        KeyBinding::new("cmd-/", MenuClose, context),
+        KeyBinding::new(
+            crate::tokens::key_spec("cmd-k", "ctrl-k"),
+            MenuClose,
+            context,
+        ),
+        KeyBinding::new(
+            crate::tokens::key_spec("cmd-/", "ctrl-/"),
+            MenuClose,
+            context,
+        ),
         KeyBinding::new("enter", MenuRun, context),
         KeyBinding::new("up", MenuUp, context),
         KeyBinding::new("shift-tab", MenuUp, context),
         KeyBinding::new("down", MenuDown, context),
         KeyBinding::new("tab", MenuDown, context),
-        KeyBinding::new("cmd-enter", MenuReveal, context),
-        KeyBinding::new("shift-cmd-c", MenuCopy, context),
+        KeyBinding::new(
+            crate::tokens::key_spec("cmd-enter", "ctrl-enter"),
+            MenuReveal,
+            context,
+        ),
+        KeyBinding::new(
+            crate::tokens::key_spec("shift-cmd-c", "shift-ctrl-c"),
+            MenuCopy,
+            context,
+        ),
         KeyBinding::new("shift-backspace", MenuRemove, context),
     ]);
 }
@@ -161,6 +177,9 @@ impl DownloadsPanel {
             return;
         };
         let query = menu.field.read(cx).text().to_owned();
+        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !query.is_empty() {
+            return;
+        }
         if let Some(action) = by_hint(&menu.actions, hint, &query).cloned() {
             self.choose(action, window, cx);
         }
@@ -348,15 +367,15 @@ impl DownloadsPanel {
             .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.menu_step(1, cx)))
             .on_action(cx.listener(Self::menu_run))
             .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &MenuReveal, window, cx| this.menu_hint("⌘↩", window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &MenuCopy, window, cx| this.menu_hint("⇧⌘C", window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &MenuRemove, window, cx| this.menu_hint("⇧⌫", window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &MenuReveal, window, cx| {
+                this.menu_hint(crate::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MenuCopy, window, cx| {
+                this.menu_hint(crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MenuRemove, window, cx| {
+                this.menu_hint(crate::tokens::hint("⇧⌫", "Shift+Backspace"), window, cx)
+            }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(surface)
             // useMenuPresence retains the menu through its 110 ms exit and reverses from the current frame.
@@ -391,10 +410,28 @@ impl DownloadsPanel {
 /// A key hint as keycaps (Keycaps.tsx): one cap per key.
 pub(super) fn keycaps(theme: &bay_theme::Theme, hint: &str) -> AnyElement {
     let fill = color(if theme.dark { "#FFFFFF12" } else { "#00000009" });
+    let keys: Vec<String> = if cfg!(target_os = "macos") {
+        hint.chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| c.to_string())
+            .collect()
+    } else if let Some(prefix) = hint.strip_suffix("++") {
+        prefix
+            .split('+')
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .chain(std::iter::once("+".to_owned()))
+            .collect()
+    } else {
+        hint.split('+')
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
     div()
         .flex()
         .gap(px(3.))
-        .children(hint.chars().map(|key| {
+        .children(keys.into_iter().map(|key| {
             div()
                 .h(px(20.))
                 .min_w(px(19.))
@@ -406,7 +443,7 @@ pub(super) fn keycaps(theme: &bay_theme::Theme, hint: &str) -> AnyElement {
                 .bg(fill)
                 .text_size(px(12.))
                 .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(key.to_string()))
+                .child(SharedString::from(key))
         }))
         .into_any_element()
 }

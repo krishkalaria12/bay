@@ -377,7 +377,7 @@ fn tiles(
         .child(action(
             "capture",
             "camera.viewfinder",
-            "Capture (⇧⌘2)",
+            crate::tokens::hint("Capture (⇧⌘2)", "Capture (Ctrl+Shift+S)"),
             false,
         ))
         .child(action(

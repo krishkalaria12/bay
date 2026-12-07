@@ -672,7 +672,7 @@ fn toolbar_bar(
             .flex_1()
             .min_w_0()
             .h_full()
-            .font_family("Menlo")
+            .font_family(crate::tokens::mono_font())
             .text_size(px(12.))
             .child(crate::site::developer::label(tab.url.clone()))
             .into_any_element()
@@ -745,7 +745,10 @@ fn toolbar_bar(
                 .when_some(g.sidebar_button, |d, center| {
                     d.child(
                         toolbar_button("toolbar-sidebar", "sidebar.left", theme, true, center)
-                            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
+                            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                                "Auto-Hide Tabs (⌘S)",
+                                "Auto-Hide Tabs (Ctrl+B)",
+                            )))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let w = w1.clone();
@@ -765,7 +768,10 @@ fn toolbar_bar(
                                 history.0,
                             )
                         })
-                        .tooltip(bay_widgets::tooltip("Go Back (⌘[)"))
+                        .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                            "Go Back (⌘[)",
+                            "Go Back (Alt+Left)",
+                        )))
                         .on_mouse_down(MouseButton::Right, {
                             let (shell, tab) = (view.shell.clone(), tab.id.clone());
                             let window = view.id.clone();
@@ -828,7 +834,10 @@ fn toolbar_bar(
                             history.1,
                         )
                     })
-                    .tooltip(bay_widgets::tooltip("Go Forward (⌘])"))
+                    .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                        "Go Forward (⌘])",
+                        "Go Forward (Alt+Right)",
+                    )))
                     .on_mouse_down(MouseButton::Right, {
                         let (shell, tab) = (view.shell.clone(), tab.id.clone());
                         let window = view.id.clone();
@@ -889,7 +898,7 @@ fn toolbar_bar(
                     .tooltip(bay_widgets::tooltip(if live.is_loading {
                         "Stop Loading This Page"
                     } else {
-                        "Refresh (⌘R)"
+                        crate::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)")
                     }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
@@ -990,7 +999,10 @@ fn toolbar_bar(
                     let shell = view.shell.clone();
                     d.child(
                         toolbar_button("toolbar-sidebar-end", "sidebar.right", theme, true, 0.)
-                            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
+                            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                                "Auto-Hide Tabs (⌘S)",
+                                "Auto-Hide Tabs (Ctrl+B)",
+                            )))
                             .left_auto()
                             .right(px(8. + g.caption_room))
                             .on_click(move |_, _, cx| {
@@ -1346,7 +1358,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                                 .ml(px(10.))
                                 .text_size(px(12.))
                                 .text_color(color(&theme.text_tertiary))
-                                .child("⌘L"),
+                                .child(crate::tokens::hint("⌘L", "Ctrl+L")),
                         ),
                 )
                 .on_click(move |_, _, cx| {

@@ -137,7 +137,10 @@ pub(super) fn tabs(
                     theme,
                     "tidyTabs",
                     "Tidy Tabs",
-                    Some("Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back."),
+                    Some(crate::tokens::hint(
+                        "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back.",
+                        "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; Ctrl+Z puts them back.",
+                    )),
                     cx,
                 ),
                 setting_toggle(

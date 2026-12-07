@@ -48,22 +48,38 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     menu::bind_keys(cx);
+    cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
+}
+
+fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     let context = Some("DownloadsPanel");
-    cx.bind_keys([
+    let mut keys = vec![
         KeyBinding::new("escape", Dismiss, context),
         KeyBinding::new("enter", Submit, context),
-        KeyBinding::new("cmd-enter", Reveal, context),
         KeyBinding::new("down", Next, context),
         KeyBinding::new("tab", Next, context),
         KeyBinding::new("ctrl-n", Next, context),
         KeyBinding::new("up", Previous, context),
         KeyBinding::new("shift-tab", Previous, context),
-        KeyBinding::new("ctrl-p", Previous, context),
-        KeyBinding::new("cmd-k", Actions, context),
-        KeyBinding::new("cmd-p", Filters, context),
-        KeyBinding::new("shift-cmd-c", CopyLink, context),
         KeyBinding::new("shift-backspace", RemoveSelected, context),
-    ]);
+    ];
+    if macos {
+        keys.extend([
+            KeyBinding::new("ctrl-p", Previous, context),
+            KeyBinding::new("cmd-enter", Reveal, context),
+            KeyBinding::new("cmd-k", Actions, context),
+            KeyBinding::new("cmd-p", Filters, context),
+            KeyBinding::new("shift-cmd-c", CopyLink, context),
+        ]);
+    } else {
+        keys.extend([
+            KeyBinding::new("ctrl-enter", Reveal, context),
+            KeyBinding::new("ctrl-k", Actions, context),
+            KeyBinding::new("ctrl-p", Filters, context),
+            KeyBinding::new("shift-ctrl-c", CopyLink, context),
+        ]);
+    }
+    keys
 }
 
 /// Where downloads land: the scratch folder a check names, else ~/Downloads.
@@ -321,7 +337,22 @@ impl DownloadsPanel {
             tidy.as_ref().map(|t| t.filename.as_str()),
             self.ask_where,
             clearable,
-        );
+        )
+        .into_iter()
+        .map(|mut action| {
+            action.hint = action.hint.as_deref().map(|h| {
+                match h {
+                    "⌘↩" => crate::tokens::hint("⌘↩", "Ctrl+Enter"),
+                    "⇧⌘C" => crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C"),
+                    "⇧⌫" => crate::tokens::hint("⇧⌫", "Shift+Backspace"),
+                    "⌘K" => crate::tokens::hint("⌘K", "Ctrl+K"),
+                    other => other,
+                }
+                .to_owned()
+            });
+            action
+        })
+        .collect();
         let title = d
             .as_ref()
             .map(|d| d.filename.clone())
@@ -628,7 +659,10 @@ impl Render for DownloadsPanel {
             .child(
                 div()
                     .id("downloads-filter")
-                    .tooltip(bay_widgets::tooltip("Filter (⌘P)"))
+                    .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                        "Filter (⌘P)",
+                        "Filter (Ctrl+P)",
+                    )))
                     .h(px(30.))
                     .px(px(8.))
                     .flex()
@@ -771,7 +805,12 @@ impl Render for DownloadsPanel {
                         ),
                     )
                     .child(
-                        footer_button("downloads-actions", "Actions", "⌘K").on_click(
+                        footer_button(
+                            "downloads-actions",
+                            "Actions",
+                            crate::tokens::hint("⌘K", "Ctrl+K"),
+                        )
+                        .on_click(
                             cx.listener(|this, _, window, cx| this.actions(&Actions, window, cx)),
                         ),
                     ),
@@ -1069,4 +1108,46 @@ fn open_folder_button(theme: &bay_theme::Theme) -> impl IntoElement {
                 .text_color(color(cap_ink))
                 .child("↩"),
         )
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos).iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
+    }
+
+    fn count(macos: bool, key: &'static str) -> usize {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos)
+            .iter()
+            .filter(|binding| {
+                binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+            })
+            .count()
+    }
+
+    #[test]
+    fn desktop_downloads_panel_uses_control_without_ctrl_p_conflict() {
+        assert!(has::<Reveal>(false, "ctrl-enter"));
+        assert!(has::<Actions>(false, "ctrl-k"));
+        assert!(has::<Filters>(false, "ctrl-p"));
+        assert_eq!(count(false, "ctrl-p"), 1);
+        assert!(has::<CopyLink>(false, "shift-ctrl-c"));
+        assert!(!has::<Actions>(false, "cmd-k"));
+    }
+
+    #[test]
+    fn macos_downloads_panel_keeps_command_and_ctrl_p_bindings() {
+        assert!(has::<Reveal>(true, "cmd-enter"));
+        assert!(has::<Actions>(true, "cmd-k"));
+        assert!(has::<Filters>(true, "cmd-p"));
+        assert!(has::<Previous>(true, "ctrl-p"));
+        assert!(has::<CopyLink>(true, "shift-cmd-c"));
+    }
 }

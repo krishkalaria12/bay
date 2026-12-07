@@ -69,7 +69,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", KeySpace, c),
         KeyBinding::new("backspace", KeyClose, c),
         KeyBinding::new("escape", KeyEscape, c),
-        KeyBinding::new("cmd-z", UndoEdit, Some("BrowserWindow")),
+        KeyBinding::new(
+            crate::tokens::key_spec("cmd-z", "ctrl-z"),
+            UndoEdit,
+            Some("BrowserWindow"),
+        ),
     ]);
 }
 
@@ -391,7 +395,10 @@ fn header_tools(
             .top(px(top))
             .left(px(toggle_x - BUTTON / 2.))
             .aria_label("Auto-Hide Tabs")
-            .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
+            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                "Auto-Hide Tabs (⌘S)",
+                "Auto-Hide Tabs (Ctrl+B)",
+            )))
             .child(crate::onboarding::tour::anchor(&view.id, "sidebarButton"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
@@ -416,10 +423,10 @@ fn header_tools(
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
             .tooltip(bay_widgets::tooltip(match run {
-                "back" => "Go Back (⌘[)",
-                "forward" => "Go Forward (⌘])",
+                "back" => crate::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)"),
+                "forward" => crate::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)"),
                 "stop" => "Stop Loading This Page",
-                _ => "Refresh (⌘R)",
+                _ => crate::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)"),
             }))
             .map(|d| {
                 if let ("back" | "forward", Some(tab)) = (run, holding.2.as_ref()) {

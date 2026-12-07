@@ -552,7 +552,10 @@ impl RowContext {
         .focusable().tab_stop(true).keyboard_click_on_key_down()
         .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                                 .aria_label("Back to Pinned URL")
-                                .tooltip(bay_widgets::tooltip("Back to Pinned URL (⌘↩)"))
+                                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                                    "Back to Pinned URL (⌘↩)",
+                                    "Back to Pinned URL (Ctrl+Enter)",
+                                )))
                                 .child(
                                     Icon::new("arrow.uturn.backward")
                                         .size(7.)
@@ -852,9 +855,15 @@ impl RowContext {
         let icon = self.favicon(tab_id, self.metrics.icon as f32, cx);
         let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
         let (close_symbol, close_label) = match (is_row, is_unloaded) {
-            (false, _) => ("xmark", "Close Tab (⌘W)"),
+            (false, _) => (
+                "xmark",
+                crate::tokens::hint("Close Tab (⌘W)", "Close Tab (Ctrl+W)"),
+            ),
             (true, true) => ("xmark", "Remove Pinned Tab"),
-            (true, false) => ("minus", "Unload Tab (⌘W)"),
+            (true, false) => (
+                "minus",
+                crate::tokens::hint("Unload Tab (⌘W)", "Unload Tab (Ctrl+W)"),
+            ),
         };
         let (close, mute) = (self.shell.clone(), self.shell.clone());
         let (t_close, t_mute) = (tab_id.to_owned(), tab_id.to_owned());

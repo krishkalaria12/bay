@@ -372,9 +372,10 @@ fn page_items(
                 0.5 + drag::incoming::margins(&view.id, "tail:empty").0 as f32
             ))
             .aria_label("New Tab")
-            .tooltip(bay_widgets::tooltip(
+            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
                 "New Tab (⌘T) — ⌥-click to open in Split View",
-            ))
+                "New Tab (Ctrl+T) — Alt-click to open in Split View",
+            )))
             .hover(|b| b.bg(color(&theme.tab_hover)))
             .active(|b| b.bg(color(&theme.tab_pressed)))
             .child(
@@ -1008,7 +1009,10 @@ fn controls(view: &BrowserWindow, theme: &Theme, window: &Window, cx: &gpui::App
                 .justify_center()
                 .role(Role::Button)
                 .aria_label("Downloads")
-                .tooltip(bay_widgets::tooltip("Downloads (⇧⌘J)"))
+                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                    "Downloads (⇧⌘J)",
+                    "Downloads (Ctrl+J)",
+                )))
                 .hover(|d| d.bg(color(&theme.toolbar_hover)))
                 .active(|d| d.bg(color(&theme.toolbar_pressed)))
                 .child(

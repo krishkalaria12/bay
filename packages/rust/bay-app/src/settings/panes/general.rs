@@ -120,7 +120,10 @@ pub(super) fn general(
                     theme,
                     "warnBeforeQuitting",
                     "Warn before quitting",
-                    Some("Asks before Bay quits with ⌘Q."),
+                    Some(crate::tokens::hint(
+                        "Asks before Bay quits with ⌘Q.",
+                        "Asks before Bay quits.",
+                    )),
                     cx,
                 ),
                 setting_toggle(
@@ -128,7 +131,10 @@ pub(super) fn general(
                     theme,
                     "warnBeforeClosingWindow",
                     "Warn before closing a window with multiple tabs",
-                    Some("Asks before ⇧⌘W or the close button closes its tabs."),
+                    Some(crate::tokens::hint(
+                        "Asks before ⇧⌘W or the close button closes its tabs.",
+                        "Asks before Ctrl+Shift+W or the close button closes its tabs.",
+                    )),
                     cx,
                 ),
             ],

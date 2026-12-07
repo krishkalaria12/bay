@@ -61,9 +61,19 @@ pub fn stepper(
         .flex()
         .items_center()
         .gap(px(if with_percent { 2. } else { 4. }))
-        .child(button("zoom-out", "minus", "Zoom Out (⌘-)", -1))
+        .child(button(
+            "zoom-out",
+            "minus",
+            crate::tokens::hint("Zoom Out (⌘-)", "Zoom Out (Ctrl+-)"),
+            -1,
+        ))
         .when(with_percent, |d| d.child(reset))
-        .child(button("zoom-in", "plus", "Zoom In (⌘+)", 1))
+        .child(button(
+            "zoom-in",
+            "plus",
+            crate::tokens::hint("Zoom In (⌘+)", "Zoom In (Ctrl+=)"),
+            1,
+        ))
         .into_any_element()
 }
 

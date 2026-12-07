@@ -278,7 +278,10 @@ pub(super) fn spaces(
         super::parts::header_with_action(
             theme,
             "Spaces",
-            Some("Drag to reorder. ⌃1–⌃9 switch to the first nine."),
+            Some(crate::tokens::hint(
+                "Drag to reorder. ⌃1–⌃9 switch to the first nine.",
+                "Drag to reorder.",
+            )),
             vec![crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
                 let shell = shell.clone();
                 move |_, _, cx| edit_space_in_window(&shell, "", false, cx)

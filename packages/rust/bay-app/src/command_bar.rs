@@ -69,16 +69,17 @@ const PALETTE_MAX_WIDTH: f32 = 760.;
 const ROW_LIMIT: u32 = 20;
 
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
+    menu::bind_keys(cx);
+}
+
+fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     let c = Some("CommandBar");
-    cx.bind_keys([
+    let mut keys = vec![
         KeyBinding::new("escape", Dismiss, c),
         KeyBinding::new("enter", Open, c),
-        KeyBinding::new("cmd-enter", OpenNewTab, c),
         KeyBinding::new("alt-enter", OpenAltNewTab, c),
         KeyBinding::new("shift-enter", OpenShift, c),
-        KeyBinding::new("cmd-shift-enter", ForceSearch, c),
-        KeyBinding::new("ctrl-enter", OpenDotCom, c),
-        KeyBinding::new("ctrl-shift-enter", OpenDotComWindow, c),
         KeyBinding::new("down", Next, c),
         KeyBinding::new("ctrl-n", Next, c),
         KeyBinding::new("up", Previous, c),
@@ -86,13 +87,30 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", TabKey, c),
         KeyBinding::new("shift-tab", Previous, c),
         KeyBinding::new("backspace", LeaveScope, c),
-        KeyBinding::new("cmd-k", RowMenu, c),
-        KeyBinding::new("cmd-/", AppMenu, c),
         KeyBinding::new("shift-backspace", Forget, c),
-        KeyBinding::new("shift-cmd-c", CopyLink, c),
-        KeyBinding::new("alt-shift-cmd-c", CopyMarkdownLink, c),
-    ]);
-    menu::bind_keys(cx);
+    ];
+    if macos {
+        keys.extend([
+            KeyBinding::new("cmd-enter", OpenNewTab, c),
+            KeyBinding::new("cmd-shift-enter", ForceSearch, c),
+            KeyBinding::new("ctrl-enter", OpenDotCom, c),
+            KeyBinding::new("ctrl-shift-enter", OpenDotComWindow, c),
+            KeyBinding::new("cmd-k", RowMenu, c),
+            KeyBinding::new("cmd-/", AppMenu, c),
+            KeyBinding::new("shift-cmd-c", CopyLink, c),
+            KeyBinding::new("alt-shift-cmd-c", CopyMarkdownLink, c),
+        ]);
+    } else {
+        keys.extend([
+            KeyBinding::new("ctrl-enter", OpenDotCom, c),
+            KeyBinding::new("ctrl-shift-enter", ForceSearch, c),
+            KeyBinding::new("ctrl-k", RowMenu, c),
+            KeyBinding::new("ctrl-/", AppMenu, c),
+            KeyBinding::new("shift-ctrl-c", CopyLink, c),
+            KeyBinding::new("alt-shift-ctrl-c", CopyMarkdownLink, c),
+        ]);
+    }
+    keys
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -625,15 +643,18 @@ impl CommandBar {
             if !self.new_tab {
                 actions.push(
                     PaletteAction::new("newTab", "Open in New Tab", "plus.square.on.square")
-                        .hint("⌘↩"),
+                        .hint(crate::tokens::hint("⌘↩", "Ctrl+Enter")),
                 );
             }
             let mut background = PaletteAction::new("background", "Open in Background Tab", "plus");
             if self.new_tab {
-                background = background.hint("⌘↩");
+                background = background.hint(crate::tokens::hint("⌘↩", "Ctrl+Enter"));
             }
             actions.push(background);
-            actions.push(PaletteAction::new("copy", "Copy Link", "link").hint("⇧⌘C"));
+            actions.push(
+                PaletteAction::new("copy", "Copy Link", "link")
+                    .hint(crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C")),
+            );
             if matches!(
                 &row,
                 Suggestion::Page {
@@ -650,7 +671,7 @@ impl CommandBar {
                 };
                 actions.push(
                     PaletteAction::new("forget", title, "trash")
-                        .hint("⇧⌫")
+                        .hint(crate::tokens::hint("⇧⌫", "Shift+Backspace"))
                         .separator(true),
                 );
             }
@@ -690,7 +711,8 @@ impl CommandBar {
         actions.extend([
             PaletteAction::new("showOnboarding", "Set up Bay", "checklist").separator(is_default),
             PaletteAction::new("about", "About Bay", "info.circle").separator(true),
-            PaletteAction::new("openSettings", "Settings", "gearshape").hint("⌘,"),
+            PaletteAction::new("openSettings", "Settings", "gearshape")
+                .hint(crate::tokens::hint("⌘,", "Ctrl+,")),
         ]);
         self.open_menu(Side::Left, "Bay".to_owned(), actions, None, window, cx);
     }
@@ -1011,16 +1033,19 @@ impl CommandBar {
         self.go(&url, Disposition::Current, false, cx);
     }
 
-    fn dot_com(&mut self, disposition: Disposition, cx: &mut Context<Self>) {
+    fn dot_com(&mut self, disposition: Disposition, cx: &mut Context<Self>) -> bool {
         let text = self.typed.trim().to_owned();
         if text.is_empty() || text.contains(|c: char| c.is_whitespace() || ".:/".contains(c)) {
-            return;
+            return false;
         }
         self.go(&format!("https://www.{text}.com"), disposition, false, cx);
+        true
     }
 
-    fn open_dot_com(&mut self, _: &OpenDotCom, _: &mut Window, cx: &mut Context<Self>) {
-        self.dot_com(Disposition::Current, cx);
+    fn open_dot_com(&mut self, _: &OpenDotCom, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dot_com(Disposition::Current, cx) && !cfg!(target_os = "macos") {
+            self.open_new_tab(&OpenNewTab, window, cx);
+        }
     }
 
     fn open_dot_com_window(
@@ -1770,7 +1795,10 @@ impl Render for CommandBar {
                     Some("line.3.horizontal"),
                     None,
                 )
-                .tooltip(bay_widgets::tooltip("Bay Menu  ⌘/"))
+                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                    "Bay Menu  ⌘/",
+                    "Bay Menu  Ctrl+/",
+                )))
                 .on_click(cx.listener(|this, _, window, cx| this.app_menu(&AppMenu, window, cx))),
             )
             .child(div().flex_1())
@@ -1790,7 +1818,7 @@ impl Render for CommandBar {
                                     &theme,
                                     "Top Result",
                                     None,
-                                    Some("⇧↩"),
+                                    Some(crate::tokens::hint("⇧↩", "Shift+Enter")),
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| this.open_shift(&OpenShift, window, cx),
@@ -1803,7 +1831,7 @@ impl Render for CommandBar {
                                 &theme,
                                 "Actions",
                                 None,
-                                Some("⌘K"),
+                                Some(crate::tokens::hint("⌘K", "Ctrl+K")),
                             )
                             .on_click(cx.listener(
                                 |this, _, window, cx| this.row_menu(&RowMenu, window, cx),
@@ -2147,4 +2175,53 @@ fn changelog_url() -> Option<String> {
         Some(version) => format!("{page}#{version}"),
         None => page,
     })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos).iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
+    }
+
+    fn count(macos: bool, key: &'static str) -> usize {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos)
+            .iter()
+            .filter(|binding| {
+                binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+            })
+            .count()
+    }
+
+    #[test]
+    fn desktop_command_bar_uses_control_without_duplicate_enter_chords() {
+        assert!(has::<OpenDotCom>(false, "ctrl-enter"));
+        assert_eq!(count(false, "ctrl-enter"), 1);
+        assert!(has::<ForceSearch>(false, "ctrl-shift-enter"));
+        assert_eq!(count(false, "ctrl-shift-enter"), 1);
+        assert!(has::<OpenAltNewTab>(false, "alt-enter"));
+        assert!(has::<RowMenu>(false, "ctrl-k"));
+        assert!(has::<AppMenu>(false, "ctrl-/"));
+        assert!(has::<CopyLink>(false, "shift-ctrl-c"));
+        assert!(has::<CopyMarkdownLink>(false, "alt-shift-ctrl-c"));
+        assert!(!has::<RowMenu>(false, "cmd-k"));
+    }
+
+    #[test]
+    fn macos_command_bar_keeps_command_and_control_distinct() {
+        assert!(has::<OpenNewTab>(true, "cmd-enter"));
+        assert!(has::<ForceSearch>(true, "cmd-shift-enter"));
+        assert!(has::<OpenDotCom>(true, "ctrl-enter"));
+        assert!(has::<OpenDotComWindow>(true, "ctrl-shift-enter"));
+        assert!(has::<RowMenu>(true, "cmd-k"));
+        assert!(has::<AppMenu>(true, "cmd-/"));
+        assert!(has::<CopyLink>(true, "shift-cmd-c"));
+        assert!(has::<CopyMarkdownLink>(true, "alt-shift-cmd-c"));
+    }
 }

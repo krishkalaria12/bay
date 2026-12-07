@@ -341,7 +341,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         if copied { "checkmark" } else { "link" },
         14.,
         !url.is_empty(),
-        "Copy Link (⇧⌘C)",
+        crate::tokens::hint("Copy Link (⇧⌘C)", "Copy Link (Ctrl+Shift+C)"),
     )
     .on_click({
         let (id, url, shell, tab) = (
@@ -373,7 +373,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         "arrow.up.left.and.arrow.down.right",
         13.,
         true,
-        "Open in Bay (⌘O)",
+        crate::tokens::hint("Open in Bay (⌘O)", "Open in Bay (Ctrl+O)"),
     )
     .on_click({
         let (shell, id) = (shell.clone(), id.clone());

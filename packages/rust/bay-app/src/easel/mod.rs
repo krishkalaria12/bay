@@ -71,22 +71,45 @@ fn bind_keys(cx: &mut App) {
     if BOUND.with(|b| b.replace(true)) {
         return;
     }
+    cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
+}
+
+fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     let c = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("cmd-z", Undo, c),
-        KeyBinding::new("cmd-shift-z", Redo, c),
-        KeyBinding::new("cmd-a", SelectAll, c),
-        KeyBinding::new("cmd-c", Copy, c),
-        KeyBinding::new("cmd-x", Cut, c),
-        KeyBinding::new("cmd-v", Paste, c),
-        KeyBinding::new("cmd-d", Duplicate, c),
-        KeyBinding::new("cmd-=", ZoomIn, c),
-        KeyBinding::new("cmd-+", ZoomIn, c),
-        KeyBinding::new("cmd--", ZoomOut, c),
-        KeyBinding::new("cmd-0", Fit, c),
-        KeyBinding::new("cmd-]", Front, c),
-        KeyBinding::new("cmd-[", Back, c),
-    ]);
+    if macos {
+        vec![
+            KeyBinding::new("cmd-z", Undo, c),
+            KeyBinding::new("cmd-shift-z", Redo, c),
+            KeyBinding::new("cmd-a", SelectAll, c),
+            KeyBinding::new("cmd-c", Copy, c),
+            KeyBinding::new("cmd-x", Cut, c),
+            KeyBinding::new("cmd-v", Paste, c),
+            KeyBinding::new("cmd-d", Duplicate, c),
+            KeyBinding::new("cmd-=", ZoomIn, c),
+            KeyBinding::new("cmd-+", ZoomIn, c),
+            KeyBinding::new("cmd--", ZoomOut, c),
+            KeyBinding::new("cmd-0", Fit, c),
+            KeyBinding::new("cmd-]", Front, c),
+            KeyBinding::new("cmd-[", Back, c),
+        ]
+    } else {
+        vec![
+            KeyBinding::new("ctrl-z", Undo, c),
+            KeyBinding::new("ctrl-shift-z", Redo, c),
+            KeyBinding::new("ctrl-y", Redo, c),
+            KeyBinding::new("ctrl-a", SelectAll, c),
+            KeyBinding::new("ctrl-c", Copy, c),
+            KeyBinding::new("ctrl-x", Cut, c),
+            KeyBinding::new("ctrl-v", Paste, c),
+            KeyBinding::new("ctrl-d", Duplicate, c),
+            KeyBinding::new("ctrl-=", ZoomIn, c),
+            KeyBinding::new("ctrl-+", ZoomIn, c),
+            KeyBinding::new("ctrl--", ZoomOut, c),
+            KeyBinding::new("ctrl-0", Fit, c),
+            KeyBinding::new("ctrl-]", Front, c),
+            KeyBinding::new("ctrl-[", Back, c),
+        ]
+    }
 }
 
 thread_local! {
@@ -1089,7 +1112,7 @@ impl EaselPage {
                     14.,
                     30.,
                     7.,
-                    "Undo (⌘Z)",
+                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
                     theme,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1101,7 +1124,7 @@ impl EaselPage {
                     "easel-undo",
                     "arrow.uturn.backward",
                     14.,
-                    "Undo (⌘Z)",
+                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
                     theme,
                 )
             })
@@ -1112,7 +1135,7 @@ impl EaselPage {
                     14.,
                     30.,
                     7.,
-                    "Redo (⇧⌘Z)",
+                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
                     theme,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1124,7 +1147,7 @@ impl EaselPage {
                     "easel-redo",
                     "arrow.uturn.forward",
                     14.,
-                    "Redo (⇧⌘Z)",
+                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
                     theme,
                 )
             })
@@ -1676,4 +1699,44 @@ fn describe(editor: &EaselEditor) -> serde_json::Value {
         "size": [editor.size.0, editor.size.1],
         "dragging": editor.dragging(),
     })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
+        let stroke = gpui::Keystroke::parse(key).unwrap();
+        key_bindings(macos).iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
+    }
+
+    #[test]
+    fn desktop_easel_uses_control_and_ctrl_y_redo() {
+        assert!(has::<Undo>(false, "ctrl-z"));
+        assert!(has::<Redo>(false, "ctrl-shift-z"));
+        assert!(has::<Redo>(false, "ctrl-y"));
+        assert!(has::<SelectAll>(false, "ctrl-a"));
+        assert!(has::<Copy>(false, "ctrl-c"));
+        assert!(has::<Cut>(false, "ctrl-x"));
+        assert!(has::<Paste>(false, "ctrl-v"));
+        assert!(has::<Duplicate>(false, "ctrl-d"));
+        assert!(has::<ZoomIn>(false, "ctrl-="));
+        assert!(has::<ZoomIn>(false, "ctrl-+"));
+        assert!(has::<ZoomOut>(false, "ctrl--"));
+        assert!(has::<Fit>(false, "ctrl-0"));
+        assert!(has::<Front>(false, "ctrl-]"));
+        assert!(has::<Back>(false, "ctrl-["));
+        assert!(!has::<Undo>(false, "cmd-z"));
+    }
+
+    #[test]
+    fn macos_easel_keeps_command_bindings() {
+        assert!(has::<Undo>(true, "cmd-z"));
+        assert!(has::<Redo>(true, "cmd-shift-z"));
+        assert!(!has::<Redo>(true, "ctrl-y"));
+        assert!(has::<Copy>(true, "cmd-c"));
+    }
 }
