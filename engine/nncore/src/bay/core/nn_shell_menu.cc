@@ -552,6 +552,15 @@ std::map<int, bool> ShellMenuModel::ApplyModifiers(int flags) {
   return changed;
 }
 
+int ShellMenuModel::AlternateModifiers() const {
+  int flags = 0;
+  for (const auto& [id, command] : commands_) {
+    if (command.item.alternate && !command.item.hidden)
+      flags |= command.reveal;
+  }
+  return flags;
+}
+
 void ShellMenuModel::Update(const base::DictValue& states) {
   for (auto& [id, command] : commands_) {
     const auto* state = states.FindDict(command.item.id);

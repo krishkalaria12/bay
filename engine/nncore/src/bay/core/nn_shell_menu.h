@@ -62,6 +62,8 @@ class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
   // changed, with its new visibility, for a showing menu to apply in place: a
   // rebuild would leave an open submenu and the selection on deleted items.
   std::map<int, bool> ApplyModifiers(int event_flags);
+  // Alt/Shift flags that reveal at least one shown alternate.
+  int AlternateModifiers() const;
   // Includes hidden shortcuts. First enabled occurrence wins a collision.
   bool ActivateAccelerator(const ui::Accelerator& accelerator);
   void DispatchSelection(const ShellMenuSelection& selection) const;

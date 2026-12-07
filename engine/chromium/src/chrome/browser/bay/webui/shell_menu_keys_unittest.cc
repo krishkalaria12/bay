@@ -58,7 +58,9 @@ class ShellMenuKeysTest : public views::ViewsTestBase {
         std::vector{Item("refresh", u"r", {"control"}),
                     Item("forceRefresh", u"r", {"control", "shift"},
                          /*alternate=*/true),
-                    hidden, more},
+                    hidden, more, Item("capture", u"", {}),
+                    Item("capturePortrait", u"", {"alt"},
+                         /*alternate=*/true)},
         nncore::ShellMenuActions(),
         base::BindLambdaForTesting(
             [this](nncore::ShellMenuSelection selection) {
@@ -136,6 +138,22 @@ TEST_F(ShellMenuKeysTest, HeldModifierTogglesAlternatesInPlace) {
   EXPECT_TRUE(close->GetVisible());
   EXPECT_FALSE(close_all->GetVisible());
   EXPECT_TRUE(selected_.empty());
+  EXPECT_EQ(closed_, 0);
+}
+
+// Windows menus close on Alt unless the keys keep it for its alternates.
+TEST_F(ShellMenuKeysTest, AltRevealsAlternatesWithoutClosingTheMenu) {
+  views::MenuItemView* const capture = View(4);
+  views::MenuItemView* const portrait = View(5);
+  ASSERT_TRUE(capture && portrait);
+  generator_->PressKey(ui::VKEY_MENU, ui::EF_ALT_DOWN);
+  EXPECT_TRUE(runner_->IsRunning());
+  EXPECT_FALSE(capture->GetVisible());
+  EXPECT_TRUE(portrait->GetVisible());
+  generator_->ReleaseKey(ui::VKEY_MENU, ui::EF_NONE);
+  EXPECT_TRUE(runner_->IsRunning());
+  EXPECT_TRUE(capture->GetVisible());
+  EXPECT_FALSE(portrait->GetVisible());
   EXPECT_EQ(closed_, 0);
 }
 

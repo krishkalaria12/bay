@@ -6,9 +6,11 @@
 #include <vector>
 
 #include "bay/core/nn_shell_menu.h"
+#include "build/build_config.h"
 #include "ui/aura/env.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/events/event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 
 namespace bay {
@@ -49,8 +51,17 @@ void ShellMenuKeys::OnKeyEvent(ui::KeyEvent* event) {
     if (!alive)
       return;
   }
-  if (event->type() != ui::EventType::kKeyPressed ||
-      !model_->ActivateAccelerator(ui::Accelerator(*event)))
+  if (event->type() != ui::EventType::kKeyPressed)
+    return;
+#if BUILDFLAG(IS_WIN)
+  // MenuController closes a Windows menu on Alt, the key that reveals these.
+  if (event->key_code() == ui::VKEY_MENU &&
+      (model_->AlternateModifiers() & ui::EF_ALT_DOWN)) {
+    event->StopPropagation();
+    return;
+  }
+#endif
+  if (!model_->ActivateAccelerator(ui::Accelerator(*event)))
     return;
   event->StopPropagation();
   // Closing the menu destroys this.

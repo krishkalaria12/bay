@@ -128,6 +128,7 @@ TEST(ShellMenuModelTest, AlternatesRevealByExactlyTheModifiersTheyAdd) {
   close_all.key = u"w";
   close_all.modifiers = {"meta", "alt", "shift"};
   ShellMenuModel menu({refresh, force, close, close_all}, {}, {});
+  EXPECT_EQ(menu.AlternateModifiers(), ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN);
   menu.SetModifiers(ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN);
   EXPECT_FALSE(menu.model().IsVisibleAt(0));
   EXPECT_TRUE(menu.model().IsVisibleAt(1));
@@ -176,6 +177,7 @@ TEST(ShellMenuModelTest, DescribesAlternatesThatHeldKeysCannotReveal) {
   EXPECT_EQ(issue(4), "no_reveal_modifier");
   EXPECT_EQ(issue(5), "");
   EXPECT_EQ(issue(7), "unsupported_reveal_modifier");
+  EXPECT_EQ(menu.AlternateModifiers(), ui::EF_ALT_DOWN);
   for (int flags : {0, ui::EF_ALT_DOWN, ui::EF_SHIFT_DOWN, ui::EF_CONTROL_DOWN,
                     ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN}) {
     menu.SetModifiers(flags);
