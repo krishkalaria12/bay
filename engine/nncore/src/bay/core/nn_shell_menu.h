@@ -53,7 +53,8 @@ class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
   // Unique equivalents in descriptor order, including disabled/hidden items.
   // Activation resolves collisions to the first currently enabled command.
   std::vector<ui::Accelerator> Accelerators() const;
-  // Changes every occurrence of an application command, including hidden ones.
+  // Sets enabled/checked on every occurrence of an application command, hidden
+  // ones included, and the title only on occurrences that aren't hidden.
   void Update(const base::DictValue& states);
   // Shows the alternates these held modifiers reveal. Notifies the menu
   // delegate, which rebuilds a Views menu: only while the menu isn't showing.
