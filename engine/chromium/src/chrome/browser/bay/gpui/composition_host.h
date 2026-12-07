@@ -83,6 +83,9 @@ class CompositionHost final : public views::ViewObserver {
   void SetFrameReadyCallback(base::RepeatingClosure callback);
 
   bool FocusPage(uint64_t id);
+  // Rebinds any mounted WebView when Chrome swaps a tab's WebContents in place.
+  bool ReplacePage(content::WebContents* old_contents,
+                   content::WebContents* new_contents);
   // Explicit ownership handoff, before another host mounts the WebContents.
   bool DetachPage(uint64_t id);
   uint64_t generation() const { return generation_; }

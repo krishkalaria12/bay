@@ -238,6 +238,23 @@ typedef struct nncore_gpui_ime_edit {
   uint64_t serial;
 } nncore_gpui_ime_edit;
 
+enum {
+  NNCORE_GPUI_FILE_DROP_ENTERED = 1,
+  NNCORE_GPUI_FILE_DROP_PENDING = 2,
+  NNCORE_GPUI_FILE_DROP_SUBMIT = 3,
+  NNCORE_GPUI_FILE_DROP_EXITED = 4,
+};
+
+typedef struct nncore_gpui_file_drop_event {
+  uint32_t struct_size;
+  uint32_t kind;  // NNCORE_GPUI_FILE_DROP_*
+  float x;
+  float y;
+  // Borrowed UTF-8 paths valid for the duration of the callback (ENTERED/SUBMIT).
+  const nncore_gpui_str* paths;
+  size_t path_count;
+} nncore_gpui_file_drop_event;
+
 // ---------------------------------------------------------------------------
 // App events (host -> app)
 // ---------------------------------------------------------------------------
@@ -256,7 +273,7 @@ enum {
   // A denied preflight or beforeunload cancelled quit. Resume app work.
   NNCORE_GPUI_APP_QUIT_CANCELLED = 7,
   // text: {adoptId,url,profile,incognito,disposition,sourceTab?,sourceOffer?,
-  // sourceWindow?}.
+  // sourceWindow?,frame?:[x,y,w,h],size?:[w,h]}.
   // The broker retains the original page until mounted or explicitly rejected.
   NNCORE_GPUI_APP_ADOPT_PAGE = 8,
 };
@@ -341,6 +358,9 @@ typedef struct nncore_gpui_window_delegate {
   void (*page_pointer)(void* context,
                        const nncore_gpui_pointer_event* event,
                        uint64_t generation);
+  // Optional tail. Native OS file drag/drop in content DIP coordinates. On
+  // SUBMIT the host has already recorded the trusted OS paths in HostSession.
+  void (*file_drop)(void* context, const nncore_gpui_file_drop_event* event);
 } nncore_gpui_window_delegate;
 
 // Classification only. The host still supplies the creation authority.

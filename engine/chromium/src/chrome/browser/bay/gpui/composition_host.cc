@@ -484,6 +484,24 @@ bool CompositionHost::FocusPage(uint64_t id) {
   return true;
 }
 
+bool CompositionHost::ReplacePage(content::WebContents* old_contents,
+                                  content::WebContents* new_contents) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!HostAvailable() || !old_contents || !new_contents) {
+    return false;
+  }
+  bool replaced = false;
+  for (auto& [id, page] : pages_) {
+    if (page->view->web_contents() != old_contents) {
+      continue;
+    }
+    page->view->SetWebContents(new_contents);
+    page->view->DeprecatedLayoutImmediately();
+    replaced = true;
+  }
+  return replaced;
+}
+
 void CompositionHost::OnPageFocused(
     uint64_t id,
     base::WeakPtr<Page> mount,

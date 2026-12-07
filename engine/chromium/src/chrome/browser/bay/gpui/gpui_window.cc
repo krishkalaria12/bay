@@ -17,6 +17,7 @@
 #include "chrome/browser/bay/gpui/composition_host.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
 #include "chrome/browser/bay/gpui/native_menu_bar.h"
+#include "chrome/browser/bay/webui/engine_services.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/shell_ui_options.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
@@ -34,8 +35,14 @@
 #include "ui/aura/client/focus_client.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
+#include "ui/base/clipboard/file_info.h"
+#include "ui/base/dragdrop/drag_drop_types.h"
+#include "ui/base/dragdrop/drop_target_event.h"
+#include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
+#include "ui/base/dragdrop/os_exchange_data.h"
 #include "ui/base/ime/input_method.h"
 #include "ui/compositor/compositor.h"
+#include "ui/compositor/layer_tree_owner.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_source.h"
@@ -140,6 +147,52 @@ class InputView final : public views::Textfield {
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
     Pointer(event, NNCORE_GPUI_POINTER_EXIT);
+  }
+  bool GetDropFormats(int* formats,
+                      std::set<ui::ClipboardFormatType>* format_types) override {
+    *formats = ui::OSExchangeData::FILE_NAME;
+    return true;
+  }
+  bool AreDropTypesRequired() override { return true; }
+  bool CanDrop(const ui::OSExchangeData& data) override {
+    return !owner_->detached_ && HasFileDrop() && data.HasFile();
+  }
+  void OnDragEntered(const ui::DropTargetEvent& event) override {
+    auto files = DropFiles(event.data());
+    if (files.empty())
+      return;
+    EmitFileDrop(NNCORE_GPUI_FILE_DROP_ENTERED, event.location_f(), files);
+  }
+  int OnDragUpdated(const ui::DropTargetEvent& event) override {
+    if (owner_->detached_ || !HasFileDrop())
+      return ui::DragDropTypes::DRAG_NONE;
+    EmitFileDrop(NNCORE_GPUI_FILE_DROP_PENDING, event.location_f(), {});
+    return ui::DragDropTypes::DRAG_COPY;
+  }
+  void OnDragExited() override {
+    EmitFileDrop(NNCORE_GPUI_FILE_DROP_EXITED, gfx::PointF(), {});
+  }
+  views::View::DropCallback GetDropCallback(
+      const ui::DropTargetEvent& event) override {
+    auto files = DropFiles(event.data());
+    if (files.empty() || owner_->detached_ || !HasFileDrop())
+      return base::NullCallback();
+    return base::BindOnce(
+        [](base::WeakPtr<HostWindow> window, std::vector<base::FilePath> files,
+           const ui::DropTargetEvent& drop_event,
+           ui::mojom::DragOperation& output_drag_op,
+           std::unique_ptr<ui::LayerTreeOwner>) {
+          if (!window || window->detached_ || !window->session_ ||
+              !window->root_) {
+            output_drag_op = ui::mojom::DragOperation::kNone;
+            return;
+          }
+          window->session_->RecordFileDrop(files);
+          window->root_->EmitFileDrop(NNCORE_GPUI_FILE_DROP_SUBMIT,
+                                      drop_event.location_f(), files);
+          output_drag_op = ui::mojom::DragOperation::kCopy;
+        },
+        owner_->weak_factory_.GetWeakPtr(), std::move(files));
   }
   bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
     nncore_gpui_wheel_event value{};
@@ -410,6 +463,45 @@ class InputView final : public views::Textfield {
     value.x = event.x();
     value.y = event.y();
     owner_->delegate_.pointer(owner_->delegate_.context, &value);
+  }
+  bool HasFileDrop() const {
+    return owner_->delegate_.struct_size >=
+               offsetof(nncore_gpui_window_delegate, file_drop) +
+                   sizeof(owner_->delegate_.file_drop) &&
+           owner_->delegate_.file_drop != nullptr;
+  }
+  static std::vector<base::FilePath> DropFiles(const ui::OSExchangeData& data) {
+    std::vector<base::FilePath> files;
+    if (auto infos = data.GetFilenames()) {
+      files.reserve(infos->size());
+      for (const auto& info : *infos) {
+        if (!info.path.empty())
+          files.push_back(info.path);
+      }
+    }
+    return files;
+  }
+  void EmitFileDrop(uint32_t kind,
+                    gfx::PointF location,
+                    const std::vector<base::FilePath>& files) {
+    if (owner_->detached_ || !HasFileDrop())
+      return;
+    std::vector<std::string> utf8;
+    std::vector<nncore_gpui_str> borrowed;
+    utf8.reserve(files.size());
+    borrowed.reserve(files.size());
+    for (const auto& file : files)
+      utf8.push_back(file.AsUTF8Unsafe());
+    for (const auto& path : utf8)
+      borrowed.push_back(Borrow(path));
+    nncore_gpui_file_drop_event value{};
+    value.struct_size = sizeof(value);
+    value.kind = kind;
+    value.x = location.x();
+    value.y = location.y();
+    value.paths = borrowed.empty() ? nullptr : borrowed.data();
+    value.path_count = borrowed.size();
+    owner_->delegate_.file_drop(owner_->delegate_.context, &value);
   }
   const raw_ref<HostWindow> owner_;
   ImeSnapshot snapshot_;
@@ -1014,6 +1106,24 @@ void HostWindow::DetachTransfer(const std::string& key) {
     DetachPage(view);
   if (!detach.empty())
     keys_.Clear();
+}
+void HostWindow::ReplacePageContents(content::WebContents* old_contents,
+                                     content::WebContents* new_contents,
+                                     uint64_t lease) {
+  if (detached_ || !session_ || !old_contents || !new_contents)
+    return;
+  bool owned = false;
+  for (const auto& [view, current] : pages_) {
+    if (current == lease) {
+      owned = true;
+      break;
+    }
+  }
+  if (!owned || session_->PageForLease(lease) != new_contents)
+    return;
+  session_->engine_services().TrackTab(new_contents);
+  if (composition_ && composition_->ReplacePage(old_contents, new_contents))
+    RequestFrame();
 }
 bool HostWindow::FocusPage(uint64_t lease) {
   if (!session_ || !session_->ActivatePage(lease))

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 #include "base/check.h"
@@ -15,6 +16,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/app/buildflags.h"
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
+#include "chrome/browser/bay/gpui/gpui_input.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
 #include "chrome/browser/bay/public/nn_engine.h"
 #include "chrome/browser/bay/webui/app_runtime.h"
@@ -29,12 +31,15 @@
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/base_window.h"
+#include "ui/display/screen.h"
 
 #if BUILDFLAG(BAY_GPUI_RUNTIME)
 extern "C" int nn_engine_abi_version(void);
@@ -447,6 +452,16 @@ void Host::StartLoaded(Profile* profile) {
                        source_window));
            },
            GetWeakPtr())});
+  TabBroker::Get().SetContentsReplacedCallback(base::BindRepeating(
+      [](base::WeakPtr<Host> self, content::WebContents* old_contents,
+         content::WebContents* new_contents, uint64_t lease) {
+        if (!self)
+          return;
+        const auto windows = self->windows_;
+        for (const auto& window : windows)
+          window->ReplacePageContents(old_contents, new_contents, lease);
+      },
+      GetWeakPtr()));
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   BrowserCloseManager::SetBayClosePreflight(
       [](base::OnceCallback<void(bool)> done) {
@@ -523,6 +538,7 @@ void Host::Stop() {
   profile_keep_alive_.reset();
   keep_alive_.reset();
   TabBroker::Get().SetPageRuntime({});
+  TabBroker::Get().SetContentsReplacedCallback({});
   WindowRegistry::Get().SetCoordinatorSessionProvider({});
   weak_factory_.InvalidateWeakPtrs();
   if (quit_)
@@ -533,7 +549,8 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
   if (stopping_ || !coordinator_ ||
       params.struct_size < offsetof(nncore_gpui_window_params, handoff_key) ||
       delegate.abi_version != NNCORE_GPUI_HOST_ABI_VERSION ||
-      delegate.struct_size < sizeof(delegate) || !delegate.state ||
+      delegate.struct_size < offsetof(nncore_gpui_window_delegate, file_drop) ||
+      !delegate.state ||
       !delegate.frame || !delegate.frame_ready || !delegate.hit_test ||
       !delegate.page_focused || !delegate.pointer || !delegate.wheel ||
       !delegate.key || !delegate.key_before_page || !delegate.ime_composition ||
@@ -608,7 +625,10 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
                                            private_handoff);
   if (!result.ok)
     return nullptr;
-  auto native = base::MakeRefCounted<HostWindow>(*this, id, delegate);
+  nncore_gpui_window_delegate copied_delegate{};
+  std::memcpy(&copied_delegate, &delegate,
+              std::min(sizeof(copied_delegate), size_t{delegate.struct_size}));
+  auto native = base::MakeRefCounted<HostWindow>(*this, id, copied_delegate);
   windows_.push_back(native);
   if (!native->Initialize(WindowRegistry::Get().Find(id))) {
     native->Close();
@@ -726,17 +746,45 @@ std::string Host::OfferPage(base::WeakPtr<content::WebContents> contents,
     return {};
   const auto name =
       profile->GetOriginalProfile()->GetPath().BaseName().AsUTF8Unsafe();
-  const auto json =
-      base::WriteJson(base::DictValue()
-                          .Set("adoptId", offer.adopt_id)
-                          .Set("url", contents->GetVisibleURL().spec())
-                          .Set("profile", name == "Default" ? "" : name)
-                          .Set("incognito", profile->IsOffTheRecord())
-                          .Set("sourceTab", source_key)
-                          .Set("sourceOffer", source_offer)
-                          .Set("sourceWindow", source_window)
-                          .Set("disposition", disposition))
-          .value();
+  base::DictValue payload;
+  payload.Set("adoptId", offer.adopt_id);
+  payload.Set("url", contents->GetVisibleURL().spec());
+  payload.Set("profile", name == "Default" ? "" : name);
+  payload.Set("incognito", profile->IsOffTheRecord());
+  payload.Set("sourceTab", source_key);
+  payload.Set("sourceOffer", source_offer);
+  payload.Set("sourceWindow", source_window);
+  payload.Set("disposition", disposition);
+  if (disposition == "popup") {
+    auto* browser = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+        contents.get());
+    if (browser &&
+        browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP &&
+        browser->GetWindow()) {
+      const gfx::Rect bounds = browser->GetWindow()->GetBounds();
+      if (!bounds.IsEmpty()) {
+        if (GlobalWindowCoordinates()) {
+          auto* screen = display::Screen::Get();
+          const double primary_height =
+              screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
+          const auto flipped = FlipFrame(
+              {double(bounds.x()), double(bounds.y()), double(bounds.width()),
+               double(bounds.height())},
+              primary_height);
+          payload.Set("frame", base::ListValue()
+                                   .Append(flipped.x)
+                                   .Append(flipped.y)
+                                   .Append(flipped.width)
+                                   .Append(flipped.height));
+        } else {
+          payload.Set("size", base::ListValue()
+                                  .Append(bounds.width())
+                                  .Append(bounds.height()));
+        }
+      }
+    }
+  }
+  const auto json = base::WriteJson(payload).value();
   nncore_gpui_app_event event{sizeof(event), NNCORE_GPUI_APP_ADOPT_PAGE, 0,
                               Borrow(json)};
   app_->app_event(app_->context, &event);

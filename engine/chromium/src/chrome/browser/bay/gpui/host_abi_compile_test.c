@@ -24,6 +24,11 @@ _Static_assert(NNCORE_GPUI_WINDOW_KIND_BROWSER == 0 &&
                "window classifications");
 _Static_assert(sizeof(nncore_gpui_pointer_event) == 32, "pointer ABI");
 _Static_assert(sizeof(nncore_gpui_wheel_event) == 32, "wheel ABI");
+_Static_assert(NNCORE_GPUI_FILE_DROP_ENTERED == 1 &&
+                   NNCORE_GPUI_FILE_DROP_PENDING == 2 &&
+                   NNCORE_GPUI_FILE_DROP_SUBMIT == 3 &&
+                   NNCORE_GPUI_FILE_DROP_EXITED == 4,
+               "file drop kinds");
 _Static_assert(offsetof(nncore_gpui_text_input, caret) == 8, "caret rect");
 
 // Shipped targets are 64-bit (x86_64/arm64 Windows and Linux); 32-bit SysV
@@ -52,11 +57,14 @@ _Static_assert(offsetof(nncore_gpui_window_params, min_height) == 160,
                "params native minimum height");
 _Static_assert(sizeof(nncore_gpui_text_input) == 80, "text input snapshot ABI");
 _Static_assert(sizeof(nncore_gpui_ime_edit) == 56, "text edit ABI");
-_Static_assert(sizeof(nncore_gpui_window_delegate) == 136, "64-bit delegate");
+_Static_assert(sizeof(nncore_gpui_file_drop_event) == 32, "file drop ABI");
+_Static_assert(sizeof(nncore_gpui_window_delegate) == 144, "64-bit delegate");
 _Static_assert(offsetof(nncore_gpui_window_delegate, detached) == 104,
                "delegate tail");
 _Static_assert(offsetof(nncore_gpui_window_delegate, page_pointer) == 128,
                "passive input tail");
+_Static_assert(offsetof(nncore_gpui_window_delegate, file_drop) == 136,
+               "file drop tail");
 _Static_assert(sizeof(nncore_gpui_host_api) == 272, "64-bit host table");
 _Static_assert(offsetof(nncore_gpui_host_api, page_command) == 248,
                "host table tail");

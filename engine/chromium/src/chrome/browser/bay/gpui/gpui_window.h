@@ -76,6 +76,9 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   bool AttachPage(uint64_t view, uint64_t lease);
   bool DetachPage(uint64_t view);
   void DetachTransfer(const std::string& key);
+  void ReplacePageContents(content::WebContents* old_contents,
+                           content::WebContents* new_contents,
+                           uint64_t lease);
   bool FocusPage(uint64_t lease);
   bool UnmountPage(uint64_t lease);
   bool live() const { return !!widget_; }
