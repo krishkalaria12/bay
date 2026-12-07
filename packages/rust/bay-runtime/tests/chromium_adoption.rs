@@ -495,3 +495,24 @@ fn a_failed_private_popup_is_rejected_instead_of_restored_as_a_moved_tab() {
     assert!(windows.is_open(&source));
     assert!(!windows.is_open(&tab.window_id));
 }
+
+#[test]
+fn closing_a_regular_window_releases_the_offer_but_keeps_its_unloaded_tab() {
+    let mut b = browser();
+    adoption::accept(&mut b, offer("closed-window"));
+    let mut pending = adoption::PendingOffers::default();
+    pending.track(&b, "closed-window");
+    let tab = b
+        .tabs
+        .values()
+        .find(|t| t.adopt_id.as_deref() == Some("closed-window"))
+        .unwrap()
+        .clone();
+    b.close_window(&tab.window_id);
+    assert!(b.tabs.contains_key(&tab.id));
+    assert!(b.tabs[&tab.id].adopt_id.is_none());
+    assert_eq!(pending.removed(&b), ["closed-window"]);
+    assert!(!pending.contains(&tab.id));
+    assert!(pending.removed(&b).is_empty());
+    assert!(b.tabs.contains_key(&tab.id));
+}

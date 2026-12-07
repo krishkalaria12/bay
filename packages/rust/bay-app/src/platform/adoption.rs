@@ -212,7 +212,10 @@ impl PendingOffers {
     pub(crate) fn removed(&mut self, b: &Browser) -> Vec<String> {
         let mut tokens = Vec::new();
         self.0.retain(|tab, token| {
-            if b.tabs.contains_key(tab) {
+            if b.tabs
+                .get(tab)
+                .is_some_and(|t| t.adopt_id.as_deref() == Some(token.as_str()))
+            {
                 true
             } else {
                 tokens.push(token.clone());

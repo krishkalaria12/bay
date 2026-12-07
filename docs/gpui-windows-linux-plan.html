@@ -949,9 +949,10 @@
               <strong>Original-page adoption integrated:</strong> <code>d385987c1</code> preserves WebContents, POST/opener state, exact private contexts and
               separate private-frame tab lists. <code>0ca790ab3</code> corrects reviewed failure paths: expired external offers cancel their provisional tab
               without detaching the destination frame, and failed window creation releases offers and reconciles the store/window planner.
-              Sixteen pure adoption regressions, workspace all-target host-feature Clippy and C11 ABI checks pass on Mac. The correction is under independent
-              review and combined workspace tests are running. Requested popup geometry still uses the default GPUI frame. Native Windows/Linux acceptance
-              remains scheduled after implementation.
+              Follow-up cleanup checks that a retained tab still holds its tracked adoption token: closing a regular window unloads the tab but releases
+              the abandoned offer exactly once. Seventeen pure adoption regressions and C11 ABI checks pass on Mac. The combined workspace run reproduced
+              this new cancellation regression before its fix; the full suite will rerun after utility-window integration. Requested popup geometry still
+              uses the default GPUI frame. Native Windows/Linux acceptance remains scheduled after implementation.
             </p>
             <p>
               Remaining native-service work includes local-file grants and drag/drop, shared folders, plugins/userscripts, Easel sharing/CLI, shortcut
