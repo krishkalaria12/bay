@@ -7,7 +7,7 @@ version="${2:?}"
 build="${3:?}"
 channel="${4:?}"
 checksum="${5:?}"
-[ "$channel" = nightly ] || { echo "GPUI rollout is limited to nightly until its gates pass" >&2; exit 1; }
+case "$channel" in stable | nightly) ;; *) echo "channel must be stable or nightly, got '$channel'" >&2; exit 1 ;; esac
 [ ! -e "$archive" ] || { echo "archive already exists: $archive" >&2; exit 1; }
 mkdir -p "$archive/Products/Applications"
 BAY_VERSION="$version" BAY_BUILD="$build" BAY_UPDATE_CHANNEL="$channel" BAY_CLI_SHA256_FILE="$checksum" \

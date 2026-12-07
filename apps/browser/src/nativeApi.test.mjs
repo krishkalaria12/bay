@@ -9,11 +9,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 // The bundle checks its version against the build's at launch; the two sides must move together.
 test("the JS bundle and the native build declare the same API version", () => {
   const js = read("./nativeApi.tsx").match(/export const NATIVE_API_VERSION = (\d+);/)?.[1];
-  const native = read("../../../packages/desktop/ios/AppModule.swift").match(/Constant\("apiVersion"\) \{ \(\) -> Int in (\d+) \}/)?.[1];
-  assert.ok(js && native, "both declarations found");
-  assert.equal(js, native);
   const chrome = read("../../../engine/chromium/src/chrome/browser/bay/webui/native_host.cc").match(/Set\("apiVersion", (\d+)\)/)?.[1];
-  assert.equal(js, chrome, "Chrome WebUI and macOS must expose the same application API");
+  assert.ok(js && chrome, "both declarations found");
+  assert.equal(js, chrome, "Chrome WebUI must expose the same application API");
 });
 
 test("the native runtime accepts every slice of the coordinator's current state schema", () => {

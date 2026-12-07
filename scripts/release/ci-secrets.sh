@@ -32,7 +32,8 @@ legacy=()
 openssl pkcs12 -help 2>&1 | grep -q -- -legacy && legacy=(-legacy)
 PW="$password" openssl pkcs12 -export ${legacy[@]+"${legacy[@]}"} -inkey "$folder/developer-id.key" -in "$work/cert.pem" \
   -name "Developer ID Application" -passout env:PW -out "$work/identity.p12"
-"$root/apps/browser/macos/Pods/Sparkle/bin/generate_keys" --account "${SPARKLE_ACCOUNT:-bay}" -x "$work/sparkle-key" >/dev/null
+sparkle_dir="${SPARKLE_DIR:-$("$root/scripts/gpui/fetch-sparkle.sh")}"
+"$sparkle_dir/bin/generate_keys" --account "${SPARKLE_ACCOUNT:-bay}" -x "$work/sparkle-key" >/dev/null
 [ -s "$work/sparkle-key" ] || die "couldn't export the Sparkle key"
 
 set_secret() { gh secret set "$1" -R "$repo" --body "$2" >/dev/null && echo "set $1"; }

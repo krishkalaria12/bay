@@ -37,20 +37,20 @@
 # APPCAST_BASE          the published feed this one builds on (URL, file, or none for the very first)
 set -euo pipefail
 
-usage="usage: scripts/release.sh <version> [--channel stable|nightly] [--rc] [--phase build|sign|check] [--runtime react-native|gpui]"
+usage="usage: scripts/release.sh <version> [--channel stable|nightly] [--rc] [--phase build|sign|check]"
 version="${1:?$usage}"
 shift
 rc=0
 channel=stable
 phase=all
-runtime=react-native
+runtime=gpui
 while [ $# -gt 0 ]; do
   case "$1" in
     --rc) rc=1 ;;
     --runtime)
       runtime="${2:-}"
       shift
-      case "$runtime" in react-native | gpui) ;; *) echo "error: --runtime is react-native or gpui" >&2; exit 1 ;; esac
+      [ "$runtime" = gpui ] || { echo "error: --runtime must be gpui" >&2; exit 1; }
       ;;
     --channel)
       channel="${2:-}"
@@ -67,7 +67,6 @@ while [ $# -gt 0 ]; do
   shift
 done
 die() { echo "error: $*" >&2; exit 1; }
-[ "$runtime" != gpui ] || [ "$channel" = nightly ] || die "GPUI releases are nightly-only until the rollout gates pass"
 if [ "$channel" = nightly ]; then
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.([0-9]+)$ ]] \
     || die "a nightly's version is <next stable>-nightly.<n>, like 1.5.4-nightly.1 (got $version; scripts/release/next-nightly.sh)"
@@ -96,7 +95,7 @@ else
 fi
 sparkle_account="${SPARKLE_ACCOUNT:-bay}"
 sparkle_key_file="${SPARKLE_KEY_FILE:-}"
-sparkle="${SPARKLE_BIN:-$macos/Pods/Sparkle/bin}"
+sparkle="${SPARKLE_BIN:-$root/packages/rust/target/sparkle/bin}"
 if [ "$rc" = 1 ]; then dist="$root/dist/$version-rc"; else dist="$root/dist/$version"; fi
 # A candidate can go elsewhere (RC_DIST=dist/final-<version>-rc; keep the -rc ending, unregister-builds keeps those registered) while a copy of the last one is still open from its folder.
 [ "$rc" = 1 ] && [ -n "${RC_DIST:-}" ] && dist="$(cd "$root" && mkdir -p "$RC_DIST" && cd "$RC_DIST" && pwd)"
@@ -187,12 +186,12 @@ feed_builds() { sed -n 's/.*<sparkle:version>\([^<]*\)<.*/\1/p' "$base_feed"; }
 newest_stable_build="$(feed_builds | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
 newest_listed="$(feed_builds | sort -V | tail -1 || true)"
 
-# The version ships from the tagged commit: bump it in the project first. A candidate is <version> with the next
+# The version ships from the tagged commit: bump it in scripts/gpui/version.env first. A candidate is <version> with the next
 # build number, so it sorts after the published release in Sparkle. A nightly is <version> with the build after the
-# newest stable's, whatever the project says.
-pbx="$macos/Bay.xcodeproj/project.pbxproj"
-project_version="$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$pbx" | sort -u)"
-project_build="$(sed -n 's/.*CURRENT_PROJECT_VERSION = \(.*\);/\1/p' "$pbx" | sort -u)"
+# newest stable's, whatever version.env says.
+version_file="$root/scripts/gpui/version.env"
+project_version="$(sed -n 's/^MARKETING_VERSION=//p' "$version_file" | head -1)"
+project_build="$(sed -n 's/^CURRENT_PROJECT_VERSION=//p' "$version_file" | head -1)"
 version_settings=()
 release_build="$project_build"
 if [ "$channel" = nightly ]; then
@@ -205,7 +204,7 @@ elif [ "$rc" = 1 ]; then
     version_settings=(MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$release_build")
   }
 elif [ "$project_version" != "$version" ]; then
-  die "MARKETING_VERSION is '$project_version'. Set it to $version (and bump CURRENT_PROJECT_VERSION) first."
+  die "MARKETING_VERSION is '$project_version'. Set it to $version (and bump CURRENT_PROJECT_VERSION) in scripts/gpui/version.env first."
 fi
 # Sparkle offers a copy only a higher build (sparkle:version), so a build at or below one in the feed would never be
 # offered, and a stable below a nightly would strand the nightly copies.
@@ -266,6 +265,7 @@ if [ "$phase" != build ]; then
   if [ -n "$sparkle_key_file" ]; then
     [ -s "$sparkle_key_file" ] || die "SPARKLE_KEY_FILE ($sparkle_key_file) is missing or empty"
   else
+    [ -x "$sparkle/generate_keys" ] || sparkle="$("$root/scripts/gpui/fetch-sparkle.sh")/bin"
     "$sparkle/generate_keys" --account "$sparkle_account" -p >/dev/null 2>&1 \
       || die "no Sparkle EdDSA key in the login keychain under account $sparkle_account (SPARKLE_ACCOUNT)"
   fi
@@ -307,33 +307,10 @@ if [ "$phase" != sign ]; then
   "$nncore/scripts/filter-lists.sh" --strict
   "$nncore/scripts/blocker-resources.sh"
 
-  # Without the team's development profile (CI, or an export by hand), the archive is signed ad hoc and the export
-  # signs it for real.
-  if [ -n "$provisioning_profile" ] || [ "$phase" = build ]; then
-    archive_signing=(-xcconfig macos/AdHoc.xcconfig)
-  else
-    archive_signing=(-allowProvisioningUpdates)
-  fi
   echo "==> Archive ($runtime)"
-  if [ "$runtime" = gpui ]; then
-    NNCORE_FRAMEWORK="$framework_src" "$root/scripts/release/gpui-archive.sh" \
-      "$archive" "$version" "$release_build" "$channel" "$cli_tarball.sha256" \
-      >"$dist/archive.log" 2>&1 || { tail -40 "$dist/archive.log" >&2; die "GPUI archive failed"; }
-  else
-    # The engine is staged into this build's own folder, so a development build restaging its copy can't change a
-    # release mid-build. The pod lock too: a pod install rewriting Pods.xcodeproj under the archive breaks it.
-    (cd "$app_dir" && NNCORE_FRAMEWORK="$framework_src" "$root/scripts/agent/locked" pod --wait 1800 -- \
-      "$root/scripts/agent/locked" xcodebuild --wait 1800 -- xcodebuild -workspace macos/Bay.xcworkspace -scheme Bay-macOS \
-      -configuration Release -destination 'generic/platform=macOS' ARCHS=arm64 NNCORE_STAGE_DIR="$build/NNCoreFramework" \
-      ${version_settings[@]+"${version_settings[@]}"} BAY_UPDATE_CHANNEL="$channel" BAY_CLI_SHA256_FILE="$cli_tarball.sha256" \
-      ${extra_build_settings[@]+"${extra_build_settings[@]}"} \
-      -derivedDataPath "$build" -archivePath "$archive" "${archive_signing[@]}" archive) \
-      >"$dist/archive.log" 2>&1 || {
-      # (Pods' old deployment targets print as errors too, but don't fail the build.)
-      grep -E "error:|build commands failed" -A2 "$dist/archive.log" | grep -v MACOSX_DEPLOYMENT_TARGET | tail -20 >&2
-      die "archive failed ($dist/archive.log)"
-    }
-  fi
+  NNCORE_FRAMEWORK="$framework_src" "$root/scripts/release/gpui-archive.sh" \
+    "$archive" "$version" "$release_build" "$channel" "$cli_tarball.sha256" \
+    >"$dist/archive.log" 2>&1 || { tail -40 "$dist/archive.log" >&2; die "GPUI archive failed"; }
 fi
 if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   rm -rf "$dist"
@@ -356,11 +333,7 @@ cmp "$cli_tarball.sha256" "$archive/Products/Applications/Bay.app/Contents/Resou
   || die "the archived app pins a different CLI checksum"
 
 archived_runtime="$(plutil -extract BayUIRuntime raw "$archive/Products/Applications/Bay.app/Contents/Info.plist" 2>/dev/null || true)"
-if [ "$runtime" = gpui ]; then
-  [ "$archived_runtime" = gpui ] || die "--runtime gpui requires a GPUI distribution archive"
-else
-  [ "$archived_runtime" != gpui ] || die "a GPUI archive requires explicit --runtime gpui"
-fi
+[ "$archived_runtime" = gpui ] || die "expected a GPUI distribution archive"
 if [ "$phase" = build ]; then
   echo
   echo "Built $archive (signed ad hoc); sign it with --phase sign."
@@ -376,27 +349,10 @@ sign() {
   done
   die "couldn't sign ${*: -1}"
 }
-if [ "$runtime" = gpui ] && [ -z "$provisioning_profile" ]; then
-  die "GPUI export requires RELEASE_PROVISIONING_PROFILE (the existing manual Developer ID export)"
-fi
-if [ -n "$provisioning_profile" ]; then
-  echo "==> Export (Developer ID, $(basename "$provisioning_profile"))"
-  "$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Bay.app" "$app" "$provisioning_profile" \
-    "$macos/Bay-macOS/Bay.entitlements" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
-else
-  echo "==> Export (Developer ID)"
-  # Apple's timestamp server sometimes doesn't answer ("A timestamp was expected but was not found"); one miss among
-  # the dozens of pieces the export signs fails it, so retry that, and only that, a few times.
-  for attempt in 1 2 3 4 5 6; do
-    rm -rf "$dist/export"
-    xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$macos/ExportOptions-DeveloperID.plist" \
-      -exportPath "$dist/export" -allowProvisioningUpdates >"$dist/export.log" 2>&1 && break
-    grep -q "A timestamp was expected" "$dist/export.log" && [ "$attempt" -lt 6 ] \
-      || { cat "$dist/export.log" >&2; exit 1; }
-    echo "    no timestamp from Apple (attempt $attempt), exporting again"
-    sleep 10
-  done
-fi
+[ -n "$provisioning_profile" ] || die "GPUI export requires RELEASE_PROVISIONING_PROFILE"
+echo "==> Export (Developer ID, $(basename "$provisioning_profile"))"
+"$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Bay.app" "$app" "$provisioning_profile" \
+  "$macos/Bay-macOS/Bay.entitlements" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
 
 echo "==> Sign Chrome's framework"
 # The export signs what it knows: the app (with the Developer ID profile its keychain groups need), Sparkle,
@@ -439,9 +395,6 @@ sign --options restrict,library,kill,runtime "$fwv/Helpers/app_mode_loader"
 [ -e "$fwv/Helpers/web_app_shortcut_copier" ] && sign --options restrict,library,kill,runtime \
   --identifier "$bundle_id.web_app_shortcut_copier" "$fwv/Helpers/web_app_shortcut_copier"
 sign "$fw"
-# An export by hand signed hermes with what the ad hoc archive gave it; Xcode's export signs it itself.
-[ -n "$provisioning_profile" ] && [ -d "$app/Contents/Frameworks/hermes.framework" ] \
-  && sign --preserve-metadata=identifier,entitlements,flags,runtime "$app/Contents/Frameworks/hermes.framework"
 sign --preserve-metadata=entitlements,requirements,flags,runtime "$app"
 
 echo "==> Verify"
