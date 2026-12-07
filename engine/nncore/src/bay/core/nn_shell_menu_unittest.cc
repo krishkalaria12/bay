@@ -80,10 +80,12 @@ TEST(ShellMenuModelTest, UpdatesEveryOccurrenceAndDisabledAncestors) {
 }
 TEST(ShellMenuModelTest, HiddenEquivalentExecutesAndAlternateReplacesItsBase) {
   auto original = Item("refresh");
+  original.key = u"r";
+  original.modifiers = {"control"};
   auto alternate = Item("forceRefresh");
   alternate.alternate = true;
   alternate.key = u"r";
-  alternate.modifiers = {"control", "option"};
+  alternate.modifiers = {"ctrl", "option"};
   auto hidden = Item("refresh");
   hidden.hidden = true;
   hidden.key = u"\uf708";  // F5.
@@ -105,6 +107,77 @@ TEST(ShellMenuModelTest, HiddenEquivalentExecutesAndAlternateReplacesItsBase) {
   EXPECT_FALSE(menu.model().IsVisibleAt(1));
   EXPECT_TRUE(menu.ActivateAccelerator(ui::Accelerator(ui::VKEY_F5, 0)));
   EXPECT_EQ(selected, "refresh");
+}
+TEST(ShellMenuModelTest, AlternatesRevealByExactlyTheModifiersTheyAdd) {
+  auto refresh = Item("refresh");
+  refresh.key = u"r";
+  refresh.modifiers = {"control"};
+  auto force = Item("forceRefresh");
+  force.alternate = true;
+  force.key = u"r";
+  force.modifiers = {"control", "shift"};
+  auto close = Item("close");
+  close.key = u"w";
+  close.modifiers = {"command"};  // Unsupported off the Mac, yet shared.
+  auto close_all = Item("closeAll");
+  close_all.alternate = true;
+  close_all.key = u"w";
+  close_all.modifiers = {"meta", "alt", "shift"};
+  ShellMenuModel menu({refresh, force, close, close_all}, {}, {});
+  menu.SetModifiers(ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN);
+  EXPECT_FALSE(menu.model().IsVisibleAt(0));
+  EXPECT_TRUE(menu.model().IsVisibleAt(1));
+  EXPECT_TRUE(menu.model().IsVisibleAt(2));
+  EXPECT_FALSE(menu.model().IsVisibleAt(3));
+  menu.SetModifiers(ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN);
+  EXPECT_TRUE(menu.model().IsVisibleAt(0));
+  EXPECT_FALSE(menu.model().IsVisibleAt(1));
+  EXPECT_FALSE(menu.model().IsVisibleAt(2));
+  EXPECT_TRUE(menu.model().IsVisibleAt(3));
+  menu.SetModifiers(ui::EF_ALT_DOWN);
+  EXPECT_TRUE(menu.model().IsVisibleAt(2));
+  EXPECT_FALSE(menu.model().IsVisibleAt(3));
+  for (const auto& entry : menu.Describe())
+    EXPECT_FALSE(entry.GetDict().contains("alternateUnavailable"));
+}
+TEST(ShellMenuModelTest, DescribesAlternatesThatHeldKeysCannotReveal) {
+  auto base = Item("base");
+  base.modifiers = {"control", "shift"};
+  auto shift = Item("shift");
+  shift.modifiers = {"shift"};
+  const auto alternate = [](std::string id,
+                            std::vector<std::string> modifiers) {
+    auto item = Item(std::move(id));
+    item.alternate = true;
+    item.modifiers = std::move(modifiers);
+    return item;
+  };
+  ShellMenuModel menu(
+      {alternate("orphan", {"alt"}), base,
+       alternate("drops", {"control", "alt"}),
+       alternate("unknown", {"control", "shift", "hyper"}),
+       alternate("same", {"control", "shift", "ctrl"}),
+       alternate("revealsWithAlt", {"control", "shift", "option"}), shift,
+       alternate("addsControl", {"shift", "ctrl"})},
+      {}, {});
+  auto description = menu.Describe();
+  const auto issue = [&](size_t index) {
+    const auto* found =
+        description[index].GetDict().FindString("alternateUnavailable");
+    return found ? *found : std::string();
+  };
+  EXPECT_EQ(issue(0), "missing_base");
+  EXPECT_EQ(issue(2), "drops_primary_modifier");
+  EXPECT_EQ(issue(3), "unsupported_modifier");
+  EXPECT_EQ(issue(4), "no_reveal_modifier");
+  EXPECT_EQ(issue(5), "");
+  EXPECT_EQ(issue(7), "unsupported_reveal_modifier");
+  for (int flags : {0, ui::EF_ALT_DOWN, ui::EF_SHIFT_DOWN, ui::EF_CONTROL_DOWN,
+                    ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN}) {
+    menu.SetModifiers(flags);
+    for (size_t index : {0u, 2u, 3u, 4u, 7u})
+      EXPECT_FALSE(menu.model().IsVisibleAt(index)) << flags << index;
+  }
 }
 TEST(ShellMenuModelTest, ShortcutCollisionsChooseFirstEnabledOccurrence) {
   auto first = Item("first");

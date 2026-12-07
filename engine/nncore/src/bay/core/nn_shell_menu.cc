@@ -2,6 +2,8 @@
 #include "bay/core/nn_shell_menu.h"
 
 #include <algorithm>
+#include <set>
+#include <string_view>
 #include <utility>
 
 #include "base/base64.h"
@@ -151,23 +153,79 @@ ui::ImageModel Image(const ShellMenuItem& item, std::string& issue) {
   return ui::ImageModel();
 }
 
+std::string_view CanonicalModifier(std::string_view name) {
+  if (name == "ctrl")
+    return "control";
+  if (name == "alt")
+    return "option";
+  if (name == "meta")
+    return "command";
+  return name;
+}
+
+// The flag for one canonical modifier name, or -1 if this platform lacks it.
+int Modifier(std::string_view name) {
+  if (name == "control")
+    return ui::EF_CONTROL_DOWN;
+  if (name == "shift")
+    return ui::EF_SHIFT_DOWN;
+  if (name == "option")
+    return ui::EF_ALT_DOWN;
+#if BUILDFLAG(IS_MAC)
+  if (name == "command")
+    return ui::EF_COMMAND_DOWN;
+#endif
+  return -1;
+}
+
 int Modifiers(const std::vector<std::string>& names) {
   int flags = 0;
   for (const auto& name : names) {
-    if (name == "control" || name == "ctrl")
-      flags |= ui::EF_CONTROL_DOWN;
-    else if (name == "shift")
-      flags |= ui::EF_SHIFT_DOWN;
-    else if (name == "option" || name == "alt")
-      flags |= ui::EF_ALT_DOWN;
-#if BUILDFLAG(IS_MAC)
-    else if (name == "command" || name == "meta")
-      flags |= ui::EF_COMMAND_DOWN;
-#endif
-    else
+    const int flag = Modifier(CanonicalModifier(name));
+    if (flag < 0)
       return -1;
+    flags |= flag;
   }
   return flags;
+}
+
+// AppKit shows an alternate while the modifiers it adds to its primary are
+// held. Those added modifiers, by name, are the reveal mask, so a primary's
+// shortcut modifier needn't be held or supported here: Force Refresh
+// (control+shift R) over Refresh (control R) reveals with Shift alone. Only Alt
+// and Shift can reveal: Control is the Windows/Linux shortcut modifier. An
+// alternate that drops one of its primary's modifiers can't be revealed by
+// holding keys. Returns 0 with `issue` set when the alternate never shows.
+int RevealModifiers(const std::vector<std::string>& primary,
+                    const std::vector<std::string>& alternate,
+                    std::string& issue) {
+  std::set<std::string_view> base, own;
+  for (const auto& name : primary)
+    base.insert(CanonicalModifier(name));
+  for (const auto& name : alternate)
+    own.insert(CanonicalModifier(name));
+  if (!std::ranges::includes(own, base)) {
+    issue = "drops_primary_modifier";
+    return 0;
+  }
+  int mask = 0;
+  for (const auto name : own) {
+    if (base.contains(name))
+      continue;
+    const int flag = Modifier(name);
+    if (flag < 0) {
+      issue = "unsupported_modifier";
+      return 0;
+    }
+    mask |= flag;
+  }
+  if (mask & ~(ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN)) {
+    issue = "unsupported_reveal_modifier";
+    return 0;
+  }
+  if (!mask)
+    issue = "no_reveal_modifier";
+  return mask;
 }
 
 ui::KeyboardCode Key(std::u16string_view key, int& flags) {
@@ -324,6 +382,9 @@ struct ShellMenuModel::Command {
   std::string shortcut_issue;
   std::string image_issue;
   int alternate_base = 0;
+  // Alt/Shift flags that show this alternate in place of its base; 0 never.
+  int reveal = 0;
+  std::string alternate_issue;
 };
 
 ShellMenuModel::ShellMenuModel(
@@ -363,6 +424,12 @@ void ShellMenuModel::Build(const std::vector<ShellMenuItem>& items,
                                              {},
                                              item.alternate ? previous : 0});
     auto& command = it->second;
+    if (item.alternate && !command.alternate_base)
+      command.alternate_issue = "missing_base";
+    else if (item.alternate)
+      command.reveal =
+          RevealModifiers(commands_.at(command.alternate_base).item.modifiers,
+                          item.modifiers, command.alternate_issue);
     if (item.children) {
       auto submenu = std::make_unique<ui::SimpleMenuModel>(this);
       Build(*item.children, *submenu, native_id);
@@ -460,14 +527,10 @@ void ShellMenuModel::SetModifiers(int flags) {
   std::map<int, bool> replaced;
   std::map<int, bool> alternates;
   for (const auto& [id, command] : commands_) {
-    if (!command.item.alternate || !command.alternate_base)
+    if (!command.item.alternate || !command.reveal)
       continue;
-    int mask = Modifiers(command.item.modifiers);
-    // Alt is the portable equivalent of Option's alternate reveal. Control
-    // belongs to the command shortcut, not the reveal gesture.
-    mask = ui::EF_ALT_DOWN | (mask & ui::EF_SHIFT_DOWN);
     const bool visible =
-        (flags & (ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN)) == mask &&
+        (flags & (ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN)) == command.reveal &&
         !command.item.hidden && !replaced[command.alternate_base];
     alternates[id] = visible;
     replaced[command.alternate_base] |= visible;
@@ -541,8 +604,8 @@ base::ListValue ShellMenuModel::Describe(
       entry.Set("role", item.role);
       entry.Set("roleStatus", "unsupported_platform_role");
     }
-    if (item.alternate && !command.alternate_base)
-      entry.Set("alternateUnavailable", "missing_base");
+    if (!command.alternate_issue.empty())
+      entry.Set("alternateUnavailable", command.alternate_issue);
     if (!command.shortcut_issue.empty())
       entry.Set("shortcutUnavailable", command.shortcut_issue);
     if (!command.image_issue.empty())
