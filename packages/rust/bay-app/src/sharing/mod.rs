@@ -137,6 +137,13 @@ pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) 
     else {
         return;
     };
+    // A window shows its active tab's whole split, so a partner pane can still name another window as its own.
+    let owner = shell
+        .read(cx)
+        .store
+        .tabs
+        .get(tab)
+        .map(|t| t.window_id.clone());
     let weak = shell.downgrade();
     let (window, tab) = (window.to_owned(), tab.to_owned());
     origin.show(items, cx, move |answer, cx| {
@@ -145,12 +152,8 @@ pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) 
         let shell = &shell;
         let window = window.as_str();
         let tab = tab.as_str();
-        if !shell
-            .read(cx)
-            .store
-            .tabs
-            .get(tab)
-            .is_some_and(|t| t.window_id == window)
+        if !shell.read(cx).store.windows.contains_key(window)
+            || shell.read(cx).store.tabs.get(tab).map(|t| &t.window_id) != owner.as_ref()
         {
             return;
         };
