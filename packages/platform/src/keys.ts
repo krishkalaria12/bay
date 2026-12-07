@@ -5,6 +5,7 @@
 // shows words joined with "+" ("Ctrl+Shift+C"). Everything here is pure: pass the platform in.
 
 import type { PlatformOS } from "./types";
+import desktopShortcuts from "./desktop-shortcuts.json";
 
 export type Modifier = "mod" | "shift" | "alt" | "ctrl";
 
@@ -211,6 +212,17 @@ export function relabelShortcuts(text: string, os: PlatformOS): string {
   return text.replace(GLYPH_RUN, (_all, glyphs: string, key: string) => formatShortcut({ ...parseShortcut(glyphs), key }, os));
 }
 
+/** A row of desktop-shortcuts.json, the table the Rust desktop app reads too. `note` is its comment. */
+type DesktopShortcutRow = ShortcutStroke & { command: string; note?: string };
+
+const tableStroke = ({ key, mod, shift, alt, ctrl }: DesktopShortcutRow): ShortcutStroke => ({
+  key,
+  ...(mod && { mod }),
+  ...(shift && { shift }),
+  ...(alt && { alt }),
+  ...(ctrl && { ctrl }),
+});
+
 /**
  * Bay's Windows shortcut table, by `BrowserCommand` id (packages/desktop). Where Chrome on Windows has
  * a convention (chrome://settings/shortcuts), it wins; where Bay's macOS binding has no Windows
@@ -218,70 +230,7 @@ export function relabelShortcuts(text: string, os: PlatformOS): string {
  * the app's menu model decides which one runs (Phase 5).
  */
 // oxlint-disable-next-line anti-slop/no-known-value-widening -- The table is a lookup by name, so its open shape is the point.
-export const WINDOWS_SHORTCUTS: Record<string, ShortcutStroke> = {
-  newTab: { key: "T", mod: true },
-  newWindow: { key: "N", mod: true },
-  newIncognitoWindow: { key: "N", mod: true, shift: true },
-  reopenClosedTab: { key: "T", mod: true, shift: true },
-  reopenClosedWindow: { key: "T", mod: true, shift: true }, // after reopenClosedTab, as on macOS
-  restoreClosed: { key: "T", mod: true, shift: true },
-  focusCommandBar: { key: "L", mod: true }, // Chrome: Ctrl+L, Alt+D, F6
-  closeTab: { key: "W", mod: true },
-  closeAllTabs: { key: "K", mod: true, shift: true }, // as on macOS; Ctrl+Shift+W is Chrome's close window, as ⇧⌘W is Bay's
-  print: { key: "P", mod: true },
-  copyUrl: { key: "C", mod: true, shift: true }, // Chrome uses this for DevTools inspect; Bay's menu wins while DevTools is closed
-  findInPage: { key: "F", mod: true },
-  findNext: { key: "G", mod: true }, // Chrome: F3
-  findPrevious: { key: "G", mod: true, shift: true }, // Chrome: Shift+F3
-  useSelectionForFind: { key: "E", mod: true },
-  reload: { key: "R", mod: true }, // Chrome also takes F5
-  forceReload: { key: "R", mod: true, shift: true }, // Chrome also takes Ctrl+F5
-  bookmarkPage: { key: "D", mod: true },
-  bookmarkAllTabs: { key: "D", mod: true, shift: true },
-  manageBookmarks: { key: "O", mod: true, shift: true }, // Chrome: Ctrl+Shift+O
-  toggleBookmarksBar: { key: "B", mod: true, shift: true },
-  showHistory: { key: "H", mod: true },
-  downloads: { key: "J", mod: true },
-  clearBrowsingData: { key: "Delete", mod: true, shift: true },
-  devTools: { key: "I", mod: true, shift: true }, // Chrome also takes F12
-  toggleDevTools: { key: "I", mod: true, shift: true },
-  javaScriptConsole: { key: "J", mod: true, shift: true },
-  inspectElements: { key: "C", mod: true, shift: true },
-  viewSource: { key: "U", mod: true },
-  savePage: { key: "S", mod: true },
-  capture: { key: "S", mod: true, shift: true },
-  zoomIn: { key: "=", mod: true },
-  zoomOut: { key: "-", mod: true },
-  zoomReset: { key: "0", mod: true },
-  back: { key: "Left", alt: true },
-  forward: { key: "Right", alt: true },
-  // Ctrl+Tab is the recent-tab switcher, as on macOS; these are Chrome's other keys for the next and previous tab.
-  nextTab: { key: "PageDown", mod: true },
-  previousTab: { key: "PageUp", mod: true },
-  selectTab: { key: "1", mod: true }, // Ctrl+1 … Ctrl+8, arg names the index
-  selectLastTab: { key: "9", mod: true },
-  focusNextPane: { key: "F6" },
-  focusPreviousPane: { key: "F6", shift: true },
-  toggleFullUrl: { key: "L", mod: true, shift: true },
-  openSettings: { key: ",", mod: true }, // VS Code and Office use Ctrl+Comma; no Chrome convention
-  searchTabs: { key: "A", mod: true, shift: true }, // Chrome: Ctrl+Shift+A
-  toggleSidebar: { key: "B", mod: true }, // no Chrome convention; Ctrl+Shift+B stays the bookmarks bar
-  tabSwitcher: { key: "Tab", mod: true }, // Shift for backward; the switcher stays while Ctrl is down
-  taskManager: { key: "Escape", shift: true },
-  showOnboarding: { key: "F1" },
-  keyboardShortcuts: { key: "/", mod: true },
-  showAppMenu: { key: "F10" }, // the desktop's own key for an app's menus
-  openFile: { key: "O", mod: true },
-  newLittleBay: { key: "N", mod: true, alt: true },
-  openSpaceMenu: { key: "P", mod: true, shift: true },
-  moveTabUp: { key: "Up", mod: true, shift: true },
-  moveTabDown: { key: "Down", mod: true, shift: true },
-  moveTabToWindow: { key: "N", mod: true, shift: true },
-  togglePin: { key: "P", mod: true, alt: true },
-  toggleMute: { key: "M", mod: true },
-  duplicateTab: { key: "K", mod: true },
-  returnToPinnedUrl: { key: "Enter", mod: true },
-};
+export const WINDOWS_SHORTCUTS: Record<string, ShortcutStroke> = Object.fromEntries(desktopShortcuts.map((row) => [row.command, tableStroke(row)]));
 
 /**
  * Linux takes the Windows table plus the keys Linux desktops expect: Ctrl+Q quits, as GNOME and KDE apps

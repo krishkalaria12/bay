@@ -195,3 +195,19 @@ test("a text field keeps what it types and edits with, and window shortcuts stil
   for (const shortcut of [key("t", { ctrlKey: true }), key("ArrowLeft", { altKey: true }), key("F6"), key("F10")])
     assert.equal(fieldKeepsKey(shortcut), false, shortcut.key);
 });
+
+test("the shared desktop cases bind as the Rust desktop app binds them", async () => {
+  const { formatShortcut, menuKeyName, menuShortcutStroke } = await import("../../../../packages/platform/src/keys.ts");
+  const cases = JSON.parse(readFileSync(new URL("../../../../packages/platform/src/desktop-shortcuts-cases.json", import.meta.url), "utf8"));
+  const label = ([key, ...modifiers]) => formatShortcut(menuShortcutStroke(menuKeyName(key), modifiers), "windows");
+
+  for (const { name, overrides, expected } of cases) {
+    const bindings = keyBindings(overrides);
+
+    for (const { keys, command } of expected) {
+      const found = bindings.find((binding) => formatShortcut(binding.stroke, "windows") === label(keys));
+      const id = found ? (found.arg ? `${found.command}:${found.arg}` : found.command) : null;
+      assert.equal(id, command, `${name}: ${label(keys)}`);
+    }
+  }
+});

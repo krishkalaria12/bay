@@ -11,6 +11,9 @@ const native = new Set(["@bay/desktop", "@bay/chromium", "expo-modules-core"]);
 
 registerHooks({
   resolve(specifier, context, next) {
+    // Metro and Expo's web build import JSON without attributes; Node asks for `type: "json"`.
+    if (specifier.endsWith(".json")) return { ...next(specifier, context), importAttributes: { type: "json" } };
+
     if (specifier === "@bay/platform") return { url: new URL("./test-platform-stub.mjs", import.meta.url).href, shortCircuit: true };
 
     if (specifier === "@bay/platform/native") return { url: stub, shortCircuit: true };

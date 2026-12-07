@@ -17,6 +17,7 @@ pub mod boosts;
 pub mod boosts_doc;
 pub mod capture;
 pub mod cli;
+pub mod desktop_shortcuts;
 pub mod downloads;
 pub mod easel;
 pub mod extensions;

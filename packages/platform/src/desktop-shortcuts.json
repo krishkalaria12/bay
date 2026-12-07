@@ -1,0 +1,346 @@
+[
+  {
+    "command": "newTab",
+    "key": "T",
+    "mod": true
+  },
+  {
+    "command": "newWindow",
+    "key": "N",
+    "mod": true
+  },
+  {
+    "command": "newIncognitoWindow",
+    "key": "N",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "reopenClosedTab",
+    "key": "T",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "reopenClosedWindow",
+    "key": "T",
+    "mod": true,
+    "shift": true,
+    "note": "after reopenClosedTab, as on macOS"
+  },
+  {
+    "command": "restoreClosed",
+    "key": "T",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "focusCommandBar",
+    "key": "L",
+    "mod": true,
+    "note": "Chrome: Ctrl+L, Alt+D, F6"
+  },
+  {
+    "command": "closeTab",
+    "key": "W",
+    "mod": true
+  },
+  {
+    "command": "closeAllTabs",
+    "key": "K",
+    "mod": true,
+    "shift": true,
+    "note": "as on macOS; Ctrl+Shift+W is Chrome's close window, as ⇧⌘W is Bay's"
+  },
+  {
+    "command": "print",
+    "key": "P",
+    "mod": true
+  },
+  {
+    "command": "copyUrl",
+    "key": "C",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome uses this for DevTools inspect; Bay's menu wins while DevTools is closed"
+  },
+  {
+    "command": "findInPage",
+    "key": "F",
+    "mod": true
+  },
+  {
+    "command": "findNext",
+    "key": "G",
+    "mod": true,
+    "note": "Chrome: F3"
+  },
+  {
+    "command": "findPrevious",
+    "key": "G",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome: Shift+F3"
+  },
+  {
+    "command": "useSelectionForFind",
+    "key": "E",
+    "mod": true
+  },
+  {
+    "command": "reload",
+    "key": "R",
+    "mod": true,
+    "note": "Chrome also takes F5"
+  },
+  {
+    "command": "forceReload",
+    "key": "R",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome also takes Ctrl+F5"
+  },
+  {
+    "command": "bookmarkPage",
+    "key": "D",
+    "mod": true
+  },
+  {
+    "command": "bookmarkAllTabs",
+    "key": "D",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "manageBookmarks",
+    "key": "O",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome: Ctrl+Shift+O"
+  },
+  {
+    "command": "toggleBookmarksBar",
+    "key": "B",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "showHistory",
+    "key": "H",
+    "mod": true
+  },
+  {
+    "command": "downloads",
+    "key": "J",
+    "mod": true
+  },
+  {
+    "command": "clearBrowsingData",
+    "key": "Delete",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "devTools",
+    "key": "I",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome also takes F12"
+  },
+  {
+    "command": "toggleDevTools",
+    "key": "I",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "javaScriptConsole",
+    "key": "J",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "inspectElements",
+    "key": "C",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "viewSource",
+    "key": "U",
+    "mod": true
+  },
+  {
+    "command": "savePage",
+    "key": "S",
+    "mod": true
+  },
+  {
+    "command": "capture",
+    "key": "S",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "zoomIn",
+    "key": "=",
+    "mod": true
+  },
+  {
+    "command": "zoomOut",
+    "key": "-",
+    "mod": true
+  },
+  {
+    "command": "zoomReset",
+    "key": "0",
+    "mod": true
+  },
+  {
+    "command": "back",
+    "key": "Left",
+    "alt": true
+  },
+  {
+    "command": "forward",
+    "key": "Right",
+    "alt": true
+  },
+  {
+    "command": "nextTab",
+    "key": "PageDown",
+    "mod": true,
+    "note": "Ctrl+Tab is the recent-tab switcher, as on macOS; these are Chrome's other keys for the next and previous tab."
+  },
+  {
+    "command": "previousTab",
+    "key": "PageUp",
+    "mod": true
+  },
+  {
+    "command": "selectTab",
+    "key": "1",
+    "mod": true,
+    "note": "Ctrl+1 … Ctrl+8, arg names the index"
+  },
+  {
+    "command": "selectLastTab",
+    "key": "9",
+    "mod": true
+  },
+  {
+    "command": "focusNextPane",
+    "key": "F6"
+  },
+  {
+    "command": "focusPreviousPane",
+    "key": "F6",
+    "shift": true
+  },
+  {
+    "command": "toggleFullUrl",
+    "key": "L",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "openSettings",
+    "key": ",",
+    "mod": true,
+    "note": "VS Code and Office use Ctrl+Comma; no Chrome convention"
+  },
+  {
+    "command": "searchTabs",
+    "key": "A",
+    "mod": true,
+    "shift": true,
+    "note": "Chrome: Ctrl+Shift+A"
+  },
+  {
+    "command": "toggleSidebar",
+    "key": "B",
+    "mod": true,
+    "note": "no Chrome convention; Ctrl+Shift+B stays the bookmarks bar"
+  },
+  {
+    "command": "tabSwitcher",
+    "key": "Tab",
+    "mod": true,
+    "note": "Shift for backward; the switcher stays while Ctrl is down"
+  },
+  {
+    "command": "taskManager",
+    "key": "Escape",
+    "shift": true
+  },
+  {
+    "command": "showOnboarding",
+    "key": "F1"
+  },
+  {
+    "command": "keyboardShortcuts",
+    "key": "/",
+    "mod": true
+  },
+  {
+    "command": "showAppMenu",
+    "key": "F10",
+    "note": "the desktop's own key for an app's menus"
+  },
+  {
+    "command": "openFile",
+    "key": "O",
+    "mod": true
+  },
+  {
+    "command": "newLittleBay",
+    "key": "N",
+    "mod": true,
+    "alt": true
+  },
+  {
+    "command": "openSpaceMenu",
+    "key": "P",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "moveTabUp",
+    "key": "Up",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "moveTabDown",
+    "key": "Down",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "moveTabToWindow",
+    "key": "N",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "togglePin",
+    "key": "P",
+    "mod": true,
+    "alt": true
+  },
+  {
+    "command": "toggleMute",
+    "key": "M",
+    "mod": true
+  },
+  {
+    "command": "duplicateTab",
+    "key": "K",
+    "mod": true
+  },
+  {
+    "command": "returnToPinnedUrl",
+    "key": "Enter",
+    "mod": true
+  }
+]
