@@ -4,12 +4,9 @@
 
 pub mod agents;
 pub mod control;
-#[cfg(unix)]
 pub mod install;
-#[cfg(unix)]
 pub mod script_folder;
 pub mod scripts;
-#[cfg(target_os = "macos")]
 pub mod watch;
 
 #[cfg(test)]

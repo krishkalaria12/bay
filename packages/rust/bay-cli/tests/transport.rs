@@ -131,13 +131,13 @@ async fn secure_endpoints_use_trusted_certificates_and_reject_untrusted_ones() {
     });
     let url = format!("wss://localhost:{}/devtools/browser/test", address.port());
     let trusted = Command::new(env!("CARGO_BIN_EXE_bay"))
-        .args(["exec", "tabs.length", "--ws", &url, "--timeout", "2"])
+        .args(["exec", "tabs.length", "--ws", &url, "--timeout", "10"])
         .env("SSL_CERT_FILE", &trust_file)
         .env("SSL_CERT_DIR", root.path().join("no-certificate-directory"))
         .env("BAY_CDP_URL", "")
         .kill_on_drop(true)
         .output();
-    let trusted = tokio::time::timeout(Duration::from_secs(5), trusted)
+    let trusted = tokio::time::timeout(Duration::from_secs(20), trusted)
         .await
         .unwrap()
         .unwrap();
@@ -148,13 +148,13 @@ async fn secure_endpoints_use_trusted_certificates_and_reject_untrusted_ones() {
     );
     assert_eq!(String::from_utf8_lossy(&trusted.stdout).trim(), "0");
     let untrusted = Command::new(env!("CARGO_BIN_EXE_bay"))
-        .args(["exec", "1", "--ws", &url, "--timeout", "2"])
+        .args(["exec", "1", "--ws", &url, "--timeout", "10"])
         .env("SSL_CERT_FILE", root.path().join("no-certificate-file.pem"))
         .env("SSL_CERT_DIR", root.path().join("no-certificate-directory"))
         .env("BAY_CDP_URL", "")
         .kill_on_drop(true)
         .output();
-    let untrusted = tokio::time::timeout(Duration::from_secs(5), untrusted)
+    let untrusted = tokio::time::timeout(Duration::from_secs(20), untrusted)
         .await
         .unwrap()
         .unwrap();

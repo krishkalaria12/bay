@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -98,12 +99,27 @@ impl ScriptFolder {
     }
 
     fn lock(&self, attempts: usize) -> Option<File> {
+        let lock_path = self.dir.join(".lock");
+        #[cfg(unix)]
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_CREAT | libc::O_NOFOLLOW)
             .mode(0o644)
-            .open(self.dir.join(".lock"))
+            .open(&lock_path)
             .ok()?;
+        #[cfg(not(unix))]
+        let file = {
+            if fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+                return None;
+            }
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .ok()?
+        };
         for attempt in 0..attempts {
             match file.try_lock_shared() {
                 Ok(()) => return Some(file),
@@ -119,13 +135,9 @@ impl ScriptFolder {
     /// Changes with every publication, whatever the generation says.
     fn token(&self) -> String {
         let text = |path: PathBuf| fs::read_to_string(path).unwrap_or_else(|_| "-".to_owned());
-        let folder = fs::symlink_metadata(&self.dir).map_or_else(
-            |_| "-".to_owned(),
-            |m| format!("{}.{}:{}", m.mtime(), m.mtime_nsec(), m.ino()),
-        );
+        let folder = fs::symlink_metadata(&self.dir).map_or_else(|_| "-".to_owned(), metadata_id);
         let extension = self.extension();
-        let node = fs::symlink_metadata(&extension)
-            .map_or_else(|_| "-".to_owned(), |m| m.ino().to_string());
+        let node = fs::symlink_metadata(&extension).map_or_else(|_| "-".to_owned(), metadata_node);
         let generation = text(self.dir.join("generation"));
         let inner = text(extension.join("generation"));
         format!("{folder}|{generation}|{inner}|{node}")
@@ -136,7 +148,7 @@ impl ScriptFolder {
         let generation =
             fs::read_to_string(self.dir.join("generation")).unwrap_or_else(|_| "-".to_owned());
         let extension = fs::symlink_metadata(self.extension())
-            .map_or_else(|_| "-".to_owned(), |m| format!("{}:{}", m.ino(), m.mode()));
+            .map_or_else(|_| "-".to_owned(), metadata_signature);
         format!("{generation}|{extension}")
     }
 
@@ -205,6 +217,56 @@ impl ScriptFolder {
             let _ = fs::remove_file(&temp);
         }
         written
+    }
+}
+
+fn metadata_id(m: Metadata) -> String {
+    #[cfg(unix)]
+    {
+        format!("{}.{}:{}", m.mtime(), m.mtime_nsec(), m.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        format!("{modified}:{}", m.len())
+    }
+}
+
+fn metadata_node(m: Metadata) -> String {
+    #[cfg(unix)]
+    {
+        m.ino().to_string()
+    }
+    #[cfg(not(unix))]
+    {
+        metadata_id(m)
+    }
+}
+
+fn metadata_signature(m: Metadata) -> String {
+    #[cfg(unix)]
+    {
+        format!("{}:{}", m.ino(), m.mode())
+    }
+    #[cfg(not(unix))]
+    {
+        format!("{}:{}", metadata_id(m), m.is_dir())
+    }
+}
+
+fn has_extra_links(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        meta.nlink() != 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
     }
 }
 
@@ -357,7 +419,7 @@ fn check_file(relative: &str, root: &Path, at: &str) -> Result<(), String> {
                 "{at}: \"{relative}\" must be a plain file, not a link"
             ));
         }
-        if last && (meta.nlink() != 1 || meta.len() > FILE_LIMIT) {
+        if last && (has_extra_links(&meta) || meta.len() > FILE_LIMIT) {
             return Err(format!(
                 "{at}: \"{relative}\" must have no hard links and be at most 64 MiB"
             ));
@@ -369,6 +431,7 @@ fn check_file(relative: &str, root: &Path, at: &str) -> Result<(), String> {
 // packages/desktop/tests/user-scripts.swift and webui/user_scripts_unittest.cc.
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     use serde_json::json;
@@ -448,8 +511,11 @@ mod tests {
         );
         fs::remove_dir_all(f.scripts.extension()).unwrap();
         assert_eq!(f.state(), FolderState::Absent);
-        symlink(f.data.path(), f.scripts.extension()).unwrap();
-        assert!(matches!(f.state(), FolderState::Invalid(_)));
+        #[cfg(unix)]
+        {
+            symlink(f.data.path(), f.scripts.extension()).unwrap();
+            assert!(matches!(f.state(), FolderState::Invalid(_)));
+        }
     }
 
     #[test]
@@ -503,6 +569,7 @@ mod tests {
         assert_eq!(said, "content_scripts[0].css: \"css/a.css\" is missing");
     }
 
+    #[cfg(unix)]
     #[test]
     fn linked_folders_and_sources_are_refused() {
         let f = Fixture::new();
@@ -540,10 +607,13 @@ mod tests {
         // Waited for: a process another test is starting may still share the lock for a moment.
         assert_eq!(f.scripts.read().state, FolderState::Ready);
         // A lock that's a link is never followed.
-        fs::remove_file(f.scripts.dir.join(".lock")).unwrap();
-        symlink(f.data.path().join("made"), f.scripts.dir.join(".lock")).unwrap();
-        assert_eq!(f.state(), FolderState::Busy);
-        assert!(!f.data.path().join("made").exists());
+        #[cfg(unix)]
+        {
+            fs::remove_file(f.scripts.dir.join(".lock")).unwrap();
+            symlink(f.data.path().join("made"), f.scripts.dir.join(".lock")).unwrap();
+            assert_eq!(f.state(), FolderState::Busy);
+            assert!(!f.data.path().join("made").exists());
+        }
     }
 
     #[test]

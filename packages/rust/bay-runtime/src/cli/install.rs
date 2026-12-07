@@ -4,17 +4,23 @@
 //! where BAY_CLI_HOME and BAY_CLI_BIN_DIR say, so a check or a development build never touches the installed command.
 
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::mpsc::{RecvTimeoutError, channel};
+#[cfg(unix)]
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 /// How long the installer may take.
+#[cfg(unix)]
 const DEADLINE: Duration = Duration::from_secs(300);
 const HOME: &str = "BAY_CLI_HOME";
+#[cfg(unix)]
 const BIN_DIR: &str = "BAY_CLI_BIN_DIR";
 pub const SCRIPT: &str = "bay-cli-install.sh";
 pub const DIGEST: &str = "bay-cli.sha256";
@@ -81,6 +87,7 @@ impl Installer {
         Some(version).filter(|v| !v.is_empty())
     }
 
+    #[cfg(unix)]
     fn digest(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.resources.join(DIGEST)).ok()?;
         let digest = text.split_whitespace().next()?.to_lowercase();
@@ -89,6 +96,7 @@ impl Installer {
     }
 
     /// The installer's command, or why it can't run.
+    #[cfg(unix)]
     fn command(&self) -> Result<Command, String> {
         if self.isolated && (self.variable(HOME).is_none() || self.variable(BIN_DIR).is_none()) {
             return Err(
@@ -124,12 +132,21 @@ impl Installer {
 
     /// Runs the installer to its end, off the main thread: `on_line` hears each line it prints.
     pub fn run(&self, on_line: impl FnMut(&str)) -> InstallResult {
-        match self.command() {
-            Ok(command) => self.run_within(command, DEADLINE, on_line),
-            Err(error) => InstallResult::refused(error),
+        #[cfg(unix)]
+        {
+            match self.command() {
+                Ok(command) => self.run_within(command, DEADLINE, on_line),
+                Err(error) => InstallResult::refused(error),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = on_line;
+            InstallResult::refused("The installer isn't in this build of Bay.".to_owned())
         }
     }
 
+    #[cfg(unix)]
     fn run_within(
         &self,
         mut command: Command,
@@ -198,6 +215,7 @@ pub fn is_version(version: &str) -> bool {
 }
 
 /// What the installer's lines and exit say.
+#[cfg(unix)]
 fn read_result(lines: Vec<String>, status: Option<i32>, stderr: &str) -> InstallResult {
     let last = |prefix: &str| {
         lines
@@ -331,6 +349,7 @@ pub fn bundle_resources(executable: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
@@ -359,9 +378,11 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     const DIGEST_OF: &str = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     /// A bundle whose installer is `script`, installing into a home of its own.
+    #[cfg(unix)]
     fn fixture(script: &str) -> (tempfile::TempDir, Installer) {
         let dir = tempfile::tempdir().unwrap();
         let resources = dir.path().join("Resources");
@@ -388,6 +409,7 @@ mod tests {
         (dir, installer)
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_isolated_instance_installs_only_where_its_environment_says() {
         let (_dir, mut installer) = fixture("echo installed x");
@@ -404,6 +426,7 @@ mod tests {
         assert_eq!(installer.home(), Some(installer.data.join("CLI")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_installer_needs_a_release_version_and_the_bundles_own_digest() {
         let (_dir, mut installer) = fixture("echo ran");
@@ -429,6 +452,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn its_lines_come_as_they_are_printed_and_its_result_says_where_it_is() {
         let (dir, installer) = fixture(
@@ -447,6 +471,7 @@ echo oops >&2; printf 'installed %s/bay' "$BAY_CLI_BIN_DIR""#,
         assert_eq!(result.bin_path.as_deref(), bin.to_str());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failure_says_the_installers_error_else_its_last_word() {
         let (_dir, installer) = fixture("echo 'error checksum mismatch'; echo noise >&2; exit 1");
@@ -466,6 +491,7 @@ echo oops >&2; printf 'installed %s/bay' "$BAY_CLI_BIN_DIR""#,
         assert!(!installer.run(|_| {}).ok);
     }
 
+    #[cfg(unix)]
     #[test]
     fn past_its_deadline_the_installer_is_stopped_and_cleans_up() {
         let (dir, installer) = fixture(
@@ -479,6 +505,7 @@ echo step download; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
     }
 
     // The installer the app ships, on an archive made here: everything it writes is in the fixture's folders.
+    #[cfg(unix)]
     #[test]
     fn the_bundled_installer_installs_into_the_homes_it_is_given() {
         let repo =
