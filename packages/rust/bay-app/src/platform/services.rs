@@ -3,6 +3,79 @@
 //! On macOS the Swift services answer (bay_engine::macos::swift). A failed or unknown verb answers null, and callers
 //! treat null as failure. Main thread only.
 
+/// The native parent captured when a UI request is created. Never resolves a window later.
+#[derive(Clone)]
+pub(crate) struct ServiceParent {
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    window: Option<bay_engine::chromium::shell::ChromeWindow>,
+}
+
+impl ServiceParent {
+    pub(crate) fn from_window(window: &gpui::Window) -> Self {
+        Self::from_handle(Some(window.window_handle()))
+    }
+
+    fn from_handle(handle: Option<gpui::AnyWindowHandle>) -> Self {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            feature = "chromium-host-tests"
+        ))]
+        {
+            Self {
+                window: handle.and_then(super::chromium::registered_window),
+            }
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            feature = "chromium-host-tests"
+        )))]
+        {
+            let _ = handle;
+            Self {}
+        }
+    }
+
+    /// A named request must match that registered native window. Unnamed requests capture
+    /// GPUI's current active window once; absence is cancellation, with no fallback.
+    pub(crate) fn capture(cx: &gpui::App, name: Option<&str>) -> Self {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            feature = "chromium-host-tests"
+        ))]
+        if let Some(name) = name {
+            return Self {
+                window: cx.windows().into_iter().find_map(|handle| {
+                    super::chromium::registered_window(handle).filter(|window| window.id() == name)
+                }),
+            };
+        }
+        let _ = name;
+        Self::from_handle(cx.active_window())
+    }
+
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    pub(crate) fn call(
+        self,
+        module: &str,
+        method: &str,
+        args: &serde_json::Value,
+        done: impl FnOnce(Result<serde_json::Value, String>) + 'static,
+    ) {
+        bay_engine::chromium::services::call_parented(self.window, module, method, args, done);
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) use bay_engine::macos::swift::{ask, call, subscribe};
 

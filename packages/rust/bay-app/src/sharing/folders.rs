@@ -373,13 +373,20 @@ pub fn menu_items(folder_id: &str, cx: &App) -> Vec<MenuItem> {
 }
 
 /// A choice from those items (runSharedFolderItem).
-pub fn run_menu(shell: &Entity<Shell>, folder_id: &str, choice: &str, cx: &mut App) {
+pub fn run_menu(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    folder_id: &str,
+    choice: &str,
+    cx: &mut App,
+) {
     match choice {
         "shared:keep" => {
+            let parent = crate::platform::services::ServiceParent::capture(cx, Some(window_id));
             let (shell, folder_id) = (shell.clone(), folder_id.to_owned());
             crate::platform::answer(
                 cx,
-                crate::platform::files::choose_folder,
+                |done| crate::platform::files::choose_folder(parent, done),
                 move |path, cx| {
                     if let Some(path) = path {
                         bind(&shell, &folder_id, &path, cx);

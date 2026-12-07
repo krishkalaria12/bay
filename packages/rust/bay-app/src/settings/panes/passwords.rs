@@ -107,12 +107,14 @@ fn in_applications() -> bool {
 }
 
 /// Import CSV…: a file the person picks, each of its logins saved in turn; a failure ends it there.
-fn import_csv(profile: &str, cx: &mut Context<SettingsWindow>) {
+fn import_csv(profile: &str, window: &gpui::Window, cx: &mut Context<SettingsWindow>) {
+    let parent = crate::platform::services::ServiceParent::from_window(window);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let profile = profile.to_owned();
+        let picked = crate::import::choose_file(parent, "passwordsCSV");
         cx.spawn(async move |this, cx| {
-            let picked = crate::import::choose_file("passwordsCSV").await;
+            let picked = picked.await;
             let _ = this.update(cx, |this, cx| match picked {
                 Ok(Some(path)) => import_csv_file(this, &profile, &path, cx),
                 Ok(None) => {}
@@ -127,7 +129,7 @@ fn import_csv(profile: &str, cx: &mut Context<SettingsWindow>) {
     #[cfg(target_os = "macos")]
     {
         let (sender, picked) = futures::channel::oneshot::channel();
-        crate::platform::files::choose_files(move |files| {
+        crate::platform::files::choose_files(parent, move |files| {
             let _ = sender.send(files);
         });
         let profile = profile.to_owned();
@@ -268,7 +270,7 @@ pub(super) fn pane(
     let import = {
         let p = profile.clone();
         kit::button("import-passwords", "Import CSV…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |_, _, _, cx| import_csv(&p, cx)))
+            .on_click(cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)))
             .into_any_element()
     };
     let export = {

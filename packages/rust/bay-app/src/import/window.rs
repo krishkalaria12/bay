@@ -320,7 +320,10 @@ impl ImportWindow {
         });
         let footer = vec![
             button("html", "Bookmarks HTML File…", false, theme)
-                .on_click(self.act(|f, cx| f.choose_html(cx)))
+                .on_click({
+                    let flow = self.flow.clone();
+                    move |_, window, cx| flow.update(cx, |f, cx| f.choose_html(window, cx))
+                })
                 .into_any_element(),
             spacer(),
             self.target_picker(theme, cx),

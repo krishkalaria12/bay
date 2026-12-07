@@ -12,10 +12,12 @@ use crate::prompts::{ConfirmOptions, SETTINGS, confirm, when_confirmed};
 
 /// The person picks the folder.
 pub fn choose(cx: &mut App) {
+    let parent = crate::platform::services::ServiceParent::capture(cx, Some(SETTINGS));
     crate::platform::answer(
         cx,
         |done| {
             crate::platform::files::choose_folder_titled(
+                parent,
                 "Add Plugin",
                 "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
                 done,

@@ -735,7 +735,7 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
             );
         }
         shared if shared.starts_with("shared:") => {
-            return crate::sharing::folders::run_menu(shell, &folder, shared, cx);
+            return crate::sharing::folders::run_menu(shell, window_id, &folder, shared, cx);
         }
         "copy" | "copyMd" => {
             let b = &shell.read(cx).store;

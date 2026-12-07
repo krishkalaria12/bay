@@ -672,6 +672,13 @@ fn hosted_state(state: ffi::WindowState) -> HostedWindowState {
 pub(super) fn register(window: AnyWindowHandle, adapter: &Rc<Adapter>) {
     WINDOWS.with_borrow_mut(|all| all.insert(window, Rc::downgrade(adapter)));
 }
+/// Only a currently registered, attached GPUI window may parent native UI.
+pub(crate) fn registered_window(window: AnyWindowHandle) -> Option<shell::ChromeWindow> {
+    WINDOWS.with_borrow(|all| {
+        let adapter = all.get(&window)?.upgrade()?;
+        (!adapter.detached.get() && adapter.chrome.is_live()).then(|| adapter.chrome.clone())
+    })
+}
 pub(super) fn attach_page(
     page: &shell::PageView,
     window: &mut Window,

@@ -94,6 +94,11 @@ pub fn prompt(options: PromptOptions, cx: &mut App, done: impl FnOnce(String, &m
 }
 
 fn ask(kind: DialogKind, cx: &mut App, done: impl FnOnce(DialogAnswer, &mut App) + 'static) {
+    let name = match &kind {
+        DialogKind::Confirm(options) => options.window_id.as_deref(),
+        DialogKind::Prompt(options) => options.window_id.as_deref(),
+    };
+    let parent = crate::platform::services::ServiceParent::capture(cx, name);
     cx.defer(move |cx| {
         let windows = shell_of(cx).map(|shell| {
             let shell = shell.read(cx);
@@ -113,19 +118,24 @@ fn ask(kind: DialogKind, cx: &mut App, done: impl FnOnce(DialogAnswer, &mut App)
                 with_state(cx, |s| s.callbacks.insert(id, Box::new(done)));
                 refresh(cx);
             }
-            None => crate::platform::answer(cx, |reply| system_alert(&kind, reply), done),
+            None => crate::platform::answer(cx, |reply| system_alert(parent, &kind, reply), done),
         }
     });
 }
 
 /// The system's alert, with no window to ask in.
-fn system_alert(kind: &DialogKind, done: impl FnOnce(DialogAnswer) + 'static) {
+fn system_alert(
+    parent: crate::platform::services::ServiceParent,
+    kind: &DialogKind,
+    done: impl FnOnce(DialogAnswer) + 'static,
+) {
     let text = |t: &Option<String>| t.clone().unwrap_or_default();
     match kind {
         DialogKind::Confirm(o) => {
             let action = o.confirm_title.as_deref().unwrap_or("Confirm");
             if o.destructive {
                 dialogs::confirm_destructive(
+                    parent,
                     &o.title,
                     &text(&o.message),
                     action,
@@ -138,6 +148,7 @@ fn system_alert(kind: &DialogKind, done: impl FnOnce(DialogAnswer) + 'static) {
                 );
             } else {
                 dialogs::confirm(
+                    parent,
                     &o.title,
                     &text(&o.message),
                     action,
@@ -152,6 +163,7 @@ fn system_alert(kind: &DialogKind, done: impl FnOnce(DialogAnswer) + 'static) {
             }
         }
         DialogKind::Prompt(o) => dialogs::prompt(
+            parent,
             &o.title,
             &text(&o.message),
             &text(&o.placeholder),

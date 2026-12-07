@@ -2,6 +2,8 @@
 mod entry;
 mod host;
 
+pub(super) use host::registered_window;
+
 use bay_engine::chromium as engine;
 use gpui::{App, Entity, NativeView, Render, Window, WindowHandle, WindowOptions};
 

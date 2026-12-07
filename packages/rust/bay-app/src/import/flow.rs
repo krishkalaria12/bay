@@ -399,22 +399,27 @@ impl ImportFlow {
     }
 
     /// Asks for a bookmarks HTML file, then imports it.
-    pub fn choose_html(&mut self, cx: &mut Context<Self>) {
+    pub fn choose_html(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        cx.spawn(async move |this, cx| {
-            let picked = super::choose_file("bookmarksHTML").await;
-            let _ = this.update(cx, |flow, cx| match picked {
-                Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
-                Ok(None) => {}
-                Err(error) => {
-                    flow.error = Some(error);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        {
+            let parent = crate::platform::services::ServiceParent::from_window(window);
+            let picked = super::choose_file(parent, "bookmarksHTML");
+            cx.spawn(async move |this, cx| {
+                let picked = picked.await;
+                let _ = this.update(cx, |flow, cx| match picked {
+                    Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
+                    Ok(None) => {}
+                    Err(error) => {
+                        flow.error = Some(error);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         #[cfg(target_os = "macos")]
         {
+            let _ = window;
             let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
                 directories: false,

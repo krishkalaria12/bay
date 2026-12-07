@@ -417,10 +417,11 @@ pub fn import_media(
     if library_window(shell, Some(window_id), cx).is_none() {
         return done(0, cx);
     }
+    let parent = crate::platform::services::ServiceParent::capture(cx, Some(window_id));
     let (shell, window_id) = (shell.clone(), window_id.to_owned());
     crate::platform::answer(
         cx,
-        crate::platform::files::choose_files,
+        |done| crate::platform::files::choose_files(parent, done),
         move |files, cx| {
             let failed = import_media_files(&shell, &window_id, files, cx);
             done(failed, cx);

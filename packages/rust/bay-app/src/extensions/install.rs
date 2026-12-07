@@ -40,10 +40,11 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
 /// Load Unpacked: a folder chosen (or given, by a check), read, and the install dialog shown in the window.
 pub fn load_unpacked(window_id: &str, profile: &str, path: Option<String>, cx: &mut App) {
     let Some(path) = path else {
+        let parent = crate::platform::services::ServiceParent::capture(cx, Some(window_id));
         let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
         crate::platform::answer(
             cx,
-            crate::platform::extensions::choose_folder,
+            |done| crate::platform::extensions::choose_folder(parent, done),
             move |path, cx| {
                 if let Some(path) = path {
                     load_unpacked(&window_id, &profile, Some(path), cx);

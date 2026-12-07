@@ -2,27 +2,33 @@
 //!
 //! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
 
+use super::services::ServiceParent;
+
 pub(crate) use bay_engine::host::FileAction;
 
 /// Open File…: the chosen files as file:// addresses (none when cancelled).
 #[cfg(target_os = "macos")]
-pub(crate) fn choose_files(done: impl FnOnce(Vec<String>) + 'static) {
+pub(crate) fn choose_files(parent: ServiceParent, done: impl FnOnce(Vec<String>) + 'static) {
+    let _ = parent;
     done(bay_engine::macos::shell::choose_files());
 }
 
 /// A folder for a Shared Folder: its path, None when cancelled.
 #[cfg(target_os = "macos")]
-pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
+pub(crate) fn choose_folder(parent: ServiceParent, done: impl FnOnce(Option<String>) + 'static) {
+    let _ = parent;
     done(bay_engine::macos::shell::choose_folder());
 }
 
 /// A folder chosen in a picker with this button title and message: its path, None when cancelled.
 #[cfg(target_os = "macos")]
 pub(crate) fn choose_folder_titled(
+    parent: ServiceParent,
     prompt: &str,
     message: &str,
     done: impl FnOnce(Option<String>) + 'static,
 ) {
+    let _ = parent;
     done(bay_engine::macos::system::choose_folder(prompt, message));
 }
 
@@ -61,8 +67,17 @@ pub(crate) fn open_with_feedback(
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use chromium::*;
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
 mod chromium {
+    use super::ServiceParent;
     use bay_engine::chromium::services as host;
     use bay_engine::host::FileAction;
     use serde_json::{Value, json};
@@ -75,8 +90,8 @@ mod chromium {
             .map(str::to_owned)
     }
 
-    pub(crate) fn choose_files(done: impl FnOnce(Vec<String>) + 'static) {
-        host::call("BayShell", "pickFiles", &json!([]), move |answer| {
+    pub(crate) fn choose_files(parent: ServiceParent, done: impl FnOnce(Vec<String>) + 'static) {
+        parent.call("BayShell", "pickFiles", &json!([]), move |answer| {
             done(
                 answer
                     .ok()
@@ -87,19 +102,23 @@ mod chromium {
     }
 
     /// The host grants the picked folder for Shared Folders as it answers.
-    pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
-        host::call("BaySharedFolders", "pick", &json!([]), move |answer| {
+    pub(crate) fn choose_folder(
+        parent: ServiceParent,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        parent.call("BaySharedFolders", "pick", &json!([]), move |answer| {
             done(path(answer))
         });
     }
 
     /// The host's folder picker has its own title; the prompt and message are not shown.
     pub(crate) fn choose_folder_titled(
+        parent: ServiceParent,
         _prompt: &str,
         _message: &str,
         done: impl FnOnce(Option<String>) + 'static,
     ) {
-        host::call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
+        parent.call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
             done(path(answer))
         });
     }
@@ -135,11 +154,13 @@ mod chromium {
         result.get()
     }
 
+    type IconCache = std::collections::HashMap<(String, u64), Option<Vec<u8>>>;
     thread_local! {
-        static ICONS: std::cell::RefCell<std::collections::HashMap<(String, u64), Option<Vec<u8>>>> = std::cell::RefCell::default();
+        static ICONS: std::cell::RefCell<IconCache> = std::cell::RefCell::default();
     }
 
     /// Returns a cached icon and starts one asynchronous read for a new path/size.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn file_icon(path: &str, size: f64) -> Option<Vec<u8>> {
         let key = (path.to_owned(), size.to_bits());
         let fresh = ICONS.with_borrow_mut(|cache| {

@@ -679,10 +679,11 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
         }
         "openFile" => {
             let space = tab.as_ref().map(|t| t.space_id.clone());
+            let parent = crate::platform::services::ServiceParent::capture(cx, Some(&window_id));
             let window_id = window_id.clone();
             crate::platform::answer(
                 cx,
-                crate::platform::files::choose_files,
+                |done| crate::platform::files::choose_files(parent, done),
                 move |files, cx| {
                     crate::prompts::change_store(cx, move |b| {
                         for url in files {

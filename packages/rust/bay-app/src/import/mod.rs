@@ -74,18 +74,41 @@ pub(crate) async fn list_browsers(
 }
 
 /// Picks one import file as a native filesystem path, with cancellation kept separate from failure.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) async fn choose_file(kind: &str) -> Result<Option<String>, String> {
-    let answer =
-        crate::platform::services::answer("import.chooseFile", serde_json::json!({"kind":kind}))
-            .await;
-    if let Some(error) = answer["error"].as_str() {
-        return Err(error.to_owned());
-    }
-    match answer {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::String(path) => Ok(Some(path)),
-        _ => Err("Invalid native import file reply".to_owned()),
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
+pub(crate) fn choose_file(
+    parent: crate::platform::services::ServiceParent,
+    kind: &str,
+) -> impl std::future::Future<Output = Result<Option<String>, String>> + 'static {
+    let (sender, answer) = futures::channel::oneshot::channel();
+    parent.call(
+        "BayImport",
+        "chooseImportFile",
+        &serde_json::json!([kind]),
+        move |value| {
+            let _ = sender.send(value);
+        },
+    );
+    async move {
+        let answer = answer.await.map_err(|_| "host stopped".to_owned())?;
+        if answer
+            .as_ref()
+            .is_err_and(|error| error == "parent window closed")
+        {
+            return Ok(None);
+        }
+        match answer? {
+            serde_json::Value::Null => Ok(None),
+            serde_json::Value::String(path) => Ok(Some(path)),
+            _ => Err("Invalid native import file reply".to_owned()),
+        }
     }
 }
 

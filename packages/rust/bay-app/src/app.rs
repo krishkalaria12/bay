@@ -678,10 +678,12 @@ impl Shell {
             .and_then(|v| v.as_bool())
             == Some(true)
         {
+            let parent = host::services::ServiceParent::capture(cx, None);
             host::answer(
                 cx,
                 |done| {
                     host::dialogs::confirm(
+                        parent,
                         "Are you sure you want to quit Bay?",
                         "Your windows and tabs will be restored the next time you open it.",
                         "Quit",

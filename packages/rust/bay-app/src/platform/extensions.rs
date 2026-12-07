@@ -1,5 +1,7 @@
 //! Chromium extensions: their events, calls, unpacked folders, prompts, actions and side panels.
 
+use super::services::ServiceParent;
+
 #[cfg(target_os = "macos")]
 pub(crate) use bay_engine::macos::extensions::{
     action_states, call, execute_action, on_event, resolve_prompt, set_host, side_panel_url,
@@ -7,7 +9,8 @@ pub(crate) use bay_engine::macos::extensions::{
 
 /// Load Unpacked's folder picker: the chosen folder, None when cancelled.
 #[cfg(target_os = "macos")]
-pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
+pub(crate) fn choose_folder(parent: ServiceParent, done: impl FnOnce(Option<String>) + 'static) {
+    let _ = parent;
     done(bay_engine::macos::extensions::choose_folder());
 }
 
@@ -21,6 +24,7 @@ pub(crate) use chromium::*;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod chromium {
+    use super::ServiceParent;
     use bay_engine::chromium::services as host;
     use serde_json::{Value, json};
 
@@ -55,8 +59,11 @@ mod chromium {
         });
     }
 
-    pub(crate) fn choose_folder(done: impl FnOnce(Option<String>) + 'static) {
-        host::call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
+    pub(crate) fn choose_folder(
+        parent: ServiceParent,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        parent.call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
             done(answer.ok().and_then(|v| v.as_str().map(str::to_owned)))
         });
     }

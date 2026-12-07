@@ -1000,10 +1000,11 @@ impl EaselPage {
                     theme,
                 )
                 .on_click(cx.listener(|_, _, window, cx| {
+                    let parent = crate::platform::services::ServiceParent::from_window(window);
                     let (easel, handle) = (cx.weak_entity(), window.window_handle());
                     crate::platform::answer(
                         cx,
-                        crate::platform::files::choose_files,
+                        |done| crate::platform::files::choose_files(parent, done),
                         move |picked, cx| {
                             let _ = handle.update(cx, |_, window, cx| {
                                 easel.update(cx, |easel, cx| easel.add_images(&picked, window, cx))
