@@ -184,7 +184,7 @@ pub fn hold_button(
                             })
                         });
                         if std::env::var("BAY_BACKGROUND").as_deref() != Ok("1") {
-                            shell.read(cx).history_menu(&key.1, key.2);
+                            shell.read(cx).history_menu(&key.0, &key.1, key.2);
                         }
                     }
                 });

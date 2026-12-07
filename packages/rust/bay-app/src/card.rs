@@ -756,10 +756,11 @@ fn toolbar_bar(
                         .tooltip(bay_widgets::tooltip("Go Back (⌘[)"))
                         .on_mouse_down(MouseButton::Right, {
                             let (shell, tab) = (view.shell.clone(), tab.id.clone());
+                            let window = view.id.clone();
                             move |_, _, cx| {
                                 cx.stop_propagation();
                                 if history.0 {
-                                    shell.read(cx).history_menu(&tab, true);
+                                    shell.read(cx).history_menu(&window, &tab, true);
                                 }
                             }
                         })
@@ -818,10 +819,11 @@ fn toolbar_bar(
                     .tooltip(bay_widgets::tooltip("Go Forward (⌘])"))
                     .on_mouse_down(MouseButton::Right, {
                         let (shell, tab) = (view.shell.clone(), tab.id.clone());
+                        let window = view.id.clone();
                         move |_, _, cx| {
                             cx.stop_propagation();
                             if history.1 {
-                                shell.read(cx).history_menu(&tab, false);
+                                shell.read(cx).history_menu(&window, &tab, false);
                             }
                         }
                     })

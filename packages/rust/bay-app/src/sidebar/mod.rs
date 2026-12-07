@@ -399,7 +399,7 @@ fn header_tools(
                    run: &'static str| {
         let shell = view.shell.clone();
         let tab = tab_id.clone();
-        let menu = (view.shell.clone(), tab_id.clone());
+        let menu = (view.shell.clone(), tab_id.clone(), view.id.clone());
         let middle = (view.shell.clone(), tab_id.clone());
         let click_window = view.id.clone();
         let middle_window = view.id.clone();
@@ -430,7 +430,7 @@ fn header_tools(
                 // Back's and Forward's lists.
                 if enabled && let ("back" | "forward", Some(tab)) = (run, menu.1.as_ref()) {
                     cx.stop_propagation();
-                    menu.0.read(cx).history_menu(tab, run == "back");
+                    menu.0.read(cx).history_menu(&menu.2, tab, run == "back");
                 }
             })
             .on_mouse_down(MouseButton::Middle, move |event, _, cx| {

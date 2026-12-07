@@ -1015,13 +1015,25 @@ fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
         items,
         PopupAction::Icon {
             tab: tab_id.to_owned(),
+            space: shell
+                .store
+                .tabs
+                .get(tab_id)
+                .map(|t| t.space_id.clone())
+                .unwrap_or_default(),
         },
     );
 }
 
 enum PopupAction {
-    Space { current: String },
-    Icon { tab: String },
+    Space {
+        current: String,
+    },
+    /// A shared space lists a tab in windows its page isn't in, so the stale check is the tab's space.
+    Icon {
+        tab: String,
+        space: String,
+    },
 }
 
 /// An owned continuation from a command that currently borrows Shell.
@@ -1103,12 +1115,12 @@ impl PopupReply {
                     }
                 }
             },
-            PopupAction::Icon { tab } => {
+            PopupAction::Icon { tab, space } => {
                 if !shell
                     .store
                     .tabs
                     .get(&tab)
-                    .is_some_and(|tab| tab.window_id == self.window)
+                    .is_some_and(|tab| tab.space_id == space)
                 {
                     return;
                 }

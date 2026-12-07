@@ -108,6 +108,7 @@ pub enum Inbound {
     History {
         origin: gpui::AnyWindowHandle,
         window_id: String,
+        space_id: String,
         tab_id: String,
         step: bay_runtime::history::HistoryStep,
     },
@@ -121,7 +122,22 @@ pub enum Inbound {
 pub struct HistoryPopup {
     parent: crate::platform::menus::MenuParent,
     origin: gpui::AnyWindowHandle,
+    /// The window whose Back/Forward button asked: a shared space's tab can be listed in a window its page isn't in.
     window_id: String,
+    /// The tab's space when the list was asked for; a move to another space drops the stale choice.
+    space_id: String,
+}
+
+impl HistoryPopup {
+    /// The asking window still exists as the same GPUI window and the tab hasn't been closed or moved to another space.
+    fn still_applies(&self, shell: &Shell, tab_id: &str) -> bool {
+        shell.window_handle(&self.window_id) == Some(self.origin)
+            && shell
+                .store
+                .tabs
+                .get(tab_id)
+                .is_some_and(|tab| tab.space_id == self.space_id)
+    }
 }
 
 /// The most page reports taken in one update, so a flood can't hold the app's other work back.
@@ -822,24 +838,24 @@ impl Shell {
 
     /// Back's or Forward's list (a right click on either button): the page's entries that way, as a menu; the one
     /// chosen comes back as Inbound::History.
-    pub fn history_menu(&self, tab_id: &str, back: bool) {
+    pub fn history_menu(&self, window_id: &str, tab_id: &str, back: bool) {
         let Some(live) = self.live.get(tab_id) else {
             return;
         };
         let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
-        let window_id = tab.window_id.clone();
-        let Some(parent) = crate::platform::menus::MenuParent::for_browser(self, &window_id) else {
+        let Some(parent) = crate::platform::menus::MenuParent::for_browser(self, window_id) else {
             return;
         };
-        let Some(origin) = self.window_handle(&window_id) else {
+        let Some(origin) = self.window_handle(window_id) else {
             return;
         };
         let request = HistoryPopup {
             parent,
             origin,
-            window_id,
+            window_id: window_id.to_owned(),
+            space_id: tab.space_id.clone(),
         };
         let (to, tab_id) = (self.queue(), tab_id.to_owned());
         live.page.history(move |json| {
@@ -863,14 +879,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use bay_runtime::history::{history_items, parse_entries};
+        if !request.still_applies(self, tab_id) {
+            return;
+        }
         let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
-        if self.window_handle(&request.window_id) != Some(request.origin)
-            || tab.window_id != request.window_id
-        {
-            return;
-        }
         let kept = tab
             .new_tab_history
             .as_ref()
@@ -918,15 +932,10 @@ impl Shell {
                     .collect();
                 let to = shell.queue();
                 let kept = kept.is_some();
-                if shell.window_handle(&request.window_id) != Some(request.origin)
-                    || !shell
-                        .store
-                        .tabs
-                        .get(&tab)
-                        .is_some_and(|tab| tab.window_id == request.window_id)
-                {
+                if !request.still_applies(shell, &tab) {
                     return;
                 }
+                let space_id = request.space_id.clone();
                 request.parent.show(menu, cx, move |answer, _| {
                     let Ok(Some(choice)) = answer else { return };
                     let Some(item) = choice.parse::<usize>().ok().and_then(|i| items.get(i)) else {
@@ -936,6 +945,7 @@ impl Shell {
                     let _ = to.unbounded_send(Inbound::History {
                         origin: request.origin,
                         window_id: request.window_id,
+                        space_id,
                         tab_id: tab,
                         step,
                     });
@@ -1696,6 +1706,7 @@ impl Shell {
             Inbound::History {
                 origin,
                 window_id,
+                space_id,
                 tab_id,
                 step,
             } => {
@@ -1704,7 +1715,7 @@ impl Shell {
                         .store
                         .tabs
                         .get(&tab_id)
-                        .is_some_and(|tab| tab.window_id == window_id)
+                        .is_some_and(|tab| tab.space_id == space_id)
                 {
                     self.history_step(&tab_id, step);
                 }

@@ -52,6 +52,16 @@ fn open_popup(
     });
 }
 
+/// The tab's space, or None once it's closed.
+fn tab_space(shell: &Entity<Shell>, tab_id: &str, cx: &App) -> Option<String> {
+    shell
+        .read(cx)
+        .store
+        .tabs
+        .get(tab_id)
+        .map(|tab| tab.space_id.clone())
+}
+
 fn item(id: &str, title: &str, symbol: &str) -> MenuItem {
     MenuItem::action(id, title).symbol(symbol)
 }
@@ -341,6 +351,8 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         items
     };
     let tab_id = tab_id.to_owned();
+    // A shared space lists the tab in windows its page isn't in; the stale check is its space, not its page's window.
+    let opened_space = tab_space(shell, &tab_id, cx);
     open_popup(
         shell,
         window_id,
@@ -348,13 +360,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         cx,
         move |shell, window_id, choice, cx| {
             let tab_id = tab_id.as_str();
-            if !(shell
-                .read(cx)
-                .store
-                .tabs
-                .get(tab_id)
-                .is_some_and(|tab| tab.window_id == window_id))
-            {
+            if opened_space.is_none() || tab_space(shell, tab_id, cx) != opened_space {
                 return;
             }
 
@@ -567,20 +573,18 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
     if !private {
         items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
     }
+    let spaces: Vec<Option<String>> = ids.iter().map(|id| tab_space(shell, id, cx)).collect();
     open_popup(
         shell,
         window_id,
         items,
         cx,
         move |shell, window_id, choice, cx| {
-            if !(ids.iter().all(|id| {
-                shell
-                    .read(cx)
-                    .store
-                    .tabs
-                    .get(id)
-                    .is_some_and(|tab| tab.window_id == window_id)
-            })) {
+            if ids
+                .iter()
+                .zip(&spaces)
+                .any(|(id, space)| space.is_none() || tab_space(shell, id, cx) != *space)
+            {
                 return;
             }
 
