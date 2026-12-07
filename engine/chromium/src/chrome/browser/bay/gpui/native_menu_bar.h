@@ -34,7 +34,8 @@ class NativeMenuBar final : public views::View {
   NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                 ActionFactory actions,
                 Selection selected,
-                SaveFocus save_focus);
+                SaveFocus save_focus,
+                base::RepeatingClosure on_idle = {});
   ~NativeMenuBar() override;
   void Update(const base::DictValue& states);
   base::ListValue Describe() const;
@@ -55,6 +56,7 @@ class NativeMenuBar final : public views::View {
   void Enter();
   void Leave();
   void Open(size_t index, bool keyboard);
+  void UpdateMnemonics();
   void ResetRunner();
   void Switch(bool forward);
   void Closed();
@@ -65,6 +67,7 @@ class NativeMenuBar final : public views::View {
   ActionFactory actions_;
   Selection selected_;
   SaveFocus save_focus_;
+  base::RepeatingClosure on_idle_;
   base::OnceClosure restore_focus_;
   std::unique_ptr<nncore::ShellMenuModel> model_;
   std::vector<std::unique_ptr<Entry>> entries_;
@@ -73,6 +76,7 @@ class NativeMenuBar final : public views::View {
   std::optional<size_t> switch_to_;
   MenuNavigation navigation_;
   bool entered_ = false;
+  bool alt_down_ = false;
   bool fullscreen_ = false;
   base::WeakPtrFactory<NativeMenuBar> weak_factory_{this};
 };

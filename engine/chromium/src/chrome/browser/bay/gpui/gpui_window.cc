@@ -47,11 +47,17 @@
 #include "ui/events/event.h"
 #include "ui/events/event_source.h"
 #include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/menus/simple_menu_model.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
+#if BUILDFLAG(IS_WIN)
+#include "ui/display/win/screen_win.h"
+#include "ui/views/win/hwnd_util.h"
+#endif
 
 #include "chrome/browser/bay/gpui/app/buildflags.h"
 
@@ -419,6 +425,20 @@ class InputView final : public views::Textfield {
       ime->OnCaretBoundsChanged(this);
     }
   }
+  const ImeSnapshot& snapshot() const { return snapshot_; }
+  void SendCommand(const std::string& selector) {
+    nncore_gpui_ime_edit edit{
+        sizeof(edit),
+        NNCORE_GPUI_IME_COMMAND,
+        snapshot_.input.focus_token,
+        -1,
+        -1,
+        -1,
+        -1,
+        Borrow(selector),
+        ++snapshot_.input.edit_serial};
+    owner_->delegate_.ime_edit(owner_->delegate_.context, &edit);
+  }
 
  private:
   gfx::Range ReplacementRange() const {
@@ -604,7 +624,9 @@ void HostWindow::Detach() {
   if (session_)
     session_->CancelMenu();
   session_.reset();
+  CancelSystemMenu();
   RemoveMenuBar();
+  caption_.reset();
   if (root_ && root_->parent())
     root_->parent()->SetLayoutManager(std::make_unique<views::FillLayout>());
   auto removed = root_ && root_->parent()
@@ -649,9 +671,182 @@ void HostWindow::LayoutContent() {
   parent->InvalidateLayout();
   parent->DeprecatedLayoutImmediately();
   widget_->OnSizeConstraintsChanged();
+  ApplyCaption();
+}
+void HostWindow::CancelSystemMenu() {
+  if (system_menu_runner_)
+    system_menu_runner_->Cancel();
+  system_menu_runner_.reset();
+  system_menu_model_.reset();
+}
+void HostWindow::ApplyCaption() {
+  if (!caption_ || detached_ || !widget_ || !root_ || !browser_ ||
+      WindowRegistry::Get().Find(id_) != browser_.get())
+    return;
+  base::DictValue adjusted = caption_->Clone();
+  const int offset_y = root_->y();
+  if (offset_y > 0) {
+    if (auto* maximize = adjusted.FindList("maximize");
+        maximize && maximize->size() == 4 && (*maximize)[1].is_double()) {
+      (*maximize)[1] = base::Value((*maximize)[1].GetDouble() + offset_y);
+    } else if (maximize && maximize->size() == 4 && (*maximize)[1].is_int()) {
+      (*maximize)[1] = base::Value((*maximize)[1].GetInt() + offset_y);
+    }
+    if (const auto reveal = adjusted.FindDouble("reveal");
+        reveal && *reveal > 0) {
+      adjusted.Set("reveal", *reveal + offset_y);
+    }
+  }
+  base::Value value(std::move(adjusted));
+  WindowRegistry::Get().SetCaption(id_, &value);
+}
+void HostWindow::ShowSystemMenu(float x, float y) {
+  if (detached_ || !widget_ || !root_ || !widget_->IsActive())
+    return;
+  gfx::Point screen_dip(static_cast<int>(std::round(x)),
+                        static_cast<int>(std::round(y)));
+  views::View::ConvertPointToScreen(root_, &screen_dip);
+#if BUILDFLAG(IS_WIN)
+  auto* screen_win = display::win::GetScreenWin();
+  const gfx::Point pixel =
+      screen_win ? screen_win->DIPToScreenPoint(screen_dip) : screen_dip;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<HostWindow> self, gfx::Point pixel) {
+            if (!self || self->detached_ || !self->widget_)
+              return;
+            if (HWND hwnd = views::HWNDForWidget(self->widget_))
+              views::ShowSystemMenuAtScreenPixelLocation(hwnd, pixel);
+          },
+          weak_factory_.GetWeakPtr(), pixel));
+#elif BUILDFLAG(IS_LINUX)
+  CancelSystemMenu();
+  enum SystemMenuCommand {
+    kRestore = 1,
+    kMinimize = 2,
+    kMaximize = 3,
+    kKeepOnTop = 4,
+    kClose = 5,
+  };
+  class Delegate final : public ui::SimpleMenuModel::Delegate {
+   public:
+    explicit Delegate(base::WeakPtr<HostWindow> window)
+        : window_(std::move(window)) {}
+    bool IsCommandIdChecked(int id) const override {
+      return id == kKeepOnTop && window_ && window_->widget_ &&
+             window_->widget_->GetZOrderLevel() != ui::ZOrderLevel::kNormal;
+    }
+    bool IsCommandIdEnabled(int id) const override {
+      if (!window_ || !window_->widget_)
+        return false;
+      const bool maximized = window_->widget_->IsMaximized();
+      const bool fullscreen = window_->widget_->IsFullscreen();
+      if (id == kRestore)
+        return maximized && !fullscreen;
+      if (id == kMaximize)
+        return !maximized && !fullscreen;
+      return true;
+    }
+    void ExecuteCommand(int id, int) override {
+      auto window = window_;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<HostWindow> self, int cmd) {
+                           if (!self || self->detached_ || !self->widget_)
+                             return;
+                           switch (cmd) {
+                             case kRestore:
+                               self->Command(NNCORE_GPUI_COMMAND_RESTORE);
+                               break;
+                             case kMinimize:
+                               self->Command(NNCORE_GPUI_COMMAND_MINIMIZE);
+                               break;
+                             case kMaximize:
+                               self->Command(
+                                   NNCORE_GPUI_COMMAND_TOGGLE_MAXIMIZE);
+                               break;
+                             case kKeepOnTop:
+                               self->Command(NNCORE_GPUI_COMMAND_TOGGLE_ON_TOP);
+                               break;
+                             case kClose:
+                               self->RequestClose();
+                               break;
+                           }
+                         },
+                         std::move(window), id));
+    }
+
+   private:
+    base::WeakPtr<HostWindow> window_;
+  };
+  struct OwnedModel final : public ui::SimpleMenuModel {
+    explicit OwnedModel(std::unique_ptr<Delegate> delegate)
+        : ui::SimpleMenuModel(delegate.get()),
+          owned_delegate(std::move(delegate)) {}
+    ~OwnedModel() override { set_delegate(nullptr); }
+    std::unique_ptr<Delegate> owned_delegate;
+  };
+  auto model =
+      std::make_unique<OwnedModel>(std::make_unique<Delegate>(weak_factory_.GetWeakPtr()));
+  model->AddItem(kRestore, u"Restore");
+  model->AddItem(kMinimize, u"Minimize");
+  model->AddItem(kMaximize, u"Maximize");
+  model->AddSeparator(ui::NORMAL_SEPARATOR);
+  model->AddCheckItem(kKeepOnTop, u"Always on Top");
+  model->AddSeparator(ui::NORMAL_SEPARATOR);
+  model->AddItem(kClose, u"Close");
+  system_menu_model_ = std::move(model);
+  system_menu_runner_ = std::make_unique<views::MenuRunner>(
+      system_menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
+  system_menu_runner_->RunMenuAt(
+      widget_, nullptr, gfx::Rect(screen_dip, gfx::Size()),
+      views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
+#endif
+}
+void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
+                                const std::string& generation) {
+  RemoveMenuBar();
+  menu_generation_ = generation;
+  auto weak = weak_factory_.GetWeakPtr();
+  menu_bar_ = widget_->GetClientContentsView()->AddChildView(
+      std::make_unique<NativeMenuBar>(
+          items,
+          base::BindRepeating(
+              [](base::WeakPtr<HostWindow> self) {
+                return self ? self->MenuActions() : nncore::ShellMenuActions();
+              },
+              weak),
+          base::BindRepeating(&HostWindow::MenuChosen, weak, menu_generation_),
+          base::BindRepeating(
+              [](base::WeakPtr<HostWindow> self) {
+                return self ? self->SaveMenuFocus() : base::OnceClosure();
+              },
+              weak),
+          base::BindRepeating(
+              [](base::WeakPtr<HostWindow> self) {
+                if (self)
+                  self->FlushPendingMenuBar();
+              },
+              weak)));
+  menu_bar_->SetFullscreen(widget_->IsFullscreen());
+  LayoutContent();
+  Notify(NNCORE_GPUI_WINDOW_EVENT_STATE | NNCORE_GPUI_WINDOW_EVENT_FRAME);
+}
+void HostWindow::FlushPendingMenuBar() {
+  if (!pending_menu_bar_ || detached_ || !widget_ ||
+      (menu_bar_ && menu_bar_->tracking()))
+    return;
+  auto pending = std::exchange(pending_menu_bar_, std::nullopt);
+  InstallMenuBar(pending->items, pending->generation);
+  if (menu_bar_) {
+    for (const auto& states : pending->updates)
+      menu_bar_->Update(states);
+  }
 }
 void HostWindow::RemoveMenuBar() {
   menu_generation_.clear();
+  pending_menu_bar_.reset();
   if (!menu_bar_)
     return;
   // Drop MenuContentLayout's raw_ptr to menu_bar_ before destroying the view.
@@ -662,13 +857,13 @@ void HostWindow::RemoveMenuBar() {
     parent->SetLayoutManager(
         std::make_unique<MenuContentLayout>(root_, nullptr));
 }
-// BayShell's per-window bar: setMenuBar [items, generation],
-// updateMenuBar [states, generation], removeMenuBar [generation] and
-// describeMenuBar []. Each answers {value}. A stale generation is refused.
-std::optional<std::string> HostWindow::MenuService(const std::string& method,
-                                                   const std::string& json) {
+// BayShell's per-window native controls: menu bar, system menu and caption
+// geometry. Each answers {value}. A stale menu generation is refused.
+std::optional<std::string> HostWindow::WindowService(const std::string& method,
+                                                     const std::string& json) {
   if (method != "setMenuBar" && method != "updateMenuBar" &&
-      method != "removeMenuBar" && method != "describeMenuBar")
+      method != "removeMenuBar" && method != "describeMenuBar" &&
+      method != "showWindowMenu" && method != "setWindowCaption")
     return std::nullopt;
   auto reply = [](base::Value value) {
     return base::WriteJson(base::DictValue().Set("value", std::move(value)))
@@ -678,6 +873,22 @@ std::optional<std::string> HostWindow::MenuService(const std::string& method,
   if (!args || detached_ || !widget_ || !browser_ ||
       WindowRegistry::Get().Find(id_) != browser_.get())
     return reply(base::Value(false));
+  if (method == "showWindowMenu") {
+    if (args->size() != 2 || !(*args)[0].GetIfDouble() ||
+        !(*args)[1].GetIfDouble())
+      return reply(base::Value(false));
+    ShowSystemMenu(static_cast<float>(*(*args)[0].GetIfDouble()),
+                   static_cast<float>(*(*args)[1].GetIfDouble()));
+    return reply(base::Value(true));
+  }
+  if (method == "setWindowCaption") {
+    if (args->size() != 2 || !(*args)[0].is_string() ||
+        !(*args)[1].is_dict() || (*args)[0].GetString() != id_)
+      return std::nullopt;
+    caption_ = (*args)[1].GetDict().Clone();
+    ApplyCaption();
+    return reply(base::Value(true));
+  }
   if (method == "describeMenuBar")
     return reply(base::Value(menu_bar_ ? menu_bar_->Describe()
                                        : base::ListValue()));
@@ -688,33 +899,32 @@ std::optional<std::string> HostWindow::MenuService(const std::string& method,
         ParseShellMenuArgs(base::ListValue().Append((*args)[0].Clone()));
     if (!items)
       return reply(base::Value(false));
-    RemoveMenuBar();
-    menu_generation_ = (*args)[1].GetString();
-    auto weak = weak_factory_.GetWeakPtr();
-    menu_bar_ = widget_->GetClientContentsView()->AddChildView(
-        std::make_unique<NativeMenuBar>(
-            *items,
-            base::BindRepeating(
-                [](base::WeakPtr<HostWindow> self) {
-                  return self ? self->MenuActions()
-                              : nncore::ShellMenuActions();
-                },
-                weak),
-            base::BindRepeating(&HostWindow::MenuChosen, weak,
-                                menu_generation_),
-            base::BindRepeating(
-                [](base::WeakPtr<HostWindow> self) {
-                  return self ? self->SaveMenuFocus() : base::OnceClosure();
-                },
-                weak)));
-    menu_bar_->SetFullscreen(widget_->IsFullscreen());
+    const std::string generation = (*args)[1].GetString();
+    if (menu_bar_ && menu_bar_->tracking()) {
+      // Keep an open dropdown undisturbed across background state updates;
+      // install the new bar as soon as the open menu closes.
+      pending_menu_bar_ = PendingMenuBar{std::move(*items), generation, {}};
+      return reply(base::Value(true));
+    }
+    InstallMenuBar(*items, generation);
+    return reply(base::Value(true));
   } else {
     const size_t at = method == "removeMenuBar" ? 0 : 1;
-    if (args->size() != at + 1 || !(*args)[at].is_string() ||
-        (*args)[at].GetString() != menu_generation_)
+    if (args->size() != at + 1 || !(*args)[at].is_string())
+      return reply(base::Value(false));
+    const std::string& gen = (*args)[at].GetString();
+    const bool matches_pending =
+        pending_menu_bar_ && pending_menu_bar_->generation == gen;
+    if (!matches_pending && gen != menu_generation_)
       return reply(base::Value(false));
     if (method == "updateMenuBar") {
-      if (!menu_bar_ || !(*args)[0].is_dict())
+      if (!(*args)[0].is_dict())
+        return reply(base::Value(false));
+      if (matches_pending) {
+        pending_menu_bar_->updates.push_back((*args)[0].GetDict().Clone());
+        return reply(base::Value(true));
+      }
+      if (!menu_bar_)
         return reply(base::Value(false));
       menu_bar_->Update((*args)[0].GetDict());
       return reply(base::Value(true));
@@ -768,10 +978,9 @@ struct HostWindow::MenuTarget {
   base::WeakPtr<content::WebContents> page;
   content::GlobalRenderFrameHostId frame;
   uint64_t lease = 0;
+  uint64_t gpui_focus_token = 0;
 };
 // A cached availability snapshot for the exact focus now. Never calls Rust.
-// GPUI's own fields have no queued edit bridge yet, so with GPUI focused the
-// editing selectors are unavailable and the model disables them.
 nncore::ShellMenuActions HostWindow::MenuActions() {
   nncore::ShellMenuActions actions;
   actions.event_flags = menu_event_flags_;
@@ -802,6 +1011,18 @@ nncore::ShellMenuActions HostWindow::MenuActions() {
     }
     break;
   }
+  if (!target.page && root_ && root_->HasFocus() && text_focus_token_ != 0 &&
+      root_->GetTextInputType() != ui::TEXT_INPUT_TYPE_NONE) {
+    target.gpui_focus_token = text_focus_token_;
+    const auto& input = root_->snapshot().input;
+    const bool has_selection = input.selection_start != input.selection_end;
+    const bool masked = input.type == NNCORE_GPUI_TEXT_INPUT_PASSWORD;
+    actions.available.insert(
+        {"selectAll:", "paste:", "pasteAsPlainText:", "undo:", "redo:",
+         "delete:"});
+    if (has_selection && !masked)
+      actions.available.insert({"cut:", "copy:"});
+  }
   actions.available.insert(
       {"performMiniaturize:", "performZoom:", "toggleFullScreen:"});
   actions.dispatch = base::BindRepeating(
@@ -828,6 +1049,13 @@ void HostWindow::RunMenuAction(const MenuTarget& target,
             : selector == "performZoom:"
                 ? NNCORE_GPUI_COMMAND_TOGGLE_MAXIMIZE
                 : NNCORE_GPUI_COMMAND_TOGGLE_FULLSCREEN);
+    return;
+  }
+  if (!target.page && target.gpui_focus_token != 0) {
+    if (root_ && root_->HasFocus() &&
+        text_focus_token_ == target.gpui_focus_token) {
+      root_->SendCommand(selector);
+    }
     return;
   }
   auto* page = target.page.get();
@@ -962,6 +1190,29 @@ bool HostWindow::Command(uint32_t command) {
     case NNCORE_GPUI_COMMAND_FOCUS_CONTENT:
       root_->RequestFocus();
       break;
+    case NNCORE_GPUI_COMMAND_START_MOVE:
+      if (!widget_->IsMoveLoopSupported())
+        return false;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<HostWindow> self) {
+                if (!self || self->detached_ || !self->widget_ ||
+                    !self->widget_->IsMoveLoopSupported())
+                  return;
+                gfx::Vector2d offset;
+                if (auto* screen = display::Screen::Get()) {
+                  offset = screen->GetCursorScreenPoint() -
+                           self->widget_->GetWindowBoundsInScreen().origin();
+                }
+                self->widget_->PrepareForMoveLoop(
+                    views::Widget::MoveLoopSource::kMouse);
+                self->widget_->RunMoveLoop(
+                    offset, views::Widget::MoveLoopSource::kMouse,
+                    views::Widget::MoveLoopEscapeBehavior::kDontHide);
+              },
+              weak_factory_.GetWeakPtr()));
+      return true;
     default:
       return false;
   }
@@ -1042,8 +1293,11 @@ void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
 }
 void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) {
   key_focus_.Invalidate();
-  if (!active && menu_bar_)
-    menu_bar_->Cancel();
+  if (!active) {
+    CancelSystemMenu();
+    if (menu_bar_)
+      menu_bar_->Cancel();
+  }
   Notify(NNCORE_GPUI_WINDOW_EVENT_STATE |
          (active ? NNCORE_GPUI_WINDOW_EVENT_FOCUS : 0));
 }

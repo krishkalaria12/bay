@@ -11,11 +11,15 @@
 #include "base/task/single_thread_task_runner.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/accelerators/accelerator_manager.h"
+#include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/event.h"
+#include "ui/gfx/font.h"
+#include "ui/gfx/range/range.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/menu_button.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/controls/menu/menu_runner.h"
@@ -24,6 +28,33 @@
 #include "ui/views/widget/widget.h"
 
 namespace bay::gpui {
+namespace {
+class BarButton final : public views::MenuButton {
+  METADATA_HEADER(BarButton, views::MenuButton)
+
+ public:
+  BarButton(PressedCallback callback, const std::u16string& text)
+      : views::MenuButton(std::move(callback), text) {}
+
+  void SetMnemonicUnderlined(std::optional<size_t> index) {
+    auto* text_label = label();
+    if (!text_label)
+      return;
+    const size_t length = text_label->GetText().size();
+    if (length == 0)
+      return;
+    text_label->SetTextStyleRange(gfx::Font::NORMAL, gfx::Range(0, length));
+    if (index && *index < length) {
+      text_label->SetTextStyleRange(gfx::Font::UNDERLINE,
+                                    gfx::Range(*index, *index + 1));
+    }
+  }
+};
+
+BEGIN_METADATA(BarButton)
+END_METADATA
+}  // namespace
+
 class NativeMenuBar::Adapter final : public views::MenuModelAdapter {
  public:
   Adapter(ui::MenuModel* model, NativeMenuBar& bar)
@@ -53,20 +84,23 @@ class NativeMenuBar::Adapter final : public views::MenuModelAdapter {
 
 struct NativeMenuBar::Entry {
   size_t index;
-  raw_ptr<views::MenuButton> button;
+  raw_ptr<BarButton> button;
   std::unique_ptr<Adapter> adapter;
   std::unique_ptr<views::MenuItemView> owned_menu;
   raw_ptr<views::MenuItemView> menu = nullptr;
   char16_t mnemonic = 0;
+  size_t mnemonic_index = std::u16string::npos;
 };
 
 NativeMenuBar::NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
-                           ActionFactory actions,
-                           Selection selected,
-                           SaveFocus save_focus)
+                             ActionFactory actions,
+                             Selection selected,
+                             SaveFocus save_focus,
+                             base::RepeatingClosure on_idle)
     : actions_(std::move(actions)),
       selected_(std::move(selected)),
-      save_focus_(std::move(save_focus)) {
+      save_focus_(std::move(save_focus)),
+      on_idle_(std::move(on_idle)) {
   SetLayoutManager(std::make_unique<views::BoxLayout>());
   GetViewAccessibility().SetRole(ax::mojom::Role::kMenuBar);
   GetViewAccessibility().SetName(u"Application menu");
@@ -84,18 +118,19 @@ NativeMenuBar::NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
     const auto title = model.GetLabelAt(i);
     // Titles are literal. Each menu's mnemonic is its first letter no
     // earlier menu took, so Alt+F opens File and Alt+E opens Edit.
-    for (const char16_t at : title) {
-      const auto letter = base::ToLowerASCII(at);
+    for (size_t pos = 0; pos < title.size(); ++pos) {
+      const auto letter = base::ToLowerASCII(title[pos]);
       if (letter < u'a' || letter > u'z' ||
           std::ranges::any_of(entries_, [letter](const auto& other) {
             return other->mnemonic == letter;
           }))
         continue;
       entry->mnemonic = letter;
+      entry->mnemonic_index = pos;
       break;
     }
     const size_t index = entries_.size();
-    entry->button = AddChildView(std::make_unique<views::MenuButton>(
+    entry->button = AddChildView(std::make_unique<BarButton>(
         base::BindRepeating(
             [](base::WeakPtr<NativeMenuBar> bar, size_t index,
                const ui::Event& event) {
@@ -146,10 +181,19 @@ bool NativeMenuBar::AcceleratorPressed(const ui::Accelerator& accelerator) {
 bool NativeMenuBar::tracking() const {
   return runner_ && runner_->IsRunning();
 }
+void NativeMenuBar::UpdateMnemonics() {
+  const bool show = !fullscreen_ && (entered_ || alt_down_ || tracking());
+  for (auto& entry : entries_) {
+    const bool has = show && entry->mnemonic_index != std::u16string::npos;
+    entry->button->SetMnemonicUnderlined(
+        has ? std::make_optional(entry->mnemonic_index) : std::nullopt);
+  }
+}
 void NativeMenuBar::Enter() {
   if (entered_ || entries_.empty())
     return;
   entered_ = true;
+  UpdateMnemonics();
   restore_focus_ = save_focus_.Run();
   GetFocusManager()->StoreFocusedView(false);
   navigation_.Select(0);
@@ -157,8 +201,10 @@ void NativeMenuBar::Enter() {
 }
 void NativeMenuBar::Leave() {
   navigation_.Reset();
-  if (std::exchange(entered_, false) && GetWidget() &&
-      GetWidget()->IsActive() &&
+  alt_down_ = false;
+  const bool was_entered = std::exchange(entered_, false);
+  UpdateMnemonics();
+  if (was_entered && GetWidget() && GetWidget()->IsActive() &&
       Contains(GetFocusManager()->GetFocusedView())) {
     GetFocusManager()->RestoreFocusedView();
     if (restore_focus_)
@@ -210,6 +256,7 @@ void NativeMenuBar::Open(size_t index, bool keyboard) {
              views::MenuRunner::SHOULD_SHOW_MNEMONICS;
   runner_ =
       std::make_unique<views::MenuRunner>(std::move(entry.owned_menu), flags);
+  UpdateMnemonics();
   runner_->RunMenuAt(GetWidget(), entry.button->button_controller(),
                      entry.button->GetBoundsInScreen(),
                      views::MenuAnchorPosition::kTopLeft,
@@ -256,15 +303,19 @@ void NativeMenuBar::Closed() {
             self->Leave();
             auto selection =
                 std::exchange(self->pending_selection_, std::nullopt);
-            if (!selection || !self->CanHandleAccelerators())
-              return;
-            // Restore the original focus before making a fresh cached
-            // availability snapshot. Its dispatcher revalidates that epoch.
-            self->model_->SetActions(self->actions_.Run());
-            if (!selection->selector.empty())
-              self->model_->DispatchSelection(*selection);
-            else
-              self->selected_.Run(std::move(*selection));
+            if (selection && self->CanHandleAccelerators()) {
+              // Restore the original focus before making a fresh cached
+              // availability snapshot. Its dispatcher revalidates that epoch.
+              self->model_->SetActions(self->actions_.Run());
+              if (!selection->selector.empty())
+                self->model_->DispatchSelection(*selection);
+              else
+                self->selected_.Run(std::move(*selection));
+            }
+            if (self && !self->tracking() && self->on_idle_) {
+              auto idle = self->on_idle_;
+              idle.Run();
+            }
           }, weak_factory_.GetWeakPtr()));
 }
 bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
@@ -282,10 +333,18 @@ bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
                                ui::EF_ALTGR_DOWN));
   if (event.key_code() == ui::VKEY_MENU) {
     if (down) {
-      navigation_.AltDown(!(flags & (ui::EF_CONTROL_DOWN | ui::EF_COMMAND_DOWN |
-                                    ui::EF_SHIFT_DOWN | ui::EF_ALTGR_DOWN)),
-                          event.is_repeat());
+      const bool solo = !(flags & (ui::EF_CONTROL_DOWN | ui::EF_COMMAND_DOWN |
+                                   ui::EF_SHIFT_DOWN | ui::EF_ALTGR_DOWN));
+      navigation_.AltDown(solo, event.is_repeat());
+      if (solo && !alt_down_) {
+        alt_down_ = true;
+        UpdateMnemonics();
+      }
       return false;
+    }
+    if (alt_down_) {
+      alt_down_ = false;
+      UpdateMnemonics();
     }
     if (navigation_.AltUp() && !fullscreen_) {
       entered_ ? Leave() : Enter();

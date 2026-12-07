@@ -120,6 +120,8 @@ pub enum HostedWindowCommand {
     TextInputStateChanged(TextInputStateChange),
     ImePosition(Bounds<Pixels>),
     Decorations(WindowDecorations),
+    StartWindowMove,
+    ShowWindowMenu(Point<Pixels>),
 }
 
 /// Borrowed Chromium/OS resources and scheduling supplied by the host adapter.
@@ -779,6 +781,13 @@ impl PlatformWindow for HostedWindow {
     }
     fn toggle_fullscreen(&self) {
         self.0.command(HostedWindowCommand::ToggleFullscreen);
+    }
+    fn start_window_move(&self) {
+        self.0.command(HostedWindowCommand::StartWindowMove);
+    }
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.0
+            .command(HostedWindowCommand::ShowWindowMenu(position));
     }
     fn set_title(&mut self, title: &str) {
         self.0.title.replace(title.to_owned());

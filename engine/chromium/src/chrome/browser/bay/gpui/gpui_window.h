@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -11,6 +12,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/values.h"
 #include "bay/core/nn_shell_menu_types.h"
 #include "bay/core/public/nncore_gpui_host.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
@@ -31,7 +33,11 @@ class KeyEvent;
 class EventSource;
 }  // namespace ui
 namespace views {
+class MenuRunner;
 class Widget;
+}
+namespace ui {
+class SimpleMenuModel;
 }
 namespace bay {
 class HostSession;
@@ -83,8 +89,8 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   bool UnmountPage(uint64_t lease);
   bool live() const { return !!widget_; }
   bool Matches(BrowserWindowInterface* browser) const;
-  std::optional<std::string> MenuService(const std::string& method,
-                                        const std::string& args);
+  std::optional<std::string> WindowService(const std::string& method,
+                                           const std::string& args);
   const std::string& id() const { return id_; }
   HostSession* session() const { return session_.get(); }
   const nncore_gpui_window_delegate& delegate() const { return delegate_; }
@@ -115,7 +121,13 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void MenuChosen(const std::string& generation,
                   nncore::ShellMenuSelection selection);
   base::OnceClosure SaveMenuFocus();
+  void InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
+                      const std::string& generation);
+  void FlushPendingMenuBar();
   void RemoveMenuBar();
+  void ShowSystemMenu(float x, float y);
+  void CancelSystemMenu();
+  void ApplyCaption();
   void LayoutContent();
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
@@ -134,10 +146,19 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   base::WeakPtr<BrowserWindowInterface> close_target_;
   gfx::Size minimum_size_;
   raw_ptr<views::Widget> widget_ = nullptr;
+  struct PendingMenuBar {
+    std::vector<nncore::ShellMenuItem> items;
+    std::string generation;
+    std::vector<base::DictValue> updates;
+  };
   raw_ptr<InputView> root_ = nullptr;
   raw_ptr<NativeMenuBar> menu_bar_ = nullptr;
   std::string menu_generation_;
+  std::optional<PendingMenuBar> pending_menu_bar_;
   int menu_event_flags_ = 0;
+  std::optional<base::DictValue> caption_;
+  std::unique_ptr<ui::SimpleMenuModel> system_menu_model_;
+  std::unique_ptr<views::MenuRunner> system_menu_runner_;
   raw_ptr<ui::EventSource> event_source_ = nullptr;
   raw_ptr<ui::Compositor> observing_compositor_ = nullptr;
   std::unique_ptr<HostSession> session_;

@@ -81,7 +81,7 @@ void Service(void* host,
     return;
   }
   if (native && Text(module) == "BayShell") {
-    if (auto result = native->MenuService(Text(method), Text(args))) {
+    if (auto result = native->WindowService(Text(method), Text(args))) {
       owner.Complete(token, *result);
       return;
     }

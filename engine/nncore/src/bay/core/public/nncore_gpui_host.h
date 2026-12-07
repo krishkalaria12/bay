@@ -223,6 +223,9 @@ enum {
   NNCORE_GPUI_IME_REPLACE = 2,
   NNCORE_GPUI_IME_MARK = 3,
   NNCORE_GPUI_IME_UNMARK = 4,
+  // Standard editing command ("cut:", "copy:", "paste:", "delete:",
+  // "selectAll:", "undo:", "redo:") in `text`, validated by focus_token.
+  NNCORE_GPUI_IME_COMMAND = 5,
 };
 typedef struct nncore_gpui_ime_edit {
   uint32_t struct_size;
@@ -404,6 +407,8 @@ enum {
   NNCORE_GPUI_COMMAND_TOGGLE_ON_TOP = 6,
   // Keyboard focus to GPUI's content, away from any page.
   NNCORE_GPUI_COMMAND_FOCUS_CONTENT = 7,
+  // Interactive OS window drag-move loop (Aero Snap / X11 / Wayland).
+  NNCORE_GPUI_COMMAND_START_MOVE = 8,
 };
 
 enum {
