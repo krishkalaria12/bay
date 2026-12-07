@@ -1,7 +1,7 @@
 // Exercise layer lookup and freshness failures without touching the shared Chromium tree.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,7 +14,7 @@ test("layers and stale framework", () => {
     .filter((line) => line.startsWith("layer "))
     .map((line) => line.trim().split(/\s+/)[2]);
 
-  for (const layer of layers) assert.ok(statSync(path.join(ROOT, layer, "apply.sh")).isFile(), layer);
+  for (const layer of layers) assert.ok(statSync(path.join(ROOT, layer, "apply.py")).isFile(), layer);
   const root = mkdtempSync(path.join(tmpdir(), "bay-engine-fresh-test-"));
 
   try {
@@ -23,10 +23,9 @@ test("layers and stale framework", () => {
     copyFileSync(path.join(ROOT, "scripts/lib/engine-fresh.sh"), helper);
 
     for (const layer of layers) {
-      const apply = path.join(root, layer, "apply.sh");
+      const apply = path.join(root, layer, "apply.py");
       mkdirSync(path.dirname(apply), { recursive: true });
-      writeFileSync(apply, '#!/bin/sh\n[ "$1" = --check ] && [ ! -f "$0.fail" ]\n');
-      chmodSync(apply, 0o755);
+      writeFileSync(apply, 'import pathlib, sys\nsys.exit(0 if sys.argv[1:] == ["--check"] and not pathlib.Path(__file__ + ".fail").exists() else 1)\n');
     }
 
     const source = path.join(root, "chromium");
@@ -48,7 +47,7 @@ test("layers and stale framework", () => {
     assert.equal(check().status, 0);
 
     for (const layer of layers) {
-      const marker = path.join(root, layer, "apply.sh.fail");
+      const marker = path.join(root, layer, "apply.py.fail");
       writeFileSync(marker, "");
       const result = check();
       assert.notEqual(result.status, 0);
