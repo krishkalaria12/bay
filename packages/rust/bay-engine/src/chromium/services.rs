@@ -35,6 +35,37 @@ pub fn call(
         Box::new(move |result| defer(move || done(result))),
     );
 }
+/// Calls through the captured window's session. Missing or closed parents cancel the request;
+/// they never route through the coordinator or another window.
+pub fn call_parented(
+    parent: Option<super::shell::ChromeWindow>,
+    module: &str,
+    method: &str,
+    args: &Value,
+    done: impl FnOnce(Result<Value, String>) + 'static,
+) {
+    let Some(parent) = parent.filter(|window| window.is_live()) else {
+        defer(move || done(Err("parent window closed".into())));
+        return;
+    };
+    invoke(
+        parent.native(),
+        module,
+        method,
+        args,
+        Box::new(move |answer| {
+            // The native host cancels pending replies on detach. A successful reply may
+            // already be queued when it closes, so check the same parent again on delivery.
+            defer(move || {
+                done(if parent.is_live() {
+                    answer
+                } else {
+                    Err("parent window closed".into())
+                });
+            });
+        }),
+    );
+}
 /// Synchronous; never spins a nested loop or waits for an asynchronous answer.
 pub fn ask(module: &str, method: &str, args: &Value) -> Result<Value, String> {
     let result = Rc::new(RefCell::new(None));

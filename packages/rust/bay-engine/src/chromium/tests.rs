@@ -252,3 +252,235 @@ fn detached_handles_release_their_reference_after_the_host_table_is_uninstalled(
     unsafe { delegate.detached.unwrap()(delegate.context) };
     assert_eq!(WINDOW_RELEASED.with(Cell::get), 1);
 }
+
+// Service parents use independent opaque handles so switching or reopening windows cannot
+// accidentally pass when a request is routed to a different window.
+type ServiceCall = (*mut ffi::Window, String, String, serde_json::Value);
+thread_local! {
+    static SERVICE_CALLS: RefCell<Vec<ServiceCall>> = const { RefCell::new(Vec::new()) };
+    static SERVICE_WINDOWS: RefCell<Vec<(usize, ffi::WindowDelegate)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_SERVICE_WINDOW: Cell<usize> = const { Cell::new(100) };
+}
+unsafe extern "C" fn create_service_window(
+    _: *mut c_void,
+    _: *const ffi::WindowParams,
+    delegate: *const ffi::WindowDelegate,
+) -> *mut ffi::Window {
+    let id = NEXT_SERVICE_WINDOW.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    });
+    SERVICE_WINDOWS.with_borrow_mut(|windows| windows.push((id, unsafe { *delegate })));
+    std::ptr::without_provenance_mut(id)
+}
+unsafe extern "C" fn record_parented_service(
+    host: *mut c_void,
+    window: *mut ffi::Window,
+    module: ffi::Str,
+    method: ffi::Str,
+    args: ffi::Str,
+    done: ffi::ReplyFn,
+    context: *mut c_void,
+) {
+    SERVICE_CALLS.with_borrow_mut(|calls| {
+        calls.push((
+            window,
+            unsafe { module.to_string() },
+            unsafe { method.to_string() },
+            serde_json::from_str(&unsafe { args.to_string() }).unwrap(),
+        ));
+    });
+    unsafe { invoke(host, window, module, method, args, done, context) };
+}
+fn setup_service_parents() {
+    setup();
+    SERVICE_CALLS.with_borrow_mut(Vec::clear);
+    assert!(SERVICE_WINDOWS.with_borrow(Vec::is_empty));
+    WINDOW_RELEASED.set(0);
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_service_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+        api.service_invoke = Some(record_parented_service);
+    });
+}
+fn detach_service_window(window: &shell::ChromeWindow) {
+    let delegate = SERVICE_WINDOWS.with_borrow_mut(|windows| {
+        let index = windows
+            .iter()
+            .position(|(id, _)| *id == window.native().addr())
+            .unwrap();
+        windows.remove(index).1
+    });
+    unsafe { delegate.detached.unwrap()(delegate.context) };
+}
+#[test]
+fn ui_services_pass_the_originating_window_while_global_services_use_coordinator() {
+    setup_service_parents();
+    let origin = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    let other = shell::ChromeWindow::make("other", "", false, false).unwrap();
+    let count = Rc::new(Cell::new(0));
+    for (module, method, args) in [
+        (
+            "BayShell",
+            "confirm",
+            serde_json::json!([{"title":"Confirm"}]),
+        ),
+        (
+            "BayShell",
+            "prompt",
+            serde_json::json!([{"title":"Prompt"}]),
+        ),
+        ("BayShell", "pickFiles", serde_json::json!([])),
+        ("BaySharedFolders", "pick", serde_json::json!([])),
+        ("BayExtensions", "chooseFolder", serde_json::json!([])),
+        (
+            "BayImport",
+            "chooseImportFile",
+            serde_json::json!(["bookmarksHTML"]),
+        ),
+    ] {
+        let count = count.clone();
+        services::call_parented(Some(origin.clone()), module, method, &args, move |answer| {
+            assert!(answer.is_ok());
+            count.set(count.get() + 1);
+        });
+        SERVICE_CALLS.with_borrow(|calls| {
+            let call = calls.last().unwrap();
+            assert_eq!(call, &(origin.native(), module.into(), method.into(), args));
+            assert_ne!(call.0, other.native());
+        });
+    }
+    services::call("BayImport", "writeImported", &serde_json::json!([]), |_| {});
+    services::ask("BayCEF", "systemState", &serde_json::json!([])).unwrap();
+    SERVICE_CALLS.with_borrow(|calls| assert!(calls[6..].iter().all(|call| call.0.is_null())));
+    assert_eq!(count.get(), 0);
+    drain(true);
+    assert_eq!(count.get(), 6);
+    detach_service_window(&origin);
+    detach_service_window(&other);
+    drop((origin, other));
+    assert_eq!(WINDOW_RELEASED.get(), 2);
+    uninstall();
+}
+#[test]
+fn missing_or_detached_service_parent_cancels_once_without_invoking_coordinator() {
+    setup_service_parents();
+    let parent = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    detach_service_window(&parent);
+    let count = Rc::new(Cell::new(0));
+    for parent in [None, Some(parent)] {
+        let count = count.clone();
+        services::call_parented(
+            parent,
+            "BayShell",
+            "pickFiles",
+            &serde_json::json!([]),
+            move |answer| {
+                assert_eq!(answer, Err("parent window closed".into()));
+                count.set(count.get() + 1);
+            },
+        );
+    }
+    assert!(SERVICE_CALLS.with_borrow(Vec::is_empty));
+    drain(true);
+    drain(true);
+    assert_eq!(count.get(), 2);
+    assert_eq!(WINDOW_RELEASED.get(), 1);
+    uninstall();
+}
+#[test]
+fn parent_close_cancels_pending_service_and_releases_callback_and_window_once() {
+    setup_service_parents();
+    let parent = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    let count = Rc::new(Cell::new(0));
+    let called = count.clone();
+    let lifetime = Rc::new(());
+    let captured = lifetime.clone();
+    services::call_parented(
+        Some(parent.clone()),
+        "BayShell",
+        "later",
+        &serde_json::json!([]),
+        move |answer| {
+            assert_eq!(answer, Err("parent window closed".into()));
+            called.set(called.get() + 1);
+            drop(captured);
+        },
+    );
+    detach_service_window(&parent);
+    drop(parent);
+    assert_eq!(WINDOW_RELEASED.get(), 0);
+    // The native host takes the reply token before cancellation. A late completion finds no token.
+    let (done, context) = PENDING.with_borrow_mut(Option::take).unwrap();
+    unsafe {
+        done(
+            context,
+            ffi::Str::new(r#"{"error":{"code":"cancelled","message":"Window closed"}}"#),
+        )
+    };
+    assert!(PENDING.with_borrow(Option::is_none));
+    assert_eq!(Rc::strong_count(&lifetime), 2);
+    drain(true);
+    drain(true);
+    assert_eq!(count.get(), 1);
+    assert_eq!(Rc::strong_count(&lifetime), 1);
+    assert_eq!(WINDOW_RELEASED.get(), 1);
+    uninstall();
+}
+#[test]
+fn successful_reply_queued_before_parent_closure_cannot_retarget_reopened_window() {
+    setup_service_parents();
+    let parent = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    let native = parent.native();
+    let result = Rc::new(RefCell::new(None));
+    let answer = result.clone();
+    services::call_parented(
+        Some(parent.clone()),
+        "BayShell",
+        "prompt",
+        &serde_json::json!([]),
+        move |value| {
+            *answer.borrow_mut() = Some(value);
+        },
+    );
+    detach_service_window(&parent);
+    drop(parent);
+    let replacement = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    assert_ne!(native, replacement.native());
+    drain(true);
+    assert_eq!(*result.borrow(), Some(Err("parent window closed".into())));
+    SERVICE_CALLS.with_borrow(|calls| {
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, native);
+    });
+    detach_service_window(&replacement);
+    drop(replacement);
+    assert_eq!(WINDOW_RELEASED.get(), 2);
+    uninstall();
+}
+#[test]
+fn discarded_parented_delivery_releases_captured_callback_and_native_parent() {
+    setup_service_parents();
+    let parent = shell::ChromeWindow::make("origin", "", false, false).unwrap();
+    let lifetime = Rc::new(());
+    let captured = lifetime.clone();
+    services::call_parented(
+        Some(parent.clone()),
+        "BayShell",
+        "prompt",
+        &serde_json::json!([]),
+        move |_| {
+            drop(captured);
+            panic!("shutdown must discard the queued delivery");
+        },
+    );
+    detach_service_window(&parent);
+    drop(parent);
+    drain(false);
+    assert_eq!(Rc::strong_count(&lifetime), 1);
+    assert_eq!(WINDOW_RELEASED.get(), 1);
+    uninstall();
+}
