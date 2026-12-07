@@ -154,6 +154,7 @@ impl BrowserWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|view, _| {
+            crate::caption::forget(&view.id);
             if view.switcher.is_some() {
                 switcher::capture(false);
             }
@@ -1118,6 +1119,35 @@ impl Render for BrowserWindow {
         };
         let panel_room = if fullscreen_page { 0. } else { panel_room };
         let viewport = window.viewport_size();
+        let viewport_width = f32::from(viewport.width);
+        let caption_layout = crate::caption::layout();
+        let page_corner_left = !tab_layout_top && address_in_sidebar && (right || !sidebar_open);
+        let page_corner_right = !tab_layout_top && address_in_sidebar && (!right || !sidebar_open);
+        let caption_bar = !fullscreen_page
+            && !small
+            && !caption_layout.is_empty()
+            && ((page_corner_left && !caption_layout.left.is_empty())
+                || (page_corner_right && !caption_layout.right.is_empty()));
+        let caption_revealed = caption_bar && crate::caption::revealed(&self.id);
+        let caption_height = if small {
+            crate::little_bay::BAR_HEIGHT
+        } else if tab_layout_top && w_sidebar_open {
+            layout::TOP_STRIP_HEIGHT
+        } else {
+            layout::CARD_TOP + card::TOOLBAR_HEIGHT
+        };
+        let caption_center = if small {
+            crate::little_bay::BAR_HEIGHT / 2.
+        } else if tab_layout_top && w_sidebar_open {
+            layout::TOP_STRIP_HEIGHT / 2.
+        } else {
+            layout::CARD_TOP + card::TOOLBAR_HEIGHT / 2.
+        };
+        let caption_bar_height = if caption_revealed {
+            caption_height
+        } else {
+            layout::CARD_TOP
+        };
         let (top, bottom, end) = if fullscreen_page {
             (0., 0., 0.)
         } else if small {
@@ -1130,9 +1160,32 @@ impl Render for BrowserWindow {
                 layout::CARD_INSET,
                 layout::CARD_INSET,
             )
+        } else if caption_bar {
+            (caption_bar_height, layout::CARD_INSET, layout::CARD_INSET)
         } else {
             (layout::CARD_TOP, layout::CARD_INSET, layout::CARD_INSET)
         };
+        let caption_buttons = (!fullscreen_page)
+            .then(|| {
+                let shell = self.shell.clone();
+                let window_id = self.id.clone();
+                crate::caption::render_buttons(
+                    &self.id,
+                    &theme,
+                    viewport_width,
+                    caption_height,
+                    caption_center,
+                    if caption_bar { caption_bar_height } else { 0. },
+                    caption_bar && !caption_revealed,
+                    window,
+                    move |_, cx| {
+                        shell.update(cx, |shell, cx| {
+                            crate::commands::run_for_window(shell, &window_id, "closeWindow", cx);
+                        });
+                    },
+                )
+            })
+            .flatten();
         let card_layout = CardLayout {
             width: (f32::from(viewport.width) - slot - end - panel_room).max(0.),
             height: (f32::from(viewport.height) - top - bottom).max(0.),
@@ -1243,7 +1296,6 @@ impl Render for BrowserWindow {
         let card = card::render(self, &theme, &card_layout, window, cx);
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
-        let viewport_width = f32::from(viewport.width);
         let hover_card = if sidebar_open || (can_peek && self.peek_out) {
             let edge = if sidebar_open { 0. } else { 6. };
             let left = if right {
@@ -1385,12 +1437,48 @@ impl Render for BrowserWindow {
                             .left_0()
                             .right_0()
                             .h(px(layout::CARD_TOP))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move()
-                            }),
+                            .on_mouse_down(MouseButton::Left, |event, window, _| {
+                                if event.click_count == 2 {
+                                    window.zoom_window();
+                                } else {
+                                    window.start_window_move();
+                                }
+                            })
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                crate::caption::on_titlebar_right_click,
+                            ),
                     )
                 },
             )
+            .when(caption_bar, |root| {
+                root.child(
+                    div()
+                        .id("caption-drag-bar")
+                        .absolute()
+                        .top_0()
+                        .h(px(caption_bar_height))
+                        .left(px(if sidebar_open && !right {
+                            sidebar_width
+                        } else {
+                            0.
+                        }))
+                        .right(px(if sidebar_open && right {
+                            sidebar_width
+                        } else {
+                            0.
+                        }))
+                        .on_mouse_down(MouseButton::Left, |event, window, _| {
+                            if event.click_count == 2 {
+                                window.zoom_window();
+                            } else {
+                                window.start_window_move();
+                            }
+                        })
+                        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click),
+                )
+            })
+            .children(caption_buttons)
             .children(self.space_panel.clone())
             .children(self.bookmark_dialog.clone().inspect(|dialog| {
                 dialog.update(cx, |d, _| {
@@ -1552,7 +1640,7 @@ impl Render for BrowserWindow {
                         .value("showSidebarOnOption")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(true);
-                    if !can_peek || !option_shows {
+                    if !cfg!(target_os = "macos") || !can_peek || !option_shows {
                         return;
                     }
                     let only_option = event.modifiers.alt

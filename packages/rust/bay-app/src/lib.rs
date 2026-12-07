@@ -10,6 +10,7 @@ mod ask;
 mod bench;
 mod boosts;
 mod calendar;
+mod caption;
 mod capture;
 mod card;
 mod change_probe;

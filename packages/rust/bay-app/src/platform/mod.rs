@@ -81,7 +81,7 @@ pub(crate) use macos::*;
     all(target_os = "macos", feature = "chromium-host-tests"),
     allow(dead_code, unused_imports)
 )]
-mod chromium;
+pub(crate) mod chromium;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use chromium::*;
 

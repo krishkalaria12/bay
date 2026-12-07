@@ -46,7 +46,6 @@ actions!(
 pub(crate) const FIELD_TOP: f32 = 48.;
 const BUTTON: f32 = 30.;
 const LIGHTS_Y: f32 = 26.75;
-const TOGGLE_X: f32 = 70.75 + 27.;
 const NAV_GAP: f32 = 5.;
 const EDGE: f32 = 7.;
 const FOOTER: f32 = 41.;
@@ -289,6 +288,7 @@ pub fn render(
                         window.start_window_move();
                     }
                 })
+                .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
                 .children(header_el)
                 .children(field_el),
         )
@@ -362,10 +362,19 @@ fn header_tools(
         (live, has_page, tab, history)
     };
     let top = LIGHTS_Y - BUTTON / 2.;
-    let toggle_x = if right { EDGE + BUTTON / 2. } else { TOGGLE_X };
+    let room = crate::caption::room();
+    let leading = if right {
+        EDGE + BUTTON / 2.
+    } else if room.left > 0. {
+        room.left + 27.
+    } else {
+        EDGE + BUTTON / 2.
+    };
+    let trailing_room = if right { room.right } else { 0. };
+    let toggle_x = leading;
     let nav_width = 3. * BUTTON + 2. * NAV_GAP;
     let mut out = Vec::new();
-    if width >= toggle_x + BUTTON / 2. + NAV_GAP + nav_width + EDGE {
+    if width >= toggle_x + BUTTON / 2. + NAV_GAP + nav_width + EDGE + trailing_room {
         let (shell, w) = (view.shell.clone(), view.id.clone());
         out.push(
             tool_button(
@@ -480,7 +489,7 @@ fn header_tools(
         div()
             .absolute()
             .top(px(top))
-            .right(px(EDGE))
+            .right(px(EDGE + trailing_room))
             .flex()
             .gap(px(NAV_GAP))
             .child(command(

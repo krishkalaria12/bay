@@ -7,8 +7,15 @@ use std::{
     rc::{Rc, Weak},
 };
 
+type EditHandler = Rc<dyn Fn(AnyWindowHandle, FocusId, String)>;
+
 thread_local! {
     static WINDOWS: RefCell<HashMap<AnyWindowHandle, Weak<Adapter>>> = RefCell::new(HashMap::new());
+    static EDIT_HANDLER: RefCell<Option<EditHandler>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn set_edit_handler(handler: impl Fn(AnyWindowHandle, FocusId, String) + 'static) {
+    EDIT_HANDLER.with_borrow_mut(|slot| *slot = Some(Rc::new(handler)));
 }
 
 #[derive(Default)]
@@ -329,11 +336,23 @@ impl HostedWindowHost for Adapter {
                 self.chrome.set_title(&title);
                 return Ok(());
             }
-            HostedWindowCommand::SetBackground(WindowBackgroundAppearance::Transparent) => {
+            HostedWindowCommand::SetBackground(_) => {
                 return Ok(());
             }
-            HostedWindowCommand::SetBackground(_) => {
-                anyhow::bail!("hosted overlay requires transparent background")
+            HostedWindowCommand::StartWindowMove => ffi::COMMAND_START_MOVE,
+            HostedWindowCommand::ShowWindowMenu(position) => {
+                let chrome = self.chrome.clone();
+                let args = serde_json::json!([f32::from(position.x), f32::from(position.y)]);
+                engine::defer(move || {
+                    engine::services::call_parented(
+                        Some(chrome),
+                        "BayShell",
+                        "showWindowMenu",
+                        &args,
+                        |_| {},
+                    );
+                });
+                return Ok(());
             }
             HostedWindowCommand::FocusNativeView(Some(view)) => {
                 let page = self
@@ -620,6 +639,16 @@ impl shell::WindowListener for Adapter {
         }
         let focus = snapshot.focus;
         drop(snapshot);
+        if edit.kind == ffi::IME_COMMAND {
+            if let (Some(window), Some(focus)) = (self.registration.get(), focus) {
+                self.applied_edit.set(edit.serial);
+                let handler = EDIT_HANDLER.with_borrow(Clone::clone);
+                if let Some(handler) = handler {
+                    handler(window, focus, edit.text);
+                }
+            }
+            return;
+        }
         let Some(handle) = self.handle() else {
             return;
         };

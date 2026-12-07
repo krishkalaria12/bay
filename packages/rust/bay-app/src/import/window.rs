@@ -144,7 +144,19 @@ impl Render for ImportWindow {
             Step::Done => self.done(&theme, cx),
         };
         let error = self.flow.read(cx).error.clone();
+        let caption_buttons = crate::caption::render_buttons(
+            "import",
+            &theme,
+            f32::from(window.viewport_size().width),
+            40.,
+            20.,
+            0.,
+            false,
+            window,
+            |window, _| window.remove_window(),
+        );
         div()
+            .relative()
             .size_full()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter"
@@ -203,6 +215,27 @@ impl Render for ImportWindow {
                         .children(footer),
                 )
             })
+            .child(
+                div()
+                    .id("import-drag-bar")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(40.))
+                    .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
+                        if event.click_count == 2 {
+                            window.zoom_window();
+                        } else {
+                            window.start_window_move();
+                        }
+                    })
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        crate::caption::on_titlebar_right_click,
+                    ),
+            )
+            .children(caption_buttons)
     }
 }
 

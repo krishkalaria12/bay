@@ -32,6 +32,28 @@ const LIGHTS_ROOM: f32 = 78.;
 const DOWNLOADS_BOX: f32 = 34.;
 pub const LIGHTS_CENTER: (f64, f64) = (20.75, 20.75);
 
+fn leading_room(floating: bool) -> f32 {
+    if floating {
+        return 8.;
+    }
+    let room = crate::caption::room();
+    if cfg!(target_os = "macos") {
+        LIGHTS_ROOM + 8.
+    } else if room.left > 0. {
+        room.left + 8.
+    } else {
+        8.
+    }
+}
+
+fn trailing_caption_room(floating: bool) -> f32 {
+    if floating {
+        0.
+    } else {
+        crate::caption::room().right
+    }
+}
+
 thread_local! { static FLOATING: Cell<bool> = const { Cell::new(false) }; }
 
 pub fn render(
@@ -70,9 +92,11 @@ fn render_in(
 ) -> AnyElement {
     drag::tick(view, window, cx);
     let previous = FLOATING.replace(floating);
-    let left = if floating { 8. } else { LIGHTS_ROOM + 8. };
+    let left = leading_room(floating);
     let flare = if floating { 0. } else { 15. };
-    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.);
+    let caption_right = trailing_caption_room(floating);
+    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.)
+        + caption_right;
     let page_width = (width - left - right).max(1.);
     view.motion.page_width = page_width + flare * 2.;
     let items = page_items(view, theme, None, width, window, cx);
@@ -148,6 +172,7 @@ fn render_in(
                 window.start_window_move();
             }
         })
+        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
         .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
         .child(
             div()
@@ -155,7 +180,11 @@ fn render_in(
                 .absolute()
                 .left(px(left - flare))
                 .right(px((right - flare).max(
-                    indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 8.,
+                    indicator_width(view, theme, window, cx)
+                        + 2.
+                        + DOWNLOADS_BOX
+                        + 8.
+                        + caption_right,
                 )))
                 .top_0()
                 .bottom_0()
@@ -164,7 +193,7 @@ fn render_in(
         .child(
             div()
                 .absolute()
-                .right(px(8.))
+                .right(px(8. + caption_right))
                 .top(px(STRIP_MID - 17.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(controls),
@@ -189,8 +218,10 @@ fn page_items(
             b.active_tab_id(&view.id, space).unwrap_or_default(),
         )
     };
-    let left = if FLOATING.get() { 8. } else { LIGHTS_ROOM + 8. };
-    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.);
+    let floating = FLOATING.get();
+    let left = leading_room(floating);
+    let right = (indicator_width(view, theme, window, cx) + 2. + DOWNLOADS_BOX + 14.).max(84.)
+        + trailing_caption_room(floating);
     let page_width = (width - left - right).max(0.);
     let pinned: Vec<String> = entries
         .iter()

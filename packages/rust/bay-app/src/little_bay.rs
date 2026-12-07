@@ -383,6 +383,15 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             })
         }
     });
+    let room = crate::caption::room();
+    let field_left = if cfg!(target_os = "macos") {
+        FIELD_LEFT
+    } else if room.left > 0. {
+        room.left + INSET
+    } else {
+        INSET
+    };
+    let trailing_room = room.right;
     div()
         .absolute()
         .top_0()
@@ -396,11 +405,12 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                 window.start_window_move();
             }
         })
+        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
         .child(
             div()
                 .absolute()
-                .left(px(FIELD_LEFT))
-                .right(px(INSET + 2. * BUTTON + 8.))
+                .left(px(field_left))
+                .right(px(INSET + trailing_room + 2. * BUTTON + 8.))
                 .top(px((BAR_HEIGHT - FIELD_HEIGHT) / 2.))
                 .h(px(FIELD_HEIGHT))
                 .when(tab.is_some(), |d| d.child(field)),
@@ -408,7 +418,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         .child(
             div()
                 .absolute()
-                .right(px(INSET))
+                .right(px(INSET + trailing_room))
                 .top(px((BAR_HEIGHT - BUTTON) / 2.))
                 .flex()
                 .gap(px(2.))

@@ -73,3 +73,47 @@ pub fn group_color(name: &str) -> Option<u32> {
         .find(|(id, _, _)| *id == name)
         .map(|(_, _, hex)| *hex)
 }
+
+/// Platform UI sans-serif family.
+#[allow(dead_code)]
+pub const fn ui_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        ".AppleSystemUIFont"
+    } else if cfg!(target_os = "windows") {
+        "Segoe UI"
+    } else {
+        "sans-serif"
+    }
+}
+
+/// Platform monospace family.
+#[allow(dead_code)]
+pub const fn mono_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "monospace"
+    }
+}
+
+/// Picks the macOS or Windows/Linux shortcut hint string at compile time.
+#[allow(dead_code)]
+pub const fn hint(mac: &'static str, desktop: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        desktop
+    }
+}
+
+/// Picks the macOS (`cmd-…`) or Windows/Linux (`ctrl-…`) GPUI keybinding string.
+#[allow(dead_code)]
+pub const fn key_spec(mac: &'static str, desktop: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        desktop
+    }
+}

@@ -160,11 +160,6 @@ pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
 
 /// Runs in a captured owning window, as a native window's own menu bar does. A closed origin runs nothing; it never
 /// resolves to the focused or front window. A Little Bay origin keeps its usual routing to the main window.
-#[cfg(any(
-    target_os = "windows",
-    target_os = "linux",
-    feature = "chromium-host-tests"
-))]
 pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::App) {
     if shell.store.windows.contains_key(window) {
         run_in(shell, id, Some(window), cx);

@@ -1249,6 +1249,17 @@ impl Render for SettingsWindow {
                 .track_focus(&self.modal_focus)
                 .child(top)
         });
+        let caption_buttons = crate::caption::render_buttons(
+            "settings",
+            &theme,
+            f32::from(window.viewport_size().width),
+            TOOLBAR_HEIGHT,
+            TOOLBAR_HEIGHT / 2.,
+            0.,
+            false,
+            window,
+            |window, _| window.remove_window(),
+        );
         div()
             .track_focus(&self.focus)
             .relative()
@@ -1293,9 +1304,21 @@ impl Render for SettingsWindow {
                             .h(px(TOOLBAR_HEIGHT))
                             .flex_none()
                             .px(px(14.))
+                            .pr(px(14. + crate::caption::room().right))
                             .flex()
                             .items_center()
                             .gap(px(12.))
+                            .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
+                                if event.click_count == 2 {
+                                    window.zoom_window();
+                                } else {
+                                    window.start_window_move();
+                                }
+                            })
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                crate::caption::on_titlebar_right_click,
+                            )
                             .child(self.back_forward(&theme, cx))
                             .child(
                                 div()
@@ -1331,6 +1354,7 @@ impl Render for SettingsWindow {
                             ),
                     ),
             )
+            .children(caption_buttons)
             .children(modal_layers)
             .children(modal)
     }

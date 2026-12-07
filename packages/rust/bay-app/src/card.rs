@@ -32,6 +32,7 @@ pub struct ToolbarGeometry {
     pub toolbar: bool,
     pub sidebar_button: Option<f32>,
     pub sidebar_button_end: bool,
+    pub caption_room: f32,
     pub back: f32,
     pub forward: f32,
     pub reload: f32,
@@ -58,8 +59,19 @@ impl CardLayout {
         let strip = self.tab_layout_top && self.sidebar_open;
         let clear_lights =
             leading && !self.tab_layout_top && !strip && (!self.sidebar_open || self.sidebar_right);
+        let caption_end = trailing && !strip && (!self.sidebar_open || !self.sidebar_right);
+        let room = crate::caption::room();
         let offset = if clear_lights {
-            TRAFFIC_LIGHTS_OFFSET
+            if cfg!(target_os = "macos") {
+                TRAFFIC_LIGHTS_OFFSET
+            } else {
+                (room.left - layout::CARD_INSET).max(0.)
+            }
+        } else {
+            0.
+        };
+        let caption_room = if caption_end {
+            (room.right - layout::CARD_INSET).max(0.)
         } else {
             0.
         };
@@ -68,14 +80,11 @@ impl CardLayout {
                 toolbar: false,
                 sidebar_button: None,
                 sidebar_button_end: false,
+                caption_room,
                 back: 21.,
                 forward: 21.,
                 reload: 21.,
-                url_left: if clear_lights {
-                    TRAFFIC_LIGHTS_OFFSET
-                } else {
-                    8.
-                },
+                url_left: if clear_lights { offset.max(8.) } else { 8. },
             };
         }
         let [c0, c1, c2, c3] = ICON_CENTERS;
@@ -85,6 +94,7 @@ impl CardLayout {
             toolbar: true,
             sidebar_button: button.then_some(offset + c0),
             sidebar_button_end: trailing && self.sidebar_right,
+            caption_room,
             back: offset + c1 - shift,
             forward: offset + c2 - shift,
             reload: offset + c3 - shift,
@@ -694,11 +704,12 @@ fn toolbar_bar(
         tab.id.clone(),
     );
     let url_for_bar = tab.url.clone();
-    let end = if g.sidebar_button_end {
-        TOOLBAR_BUTTON + 2.
-    } else {
-        0.
-    };
+    let end = g.caption_room
+        + if g.sidebar_button_end {
+            TOOLBAR_BUTTON + 2.
+        } else {
+            0.
+        };
     let marks = crate::media::toolbar_marks(&view.shell, &view.id, &tab.id, theme, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + end
@@ -725,6 +736,7 @@ fn toolbar_bar(
                 window.start_window_move();
             }
         })
+        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
         .child(
             div()
                 .size_full()
@@ -941,7 +953,7 @@ fn toolbar_bar(
                         div()
                             .absolute()
                             .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
-                            .right(px(8.))
+                            .right(px(8. + g.caption_room))
                             .flex()
                             .child(
                                 toolbar_button("toolbar-split-menu", "ellipsis", theme, true, 0.)
@@ -980,7 +992,7 @@ fn toolbar_bar(
                         toolbar_button("toolbar-sidebar-end", "sidebar.right", theme, true, 0.)
                             .tooltip(bay_widgets::tooltip("Auto-Hide Tabs (⌘S)"))
                             .left_auto()
-                            .right(px(8.))
+                            .right(px(8. + g.caption_room))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let w = w3.clone();

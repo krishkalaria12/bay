@@ -56,6 +56,8 @@ fn std(title: &str, selector: &str) -> MenuItem {
 /// changes with its page: it changes in place, as the commands' states do).
 #[derive(Clone, Debug, Default)]
 struct Dynamic {
+    /// Whether this bar belongs to a Little Bay (small) window.
+    small: bool,
     /// (id, name, current).
     spaces: Vec<(String, String, bool)>,
     /// (id, title).
@@ -87,6 +89,9 @@ impl Dynamic {
     }
 
     fn build(b: &Browser, cache: &mut BookmarkCache, owner: Option<&str>) -> Self {
+        let small = owner
+            .and_then(|id| b.windows.get(id))
+            .is_some_and(|w| w.is_small());
         let current = owner
             .or(b.ui.focused_window_id.as_deref())
             .and_then(|id| b.windows.get(id))
@@ -116,6 +121,7 @@ impl Dynamic {
         .map(|id| bookmark_menus(b, &id, cache))
         .unwrap_or_default();
         Self {
+            small,
             spaces,
             windows,
             closed: bay_runtime::menu_lists::recently_closed(b),
@@ -132,7 +138,8 @@ impl Dynamic {
 
 impl PartialEq for Dynamic {
     fn eq(&self, other: &Self) -> bool {
-        self.spaces == other.spaces
+        self.small == other.small
+            && self.spaces == other.spaces
             && self.closed == other.closed
             && self.closed_groups == other.closed_groups
             && (Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks)
@@ -303,6 +310,7 @@ impl BarState {
                     items,
                     b.settings.value("shortcuts"),
                     cfg!(target_os = "linux"),
+                    dynamic.small,
                 )),
             }
             self.built = Some(dynamic.clone());
@@ -932,7 +940,31 @@ fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
 
 /// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
 pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
-    let items = serde_json::to_value(bar(&Dynamic::of(b, &mut None))).unwrap_or_default();
+    shortcut_list_for(
+        &Dynamic::of(b, &mut None),
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "linux"),
+    )
+}
+
+fn shortcut_list_for(
+    dynamic: &Dynamic,
+    macos: bool,
+    linux: bool,
+) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
+    let raw = bar(dynamic);
+    #[cfg(any(target_os = "windows", target_os = "linux", test))]
+    let built = if macos {
+        raw
+    } else {
+        native_items(raw, None, linux, false)
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "linux", test)))]
+    let built = {
+        let _ = (macos, linux);
+        raw
+    };
+    let items = serde_json::to_value(built).unwrap_or_default();
     let mut shortcuts = bay_runtime::shortcuts::shortcut_list(&items);
     // Menus.swift exposes Quit as a standard AppKit action, with fixed keys.
     for item in shortcuts.iter_mut().filter(|item| item.id == "quit") {
@@ -1002,10 +1034,135 @@ fn native_items(
     mut items: Vec<MenuItem>,
     setting: Option<&serde_json::Value>,
     linux: bool,
+    small: bool,
 ) -> Vec<MenuItem> {
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     use bay_runtime::shortcuts::{Combo, combo_id};
+
+    const MACOS_ONLY_SELECTORS: &[&str] = &[
+        "orderFrontStandardAboutPanel:",
+        "hide:",
+        "hideOtherApplications:",
+        "unhideAllApplications:",
+        "arrangeInFront:",
+        "showGuessPanel:",
+        "checkSpelling:",
+        "toggleContinuousSpellChecking:",
+        "toggleGrammarChecking:",
+        "toggleAutomaticSpellingCorrection:",
+        "orderFrontSubstitutionsPanel:",
+        "toggleSmartInsertDelete:",
+        "toggleAutomaticQuoteSubstitution:",
+        "toggleAutomaticDashSubstitution:",
+        "toggleAutomaticLinkDetection:",
+        "toggleAutomaticDataDetection:",
+        "toggleAutomaticTextReplacement:",
+        "uppercaseWord:",
+        "lowercaseWord:",
+        "capitalizeWord:",
+        "startSpeaking:",
+        "stopSpeaking:",
+    ];
+
+    const LITTLE_BAY_TOP_MENUS: &[&str] = &["Bay", "File", "Edit", "View", "Window", "Help"];
+
+    const LITTLE_BAY_COMMANDS: &[&str] = &[
+        "openSettings",
+        "quit",
+        "newWindow",
+        "newIncognitoWindow",
+        "newLittleBay",
+        "openFile",
+        "focusCommandBar",
+        "closeWindow",
+        "closeTab",
+        "savePage",
+        "print",
+        "printWithSystemDialog",
+        "copyUrl",
+        "copyUrlAsMarkdown",
+        "findInPage",
+        "findAndReplace",
+        "findNext",
+        "findPrevious",
+        "useSelectionForFind",
+        "jumpToSelection",
+        "setAppearance",
+        "stop",
+        "reload",
+        "forceReload",
+        "zoomReset",
+        "zoomIn",
+        "zoomOut",
+        "viewSource",
+        "devTools",
+        "inspectElements",
+        "javaScriptConsole",
+        "toggleDevTools",
+        "caretBrowsing",
+        "toggleKeepOnTop",
+        "sendFeedback",
+        "keyboardShortcuts",
+        "copyDiagnostics",
+    ];
+
+    fn keep_command(id: &str, small: bool) -> bool {
+        let cmd = id.split('|').next().unwrap_or(id);
+        if !crate::platform::capabilities::Capabilities::CHROMIUM_DESKTOP.allows_command(cmd) {
+            return false;
+        }
+        if !small {
+            return true;
+        }
+        LITTLE_BAY_COMMANDS.contains(&cmd)
+    }
+
+    fn prune(items: Vec<MenuItem>, small: bool, top_level: bool) -> Vec<MenuItem> {
+        let mut out: Vec<MenuItem> = Vec::new();
+        for mut item in items {
+            if item.separator {
+                if !out.is_empty() && !out.last().is_some_and(|prev| prev.separator) {
+                    out.push(item);
+                }
+                continue;
+            }
+            if top_level && small && !LITTLE_BAY_TOP_MENUS.contains(&item.title.as_str()) {
+                continue;
+            }
+            if let Some(children) = item.children.take() {
+                if item.title == "Services" && children.is_empty() {
+                    continue;
+                }
+                let pruned = prune(children, small, false);
+                if pruned.iter().all(|c| c.separator || c.hidden) {
+                    continue;
+                }
+                item.children = Some(pruned);
+                out.push(item);
+                continue;
+            }
+            if let Some(selector) = item.selector.as_deref() {
+                if MACOS_ONLY_SELECTORS.contains(&selector) {
+                    continue;
+                }
+                out.push(item);
+                continue;
+            }
+            if let Some(id) = item.id.as_deref()
+                && !keep_command(id, small)
+            {
+                continue;
+            }
+            out.push(item);
+        }
+        while out.last().is_some_and(|item| item.separator) {
+            out.pop();
+        }
+        out
+    }
+
+    items = prune(items, small, true);
 
     /// What a leaf runs: its standard action, else its command.
     fn name(item: &MenuItem) -> Option<&String> {
@@ -1109,7 +1266,65 @@ mod tests {
     }
 
     fn native(setting: serde_json::Value, linux: bool) -> Vec<MenuItem> {
-        native_items(bar(&Dynamic::default()), Some(&setting), linux)
+        native_items(bar(&Dynamic::default()), Some(&setting), linux, false)
+    }
+
+    #[test]
+    fn native_bar_prunes_macos_only_items_and_filters_little_bay() {
+        let full = native(serde_json::json!({}), false);
+        let mut all = Vec::new();
+        leaves(&full, &mut all);
+        assert!(
+            all.iter()
+                .all(|item| item.selector.as_deref() != Some("hide:"))
+        );
+        assert!(
+            all.iter()
+                .all(|item| item.id.as_deref() != Some("reopenInEngine"))
+        );
+        assert!(full.iter().all(|m| {
+            m.children.as_ref().is_none_or(|c| {
+                c.iter()
+                    .all(|s| s.title != "Services" && s.title != "Speech")
+            })
+        }));
+
+        let small = native_items(
+            bar(&Dynamic::default()),
+            Some(&serde_json::json!({})),
+            false,
+            true,
+        );
+        let titles: Vec<&str> = small.iter().map(|m| m.title.as_str()).collect();
+        assert_eq!(titles, ["Bay", "File", "Edit", "View", "Window", "Help"]);
+        let mut small_leaves = Vec::new();
+        leaves(&small, &mut small_leaves);
+        assert!(
+            small_leaves
+                .iter()
+                .all(|item| item.id.as_deref() != Some("newTab"))
+        );
+        assert!(
+            small_leaves
+                .iter()
+                .any(|item| item.id.as_deref() == Some("closeWindow"))
+        );
+        assert!(
+            small_leaves
+                .iter()
+                .any(|item| item.id.as_deref() == Some("copyUrl"))
+        );
+    }
+
+    #[test]
+    fn windows_shortcut_list_shows_desktop_defaults() {
+        let win = shortcut_list_for(&Dynamic::default(), false, false);
+        let new_tab = win.iter().find(|s| s.id == "newTab").unwrap();
+        assert_eq!(new_tab.default_key, "t");
+        assert_eq!(new_tab.default_modifiers, ["control"]);
+        let back = win.iter().find(|s| s.id == "back").unwrap();
+        assert_eq!(back.default_key, LEFT_ARROW);
+        assert_eq!(back.default_modifiers, ["option"]);
     }
 
     #[test]

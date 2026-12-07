@@ -186,11 +186,19 @@ pub fn shortcut_list(bar: &Value) -> Vec<MenuShortcut> {
 
 /// The keys an action has now: the person's, else its own.
 pub fn effective(item: &MenuShortcut, overrides: &Overrides) -> Combo {
+    effective_for(item, overrides, cfg!(target_os = "macos"))
+}
+
+/// Platform-parameterized [`effective`]: on Windows/Linux, a Mac-saved `"command"` override is
+/// normalized through `desktop_shortcuts::native_combo` so display and conflict detection match
+/// what the native menu bar actually binds.
+pub fn effective_for(item: &MenuShortcut, overrides: &Overrides, macos: bool) -> Combo {
     match overrides.get(&item.id) {
-        Some(keys) => Combo {
+        Some(keys) if macos => Combo {
             key: keys.first().cloned().unwrap_or_default(),
             modifiers: keys.iter().skip(1).cloned().collect(),
         },
+        Some(keys) => crate::desktop_shortcuts::native_combo(keys),
         None => Combo {
             key: item.default_key.clone(),
             modifiers: item.default_modifiers.clone(),
@@ -208,32 +216,85 @@ pub fn combo_id(combo: &Combo) -> String {
     format!("{}+{}", mods.join("+"), combo.key.to_lowercase())
 }
 
-/// A shortcut as the Mac writes it (formatShortcut): ⌃⌥⇧⌘ then the key, ⌫ ↩ ← and F5 for the named ones.
+/// A shortcut as the current desktop writes it: macOS glyphs (`⌃⌥⇧⌘`), or `Ctrl+Alt+Shift+` on Windows/Linux.
 pub fn format_shortcut(combo: &Combo) -> String {
+    format_shortcut_for(combo, cfg!(target_os = "macos"))
+}
+
+/// Platform-parameterized [`format_shortcut`].
+pub fn format_shortcut_for(combo: &Combo, macos: bool) -> String {
     if combo.key.is_empty() {
         return String::new();
     }
-    let mods: String = MODIFIERS
-        .iter()
-        .filter(|(m, _)| combo.modifiers.iter().any(|c| c == m))
-        .map(|(_, glyph)| *glyph)
-        .collect();
-    let name = match combo.key.as_str() {
-        "\t" => "⇥".to_owned(),
-        "\r" => "↩".to_owned(),
-        "\u{3}" => "⌤".to_owned(),
-        "\u{8}" | "\u{7f}" => "⌫".to_owned(),
-        "\u{F728}" => "⌦".to_owned(),
-        "\u{1b}" => "⎋".to_owned(),
+    if macos {
+        let mods: String = MODIFIERS
+            .iter()
+            .filter(|(m, _)| combo.modifiers.iter().any(|c| c == m))
+            .map(|(_, glyph)| *glyph)
+            .collect();
+        let name = match combo.key.as_str() {
+            "\t" => "⇥".to_owned(),
+            "\r" => "↩".to_owned(),
+            "\u{3}" => "⌤".to_owned(),
+            "\u{8}" | "\u{7f}" => "⌫".to_owned(),
+            "\u{F728}" => "⌦".to_owned(),
+            "\u{1b}" => "⎋".to_owned(),
+            " " => "Space".to_owned(),
+            "\u{F700}" => "↑".to_owned(),
+            "\u{F701}" => "↓".to_owned(),
+            "\u{F702}" => "←".to_owned(),
+            "\u{F703}" => "→".to_owned(),
+            "\u{F729}" => "↖".to_owned(),
+            "\u{F72B}" => "↘".to_owned(),
+            "\u{F72C}" => "⇞".to_owned(),
+            "\u{F72D}" => "⇟".to_owned(),
+            key => match key.chars().next().map(|c| c as u32) {
+                Some(code @ 0xF704..=0xF717) if key.chars().count() == 1 => {
+                    format!("F{}", code - 0xF703)
+                }
+                _ => key.to_uppercase(),
+            },
+        };
+        return mods + &name;
+    }
+    let has = |name: &str| combo.modifiers.iter().any(|m| m == name);
+    let mut parts: Vec<&str> = Vec::new();
+    let has_control = has("control");
+    let has_command = has("command");
+    if has_control || has_command {
+        parts.push("Ctrl");
+    }
+    if has("option") {
+        parts.push("Alt");
+    }
+    if has("shift") {
+        parts.push("Shift");
+    }
+    if has_control && has_command {
+        parts.push(if cfg!(target_os = "windows") {
+            "Win"
+        } else {
+            "Super"
+        });
+    }
+    if has("function") {
+        parts.push("Fn");
+    }
+    let key_name = match combo.key.as_str() {
+        "\t" => "Tab".to_owned(),
+        "\r" | "\u{3}" => "Enter".to_owned(),
+        "\u{8}" | "\u{7f}" => "Backspace".to_owned(),
+        "\u{F728}" => "Del".to_owned(),
+        "\u{1b}" => "Esc".to_owned(),
         " " => "Space".to_owned(),
-        "\u{F700}" => "↑".to_owned(),
-        "\u{F701}" => "↓".to_owned(),
-        "\u{F702}" => "←".to_owned(),
-        "\u{F703}" => "→".to_owned(),
-        "\u{F729}" => "↖".to_owned(),
-        "\u{F72B}" => "↘".to_owned(),
-        "\u{F72C}" => "⇞".to_owned(),
-        "\u{F72D}" => "⇟".to_owned(),
+        "\u{F700}" => "Up".to_owned(),
+        "\u{F701}" => "Down".to_owned(),
+        "\u{F702}" => "Left".to_owned(),
+        "\u{F703}" => "Right".to_owned(),
+        "\u{F729}" => "Home".to_owned(),
+        "\u{F72B}" => "End".to_owned(),
+        "\u{F72C}" => "PageUp".to_owned(),
+        "\u{F72D}" => "PageDown".to_owned(),
         key => match key.chars().next().map(|c| c as u32) {
             Some(code @ 0xF704..=0xF717) if key.chars().count() == 1 => {
                 format!("F{}", code - 0xF703)
@@ -241,7 +302,11 @@ pub fn format_shortcut(combo: &Combo) -> String {
             _ => key.to_uppercase(),
         },
     };
-    mods + &name
+    if parts.is_empty() {
+        key_name
+    } else {
+        format!("{}+{key_name}", parts.join("+"))
+    }
 }
 
 /// The other actions with the same keys as `item`.
@@ -768,6 +833,47 @@ mod hidden_action_tests {
                 "option".to_owned(),
                 "command".to_owned()
             ])
+        );
+    }
+
+    #[test]
+    fn desktop_shortcut_formatting_and_macos_override_normalization() {
+        assert_eq!(
+            format_shortcut_for(&Combo::new("t", &["control"]), false),
+            "Ctrl+T"
+        );
+        assert_eq!(
+            format_shortcut_for(&Combo::new("c", &["control", "shift"]), false),
+            "Ctrl+Shift+C"
+        );
+        assert_eq!(
+            format_shortcut_for(&Combo::new("\u{F702}", &["option"]), false),
+            "Alt+Left"
+        );
+        assert_eq!(
+            format_shortcut_for(&Combo::new("\u{F70E}", &[]), false),
+            "F11"
+        );
+        assert_eq!(
+            format_shortcut_for(&Combo::new("\u{8}", &["control", "shift"]), false),
+            "Ctrl+Shift+Backspace"
+        );
+        let item = MenuShortcut {
+            id: "newTab".into(),
+            title: "New Tab".into(),
+            path: vec!["File".into()],
+            default_key: "t".into(),
+            default_modifiers: vec!["control".into()],
+            remappable: true,
+        };
+        let overrides = with_shortcut(
+            &Overrides::new(),
+            "newTab",
+            Some(&Combo::new("k", &["command"])),
+        );
+        assert_eq!(
+            effective_for(&item, &overrides, false),
+            Combo::new("k", &["control"])
         );
     }
 }

@@ -70,6 +70,17 @@ impl Capabilities {
         accessibility_state: false,
         little_bay_global: false,
     };
+    /// Commands whose native requirements exist under this capability set.
+    pub fn allows_command(self, id: &str) -> bool {
+        match id {
+            "share" => self.share_sheet,
+            "capturePortrait" => self.capture_rendering,
+            "tidyTabs" | "askPage" => self.on_device_model,
+            "joinMeeting" => self.system_calendar,
+            "reopenInEngine" | "alwaysOpenSiteIn" => self.webkit_pages,
+            _ => true,
+        }
+    }
 }
 
 /// This build's capabilities.
@@ -91,12 +102,5 @@ pub fn settings_pane(id: &str) -> bool {
 
 /// Commands whose native requirements exist on this desktop.
 pub fn command(id: &str) -> bool {
-    match id {
-        "share" => CURRENT.share_sheet,
-        "capturePortrait" => CURRENT.capture_rendering,
-        "tidyTabs" | "askPage" => CURRENT.on_device_model,
-        "joinMeeting" => CURRENT.system_calendar,
-        "reopenInEngine" | "alwaysOpenSiteIn" => CURRENT.webkit_pages,
-        _ => true,
-    }
+    CURRENT.allows_command(id)
 }

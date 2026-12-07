@@ -91,6 +91,16 @@ pub enum Inbound {
         feature = "chromium-host-tests"
     ))]
     BarMenu(crate::platform::menu_bar::MenuReply),
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        feature = "chromium-host-tests"
+    ))]
+    EditAction {
+        window: gpui::AnyWindowHandle,
+        focus: gpui::FocusId,
+        selector: String,
+    },
     Popup(crate::commands::PopupRequest),
     PopupChosen(crate::commands::PopupReply),
     /// A check's menu command, run with this window in front (test instances never make a window key).
@@ -215,10 +225,26 @@ pub(crate) fn launch() {
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::a11y::start(cx);
+        crate::caption::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
         let shell = cx.new(|_| Shell::new(sender.clone()));
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            feature = "chromium-host-tests"
+        ))]
+        {
+            let edit_sender = sender.clone();
+            crate::platform::chromium::set_edit_handler(move |window, focus, selector| {
+                let _ = edit_sender.unbounded_send(Inbound::EditAction {
+                    window,
+                    focus,
+                    selector,
+                });
+            });
+        }
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::library::start(cx);
@@ -1719,6 +1745,35 @@ impl Shell {
                 feature = "chromium-host-tests"
             ))]
             Inbound::BarMenu(reply) => crate::menu_bar::MenuBar::run_reply(self, reply, cx),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            Inbound::EditAction {
+                window,
+                focus,
+                selector,
+            } => {
+                use bay_widgets::text_input;
+                let _ = window.update(cx, |_, window, cx| {
+                    if !focus.is_focused(window) {
+                        return;
+                    }
+                    match selector.as_str() {
+                        "cut:" => window.dispatch_action(Box::new(text_input::Cut), cx),
+                        "copy:" => window.dispatch_action(Box::new(text_input::Copy), cx),
+                        "paste:" | "pasteAsPlainText:" => {
+                            window.dispatch_action(Box::new(text_input::Paste), cx)
+                        }
+                        "delete:" => window.dispatch_action(Box::new(text_input::Delete), cx),
+                        "selectAll:" => window.dispatch_action(Box::new(text_input::SelectAll), cx),
+                        "undo:" => window.dispatch_action(Box::new(text_input::Undo), cx),
+                        "redo:" => window.dispatch_action(Box::new(text_input::Redo), cx),
+                        _ => {}
+                    }
+                });
+            }
             Inbound::Popup(request) => request.show(self, cx),
             Inbound::PopupChosen(reply) => reply.apply(self),
             Inbound::MenuIn(window, id) => {

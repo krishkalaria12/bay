@@ -31,6 +31,8 @@ actions!(
         Paste,
         Cut,
         Copy,
+        Undo,
+        Redo,
         WordLeft,
         WordRight,
         SelectWordLeft,
@@ -95,6 +97,9 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     /// The caret's and the selection's colours, when the field takes the theme's (`set_ink`).
     ink: Option<(gpui::Hsla, gpui::Hsla)>,
+    undo_stack: Vec<(SharedString, Range<usize>)>,
+    redo_stack: Vec<(SharedString, Range<usize>)>,
+    restoring_history: bool,
 }
 
 impl TextInput {
@@ -127,6 +132,9 @@ impl TextInput {
             reveal_cursor: true,
             goal_x: None,
             ink: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            restoring_history: false,
         }
     }
 
@@ -333,6 +341,8 @@ impl TextInput {
         self.selection_reversed = false;
         self.marked_range = None;
         self.reveal_cursor = true;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
         cx.notify();
     }
 
@@ -638,6 +648,61 @@ impl TextInput {
         }
     }
 
+    fn record_undo(&mut self) {
+        if self.restoring_history {
+            return;
+        }
+        const MAX_UNDO: usize = 128;
+        let state = (self.content.clone(), self.selected_range.clone());
+        if self.undo_stack.last() == Some(&state) {
+            return;
+        }
+        if self.undo_stack.len() >= MAX_UNDO {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(state);
+        self.redo_stack.clear();
+    }
+
+    fn restore_snapshot(
+        &mut self,
+        content: SharedString,
+        selection: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restoring_history = true;
+        let end = content.len();
+        self.content = content;
+        self.selected_range = selection.start.min(end)..selection.end.min(end);
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.reveal_cursor = true;
+        self.goal_x = None;
+        self.restoring_history = false;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(TextChanged);
+        cx.notify();
+    }
+
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((content, selection)) = self.undo_stack.pop() else {
+            return;
+        };
+        self.redo_stack
+            .push((self.content.clone(), self.selected_range.clone()));
+        self.restore_snapshot(content, selection, window, cx);
+    }
+
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((content, selection)) = self.redo_stack.pop() else {
+            return;
+        };
+        self.undo_stack
+            .push((self.content.clone(), self.selected_range.clone()));
+        self.restore_snapshot(content, selection, window, cx);
+    }
+
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
@@ -868,6 +933,9 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        if self.marked_range.is_none() {
+            self.record_undo();
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -895,6 +963,9 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        if self.marked_range.is_none() {
+            self.record_undo();
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -1050,6 +1121,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_word_left))
@@ -1117,6 +1190,8 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
             KeyBinding::new("cmd-v", Paste, Some("TextInput")),
             KeyBinding::new("cmd-c", Copy, Some("TextInput")),
             KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            KeyBinding::new("cmd-z", Undo, Some("TextInput")),
+            KeyBinding::new("shift-cmd-z", Redo, Some("TextInput")),
             KeyBinding::new("cmd-left", Home, Some("TextInput")),
             KeyBinding::new("cmd-right", End, Some("TextInput")),
             KeyBinding::new("shift-cmd-left", SelectHome, Some("TextInput")),
@@ -1136,6 +1211,9 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
             KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
             KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+            KeyBinding::new("ctrl-z", Undo, Some("TextInput")),
+            KeyBinding::new("shift-ctrl-z", Redo, Some("TextInput")),
+            KeyBinding::new("ctrl-y", Redo, Some("TextInput")),
             KeyBinding::new("shift-home", SelectHome, Some("TextInput")),
             KeyBinding::new("shift-end", SelectEnd, Some("TextInput")),
             KeyBinding::new("ctrl-left", WordLeft, Some("TextInput")),
@@ -1165,6 +1243,9 @@ mod key_tests {
         assert!(has::<Copy>(false, "ctrl-c"));
         assert!(has::<Paste>(false, "ctrl-v"));
         assert!(has::<Cut>(false, "ctrl-x"));
+        assert!(has::<Undo>(false, "ctrl-z"));
+        assert!(has::<Redo>(false, "shift-ctrl-z"));
+        assert!(has::<Redo>(false, "ctrl-y"));
         assert!(has::<SelectAll>(false, "ctrl-a"));
         assert!(has::<WordLeft>(false, "ctrl-left"));
         assert!(has::<DeleteWordBack>(false, "ctrl-backspace"));
@@ -1175,6 +1256,8 @@ mod key_tests {
     #[test]
     fn macos_keeps_command_option_and_character_palette_bindings() {
         assert!(has::<Copy>(true, "cmd-c"));
+        assert!(has::<Undo>(true, "cmd-z"));
+        assert!(has::<Redo>(true, "shift-cmd-z"));
         assert!(has::<WordLeft>(true, "alt-left"));
         assert!(has::<DeleteToStart>(true, "cmd-backspace"));
         assert!(has::<ShowCharacterPalette>(true, "ctrl-cmd-space"));
