@@ -17,7 +17,7 @@ use bay_runtime::library::doc::{LibraryMedia, file_name_of};
 use bay_runtime::library::lists::{fits_sidebar, public_window};
 use bay_runtime::library::{LibraryData, Section, section_of};
 use bay_state::{Browser, DataDir};
-use bay_widgets::{MenuItem, show_menu};
+use bay_widgets::MenuItem;
 use gpui::{App, Entity, Global};
 
 use crate::app::{Shell, update_store};
@@ -251,35 +251,54 @@ pub fn easel_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App
         MenuItem::separator(),
         MenuItem::action("delete", "Delete Easel…"),
     ];
-    match show_menu(&items).as_deref() {
-        Some("open") => open_easel(shell, window_id, id, cx),
-        Some("rename") => {
-            let Some(title) = state(cx)
-                .and_then(|s| s.data.easels.get(id))
-                .map(|e| e.title.clone())
-            else {
-                return;
-            };
-            rename_easel(shell, window_id, id, &title, cx);
-        }
-        Some("duplicate") => {
-            let (copy_id, at) = (new_id(shell, "easel", cx), now(shell, cx));
-            let ids: Vec<String> = state(cx)
-                .and_then(|s| s.data.easels.get(id))
-                .map(|e| e.items.iter().map(|_| new_id(shell, "item", cx)).collect())
-                .unwrap_or_default();
-            let mut ids = ids.into_iter();
-            let copied = change(cx, |d| {
-                d.duplicate_easel(id, copy_id.clone(), || ids.next().unwrap_or_default(), at)
-                    .is_some()
-            });
-            if copied {
-                open_easel(shell, window_id, &copy_id, cx);
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    let (window_id, id) = (window_id.to_owned(), id.to_owned());
+    origin.show(items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        let id = id.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+        if !state(cx).is_some_and(|s| s.data.easels.contains_key(id)) {
+            return;
+        };
+        match choice.as_deref() {
+            Some("open") => open_easel(shell, window_id, id, cx),
+            Some("rename") => {
+                let Some(title) = state(cx)
+                    .and_then(|s| s.data.easels.get(id))
+                    .map(|e| e.title.clone())
+                else {
+                    return;
+                };
+                rename_easel(shell, window_id, id, &title, cx);
             }
+            Some("duplicate") => {
+                let (copy_id, at) = (new_id(shell, "easel", cx), now(shell, cx));
+                let ids: Vec<String> = state(cx)
+                    .and_then(|s| s.data.easels.get(id))
+                    .map(|e| e.items.iter().map(|_| new_id(shell, "item", cx)).collect())
+                    .unwrap_or_default();
+                let mut ids = ids.into_iter();
+                let copied = change(cx, |d| {
+                    d.duplicate_easel(id, copy_id.clone(), || ids.next().unwrap_or_default(), at)
+                        .is_some()
+                });
+                if copied {
+                    open_easel(shell, window_id, &copy_id, cx);
+                }
+            }
+            Some("delete") => remove_easel(shell, window_id, id, cx),
+            _ => {}
         }
-        Some("delete") => remove_easel(shell, window_id, id, cx),
-        _ => {}
-    }
+    });
 }
 
 /// Asks for the Easel's new name (renameEasel).
@@ -484,21 +503,10 @@ pub fn media_menu(shell: &Entity<Shell>, window_id: &str, id: &str, cx: &mut App
     let Some(media) = state(cx).and_then(|s| s.data.media.get(id)).cloned() else {
         return;
     };
-    if let Err(message) = run_media_menu(shell, window_id, &media, cx) {
-        crate::toast::show(
-            cx,
-            window_id,
-            crate::toast::Toast::plain("Couldn't Complete Media Action").message(message),
-        );
-    }
+    run_media_menu(shell, window_id, &media, cx);
 }
 
-fn run_media_menu(
-    shell: &Entity<Shell>,
-    window_id: &str,
-    media: &LibraryMedia,
-    cx: &mut App,
-) -> Result<(), String> {
+fn run_media_menu(shell: &Entity<Shell>, window_id: &str, media: &LibraryMedia, cx: &mut App) {
     let exists = Path::new(&media.path).exists();
     let healthy = state(cx).is_some_and(|s| s.error.is_none());
     let items = [
@@ -511,54 +519,80 @@ fn run_media_menu(
         MenuItem::separator(),
         MenuItem::action("remove", "Remove from Library").enabled(healthy),
     ];
-    match show_menu(&items).as_deref() {
-        Some("copy") => {
-            let window = window_id.to_owned();
-            crate::platform::answer(
-                cx,
-                |done| crate::capture::copy_to_clipboard(&media.path, None, done),
-                move |ok, cx| {
-                    if !ok {
-                        crate::toast::show(
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let (weak, window_id, media_id) = (shell.downgrade(), window_id.to_owned(), media.id.clone());
+    origin.show(items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell.read(cx).store.windows.contains_key(&window_id) {
+            return;
+        };
+        let Some(media) = state(cx).and_then(|s| s.data.media.get(&media_id)).cloned() else {
+            return;
+        };
+        let (shell, window_id, media) = (&shell, window_id.as_str(), &media);
+        let result = (|| -> Result<(), String> {
+            match choice.as_deref() {
+                Some("copy") => {
+                    let window = window_id.to_owned();
+                    crate::platform::answer(
+                        cx,
+                        |done| crate::capture::copy_to_clipboard(&media.path, None, done),
+                        move |ok, cx| {
+                            if !ok {
+                                crate::toast::show(
+                                    cx,
+                                    &window,
+                                    crate::toast::Toast::plain("Couldn't Copy Image")
+                                        .message("The image is unavailable."),
+                                );
+                            }
+                        },
+                    );
+                }
+                Some("save") => {
+                    save_to_downloads(media)?;
+                    crate::toast::show(
+                        cx,
+                        window_id,
+                        crate::toast::Toast::plain("Saved to Downloads")
+                            .message(media.name.clone()),
+                    );
+                }
+                Some("share") => {
+                    crate::sharing::sheet::share_file(&media.path, &media.name, None, window_id);
+                }
+                Some("source") => {
+                    if let Some(source) = &media.source {
+                        crate::pages::open_from_page(
+                            shell,
+                            window_id,
+                            &source.url,
+                            bay_runtime::open::OpenMode::Foreground,
                             cx,
-                            &window,
-                            crate::toast::Toast::plain("Couldn't Copy Image")
-                                .message("The image is unavailable."),
                         );
                     }
-                },
-            );
-        }
-        Some("save") => {
-            save_to_downloads(media)?;
+                }
+                Some("easel") => choose_easel(shell, window_id, &media.id, cx),
+                Some("remove") => {
+                    let id = media.id.clone();
+                    change(cx, |d| d.remove_media(&id));
+                }
+                _ => {}
+            }
+            Ok(())
+        })();
+        if let Err(message) = result {
             crate::toast::show(
                 cx,
                 window_id,
-                crate::toast::Toast::plain("Saved to Downloads").message(media.name.clone()),
+                crate::toast::Toast::plain("Couldn't Complete Media Action").message(message),
             );
         }
-        Some("share") => {
-            crate::sharing::sheet::share_file(&media.path, &media.name, None, window_id);
-        }
-        Some("source") => {
-            if let Some(source) = &media.source {
-                crate::pages::open_from_page(
-                    shell,
-                    window_id,
-                    &source.url,
-                    bay_runtime::open::OpenMode::Foreground,
-                    cx,
-                );
-            }
-        }
-        Some("easel") => choose_easel(shell, window_id, &media.id, cx),
-        Some("remove") => {
-            let id = media.id.clone();
-            change(cx, |d| d.remove_media(&id));
-        }
-        _ => {}
-    }
-    Ok(())
+    });
 }
 
 /// Add to Easel…: a new Easel or one of them, the image put on it and the Easel opened (chooseEasel).
@@ -587,31 +621,51 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
             },
         )
     }));
-    let easel = match show_menu(&items).as_deref() {
-        Some("new") => {
-            let options = PromptOptions::new("New Easel", "Create Easel")
-                .message("Give your Easel a name.")
-                .value("Untitled Easel")
-                .within(window_id);
-            let (shell, window, media) = (shell.clone(), window_id.to_owned(), media_id.to_owned());
-            return prompt(options, cx, move |title, cx| {
-                let title = if title.is_empty() {
-                    "Untitled Easel"
-                } else {
-                    &title
-                };
-                if let Some(id) = create_easel_in(&shell, &window, title, cx) {
-                    place_in_easel(&shell, &window, &id, &media, cx);
-                }
-            });
-        }
-        Some(choice) => match choice.strip_prefix("easel:") {
-            Some(id) => id.to_owned(),
-            None => return,
-        },
-        None => return,
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
     };
-    place_in_easel(shell, window_id, &easel, media_id, cx);
+    let weak = shell.downgrade();
+    let (window_id, media_id) = (window_id.to_owned(), media_id.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        let media_id = media_id.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+        if !state(cx).is_some_and(|s| s.data.media.contains_key(media_id)) {
+            return;
+        };
+        let easel = match choice.as_deref() {
+            Some("new") => {
+                let options = PromptOptions::new("New Easel", "Create Easel")
+                    .message("Give your Easel a name.")
+                    .value("Untitled Easel")
+                    .within(window_id);
+                let (shell, window, media) =
+                    (shell.clone(), window_id.to_owned(), media_id.to_owned());
+                return prompt(options, cx, move |title, cx| {
+                    let title = if title.is_empty() {
+                        "Untitled Easel"
+                    } else {
+                        &title
+                    };
+                    if let Some(id) = create_easel_in(&shell, &window, title, cx) {
+                        place_in_easel(&shell, &window, &id, &media, cx);
+                    }
+                });
+            }
+            Some(choice) => match choice.strip_prefix("easel:") {
+                Some(id) => id.to_owned(),
+                None => return,
+            },
+            None => return,
+        };
+        place_in_easel(shell, window_id, &easel, media_id, cx);
+    });
 }
 
 /// A new Easel of the window's space, by its id.
@@ -673,20 +727,39 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         MenuItem::separator(),
         MenuItem::action("close", "Close Tab"),
     ];
-    let choice = show_menu(&items);
-    let (w, tab) = (window_id.to_owned(), tab_id.to_owned());
-    match choice.as_deref() {
-        Some("open") => update_store(shell, cx, |b| {
-            bay_runtime::library::actions::show_tab(b, &w, &tab)
-        }),
-        Some("close") => shell.update(cx, |shell, cx| shell.close_tab(&tab, cx)),
-        Some(other) => {
-            if let Some(space) = other.strip_prefix("space:").map(str::to_owned) {
-                crate::prompts::move_tab_to_space(&tab, &space, &w, cx);
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    let (window_id, tab_id) = (window_id.to_owned(), tab_id.to_owned());
+    origin.show(items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        let tab_id = tab_id.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+        if !shell.read(cx).store.tabs.contains_key(tab_id) {
+            return;
+        };
+
+        let (w, tab) = (window_id.to_owned(), tab_id.to_owned());
+        match choice.as_deref() {
+            Some("open") => update_store(shell, cx, |b| {
+                bay_runtime::library::actions::show_tab(b, &w, &tab)
+            }),
+            Some("close") => shell.update(cx, |shell, cx| shell.close_tab(&tab, cx)),
+            Some(other) => {
+                if let Some(space) = other.strip_prefix("space:").map(str::to_owned) {
+                    crate::prompts::move_tab_to_space(&tab, &space, &w, cx);
+                }
             }
+            None => {}
         }
-        None => {}
-    }
+    });
 }
 
 /// A Boost's menu in the Library (libraryBoostMenu): edit it on its site or delete it.
@@ -704,26 +777,53 @@ pub fn boost_menu(
         MenuItem::separator(),
         MenuItem::action("delete", "Delete Boost…").symbol("trash"),
     ];
-    match show_menu(&items).as_deref() {
-        Some("edit") => edit_boost_on_site(shell, window_id, host, Some(id), cx),
-        Some("export") => crate::boosts::export(id, window_id, cx),
-        Some("delete") => {
-            let options = ConfirmOptions::new(
-                &format!("Delete “{name}”?"),
-                &format!(
-                    "{host} goes back to how it looks without it, on your other computers too."
-                ),
-                "Delete",
-            )
-            .destructive()
-            .within(window_id);
-            let id = id.to_owned();
-            when_confirmed(options, cx, move |cx| {
-                change_boosts(cx, |d| d.delete(&id));
-            });
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    let (window_id, id, host, name) = (
+        window_id.to_owned(),
+        id.to_owned(),
+        host.to_owned(),
+        name.to_owned(),
+    );
+    origin.show(items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        let id = id.as_str();
+        let host = host.as_str();
+        let name = name.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+        if !state(cx).is_some_and(|s| s.boosts.rows().iter().any(|b| b.id == id && b.host == host))
+        {
+            return;
+        };
+        match choice.as_deref() {
+            Some("edit") => edit_boost_on_site(shell, window_id, host, Some(id), cx),
+            Some("export") => crate::boosts::export(id, window_id, cx),
+            Some("delete") => {
+                let options = ConfirmOptions::new(
+                    &format!("Delete “{name}”?"),
+                    &format!(
+                        "{host} goes back to how it looks without it, on your other computers too."
+                    ),
+                    "Delete",
+                )
+                .destructive()
+                .within(window_id);
+                let id = id.to_owned();
+                when_confirmed(options, cx, move |cx| {
+                    change_boosts(cx, |d| d.delete(&id));
+                });
+            }
+            _ => {}
         }
-        _ => {}
-    }
+    });
 }
 
 /// A Boost's site in a new tab, with its editor (editBoostOnSite).

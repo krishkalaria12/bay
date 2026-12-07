@@ -3,7 +3,7 @@
 
 use bay_live::store::FolderPatch;
 use bay_live::{Filters, FolderKind, LiveItem};
-use bay_widgets::{MenuItem, show_menu};
+use bay_widgets::MenuItem;
 use gpui::{App, Entity};
 
 use super::{change, read};
@@ -149,9 +149,26 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
 
 /// Shows a folder's menu at the pointer and runs the choice.
 pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: &mut App) {
-    if let Some(choice) = show_menu(&folder_items(folder_id)) {
-        run_folder_choice(shell, window_id, folder_id, &choice, cx);
-    }
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    let (window_id, folder_id) = (window_id.to_owned(), folder_id.to_owned());
+    origin.show(folder_items(&folder_id), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        let folder_id = folder_id.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+
+        if let Some(choice) = choice {
+            run_folder_choice(shell, window_id, folder_id, &choice, cx);
+        }
+    });
 }
 
 /// What a folder menu's choice does.
@@ -286,9 +303,33 @@ pub fn item_menu(
     tab: Option<&str>,
     cx: &mut App,
 ) {
-    if let Some(choice) = show_menu(&item_items(folder_id, item, tab)) {
-        run_item_choice(shell, window_id, folder_id, item, &choice, cx);
-    }
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let items = item_items(folder_id, item, tab);
+    let (weak, window_id, folder_id, item) = (
+        shell.downgrade(),
+        window_id.to_owned(),
+        folder_id.to_owned(),
+        item.clone(),
+    );
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(Some(choice)) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if !shell.read(cx).store.windows.contains_key(&window_id) {
+            return;
+        };
+        let Some(item) = read(|s| {
+            s.items
+                .get(&folder_id)
+                .and_then(|items| items.iter().find(|i| i.id == item.id))
+                .cloned()
+        }) else {
+            return;
+        };
+        run_item_choice(&shell, &window_id, &folder_id, &item, &choice, cx);
+    });
 }
 
 /// A link as Markdown (markdownLink).

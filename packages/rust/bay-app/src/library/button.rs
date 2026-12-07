@@ -3,7 +3,7 @@
 //! on it shows the newest media and finished downloads over it (recent.rs).
 
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     App, Div, Entity, InteractiveElement, MouseButton, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
@@ -141,35 +141,51 @@ fn preferences(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             ],
         ),
     ];
-    match show_menu(&items).as_deref() {
-        Some("media") => recent::set_types(
-            window_id,
-            recent::Types {
-                media: !types.media,
-                ..types
-            },
-            cx,
-        ),
-        Some("downloads") => recent::set_types(
-            window_id,
-            recent::Types {
-                downloads: !types.downloads,
-                ..types
-            },
-            cx,
-        ),
-        Some("library") => super::open_library(shell, Some(window_id), None, cx),
-        Some("libraryPage") => super::open_library_page(shell, Some(window_id), None, cx),
-        Some(choice @ ("in:sidebar" | "in:page")) => {
-            let value = if choice == "in:page" {
-                "page"
-            } else {
-                "sidebar"
-            };
-            update_store(shell, cx, |b| {
-                b.update_settings([("libraryIn".to_owned(), serde_json::json!(value))])
-            });
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let weak = shell.downgrade();
+    let (window_id,) = (window_id.to_owned(),);
+    origin.show(items.into(), cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        let shell = &shell;
+        let window_id = window_id.as_str();
+        if !shell.read(cx).store.windows.contains_key(window_id) {
+            return;
+        };
+
+        match choice.as_deref() {
+            Some("media") => recent::set_types(
+                window_id,
+                recent::Types {
+                    media: !types.media,
+                    ..types
+                },
+                cx,
+            ),
+            Some("downloads") => recent::set_types(
+                window_id,
+                recent::Types {
+                    downloads: !types.downloads,
+                    ..types
+                },
+                cx,
+            ),
+            Some("library") => super::open_library(shell, Some(window_id), None, cx),
+            Some("libraryPage") => super::open_library_page(shell, Some(window_id), None, cx),
+            Some(choice @ ("in:sidebar" | "in:page")) => {
+                let value = if choice == "in:page" {
+                    "page"
+                } else {
+                    "sidebar"
+                };
+                update_store(shell, cx, |b| {
+                    b.update_settings([("libraryIn".to_owned(), serde_json::json!(value))])
+                });
+            }
+            _ => {}
         }
-        _ => {}
-    }
+    });
 }

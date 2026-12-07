@@ -8,7 +8,7 @@ use bay_runtime::boosts::editor::{
 };
 use bay_runtime::boosts::{self as model, Boost, BoostColor};
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, Context, DragMoveEvent, Focusable, FontWeight, IntoElement, MouseButton,
     SharedString, Window, div, prelude::*, px, relative,
@@ -175,70 +175,86 @@ impl Editor {
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Boost…").symbol("trash"),
         ]);
-        let Some(choice) = show_menu(&items) else {
+        let Some(origin) =
+            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window)
+        else {
             return;
         };
-        let (shell, window) = (self.shell.clone(), self.window.clone());
-        match choice.as_str() {
-            "new" => super::open(&shell, &window, None, true, cx),
-            "rename" => {
-                let options = crate::prompts::PromptOptions::new("Rename Boost", "Rename")
-                    .value(&b.name)
-                    .within(&window);
-                let editor = cx.weak_entity();
-                crate::prompts::prompt(options, cx, move |name, cx| {
-                    if !name.is_empty() {
-                        let _ = editor.update(cx, |e, cx| e.patch(json!({ "name": name }), cx));
+        let this = cx.weak_entity();
+        let boost_id = self.id.clone();
+        origin.show(items, cx, move |answer, cx| {
+            let Ok(choice) = answer else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.id != boost_id || !this.valid(cx) {
+                    return;
+                };
+                let Some(choice) = choice else {
+                    return;
+                };
+                let (shell, window) = (this.shell.clone(), this.window.clone());
+                match choice.as_str() {
+                    "new" => super::open(&shell, &window, None, true, cx),
+                    "rename" => {
+                        let options = crate::prompts::PromptOptions::new("Rename Boost", "Rename")
+                            .value(&b.name)
+                            .within(&window);
+                        let editor = cx.weak_entity();
+                        crate::prompts::prompt(options, cx, move |name, cx| {
+                            if !name.is_empty() {
+                                let _ =
+                                    editor.update(cx, |e, cx| e.patch(json!({ "name": name }), cx));
+                            }
+                        });
                     }
-                });
-            }
-            "shuffle" => self.shuffle(&b.id, cx),
-            "reset" => {
-                let options = crate::prompts::ConfirmOptions::new(
-                    &format!("Reset all edits to “{}”?", b.name),
-                    "Its colours, font, size, case, zaps and CSS go back to the site's own.",
-                    "Reset",
-                )
-                .destructive()
-                .within(&window);
-                let editor = cx.weak_entity();
-                crate::prompts::when_confirmed(options, cx, move |cx| {
-                    let _ = editor.update(cx, |e, cx| {
-                        let Some(fresh) = boost(&e.id, cx).as_ref().and_then(reset) else {
-                            return;
-                        };
-                        if let Ok(value) = serde_json::to_value(&fresh) {
-                            e.patch(value, cx);
+                    "shuffle" => this.shuffle(&b.id, cx),
+                    "reset" => {
+                        let options = crate::prompts::ConfirmOptions::new(
+                            &format!("Reset all edits to “{}”?", b.name),
+                            "Its colours, font, size, case, zaps and CSS go back to the site's own.",
+                            "Reset",
+                        )
+                        .destructive()
+                        .within(&window);
+                        let editor = cx.weak_entity();
+                        crate::prompts::when_confirmed(options, cx, move |cx| {
+                            let _ = editor.update(cx, |e, cx| {
+                                let Some(fresh) = boost(&e.id, cx).as_ref().and_then(reset) else {
+                                    return;
+                                };
+                                if let Ok(value) = serde_json::to_value(&fresh) {
+                                    e.patch(value, cx);
+                                }
+                                e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
+                            });
+                        });
+                    }
+                    "export" => export(&b.id, &window, cx),
+                    "import" => super::import_file(&shell, &window, &this.tab, cx),
+                    "delete" => {
+                        let options = crate::prompts::ConfirmOptions::new(
+                            &format!("Delete “{}”?", b.name),
+                            &format!(
+                                "{} goes back to how it looks without it, on your other computers too.",
+                                b.host
+                            ),
+                            "Delete",
+                        )
+                        .destructive()
+                        .within(&window);
+                        let id = b.id.clone();
+                        crate::prompts::when_confirmed(options, cx, move |cx| {
+                            close(&window, cx);
+                            crate::library::change_boosts(cx, |d| d.delete(&id));
+                        });
+                    }
+                    other => {
+                        if let Some(id) = other.strip_prefix("boost:") {
+                            super::open(&shell, &window, Some(id), false, cx);
                         }
-                        e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
-                    });
-                });
-            }
-            "export" => export(&b.id, &window, cx),
-            "import" => super::import_file(&shell, &window, &self.tab, cx),
-            "delete" => {
-                let options = crate::prompts::ConfirmOptions::new(
-                    &format!("Delete “{}”?", b.name),
-                    &format!(
-                        "{} goes back to how it looks without it, on your other computers too.",
-                        b.host
-                    ),
-                    "Delete",
-                )
-                .destructive()
-                .within(&window);
-                let id = b.id.clone();
-                crate::prompts::when_confirmed(options, cx, move |cx| {
-                    close(&window, cx);
-                    crate::library::change_boosts(cx, |d| d.delete(&id));
-                });
-            }
-            other => {
-                if let Some(id) = other.strip_prefix("boost:") {
-                    super::open(&shell, &window, Some(id), false, cx);
+                    }
                 }
-            }
-        }
+            });
+        });
     }
 
     fn shuffle(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -567,7 +583,7 @@ fn fonts(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
         .children(tiles)
         .child(
             tile("boost-font-more".into(), &more_tip, custom.is_some(), theme)
-                .on_click(cx.listener(move |e, _, _, cx| {
+                .on_click(cx.listener(move |e, _, window, cx| {
                     let mut families = cx.text_system().all_font_names();
                     families.sort();
                     families.dedup();
@@ -579,12 +595,18 @@ fn fonts(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
                     items.extend(families.iter().map(|f| {
                         MenuItem::action(format!("font:{f}"), f.clone()).checked(current == *f)
                     }));
-                    if let Some(font) = show_menu(&items)
-                        .as_deref()
-                        .and_then(|c| c.strip_prefix("font:"))
-                    {
-                        e.patch(json!({ "font": font }), cx);
-                    }
+                    let this = cx.weak_entity();
+                    let boost_id = e.id.clone();
+                    crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                        let Ok(Some(choice)) = answer else { return };
+                        if let Some(font) = choice.strip_prefix("font:") {
+                            let _ = this.update(cx, |e, cx| {
+                                if e.id == boost_id && e.valid(cx) {
+                                    e.patch(json!({ "font": font }), cx);
+                                }
+                            });
+                        }
+                    });
                 }))
                 .child(symbol("ellipsis", 13., 18., ink)),
         )

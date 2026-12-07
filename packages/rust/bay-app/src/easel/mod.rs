@@ -19,7 +19,7 @@ use bay_runtime::easel::library::EaselPatch;
 use bay_runtime::library::doc::{Easel, easel_id_of, web_link};
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, MenuItem, color, show_menu};
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClipboardEntry, ClipboardItem, Context,
     CursorStyle, DispatchPhase, Entity, ExternalItems, ExternalPaths, FocusHandle, Focusable,
@@ -388,9 +388,20 @@ impl EaselPage {
             .into_iter()
             .map(|e| MenuItem::action(e.id, e.title).enabled(e.enabled))
             .collect();
-        if let Some(choice) = show_menu(&items) {
-            self.run_canvas_menu(&choice, window, cx);
-        }
+        let origin = window.window_handle();
+        let this = cx.weak_entity();
+        let document = self.editor.document.id.clone();
+        let selection = self.editor.selection.clone();
+        crate::platform::menus::show(window, items, cx, move |answer, cx| {
+            let Ok(Some(choice)) = answer else { return };
+            let _ = origin.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.editor.document.id == document && this.editor.selection == selection {
+                        this.run_canvas_menu(&choice, window, cx);
+                    }
+                });
+            });
+        });
     }
 
     /// A canvas menu choice: the clipboard's here, the rest the editor's (runMenu).
@@ -687,9 +698,20 @@ impl EaselPage {
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Easel…"),
         ];
-        if let Some(choice) = show_menu(&items) {
-            self.run_more(&choice, window, cx);
-        }
+        let origin = window.window_handle();
+        let this = cx.weak_entity();
+        let document = self.editor.document.id.clone();
+        let selection = self.editor.selection.clone();
+        crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
+            let Ok(Some(choice)) = answer else { return };
+            let _ = origin.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.editor.document.id == document && this.editor.selection == selection {
+                        this.run_more(&choice, window, cx);
+                    }
+                });
+            });
+        });
     }
 
     fn run_more(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
