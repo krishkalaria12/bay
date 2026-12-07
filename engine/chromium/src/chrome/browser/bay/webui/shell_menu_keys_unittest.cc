@@ -12,7 +12,9 @@
 #include "bay/core/nn_shell_menu.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/events/event.h"
 #include "ui/events/event_constants.h"
+#include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/test/event_generator.h"
 #include "ui/views/controls/menu/menu_item_view.h"
@@ -46,7 +48,7 @@ class ShellMenuKeysTest : public views::ViewsTestBase {
     owner_->Init(CreateParams(views::Widget::InitParams::CLIENT_OWNS_WIDGET,
                               views::Widget::InitParams::TYPE_POPUP));
     owner_->Show();
-    auto hidden = Item("refresh", u"", {});  // F5.
+    auto hidden = Item("refresh", u"\uf708", {});  // F5.
     hidden.hidden = true;
     nncore::ShellMenuItem more;
     more.id = "more";
@@ -137,6 +139,13 @@ TEST_F(ShellMenuKeysTest, HeldModifierTogglesAlternatesInPlace) {
   EXPECT_FALSE(force->GetVisible());
   EXPECT_TRUE(close->GetVisible());
   EXPECT_FALSE(close_all->GetVisible());
+  // Wayland sends pre-event modifier flags on the modifier key transition.
+  generator_->PressKey(ui::VKEY_SHIFT, ui::EF_NONE);
+  EXPECT_FALSE(refresh->GetVisible());
+  EXPECT_TRUE(force->GetVisible());
+  generator_->ReleaseKey(ui::VKEY_SHIFT, ui::EF_SHIFT_DOWN);
+  EXPECT_TRUE(refresh->GetVisible());
+  EXPECT_FALSE(force->GetVisible());
   EXPECT_TRUE(selected_.empty());
   EXPECT_EQ(closed_, 0);
 }
@@ -158,6 +167,12 @@ TEST_F(ShellMenuKeysTest, AltRevealsAlternatesWithoutClosingTheMenu) {
 }
 
 TEST_F(ShellMenuKeysTest, HiddenEquivalentChoosesItsCommand) {
+  // Windows WM_CHAR for 't' (0x74 == VKEY_F5) must not spoof F5.
+  auto char_event = ui::KeyEvent::FromCharacter(
+      u't', ui::VKEY_F5, ui::DomCode::NONE, ui::EF_NONE);
+  generator_->Dispatch(&char_event);
+  EXPECT_TRUE(selected_.empty());
+  EXPECT_TRUE(runner_->IsRunning());
   generator_->PressKey(ui::VKEY_F5, ui::EF_NONE);
   EXPECT_EQ(selected_, std::vector<std::string>{"refresh"});
   EXPECT_EQ(activated_, 1);

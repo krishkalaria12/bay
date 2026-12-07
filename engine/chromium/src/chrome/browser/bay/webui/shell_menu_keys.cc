@@ -10,10 +10,35 @@
 #include "ui/aura/env.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 
 namespace bay {
+namespace {
+// Wayland sends pre-event modifier flags on wl_keyboard::key without calling
+// KeyEvent::NormalizeFlags(), so apply the modifier key's own transition.
+int HeldModifiers(const ui::KeyEvent& event) {
+  int flags = event.flags();
+  int modifier = 0;
+  switch (event.key_code()) {
+    case ui::VKEY_SHIFT:
+    case ui::VKEY_LSHIFT:
+    case ui::VKEY_RSHIFT:
+      modifier = ui::EF_SHIFT_DOWN;
+      break;
+    case ui::VKEY_MENU:
+    case ui::VKEY_LMENU:
+    case ui::VKEY_RMENU:
+      modifier = ui::EF_ALT_DOWN;
+      break;
+    default:
+      return flags;
+  }
+  return event.type() == ui::EventType::kKeyPressed ? (flags | modifier)
+                                                    : (flags & ~modifier);
+}
+}  // namespace
 
 ShellMenuKeys::ShellMenuKeys(nncore::ShellMenuModel& model,
                              views::MenuItemView& root,
@@ -28,10 +53,14 @@ ShellMenuKeys::~ShellMenuKeys() {
 }
 
 void ShellMenuKeys::OnKeyEvent(ui::KeyEvent* event) {
+  // Windows WM_CHAR events carry a UTF-16 code unit in key_code(), not a VKEY.
+  if (event->is_char())
+    return;
   // Toggle the item views in place. A model structure change would make
   // MenuModelAdapter rebuild every item under an open submenu and selection.
   std::vector<views::MenuItemView*> showing;
-  for (const auto& [id, visible] : model_->ApplyModifiers(event->flags())) {
+  for (const auto& [id, visible] :
+       model_->ApplyModifiers(HeldModifiers(*event))) {
     auto* item = root_->GetMenuItemByID(id);
     if (!item)
       continue;
