@@ -255,7 +255,10 @@ TEST(ShellMenuModelTest, BuiltDescriptionsReportEffectiveShortcutAndImage) {
   auto unknown = Item("unknown");
   unknown.key = u"not a key";
   unknown.symbol = "does.not.exist";
-  ShellMenuModel menu({item, unknown}, {}, {});
+  auto upper = Item("upper");
+  upper.key = u"T";
+  upper.modifiers = {"control"};
+  ShellMenuModel menu({item, unknown, upper}, {}, {});
   auto description = menu.Describe();
   EXPECT_EQ(description[0].GetDict().FindInt("keyCode"), ui::VKEY_OEM_PLUS);
   EXPECT_EQ(description[0].GetDict().FindInt("modifiers"),
@@ -267,6 +270,13 @@ TEST(ShellMenuModelTest, BuiltDescriptionsReportEffectiveShortcutAndImage) {
   EXPECT_EQ(*description[1].GetDict().FindString("imageUnavailable"),
             "unsupported_symbol");
   EXPECT_EQ(description[1].GetDict().FindBool("image"), false);
+  EXPECT_EQ(description[2].GetDict().FindInt("keyCode"), ui::VKEY_T);
+  EXPECT_EQ(description[2].GetDict().FindInt("modifiers"),
+            ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN);
+  EXPECT_TRUE(menu.ActivateAccelerator(
+      ui::Accelerator(ui::VKEY_T, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)));
+  EXPECT_FALSE(
+      menu.ActivateAccelerator(ui::Accelerator(ui::VKEY_T, ui::EF_CONTROL_DOWN)));
 }
 TEST(ShellMenuModelTest, DecodesOnlyBoundedPngAndNeverFetchesAnImageUrl) {
   SkBitmap bitmap;

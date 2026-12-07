@@ -234,8 +234,11 @@ ui::KeyboardCode Key(std::u16string_view key, int& flags) {
   char16_t ch = key[0];
   if (ch >= u'a' && ch <= u'z')
     return static_cast<ui::KeyboardCode>(ui::VKEY_A + ch - u'a');
-  if (ch >= u'A' && ch <= u'Z')
+  // As in AppKit, an uppercase key equivalent includes Shift.
+  if (ch >= u'A' && ch <= u'Z') {
+    flags |= ui::EF_SHIFT_DOWN;
     return static_cast<ui::KeyboardCode>(ui::VKEY_A + ch - u'A');
+  }
   if (ch >= u'0' && ch <= u'9')
     return static_cast<ui::KeyboardCode>(ui::VKEY_0 + ch - u'0');
   // AppKit's function-key Unicode range, used by the shared descriptors.
