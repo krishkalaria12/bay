@@ -2,6 +2,7 @@
 // list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, image, separator}) as an NSMenu,
 // shown at the pointer; the chosen item's id comes back.
 #import <AppKit/AppKit.h>
+#import "menus.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -149,6 +150,85 @@ char *bay_menu_show(const char *json) {
     [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
     return Copy(target.chosen);
   }
+}
+
+// A capture has no GPUI references. Closing the exact parent cancels tracking, even in AppKit's nested loop.
+@interface BayPopupRequest : NSObject
+@property(nonatomic, weak) NSWindow *parent;
+@property(nonatomic) NSPoint location;
+@property(nonatomic) BOOL closed;
+@property(nonatomic, strong) id closeObserver;
+@property(nonatomic, strong) NSMenu *menu;
+@end
+
+@implementation BayPopupRequest
+- (void)dealloc {
+  if (_closeObserver) [NSNotificationCenter.defaultCenter removeObserver:_closeObserver];
+}
+@end
+
+static __weak BayPopupRequest *gPopup;
+
+void *bay_menu_popup_capture_window(void *nativeWindow) {
+  NSWindow *window = (__bridge NSWindow *)nativeWindow;
+  if (!window) return NULL;
+  BayPopupRequest *request = [[BayPopupRequest alloc] init];
+  request.parent = window;
+  request.location = NSEvent.mouseLocation;
+  __weak BayPopupRequest *weakRequest = request;
+  request.closeObserver = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSWindowWillCloseNotification object:window queue:nil
+      usingBlock:^(NSNotification *notification) {
+        (void)notification;
+        BayPopupRequest *live = weakRequest;
+        live.closed = YES;
+        [live.menu cancelTracking];
+      }];
+  return (__bridge_retained void *)request;
+}
+
+void *bay_menu_popup_capture(void *nativeView) {
+  return bay_menu_popup_capture_window((__bridge void *)((__bridge NSView *)nativeView).window);
+}
+
+void bay_menu_popup_release(void *parent) {
+  BayPopupRequest *request = (__bridge_transfer BayPopupRequest *)parent;
+  (void)request;
+}
+
+void bay_menu_popup_show(void *parent, const char *json, bool harness, const char *choice,
+                         void *context, void (*done)(void *, const char *, const char *)) {
+  BayPopupRequest *request = (__bridge_transfer BayPopupRequest *)parent;
+  NSArray *items = Parse(json);
+  NSString *forced = choice ? [NSString stringWithUTF8String:choice] : nil;
+  // dispatch_async is intentional: GPUI's cx.defer still runs while App is mutably borrowed.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSWindow *window = request.parent;
+      if (!window || request.closed) {
+        done(context, NULL, NULL);
+        return;
+      }
+      if (gPopup) {
+        done(context, NULL, "A context menu is already open");
+        return;
+      }
+      if (harness) {
+        done(context, forced.UTF8String, NULL);
+        return;
+      }
+      gPopup = request;
+      BayMenuChoice *target = [[BayMenuChoice alloc] init];
+      request.menu = Build(items, target);
+      NSView *view = window.contentView;
+      NSPoint local = [view convertPoint:[window convertPointFromScreen:request.location] fromView:nil];
+      [request.menu popUpMenuPositioningItem:nil atLocation:local inView:view];
+      NSString *selected = request.closed || !request.parent ? nil : target.chosen;
+      request.menu = nil;
+      gPopup = nil;
+      done(context, selected.UTF8String, NULL);
+    }
+  });
 }
 
 void bay_menu_free(char *text) { free(text); }

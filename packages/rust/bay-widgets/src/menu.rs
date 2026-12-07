@@ -1,6 +1,4 @@
-//! Native menus from one item description. AppKit presents them on macOS; other desktop hosts install a synchronous
-//! backend before creating windows. GPUI's Windows/Linux `set_menus` currently stores descriptions without presenting
-//! them, so it cannot implement this blocking API. An absent backend is a host configuration error, not dismissal.
+//! Shared native menu descriptions, menu bars, and the asynchronous AppKit popup bridge.
 
 use serde::Serialize;
 
@@ -191,15 +189,102 @@ impl MenuItem {
 #[cfg(target_os = "macos")]
 mod native {
     use std::cell::RefCell;
-    use std::ffi::{CStr, CString, c_char};
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::ptr::NonNull;
 
     unsafe extern "C" {
         fn bay_menu_show(json: *const c_char) -> *mut c_char;
+        fn bay_menu_popup_capture(view: *mut c_void) -> *mut c_void;
+        fn bay_menu_popup_capture_window(window: *mut c_void) -> *mut c_void;
+        fn bay_menu_popup_release(parent: *mut c_void);
+        fn bay_menu_popup_show(
+            parent: *mut c_void,
+            json: *const c_char,
+            harness: bool,
+            choice: *const c_char,
+            context: *mut c_void,
+            done: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+        );
         fn bay_menu_describe(json: *const c_char) -> *mut c_char;
         fn bay_menu_free(text: *mut c_char);
         fn bay_menu_bar_set(json: *const c_char, handler: unsafe extern "C" fn(*const c_char));
         fn bay_menu_bar_update(json: *const c_char);
         fn bay_menu_bar_describe() -> *mut c_char;
+    }
+
+    /// Owns a captured native parent and pointer position. Main thread only.
+    pub struct PopupParent(NonNull<c_void>);
+
+    impl PopupParent {
+        /// # Safety
+        /// `view` must be a live NSView on the main thread for this call.
+        pub unsafe fn from_view(view: *mut c_void) -> Option<Self> {
+            // SAFETY: forwarded caller contract; native capture owns its request.
+            NonNull::new(unsafe { bay_menu_popup_capture(view) }).map(Self)
+        }
+
+        /// # Safety
+        /// `window` must be a live NSWindow on the main thread for this call.
+        pub unsafe fn from_window(window: *mut c_void) -> Option<Self> {
+            // SAFETY: forwarded caller contract; native capture owns its request.
+            NonNull::new(unsafe { bay_menu_popup_capture_window(window) }).map(Self)
+        }
+
+        /// Posts native presentation. Neither presentation nor completion runs inline.
+        pub fn show(
+            self,
+            items: Vec<super::MenuItem>,
+            done: impl FnOnce(Result<Option<String>, String>) + 'static,
+        ) {
+            type Reply = Box<dyn FnOnce(Result<Option<String>, String>)>;
+            unsafe extern "C" fn replied(
+                context: *mut c_void,
+                chosen: *const c_char,
+                error: *const c_char,
+            ) {
+                // SAFETY: native owns and calls this boxed callback exactly once.
+                let done = unsafe { Box::from_raw(context.cast::<Reply>()) };
+                let text = |value| {
+                    unsafe { CStr::from_ptr(value) }
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let result = if !error.is_null() {
+                    Err(text(error))
+                } else {
+                    Ok((!chosen.is_null()).then(|| text(chosen)))
+                };
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| done(result)));
+            }
+            let json = serde_json::to_string(&items).expect("menu descriptions serialize");
+            let json = CString::new(json).expect("JSON escapes NUL");
+            let harness = super::take_menu_choice(&items);
+            let choice = harness
+                .as_ref()
+                .and_then(|choice| choice.as_ref())
+                .and_then(|id| CString::new(id.as_str()).ok());
+            let done: Reply = Box::new(done);
+            let parent = self.0.as_ptr();
+            std::mem::forget(self);
+            // SAFETY: native consumes the retained request, copies strings and owns the callback once.
+            unsafe {
+                bay_menu_popup_show(
+                    parent,
+                    json.as_ptr(),
+                    harness.is_some(),
+                    choice.as_ref().map_or(std::ptr::null(), |id| id.as_ptr()),
+                    Box::into_raw(Box::new(done)).cast(),
+                    replied,
+                )
+            };
+        }
+    }
+
+    impl Drop for PopupParent {
+        fn drop(&mut self) {
+            // SAFETY: this is the one retained request still owned by Rust.
+            unsafe { bay_menu_popup_release(self.0.as_ptr()) };
+        }
     }
 
     type Handler = Box<dyn Fn(&str)>;
@@ -295,6 +380,22 @@ fn offers(items: &[MenuItem], id: &str) -> bool {
                 || item.children.as_ref().is_some_and(|c| offers(c, id)))
     })
 }
+
+/// Captures a background harness answer now, before another menu can consume it.
+/// `None` means native presentation; `Some(None)` means harness cancellation.
+pub fn take_menu_choice(items: &[MenuItem]) -> Option<Option<String>> {
+    if std::env::var_os("BAY_BACKGROUND").is_none() {
+        return None;
+    }
+    eprintln!(
+        "bay-dev menu: {}",
+        serde_json::to_string(items).unwrap_or_default()
+    );
+    Some(DEV_CHOICE.take().filter(|id| offers(items, id)))
+}
+
+#[cfg(target_os = "macos")]
+pub use native::PopupParent;
 
 /// Shows the menu at the pointer; the chosen item's id, or None when it's dismissed. Main thread only: it returns once
 /// the menu closes. Windows/Linux hosts must install a backend first, otherwise this panics. A background instance

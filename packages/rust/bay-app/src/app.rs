@@ -551,6 +551,11 @@ impl Shell {
         self.open.get(window_id).map(|o| &o.chrome)
     }
 
+    /// The exact GPUI handle, including while that window is on the current update stack.
+    pub(crate) fn window_handle(&self, window_id: &str) -> Option<gpui::AnyWindowHandle> {
+        self.open.get(window_id).map(|open| open.handle.into())
+    }
+
     /// A browser window's GPUI window and its view.
     pub fn window_view(
         &self,
