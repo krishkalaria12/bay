@@ -73,6 +73,9 @@ pub struct BrowserWindow {
     pub space_id: String,
     #[serde(default)]
     pub incognito: bool,
+    /// Live Chromium OTR identity shared by an explicit private handoff. Never persisted.
+    #[serde(skip)]
+    pub private_context: Option<String>,
     /// The tab each space last showed in this window, by space id.
     #[serde(default)]
     pub active_tab_ids: IndexMap<String, String>,

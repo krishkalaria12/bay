@@ -8,6 +8,7 @@
 //! handling, then supply that exact root with no further override. On macOS, `BAY_DATA_DIR` names
 //! the document folder directly. Rust must not derive a new Windows/Linux profile path.
 
+pub(crate) mod adoption;
 pub mod hosted;
 
 pub(crate) use crate::desktop as integration;
@@ -72,3 +73,61 @@ pub(crate) use macos::*;
 mod chromium;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use chromium::*;
+
+/// Native page handoffs preserve private contexts; macOS retains its existing drag policy.
+pub(crate) fn drop_tabs_outside(
+    store: &mut bay_state::Browser,
+    tabs: &[String],
+    source: &str,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        bay_runtime::windows::drop_tabs_outside_with_private(store, tabs, source, x, y)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        bay_runtime::windows::drop_tabs_outside(store, tabs, source, x, y)
+    }
+}
+
+pub(crate) fn make_window(
+    id: &str,
+    profile: &str,
+    private: bool,
+    small: bool,
+    handoff: &str,
+    adopt: &str,
+) -> Option<shell::ChromeWindow> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        shell::ChromeWindow::make_adopting(id, profile, private, small, handoff, adopt)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (handoff, adopt);
+        shell::ChromeWindow::make(id, profile, private, small)
+    }
+}
+pub(crate) fn release_page_offer(id: &str) {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        shell::release_offer(id);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = id;
+    }
+}
+
+pub(crate) fn recover_failed_page_mount(page: &shell::PageView, recover: bool) {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        page.recover_failed_mount(recover);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (page, recover);
+    }
+}

@@ -16,6 +16,7 @@
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
 #include "chrome/browser/bay/public/nn_engine.h"
+#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/document_store.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/page_services.h"
@@ -359,6 +360,9 @@ Host::Host() {
     return w && W(w)->UnmountPage(lease);
   };
   api_.page_command = &PageCommand;
+  api_.page_release_offer = [](void*, nncore_gpui_str id) {
+    TabBroker::Get().ReleaseOffer(Text(id));
+  };
   api_.window_detach = [](void*, nncore_gpui_window* w) {
     if (w)
       W(w)->Detach();
@@ -414,6 +418,26 @@ void Host::StartLoaded(Profile* profile) {
              const auto json = base::WriteJson(payload).value_or("{}");
              self->app_->page_event(self->app_->context, Borrow(key),
                                     Borrow(event), Borrow(json));
+           },
+           GetWeakPtr()),
+       base::BindRepeating(
+           [](base::WeakPtr<Host> self, content::WebContents* contents,
+              const std::string& source, const std::string& disposition,
+              const std::string& source_window) {
+             if (self && contents)
+               base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+                   FROM_HERE,
+                   base::BindOnce(
+                       [](base::WeakPtr<Host> self,
+                          base::WeakPtr<content::WebContents> page,
+                          std::string source, std::string disposition,
+                          std::string source_window) {
+                         if (self)
+                           self->OfferPage(page, source, disposition, "",
+                                           source_window);
+                       },
+                       self, contents->GetWeakPtr(), source, disposition,
+                       source_window));
            },
            GetWeakPtr())});
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -499,7 +523,8 @@ void Host::Stop() {
 }
 HostWindow* Host::Create(const nncore_gpui_window_params& params,
                          const nncore_gpui_window_delegate& delegate) {
-  if (stopping_ || !coordinator_ || params.struct_size < sizeof(params) ||
+  if (stopping_ || !coordinator_ ||
+      params.struct_size < offsetof(nncore_gpui_window_params, handoff_key) ||
       delegate.abi_version != NNCORE_GPUI_HOST_ABI_VERSION ||
       delegate.struct_size < sizeof(delegate) || !delegate.state ||
       !delegate.frame || !delegate.frame_ready || !delegate.hit_test ||
@@ -519,8 +544,25 @@ HostWindow* Host::Create(const nncore_gpui_window_params& params,
   options.Set("incognito", !!params.incognito);
   options.Set("focus", false);
   options.Set("title", Text(params.title));
-  auto result =
-      WindowRegistry::Get().Open(coordinator_->context(), id, options);
+  Profile* private_handoff = nullptr;
+  if (params.incognito &&
+      params.struct_size >= offsetof(nncore_gpui_window_params, adopt_id) +
+                                sizeof(params.adopt_id)) {
+    const auto key = Text(params.handoff_key);
+    const auto adopt_id = Text(params.adopt_id);
+    if (!key.empty() || !adopt_id.empty()) {
+      private_handoff = TabBroker::Get().ProfileForHandoff(key, adopt_id);
+      if (!private_handoff || !private_handoff->IsOffTheRecord())
+        return nullptr;
+    } else if (Text(params.profile) != "incognito:" + id) {
+      private_handoff =
+          WindowRegistry::Get().PrivateProfileForContext(Text(params.profile));
+      if (!private_handoff)
+        return nullptr;
+    }
+  }
+  auto result = WindowRegistry::Get().Open(coordinator_->context(), id, options,
+                                           private_handoff);
   if (!result.ok)
     return nullptr;
   auto native = base::MakeRefCounted<HostWindow>(*this, id, delegate);
@@ -620,41 +662,93 @@ void Host::RequestQuit() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&chrome::AttemptExit));
 }
-bool Host::HoldShow(BrowserWindowInterface* browser, bool) {
+std::string Host::OfferPage(base::WeakPtr<content::WebContents> contents,
+                            const std::string& source_key,
+                            const std::string& disposition,
+                            const std::string& source_offer,
+                            const std::string& source_window) {
+  if (!app_ || stopping_ || !contents ||
+      TabBroker::Get().HasPageKey(contents.get()))
+    return {};
+  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  // Keep Chrome's source browser until Mount has created the destination. This
+  // also keeps a primary OTR profile alive without inventing another owner.
+  auto offer = TabBroker::Get().Offer(contents.get(), false);
+  if (!offer.error.empty() || !offer.created)
+    return {};
+  const auto name =
+      profile->GetOriginalProfile()->GetPath().BaseName().AsUTF8Unsafe();
+  const auto json =
+      base::WriteJson(base::DictValue()
+                          .Set("adoptId", offer.adopt_id)
+                          .Set("url", contents->GetVisibleURL().spec())
+                          .Set("profile", name == "Default" ? "" : name)
+                          .Set("incognito", profile->IsOffTheRecord())
+                          .Set("sourceTab", source_key)
+                          .Set("sourceOffer", source_offer)
+                          .Set("sourceWindow", source_window)
+                          .Set("disposition", disposition))
+          .value();
+  nncore_gpui_app_event event{sizeof(event), NNCORE_GPUI_APP_ADOPT_PAGE, 0,
+                              Borrow(json)};
+  app_->app_event(app_->context, &event);
+  return offer.adopt_id;
+}
+bool Host::HoldShow(BrowserWindowInterface* browser, bool focus) {
   if (!WindowRegistry::Get().IdFor(browser).empty())
     return true;
-  const auto weak = browser->GetWeakPtr();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(
           [](base::WeakPtr<Host> self,
-             base::WeakPtr<BrowserWindowInterface> browser) {
-            if (!self || !browser)
+             base::WeakPtr<BrowserWindowInterface> browser, bool focus) {
+            if (!self || !browser || self->stopping_)
               return;
             if (!self->app_) {
               self->launch_windows_.push_back(browser);
               return;
             }
-            base::ListValue urls;
+            // Snapshot first: Offer/Mount may change strips on later turns.
+            std::vector<base::WeakPtr<content::WebContents>> pages;
             auto* tabs = browser->GetTabStripModel();
+            auto* active = tabs->GetActiveWebContents();
             for (int i = 0; i < tabs->count(); ++i) {
-              const auto& url = tabs->GetWebContentsAt(i)->GetVisibleURL();
-              if (url.is_valid() && !url.SchemeIs("chrome"))
-                urls.Append(url.spec());
+              auto* page = tabs->GetWebContentsAt(i);
+              // Entry's DidOpenRequestedURL retains the opener and disposition.
+              if (!AppRuntime::IsOpenedByPage(page)) {
+                pages.push_back(page->GetWeakPtr());
+              } else {
+                // A standalone extension page may have marked the popup but
+                // has no workspace key. Give its opener callback one turn to
+                // offer it first, then adopt any otherwise unclaimed page.
+                base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+                    FROM_HERE,
+                    base::BindOnce(
+                        [](base::WeakPtr<Host> self,
+                           base::WeakPtr<content::WebContents> page) {
+                          if (self)
+                            self->OfferPage(page, "", "popup");
+                        },
+                        self, page->GetWeakPtr()));
+              }
             }
-            const bool reopen = urls.empty();
-            auto json = base::WriteJson(base::DictValue()
-                                            .Set("urls", std::move(urls))
-                                            .Set("sourceApp", base::Value()))
-                            .value();
-            nncore_gpui_app_event event{
-                sizeof(event),
-                reopen ? NNCORE_GPUI_APP_REOPEN : NNCORE_GPUI_APP_OPEN_URLS, 0,
-                Borrow(json)};
-            self->app_->app_event(self->app_->context, &event);
-            browser->GetWindow()->Close();
+            std::stable_sort(pages.begin(), pages.end(),
+                             [active](const auto& a, const auto& b) {
+                               return a.get() == active && b.get() != active;
+                             });
+            std::string first_offer;
+            for (const auto& page : pages) {
+              if (!page)
+                continue;
+              auto offer = self->OfferPage(
+                  page, "",
+                  focus && page.get() == active ? "window" : "background",
+                  first_offer);
+              if (first_offer.empty())
+                first_offer = std::move(offer);
+            }
           },
-          GetWeakPtr(), weak));
+          GetWeakPtr(), browser->GetWeakPtr(), focus));
   return true;
 }
 void Host::PostTask(nncore_gpui_task_fn task, void* context) {

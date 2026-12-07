@@ -5,6 +5,8 @@ type Task = (ffi::TaskFn, *mut c_void);
 type Pending = (ffi::ReplyFn, *mut c_void);
 thread_local! {
     static TASKS: RefCell<Vec<Task>> = const { RefCell::new(Vec::new()) };
+    static PRESERVED: Cell<bool> = const { Cell::new(false) };
+    static UNMOUNTED: Cell<usize> = const { Cell::new(0) };
     static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
 }
 unsafe extern "C" fn post(_: *mut c_void, task: ffi::TaskFn, context: *mut c_void) {
@@ -19,6 +21,9 @@ unsafe extern "C" fn invoke(
     done: ffi::ReplyFn,
     context: *mut c_void,
 ) {
+    if unsafe { method.to_string() } == "prepareTransfer" {
+        PRESERVED.with(|p| p.set(true));
+    }
     if unsafe { method.to_string() } == "later" {
         PENDING.with_borrow_mut(|slot| *slot = Some((done, context)));
     } else {
@@ -204,15 +209,30 @@ fn page_facts_use_shared_event_names_and_ignore_a_released_page() {
     uninstall();
 }
 
+type CreatedWindowParams = (String, String, String, String, i32);
 thread_local! {
     static WINDOW_DELEGATE: RefCell<Option<ffi::WindowDelegate>> = const { RefCell::new(None) };
+    static WINDOW_PARAMS: RefCell<Option<CreatedWindowParams>> = const { RefCell::new(None) };
     static WINDOW_RELEASED: Cell<usize> = const { Cell::new(0) };
 }
 unsafe extern "C" fn create_window(
     _: *mut c_void,
-    _: *const ffi::WindowParams,
+    params: *const ffi::WindowParams,
     delegate: *const ffi::WindowDelegate,
 ) -> *mut ffi::Window {
+    let params = unsafe { *params };
+    assert_eq!(params.struct_size, size_of::<ffi::WindowParams>() as u32);
+    WINDOW_PARAMS.with_borrow_mut(|slot| {
+        *slot = Some(unsafe {
+            (
+                params.id.to_string(),
+                params.profile.to_string(),
+                params.handoff_key.to_string(),
+                params.adopt_id.to_string(),
+                params.incognito,
+            )
+        })
+    });
     WINDOW_DELEGATE.with_borrow_mut(|slot| *slot = Some(unsafe { *delegate }));
     std::ptr::NonNull::<ffi::Window>::dangling().as_ptr()
 }
@@ -482,5 +502,103 @@ fn discarded_parented_delivery_releases_captured_callback_and_native_parent() {
     drain(false);
     assert_eq!(Rc::strong_count(&lifetime), 1);
     assert_eq!(WINDOW_RELEASED.get(), 1);
+    uninstall();
+}
+
+#[test]
+fn private_window_creation_passes_the_original_page_handoff() {
+    setup();
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+    });
+    let window = shell::ChromeWindow::make_adopting(
+        "target",
+        "incognito:source",
+        true,
+        false,
+        "tab-key",
+        "bay-tab:offer",
+    )
+    .unwrap();
+    let params = WINDOW_PARAMS.with_borrow_mut(Option::take).unwrap();
+    assert_eq!(
+        params,
+        (
+            "target".into(),
+            "incognito:source".into(),
+            "tab-key".into(),
+            "bay-tab:offer".into(),
+            1
+        )
+    );
+    let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+    unsafe { delegate.detached.unwrap()(delegate.context) };
+    drop(window);
+    uninstall();
+}
+
+unsafe extern "C" fn mount_reused(
+    _: *mut c_void,
+    _: *mut ffi::Window,
+    _: ffi::Str,
+    reply: ffi::MountFn,
+    context: *mut c_void,
+) {
+    unsafe { reply(context, 7, 1, ffi::Str::new("")) };
+}
+unsafe extern "C" fn reject_attachment(_: *mut c_void, _: *mut ffi::Window, _: u64, _: u64) -> i32 {
+    0
+}
+unsafe extern "C" fn unmount_preserved(_: *mut c_void, _: *mut ffi::Window, lease: u64) -> i32 {
+    assert_eq!(lease, 7);
+    assert!(
+        PRESERVED.with(Cell::get),
+        "a failed adopted attachment must prepare its original page before unmount"
+    );
+    UNMOUNTED.with(|c| c.set(c.get() + 1));
+    1
+}
+#[test]
+fn failed_private_adoption_preserves_the_page_before_unmount_and_queues_recovery() {
+    setup();
+    PRESERVED.with(|p| p.set(false));
+    UNMOUNTED.with(|c| c.set(0));
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+        api.page_mount = Some(mount_reused);
+        api.page_attach = Some(reject_attachment);
+        api.page_unmount = Some(unmount_preserved);
+    });
+    let window = shell::ChromeWindow::make("target", "incognito:source", true, false).unwrap();
+    let page = shell::PageView::new(
+        42,
+        false,
+        "incognito:source",
+        Some("https://example.test/post"),
+        Some("bay-tab:post"),
+        "original-tab",
+        false,
+    )
+    .unwrap();
+    page.recover_failed_mount(true);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    shell::on_page_event(move |token, name, _| output.borrow_mut().push((token, name.to_owned())));
+    page.attach(&window, 1, |result| assert!(result.is_err()));
+    assert_eq!(UNMOUNTED.with(Cell::get), 1);
+    assert!(events.borrow().is_empty());
+    drain(true);
+    assert_eq!(*events.borrow(), [(42, "mountFailed".into())]);
+    assert_eq!(window.pending_mounts(), 0);
+    drop(page);
+    let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+    unsafe { delegate.detached.unwrap()(delegate.context) };
+    drop(window);
     uninstall();
 }

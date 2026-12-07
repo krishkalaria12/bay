@@ -296,6 +296,7 @@ fn check_engine() {
 struct Open {
     chrome: ChromeWindow,
     handle: WindowHandle<BrowserWindow>,
+    private_moves: Vec<host::adoption::PrivateMove>,
 }
 
 /// A tab's page view, and GPUI's element for it.
@@ -1017,10 +1018,46 @@ impl Shell {
             let pending =
                 |id: &str, opens: &mut Vec<Pending>| opens.iter_mut().position(|p| p.spec.id == id);
             match op {
-                WindowOp::Open(spec) => opens.push(Pending {
-                    spec,
-                    profile: None,
-                }),
+                WindowOp::Open(spec) => {
+                    let private_moves = if spec.incognito {
+                        self.store
+                            .tabs
+                            .values()
+                            .filter(|t| t.window_id == spec.id)
+                            .filter_map(|t| {
+                                let live_source = self
+                                    .pages
+                                    .window_of(&t.id)
+                                    .filter(|source| *source != spec.id);
+                                let source = live_source.or_else(|| {
+                                    self.store
+                                        .windows
+                                        .values()
+                                        .find(|w| {
+                                            w.id != spec.id
+                                                && w.incognito
+                                                && self.store.engine_profile(&w.space_id)
+                                                    == self.store.engine_profile(&t.space_id)
+                                                && self.open.contains_key(&w.id)
+                                        })
+                                        .map(|w| w.id.as_str())
+                                })?;
+                                Some(host::adoption::PrivateMove {
+                                    tab: t.id.clone(),
+                                    source: source.into(),
+                                    has_page: live_source.is_some(),
+                                })
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    opens.push(Pending {
+                        spec,
+                        profile: None,
+                        private_moves,
+                    });
+                }
                 WindowOp::Close { id } => closes.push(id),
                 WindowOp::Title { id, title } => {
                     if let Some(open) = self.open.get(&id) {
@@ -1164,6 +1201,10 @@ impl Shell {
             eprintln!("bay: the engine made no page for {}", spec.tab_id);
             return;
         };
+        host::recover_failed_page_mount(
+            &page,
+            open.private_moves.iter().any(|m| m.tab == spec.tab_id),
+        );
         let native = open
             .handle
             .update(cx, |_, window, cx| host::attach_page(&page, window, cx));
@@ -1449,6 +1490,21 @@ impl Shell {
                 let Some(tab_id) = self.tokens.get(&token).cloned() else {
                     return;
                 };
+                if matches!(name.as_str(), "mountReady" | "mountFailed") {
+                    if let Some(window) = self.store.tabs.get(&tab_id).map(|t| t.window_id.clone())
+                    {
+                        if name == "mountFailed" {
+                            if let Some(open) = self.open.get_mut(&window) {
+                                let moves = std::mem::take(&mut open.private_moves);
+                                host::adoption::restore(&mut self.store, &window, &moves);
+                            }
+                            self.changed(cx);
+                        } else if let Some(open) = self.open.get_mut(&window) {
+                            open.private_moves.retain(|m| m.tab != tab_id);
+                        }
+                    }
+                    return;
+                }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
                 let pane = pane_report(&event);
@@ -1605,6 +1661,23 @@ impl Shell {
                         &urls,
                         source_app.as_deref(),
                     );
+                }
+            }
+            Inbound::App(AppEvent::AdoptPage(offer)) => {
+                if !host::adoption::accept(
+                    &mut self.store,
+                    host::adoption::Offer {
+                        id: &offer.adopt_id,
+                        url: &offer.url,
+                        profile: &offer.profile,
+                        private: offer.incognito,
+                        source: offer.source_tab.as_deref(),
+                        source_offer: offer.source_offer.as_deref(),
+                        source_window: offer.source_window.as_deref(),
+                        disposition: &offer.disposition,
+                    },
+                ) {
+                    host::release_page_offer(&offer.adopt_id);
                 }
             }
             Inbound::App(AppEvent::LittleBay) => {
@@ -2340,15 +2413,41 @@ fn log_unhandled(effect: &bay_state::store::Effect) {
 struct Pending {
     spec: WindowSpec,
     profile: Option<(String, Vec<String>)>,
+    private_moves: Vec<host::adoption::PrivateMove>,
 }
 
 /// Opens the window outside the shell's update (GPUI draws its first frame, which reads the shell), then hands it to the
 /// shell, which makes its pages.
 fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
-    let Pending { spec, profile } = pending;
-    let Some(chrome) = ChromeWindow::make(&spec.id, &spec.profile, spec.incognito, spec.small)
-    else {
+    let Pending {
+        spec,
+        profile,
+        private_moves,
+    } = pending;
+    let chrome = {
+        let store = &shell.read(cx).store;
+        let tab = spec
+            .incognito
+            .then(|| store.tabs.values().find(|t| t.window_id == spec.id))
+            .flatten();
+        host::make_window(
+            &spec.id,
+            &spec.profile,
+            spec.incognito,
+            spec.small,
+            tab.filter(|t| private_moves.iter().any(|m| m.tab == t.id && m.has_page))
+                .map_or("", |t| t.id.as_str()),
+            tab.and_then(|t| t.adopt_id.as_deref()).unwrap_or(""),
+        )
+    };
+    let Some(chrome) = chrome else {
         eprintln!("bay: the engine made no window for {}", spec.id);
+        if !private_moves.is_empty() {
+            shell.update(cx, |s, cx| {
+                host::adoption::restore(&mut s.store, &spec.id, &private_moves);
+                s.changed(cx);
+            });
+        }
         return;
     };
     chrome.place(spec.frame, spec.small.then_some(spec.small_size));
@@ -2366,6 +2465,14 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("bay: GPUI couldn't draw in the engine's window: {error:#}");
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            chrome.close();
+            if !private_moves.is_empty() {
+                shell.update(cx, |s, cx| {
+                    host::adoption::restore(&mut s.store, &spec.id, &private_moves);
+                    s.changed(cx);
+                });
+            }
             return;
         }
     };
@@ -2411,7 +2518,14 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     chrome.show(spec.focus);
     shell.update(cx, |shell, cx| {
         if shell.store.windows.contains_key(&spec.id) {
-            shell.open.insert(spec.id, Open { chrome, handle });
+            shell.open.insert(
+                spec.id,
+                Open {
+                    chrome,
+                    handle,
+                    private_moves,
+                },
+            );
         } else {
             // The store closed it meanwhile.
             let _ = handle.update(cx, |_, window, _| window.remove_window());

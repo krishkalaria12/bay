@@ -79,6 +79,17 @@ impl Drop for WindowInner {
 pub struct ChromeWindow(Rc<WindowInner>);
 impl ChromeWindow {
     pub fn make(id: &str, profile: &str, incognito: bool, small: bool) -> Option<Self> {
+        Self::make_adopting(id, profile, incognito, small, "", "")
+    }
+    /// Reuses an existing private page's exact browser context for its new frame.
+    pub fn make_adopting(
+        id: &str,
+        profile: &str,
+        incognito: bool,
+        small: bool,
+        handoff_key: &str,
+        adopt_id: &str,
+    ) -> Option<Self> {
         let h = host()?;
         let inner = Rc::new(WindowInner {
             id: id.into(),
@@ -120,6 +131,8 @@ impl ChromeWindow {
             has_frame: 0,
             frame: unsafe { std::mem::zeroed() },
             title: ffi::Str::new("Bay"),
+            handoff_key: ffi::Str::new(handoff_key),
+            adopt_id: ffi::Str::new(adopt_id),
         };
         let native = unsafe { h.window_create.unwrap()(h.host, &params, &delegate) };
         if native.is_null() {
@@ -457,6 +470,7 @@ pub fn emit_page(key: String, event: String, json: String) {
 struct PageInner {
     token: u64,
     discarded: Cell<bool>,
+    recover_mount: Cell<bool>,
     epoch: Cell<u64>,
     key: String,
     props: RefCell<Value>,
@@ -491,6 +505,7 @@ impl PageView {
         let page = Rc::new(PageInner {
             token,
             discarded: Cell::new(false),
+            recover_mount: Cell::new(false),
             epoch: Cell::new(0),
             key: transfer_key.into(),
             props: RefCell::new(props),
@@ -499,6 +514,12 @@ impl PageView {
         });
         PAGES.with_borrow_mut(|p| p.insert(transfer_key.into(), Rc::downgrade(&page)));
         Some(Self(page))
+    }
+    pub fn recover_failed_mount(&self, recover: bool) {
+        self.0.recover_mount.set(recover);
+    }
+    pub fn has_mount_recovery(&self) -> bool {
+        self.0.recover_mount.get()
     }
     /// Registers the attachment before painting. Reservations defer until the asynchronous mount finishes.
     pub fn attach(
@@ -521,7 +542,7 @@ impl PageView {
             epoch: u64,
             ready: Box<dyn FnOnce(Result<(), String>)>,
         }
-        unsafe extern "C" fn mounted(c: *mut c_void, lease: u64, _reused: i32, error: ffi::Str) {
+        unsafe extern "C" fn mounted(c: *mut c_void, lease: u64, reused: i32, error: ffi::Str) {
             let p = unsafe { Box::from_raw(c.cast::<Pending>()) };
             let error = unsafe { error.to_string() };
             p.window
@@ -533,6 +554,11 @@ impl PageView {
                 return;
             };
             if lease == 0 {
+                if let Some(page) = p.page.upgrade()
+                    && page.recover_mount.get()
+                {
+                    emit_page(page.key.clone(), "onMountFailed".into(), "{}".into());
+                }
                 (p.ready)(Err(error));
                 return;
             }
@@ -547,11 +573,20 @@ impl PageView {
                 return;
             }
             if unsafe { h.page_attach.unwrap()(h.host, p.window.native(), p.view, lease) } == 0 {
+                if page.recover_mount.get() {
+                    if reused != 0 {
+                        prepare_transfer(&page.key);
+                    }
+                    emit_page(page.key.clone(), "onMountFailed".into(), "{}".into());
+                }
                 unsafe { h.page_unmount.unwrap()(h.host, p.window.native(), lease) };
                 (p.ready)(Err("page attachment rejected".into()));
                 return;
             }
             *page.mount.borrow_mut() = Some((p.window, p.view, lease));
+            if page.recover_mount.get() {
+                emit_page(page.key.clone(), "onMountReady".into(), "{}".into());
+            }
             let queued = std::mem::take(&mut *page.queued.borrow_mut());
             for (name, args, reply) in queued {
                 PageView(page.clone()).call(&name, &args, reply);
@@ -742,6 +777,11 @@ fn report(result: Result<Value, String>) {
 }
 pub fn prepare_transfer(key: &str) {
     services::call("BayCEF", "prepareTransfer", &json!([key]), report);
+}
+pub fn release_offer(adopt_id: &str) {
+    if let Some(h) = host() {
+        unsafe { h.page_release_offer.unwrap()(h.host, ffi::Str::new(adopt_id)) };
+    }
 }
 pub fn release_transfer(key: &str) {
     services::call("BayCEF", "releaseTransfer", &json!([key]), report);

@@ -191,13 +191,9 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
             }
             shell.update(cx, |s, cx| {
                 let frame = s.store.windows.get(&window).and_then(|w| w.frame);
-                if let Some(to) = bay_runtime::windows::drop_tabs_outside(
-                    &mut s.store,
-                    &[tab],
-                    &window,
-                    -100.,
-                    100.,
-                ) {
+                if let Some(to) =
+                    crate::platform::drop_tabs_outside(&mut s.store, &[tab], &window, -100., 100.)
+                {
                     let point =
                         frame.map_or((100., 100.), |[x, y, _, h]| (x.0 - 100., y.0 + h.0 - 100.));
                     s.grow_from.insert(to, point);

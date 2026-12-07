@@ -119,6 +119,38 @@ class TabBroker::Entry final : public content::WebContentsObserver {
       return;
     if (auto* runtime = AppRuntime::GetIfStarted())
       runtime->OpenPage(contents, opened, key, {}, url, disposition);
+    else if (const auto& open = TabBroker::Get().page_runtime_.open_page) {
+      const char* intent = nullptr;
+      switch (disposition) {
+        case WindowOpenDisposition::NEW_BACKGROUND_TAB:
+          intent = "background";
+          break;
+        case WindowOpenDisposition::NEW_WINDOW:
+          intent = "window";
+          break;
+        case WindowOpenDisposition::NEW_POPUP:
+          intent = "popup";
+          break;
+        case WindowOpenDisposition::OFF_THE_RECORD:
+          intent = "incognito";
+          break;
+        case WindowOpenDisposition::NEW_FOREGROUND_TAB:
+        case WindowOpenDisposition::SINGLETON_TAB:
+        case WindowOpenDisposition::SWITCH_TO_TAB:
+          intent = "foreground";
+          break;
+        default:
+          return;
+      }
+      if (opened && opened != contents) {
+        // A private opener can explicitly open another OTR context. Only an
+        // exact context match may share the source's private session identity.
+        auto* opened_profile =
+            Profile::FromBrowserContext(opened->GetBrowserContext());
+        open.Run(opened, opened_profile == profile.get() ? key : "", intent,
+                 "");
+      }
+    }
   }
   void EmitFact(const char* event, base::DictValue payload) {
     if (!contents || !profile || key.empty() ||
@@ -315,9 +347,14 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
     if (!profile_value->is_string())
       return {.error = "The tab profile must be a string"};
     const auto& requested = profile_value->GetString();
+    const auto options = WindowRegistry::Get().OptionsFor(window);
+    const auto* private_alias = options.FindString("profile");
+    const std::string expected_private =
+        private_alias && private_alias->starts_with("incognito:")
+            ? *private_alias
+            : "incognito:" + WindowRegistry::Get().IdFor(window);
     if (requested.starts_with("incognito:") != private_window ||
-        (private_window &&
-         requested != "incognito:" + WindowRegistry::Get().IdFor(window))) {
+        (private_window && requested != expected_private)) {
       return {.error =
                   "The requested tab profile does not belong to this window"};
     }
@@ -347,11 +384,10 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
                                 ->GetPath()
                                 .BaseName()
                                 .AsUTF8Unsafe();
-  const std::string native_profile =
-      browser->GetProfile()->IsOffTheRecord()
-          ? "incognito:" + WindowRegistry::Get().IdFor(browser)
-      : profile_name == "Default" ? ""
-                                  : profile_name;
+  const std::string native_profile = browser->GetProfile()->IsOffTheRecord()
+                                         ? *props.FindString("profile")
+                                     : profile_name == "Default" ? ""
+                                                                 : profile_name;
   if (!key.empty()) {
     auto* runtime = AppRuntime::GetIfStarted();
     const auto window_id = WindowRegistry::Get().IdFor(browser);
@@ -442,8 +478,14 @@ std::optional<std::string> TabBroker::PrepareTransfer(const std::string& key) {
   auto* entry = ByKey(key);
   if (!entry)
     return "Unknown tab transfer key";
-  if (auto error = Park(*entry))
+  // A primary OTR context is destroyed with its last browser. Keep the tab
+  // attached until the destination browser exists; Mount moves it atomically.
+  if (entry->profile && entry->profile->IsIncognitoProfile()) {
+    DisplayMediaPicker::CancelForContents(entry->contents.get());
+    DetachSurface(entry->contents);
+  } else if (auto error = Park(*entry)) {
     return error;
+  }
   entry->prepared = true;
   return std::nullopt;
 }
@@ -451,8 +493,9 @@ void TabBroker::ReleaseTransfer(const std::string& key) {
   TabStripMirror::AppChange strip_change;
   PruneDestroyed();
   if (auto* entry = ByKey(key)) {
+    const bool prepared = entry->prepared;
     entry->prepared = false;
-    if (entry->parked)
+    if (entry->parked || prepared)
       Close(*entry);
   }
 }
@@ -613,10 +656,32 @@ TabBroker::OfferResult TabBroker::Offer(content::WebContents* contents, bool par
     if (auto error = Park(entry))
       return {.error = *error};
   }
-  if (entry.offer.empty())
+  const bool created = entry.offer.empty();
+  if (created)
     entry.offer =
         "bay-tab:" + base::Uuid::GenerateRandomV4().AsLowercaseString();
-  return {entry.offer, {}};
+  return {entry.offer, {}, created};
+}
+bool TabBroker::OfferExternalPage(content::WebContents* contents,
+                                  const std::string& window_id,
+                                  bool foreground) {
+  if (!contents || AppRuntime::GetIfStarted() || !page_runtime_.open_page ||
+      window_id.empty())
+    return false;
+  page_runtime_.open_page.Run(
+      contents, "", foreground ? "foreground" : "background", window_id);
+  return true;
+}
+Profile* TabBroker::ProfileForHandoff(const std::string& key,
+                                      const std::string& adopt_id) const {
+  auto* entry = key.empty() ? nullptr : ByKey(key);
+  if (!entry && !adopt_id.empty())
+    entry = ByOffer(adopt_id);
+  if (!entry || !entry->contents || !entry->profile ||
+      (!adopt_id.empty() && entry->offer != adopt_id &&
+       entry->adopted_from != adopt_id))
+    return nullptr;
+  return entry->profile.get();
 }
 bool TabBroker::HasPageKey(content::WebContents* contents) const {
   const auto it = entries_.find(contents);

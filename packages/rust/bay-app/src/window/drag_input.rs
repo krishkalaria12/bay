@@ -75,7 +75,7 @@ impl BrowserWindow {
             let mut opened = None;
             update_store(&self.shell, cx, |b| {
                 let before = b.windows.len();
-                let to = bay_runtime::windows::drop_tabs_outside(b, &ids, &source, x, y);
+                let to = crate::platform::drop_tabs_outside(b, &ids, &source, x, y);
                 let frame = b.windows.get(&source).and_then(|w| w.frame);
                 opened = to
                     .filter(|_| b.windows.len() > before)

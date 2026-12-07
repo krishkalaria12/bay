@@ -693,6 +693,7 @@ pub(super) fn attach_page(
         adapter.views.borrow_mut().insert(view, id);
         adapter.pages.borrow_mut().insert(view, page.clone());
         let weak = Rc::downgrade(&adapter);
+        let recover = page.has_mount_recovery();
         page.attach(&adapter.chrome, id, move |result| {
             if let Some(adapter) = weak.upgrade() {
                 match result {
@@ -703,7 +704,9 @@ pub(super) fn attach_page(
                     }
                     Err(e) => {
                         adapter.operation_failed(anyhow::anyhow!(e));
-                        adapter.detach();
+                        if !recover {
+                            adapter.detach();
+                        }
                     }
                 }
             }

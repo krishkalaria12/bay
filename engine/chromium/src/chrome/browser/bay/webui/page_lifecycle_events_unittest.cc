@@ -2,6 +2,7 @@
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
 
 #include <string>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
@@ -20,9 +21,62 @@ class PageLifecycleEventsTest : public ChromeRenderViewHostTestHarness {
   void TearDown() override {
     PageLifecycleEvents::Start({});
     TabBroker::Get().SetContentsReplacedCallback({});
+    TabBroker::Get().SetPageRuntime({});
     ChromeRenderViewHostTestHarness::TearDown();
   }
 };
+
+TEST_F(PageLifecycleEventsTest,
+       RegisteredNativeWindowReceivesExternalPageWithoutWebUI) {
+  int offered = 0;
+  TabBroker::PageRuntime runtime;
+  runtime.open_page = base::BindLambdaForTesting(
+      [&](content::WebContents* page, const std::string& source,
+          const std::string& disposition, const std::string& window) {
+        EXPECT_EQ(page, web_contents());
+        EXPECT_TRUE(source.empty());
+        EXPECT_EQ(disposition, "foreground");
+        EXPECT_EQ(window, "native-window");
+        ++offered;
+      });
+  TabBroker::Get().SetPageRuntime(std::move(runtime));
+  EXPECT_TRUE(TabBroker::Get().OfferExternalPage(web_contents(),
+                                                 "native-window", true));
+  EXPECT_FALSE(TabBroker::Get().OfferExternalPage(web_contents(), "", true));
+  EXPECT_EQ(offered, 1);
+}
+
+TEST_F(PageLifecycleEventsTest, AdoptionIsIdempotentAndRetainsExactProfile) {
+  auto first = TabBroker::Get().Offer(web_contents(), false);
+  ASSERT_TRUE(first.created);
+  ASSERT_FALSE(first.adopt_id.empty());
+  auto duplicate = TabBroker::Get().Offer(web_contents(), false);
+  EXPECT_FALSE(duplicate.created);
+  EXPECT_EQ(duplicate.adopt_id, first.adopt_id);
+  EXPECT_EQ(TabBroker::Get().ProfileForHandoff("", first.adopt_id), profile());
+  EXPECT_EQ(TabBroker::Get().ProfileForHandoff("", "bay-tab:unknown"), nullptr);
+  TabBroker::Get().ReleaseOffer(first.adopt_id);
+  EXPECT_EQ(TabBroker::Get().ProfileForHandoff("", first.adopt_id), nullptr);
+  // Rejecting twice must not affect a subsequently offered page.
+  auto next = TabBroker::Get().Offer(web_contents(), false);
+  TabBroker::Get().ReleaseOffer(first.adopt_id);
+  EXPECT_EQ(TabBroker::Get().ProfileForHandoff("", next.adopt_id), profile());
+  TabBroker::Get().ReleaseOffer(next.adopt_id);
+}
+
+TEST_F(PageLifecycleEventsTest, PrivateOfferRetainsTheOriginalOTRContext) {
+  auto* otr = profile()->GetOffTheRecordProfile(
+      Profile::OTRProfileID::CreateUniqueForBay(), true);
+  ASSERT_TRUE(otr);
+  auto page =
+      content::WebContents::Create(content::WebContents::CreateParams(otr));
+  auto offered = TabBroker::Get().Offer(page.get(), false);
+  ASSERT_TRUE(offered.created);
+  EXPECT_EQ(TabBroker::Get().ProfileForHandoff("", offered.adopt_id), otr);
+  EXPECT_NE(TabBroker::Get().ProfileForHandoff("", offered.adopt_id),
+            profile());
+  TabBroker::Get().ReleaseOffer(offered.adopt_id);
+}
 
 TEST_F(PageLifecycleEventsTest, NativeActivationReachesOnlyTheAcceptedView) {
   int delivered = 0;

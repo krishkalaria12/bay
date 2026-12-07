@@ -73,7 +73,9 @@ impl Browser {
             .filter(|t| {
                 t.window_id != target_id
                     && is_incognito_space(&t.space_id) == target.incognito
-                    && (!target.incognito || t.space_id == target.space_id)
+                    && (!target.incognito
+                        || self.engine_profile(&t.space_id)
+                            == self.engine_profile(&target.space_id))
             })
             .cloned()
             .collect();
@@ -156,6 +158,27 @@ impl Browser {
             remove_from_splits(&mut self.splits, &detached);
         }
 
+        // Shared OTR identity does not merge the frames' private tab lists.
+        if target.incognito {
+            for from in moving.iter().map(|t| &t.space_id).collect::<HashSet<_>>() {
+                let rest = self
+                    .list_ids(from)
+                    .iter()
+                    .filter(|id| !moving_ids.contains(*id))
+                    .cloned()
+                    .collect();
+                self.set_list(TabList {
+                    key: from.clone(),
+                    tab_ids: rest,
+                });
+            }
+            let mut tab_ids = self.list_ids(&target.space_id).to_vec();
+            tab_ids.extend(moving.iter().map(|t| t.id.clone()));
+            self.set_list(TabList {
+                key: target.space_id.clone(),
+                tab_ids,
+            });
+        }
         let successors: Vec<(String, Successors)> = self
             .windows
             .values()
@@ -167,6 +190,9 @@ impl Browser {
         for t in &moving {
             let mut tab = self.tabs[&t.id].clone();
             page_to(self, &mut tab, target_id);
+            if target.incognito {
+                tab.space_id.clone_from(&target.space_id);
+            }
             self.tabs.insert(t.id.clone(), tab);
             self.live.entry(t.id.clone()).or_default();
         }
@@ -176,7 +202,11 @@ impl Browser {
         if let Some(w) = self.windows.get_mut(target_id) {
             for m in &moving {
                 w.active_tab_ids
-                    .entry(m.space_id.clone())
+                    .entry(if target.incognito {
+                        target.space_id.clone()
+                    } else {
+                        m.space_id.clone()
+                    })
                     .or_insert_with(|| m.id.clone());
             }
         }

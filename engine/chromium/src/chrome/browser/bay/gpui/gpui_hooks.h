@@ -11,8 +11,9 @@ namespace bay::gpui {
 
 // Show or ShowInactive on a Bay window. GPUI's own windows wait for the app's
 // window_show (and its first frame); any other window Chrome shows (the
-// startup window, a relaunch) hands its pages to the app as open-urls and
-// closes unshown. Returns true when the caller must not show the window.
+// startup window, a relaunch) offers its original pages through TabBroker.
+// Its source browser stays alive until adoption or explicit rejection.
+// Returns true when the caller must not show the window.
 bool HoldShow(BrowserWindowInterface* browser, bool focus);
 
 }  // namespace bay::gpui

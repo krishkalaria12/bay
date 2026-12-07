@@ -66,7 +66,8 @@ class WindowRegistry final : public BrowserCollectionObserver {
 
   Result Open(const HostContext& context,
               const std::string& id,
-              const base::DictValue& options);
+              const base::DictValue& options,
+              Profile* private_handoff = nullptr);
   // Loads regular profile `name` ("" is Default's), then runs `done` with it,
   // or with null if it can't be loaded.
   void LoadProfile(const std::string& name,
@@ -77,6 +78,9 @@ class WindowRegistry final : public BrowserCollectionObserver {
   content::WebContents* DocumentOf(BrowserWindowInterface* frame) const;
   // Regular profile `name` ("" is Default's) if it is loaded, else null.
   Profile* LoadedProfile(const std::string& name) const;
+  // An existing private session held by a registered frame. No profile is
+  // loaded.
+  Profile* PrivateProfileForContext(const std::string& name) const;
   // The Chrome Browser holding `profile`'s tabs in Bay window `frame`: the
   // frame itself for its own profile, else the one the window keeps for that
   // profile (ProfileBrowserWindow), made on first use. As on macOS, a space's

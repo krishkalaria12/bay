@@ -83,6 +83,9 @@ pub(super) fn application() -> gpui::Application {
     gpui::Application::with_platform(platform)
 }
 unsafe extern "C" fn app_event(_: *mut c_void, event: *const ffi::AppEvent) {
+    if event.is_null() || unsafe { *event.cast::<u32>() } < size_of::<ffi::AppEvent>() as u32 {
+        return;
+    }
     let event = unsafe { *event };
     let value = match event.kind {
         ffi::APP_QUIT => AppEvent::Quit,
@@ -91,6 +94,13 @@ unsafe extern "C" fn app_event(_: *mut c_void, event: *const ffi::AppEvent) {
         ffi::APP_ACTIVE => AppEvent::Active(true),
         ffi::APP_INACTIVE => AppEvent::Active(false),
         ffi::APP_MEMORY_PRESSURE => AppEvent::Pressure(event.value.clamp(0, 2) as u8),
+        ffi::APP_ADOPT_PAGE => {
+            let json = unsafe { event.text.to_string() };
+            let Some(offer) = bay_engine::host::PageOffer::decode(&json) else {
+                return;
+            };
+            AppEvent::AdoptPage(offer)
+        }
         ffi::APP_OPEN_URLS => {
             let json = unsafe { event.text.to_string() };
             let Some(event) = bay_engine::host::decode_app_event(&format!("open:{json}")) else {

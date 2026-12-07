@@ -261,9 +261,41 @@ pub fn drop_tabs_outside(
     x: f64,
     y: f64,
 ) -> Option<String> {
+    drop_tabs_outside_impl(b, tab_ids, source, x, y, false)
+}
+
+/// Chromium can move a live private page into another frame of that same session.
+/// Existing windows of another private session remain ineligible drop targets.
+pub fn drop_tabs_outside_with_private(
+    b: &mut bay_state::Browser,
+    tab_ids: &[String],
+    source: &str,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    drop_tabs_outside_impl(b, tab_ids, source, x, y, true)
+}
+fn drop_tabs_outside_impl(
+    b: &mut bay_state::Browser,
+    tab_ids: &[String],
+    source: &str,
+    x: f64,
+    y: f64,
+    private_handoff: bool,
+) -> Option<String> {
     use bay_state::number::JsNumber;
     let from = b.windows.get(source)?;
-    if from.incognito || tab_ids.is_empty() {
+    let private = from.incognito;
+    if (private && !private_handoff) || tab_ids.is_empty() {
+        return None;
+    }
+    if private
+        && tab_ids.iter().any(|id| {
+            b.tabs
+                .get(id)
+                .is_none_or(|t| t.window_id != source || t.space_id != from.space_id)
+        })
+    {
         return None;
     }
     let frame = from.frame.map(|f| f.map(|v| v.0));
@@ -274,9 +306,10 @@ pub fn drop_tabs_outside(
         b.move_tabs_to_window(tab_ids, Some(&over));
         return Some(over);
     }
-    if b.view_tab_ids(source, None)
-        .iter()
-        .all(|id| tab_ids.contains(id))
+    if !private
+        && b.view_tab_ids(source, None)
+            .iter()
+            .all(|id| tab_ids.contains(id))
     {
         return None;
     }
@@ -292,7 +325,9 @@ pub fn drop_tabs_outside(
     });
     Some(
         b.create_window(bay_state::store::CreateWindow {
-            space_id: Some(space_id),
+            space_id: Some(space_id.clone()),
+            incognito: private,
+            private_context: private.then_some(space_id),
             tab_ids: tab_ids.to_vec(),
             frame,
             size: frame

@@ -75,7 +75,8 @@ pub unsafe fn install(
         page_focus,
         page_unmount,
         window_detach,
-        page_command
+        page_command,
+        page_release_offer
     );
     if unsafe { host.engine_abi_version.unwrap()(host.host) } != bay_engine_api::ABI_VERSION {
         return Err("incompatible engine ABI".into());

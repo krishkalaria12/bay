@@ -20,6 +20,9 @@
 
 class BrowserWindowInterface;
 class Profile;
+namespace content {
+class WebContents;
+}
 class ScopedKeepAlive;
 class ScopedProfileKeepAlive;
 namespace bay {
@@ -63,6 +66,11 @@ class Host final {
   Host();
   void StartLoaded(Profile* profile);
   void StartApp();
+  std::string OfferPage(base::WeakPtr<content::WebContents> contents,
+                        const std::string& source_key,
+                        const std::string& disposition,
+                        const std::string& source_offer = "",
+                        const std::string& source_window = "");
   ~Host();
   nncore_gpui_host_api api_{};
   const nncore_gpui_app_api* app_ = nullptr;

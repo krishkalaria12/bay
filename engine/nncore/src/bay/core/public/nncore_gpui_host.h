@@ -255,6 +255,10 @@ enum {
   NNCORE_GPUI_APP_OPEN_URLS = 6,
   // A denied preflight or beforeunload cancelled quit. Resume app work.
   NNCORE_GPUI_APP_QUIT_CANCELLED = 7,
+  // text: {adoptId,url,profile,incognito,disposition,sourceTab?,sourceOffer?,
+  // sourceWindow?}.
+  // The broker retains the original page until mounted or explicitly rejected.
+  NNCORE_GPUI_APP_ADOPT_PAGE = 8,
 };
 
 typedef struct nncore_gpui_app_event {
@@ -348,6 +352,10 @@ typedef struct nncore_gpui_window_params {
   int32_t has_frame;
   nncore_gpui_window_frame frame;
   nncore_gpui_str title;
+  // Optional tail. For a private handoff, reuse the exact broker-owned OTR
+  // profile. Empty strings create a fresh isolated private context.
+  nncore_gpui_str handoff_key;
+  nncore_gpui_str adopt_id;
 } nncore_gpui_window_params;
 
 enum {
@@ -520,6 +528,8 @@ typedef struct nncore_gpui_host_api {
   // Stop composition/input and detach the delegate, retaining the host-owned
   // native widget. Used when GPUI drops a backend or a submission fails.
   void (*window_detach)(void* host, nncore_gpui_window* window);
+  // Reject an unconsumed Chrome page offer. Consumed tokens are harmless.
+  void (*page_release_offer)(void* host, nncore_gpui_str adopt_id);
 } nncore_gpui_host_api;
 
 // ---------------------------------------------------------------------------

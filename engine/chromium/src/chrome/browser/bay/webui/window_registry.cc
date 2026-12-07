@@ -278,7 +278,8 @@ base::ListValue WindowRegistry::Ids() const {
 
 WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
                                             const std::string& id,
-                                            const base::DictValue& options) {
+                                            const base::DictValue& options,
+                                            Profile* private_handoff) {
   if (!context.profile())
     return Failure("The host profile is no longer available");
   auto* requester = context.window();
@@ -347,14 +348,21 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
   const std::string profile_name =
       options.FindString("profile") ? *options.FindString("profile") : "";
   if (!profile_name.empty() &&
-      !(incognito && profile_name == "incognito:" + id) &&
+      !(incognito &&
+        (profile_name == "incognito:" + id ||
+         (private_handoff && profile_name.starts_with("incognito:")))) &&
       (!ValidName(profile_name) || profile_name.size() > 128)) {
     return Failure("Invalid profile id");
   }
-  if (incognito && !profile_name.empty() && profile_name != "incognito:" + id)
+  if (incognito && !private_handoff && !profile_name.empty() &&
+      profile_name != "incognito:" + id)
     return Failure("Incognito profile id must match its window id");
-  Profile* profile = nullptr;
-  if (!context.is_window()) {
+  if (private_handoff &&
+      (context.is_window() || !incognito || !private_handoff->IsOffTheRecord()))
+    return Failure(
+        "A private handoff requires the coordinator and an OTR profile");
+  Profile* profile = private_handoff;
+  if (!profile && !context.is_window()) {
     if (auto* runtime = AppRuntime::GetIfStarted())
       profile = runtime->PageOpenProfileForWindow(id);
     if (profile && !incognito)
@@ -492,12 +500,42 @@ std::optional<base::FilePath> RegularProfilePath(const std::string& name) {
 
 Profile* WindowRegistry::LoadedProfile(const std::string& name) const {
   auto* manager = g_browser_process->profile_manager();
+  if (manager) {
+    // Chrome's own profile-directory names include spaces ("Profile 1").
+    // Resolve those only through the existing manager, never by constructing
+    // a path from a name the app supplied.
+    for (auto* profile : manager->GetLoadedProfiles()) {
+      const auto directory = profile->GetPath().BaseName().AsUTF8Unsafe();
+      if (!profile->IsOffTheRecord() &&
+          (directory == "Default" ? name.empty() : directory == name) &&
+          !IsProfileDirectoryMarkedForDeletion(profile->GetPath()))
+        return profile;
+    }
+  }
   const auto path = RegularProfilePath(name);
-  return manager && path ? manager->GetProfileByPath(*path) : nullptr;
+  return manager && path && !IsProfileDirectoryMarkedForDeletion(*path)
+             ? manager->GetProfileByPath(*path)
+             : nullptr;
 }
 
+Profile* WindowRegistry::PrivateProfileForContext(
+    const std::string& name) const {
+  if (!name.starts_with("incognito:"))
+    return nullptr;
+  for (const auto& [browser, entry] : entries_) {
+    const auto* alias = entry->options.FindString("profile");
+    if (!entry->id.empty() && !browser->IsDeleteScheduled() &&
+        browser->GetProfile()->IsOffTheRecord() && alias && *alias == name)
+      return browser->GetProfile();
+  }
+  return nullptr;
+}
 void WindowRegistry::LoadProfile(const std::string& name,
                                  base::OnceCallback<void(Profile*)> done) {
+  if (auto* loaded = LoadedProfile(name)) {
+    std::move(done).Run(loaded);
+    return;
+  }
   auto* manager = g_browser_process->profile_manager();
   const auto path = RegularProfilePath(name);
   // Never one being deleted: loading it would make its folder anew.
@@ -843,9 +881,13 @@ void WindowRegistry::TakeLaunchPage(
     bool foreground) {
   // An absorbed window's pages move with the window (MoveIntoBayWindow).
   if (!browser || !contents || IsAbsorbed(browser.get()) ||
-      launch_pages_.size() >= kMaximumLaunchPages ||
       TabBroker::Get().Tracks(contents.get()) ||
       AppRuntime::IsOpenedByPage(contents.get()))
+    return;
+  if (TabBroker::Get().OfferExternalPage(contents.get(), IdFor(browser.get()),
+                                         foreground))
+    return;
+  if (launch_pages_.size() >= kMaximumLaunchPages)
     return;
   launch_pages_.push_back(
       {std::move(browser), std::move(contents), foreground});

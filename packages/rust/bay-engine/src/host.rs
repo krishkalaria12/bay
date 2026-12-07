@@ -31,8 +31,60 @@ pub enum AppEvent {
         urls: Vec<String>,
         source_app: Option<String>,
     },
+    /// An existing Chrome page, retained by the broker until mounted or rejected.
+    AdoptPage(PageOffer),
     /// Little Bay's global shortcut or native status-area button was used.
     LittleBay,
+}
+
+/// A Chrome-created page. `adopt_id` preserves the WebContents, opener and POST body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageOffer {
+    pub adopt_id: String,
+    pub url: String,
+    /// Original regular profile, even when the offered page is private.
+    pub profile: String,
+    pub incognito: bool,
+    pub source_tab: Option<String>,
+    /// The first page in the same external-launch window, offered before this page.
+    pub source_offer: Option<String>,
+    pub source_window: Option<String>,
+    pub disposition: String,
+}
+impl PageOffer {
+    pub fn decode(json: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(json).ok()?;
+        let adopt_id = value["adoptId"].as_str()?;
+        let disposition = value["disposition"].as_str()?;
+        if !adopt_id.starts_with("bay-tab:")
+            || adopt_id.len() > 256
+            || !matches!(
+                disposition,
+                "foreground" | "background" | "window" | "popup" | "incognito"
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            adopt_id: adopt_id.to_owned(),
+            url: value["url"].as_str()?.to_owned(),
+            profile: value["profile"].as_str()?.to_owned(),
+            incognito: value["incognito"].as_bool()?,
+            source_tab: value["sourceTab"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            source_offer: value["sourceOffer"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            source_window: value["sourceWindow"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            disposition: disposition.to_owned(),
+        })
+    }
 }
 
 /// Decodes the host bridge's application messages. Unknown messages are ignored.
@@ -285,4 +337,34 @@ pub enum WebKitEvent {
     Permission(serde_json::Value),
     /// It no longer does.
     PermissionDismissed(serde_json::Value),
+}
+
+#[cfg(test)]
+mod page_offer_tests {
+    use super::PageOffer;
+    #[test]
+    fn offers_keep_exact_context_and_about_blank_without_inventing_a_navigation() {
+        let offer = PageOffer::decode(r#"{"adoptId":"bay-tab:abc","url":"about:blank","profile":"Profile_7","incognito":true,"sourceTab":"t1","disposition":"popup"}"#).unwrap();
+        assert_eq!(
+            (
+                offer.adopt_id.as_str(),
+                offer.url.as_str(),
+                offer.profile.as_str(),
+                offer.incognito,
+                offer.source_tab.as_deref()
+            ),
+            ("bay-tab:abc", "about:blank", "Profile_7", true, Some("t1"))
+        );
+    }
+    #[test]
+    fn malformed_or_untyped_offers_are_rejected() {
+        for json in [
+            "null",
+            "{}",
+            r#"{"adoptId":"tab:7","url":"https://example.test","profile":"","incognito":false,"disposition":"window"}"#,
+            r#"{"adoptId":"bay-tab:abc","url":"https://example.test","profile":"","incognito":"false","disposition":"window"}"#,
+        ] {
+            assert_eq!(PageOffer::decode(json), None);
+        }
+    }
 }

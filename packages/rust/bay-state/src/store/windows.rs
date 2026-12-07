@@ -10,6 +10,8 @@ use crate::number::JsNumber;
 pub struct CreateWindow {
     pub space_id: Option<String>,
     pub incognito: bool,
+    /// Explicit live-page tear-off: share an existing private session.
+    pub private_context: Option<String>,
     pub url: Option<String>,
     pub adopt_id: Option<String>,
     pub frame: Option<[JsNumber; 4]>,
@@ -66,6 +68,7 @@ impl Browser {
             id: id.to_owned(),
             space_id: space_id.to_owned(),
             incognito,
+            private_context: None,
             active_tab_ids: Default::default(),
             sidebar_open: true,
             tab_layout: None,
@@ -130,10 +133,22 @@ impl Browser {
         };
         // macOS places windows in global coordinates: the frame is kept, a size and maximized beside it.
         let size = o.size.filter(|s| valid_size(s));
+        let private_context = o
+            .incognito
+            .then_some(o.private_context.as_deref())
+            .flatten()
+            .filter(|space| {
+                self.windows.values().any(|w| {
+                    w.incognito
+                        && (w.space_id == *space || w.private_context.as_deref() == Some(*space))
+                })
+            })
+            .map(|space| self.engine_profile(space));
         let w = if small {
             self.small_window(&id, &space_id)
         } else {
             BrowserWindow {
+                private_context,
                 size,
                 maximized: o.maximized,
                 ..self.empty_window(&id, &space_id, o.incognito, o.frame)
@@ -183,27 +198,34 @@ impl Browser {
         let Some(w) = self.windows.get(id).cloned() else {
             return;
         };
+        let private_profile = self.engine_profile(&w.space_id);
         if w.incognito || w.is_small() {
             // A Little Bay page goes to Recently Closed as a tab, so ⇧⌘T brings it back in Little Bay.
             let ids = self.list_ids(&self.window_list_key(&w)).to_vec();
             self.remove_tabs(&ids, w.is_small());
-            if w.incognito {
+            if w.incognito
+                && !self.windows.values().any(|other| {
+                    other.id != id
+                        && other.incognito
+                        && self.engine_profile(&other.space_id) == private_profile
+                })
+            {
                 self.closed_tabs.retain(|c| c.window_id != id);
                 // Its downloads and its pages' site data go with it.
                 let running: Vec<String> = self
                     .downloads
                     .iter()
                     .filter(|d| {
-                        d.profile.as_deref() == Some(w.space_id.as_str())
+                        d.profile.as_deref() == Some(private_profile.as_str())
                             && d.state == "downloading"
                     })
                     .map(|d| d.id.clone())
                     .collect();
                 self.effects
                     .extend(running.into_iter().map(|id| Effect::CancelDownload { id }));
-                self.forget_downloads(&w.space_id);
+                self.forget_downloads(&private_profile);
                 self.effects.push(Effect::EndPrivateSession {
-                    space_id: w.space_id.clone(),
+                    space_id: private_profile,
                 });
             }
         } else {

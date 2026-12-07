@@ -181,6 +181,8 @@ pub struct WindowParams {
     pub has_frame: i32,
     pub frame: WindowFrame,
     pub title: Str,
+    pub handoff_key: Str,
+    pub adopt_id: Str,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -242,6 +244,7 @@ pub struct HostApi {
     pub page_command:
         Option<unsafe extern "C" fn(*mut c_void, *mut Window, u64, Str, Str, ReplyFn, *mut c_void)>,
     pub window_detach: Option<unsafe extern "C" fn(*mut c_void, *mut Window)>,
+    pub page_release_offer: Option<unsafe extern "C" fn(*mut c_void, Str)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -319,6 +322,7 @@ pub const APP_INACTIVE: u32 = 4;
 pub const APP_MEMORY_PRESSURE: u32 = 5;
 pub const APP_OPEN_URLS: u32 = 6;
 pub const APP_QUIT_CANCELLED: u32 = 7;
+pub const APP_ADOPT_PAGE: u32 = 8;
 pub const SHOW_FOCUS: u32 = 1;
 pub const SHOW_AFTER_FIRST_FRAME: u32 = 2;
 pub const COMMAND_ACTIVATE: u32 = 1;
@@ -358,12 +362,14 @@ const _: () = {
     assert!(size_of::<WindowState>() == 80);
     assert!(size_of::<FrameParams>() == 24);
     assert!(size_of::<KeyEvent>() == 48);
-    assert!(size_of::<WindowParams>() == 112);
+    assert!(size_of::<WindowParams>() == 144);
+    assert!(std::mem::offset_of!(WindowParams, handoff_key) == 112);
     assert!(size_of::<WindowDelegate>() == 136);
     assert!(std::mem::offset_of!(WindowDelegate, page_pointer) == 128);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
-    assert!(size_of::<HostApi>() == 264);
+    assert!(size_of::<HostApi>() == 272);
+    assert!(std::mem::offset_of!(HostApi, page_release_offer) == 264);
     assert!(std::mem::offset_of!(HostApi, page_command) == 248);
     assert!(size_of::<AppApi>() == 48);
     assert!(size_of::<StartParams>() == 56);

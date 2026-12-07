@@ -35,6 +35,7 @@ class TabBroker final {
   struct OfferResult {
     std::string adopt_id;
     std::string error;
+    bool created = false;
   };
   static TabBroker& Get();
   // Mounts a page of the profile `props` names in Bay window `window`.
@@ -65,6 +66,12 @@ class TabBroker final {
   // Tokens have no expiry; the producer must explicitly release rejected ones.
   OfferResult Offer(content::WebContents* contents, bool park = true);
   void ReleaseOffer(const std::string& adopt_id);
+  bool OfferExternalPage(content::WebContents* contents,
+                         const std::string& window_id,
+                         bool foreground);
+  // Exact browser context of an existing handoff, never a newly loaded profile.
+  Profile* ProfileForHandoff(const std::string& key,
+                             const std::string& adopt_id) const;
   bool HasPageKey(content::WebContents* contents) const;
   content::WebContents* ContentsForBrowserId(int id) const;
   void EmitPageFact(content::WebContents* contents, const char* event,
@@ -94,6 +101,11 @@ class TabBroker final {
     base::RepeatingCallback<
         void(const std::string& key, const char* event, base::DictValue)>
         page_event;
+    base::RepeatingCallback<void(content::WebContents*,
+                                 const std::string&,
+                                 const std::string&,
+                                 const std::string&)>
+        open_page;
   };
   void SetPageRuntime(PageRuntime runtime);
 
