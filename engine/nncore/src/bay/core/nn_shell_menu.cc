@@ -388,7 +388,7 @@ struct ShellMenuModel::Command {
 };
 
 ShellMenuModel::ShellMenuModel(
-    const std::vector<ShellMenuItem>& items,
+    std::vector<ShellMenuItem> items,
     ShellMenuActions actions,
     base::RepeatingCallback<void(ShellMenuSelection)> selected)
     : actions_(std::move(actions)),
@@ -402,28 +402,41 @@ ShellMenuModel::~ShellMenuModel() {
   commands_.clear();
 }
 
-void ShellMenuModel::Build(const std::vector<ShellMenuItem>& items,
+void ShellMenuModel::Build(std::vector<ShellMenuItem>& items,
                            ui::SimpleMenuModel& model,
                            int parent_id) {
   int previous = 0;
-  for (const auto& item : items) {
-    if (item.separator) {
+  for (auto& source : items) {
+    if (source.separator) {
       model.AddSeparator(ui::NORMAL_SEPARATOR);
       previous = 0;
       continue;
     }
     const int native_id = static_cast<int>(commands_.size()) + 1;
     const size_t index = model.GetItemCount();
-    auto [it, inserted] =
-        commands_.emplace(native_id, Command{item,
-                                             &model,
-                                             index,
-                                             parent_id,
-                                             std::nullopt,
-                                             {},
-                                             {},
-                                             item.alternate ? previous : 0});
+    // A command keeps its item without the subtree or image data, which a
+    // copy at every level would multiply the parser's budget by. An empty
+    // `children` still marks a submenu.
+    std::vector<ShellMenuItem> children;
+    if (source.children) {
+      children = std::move(*source.children);
+      source.children.emplace();
+    }
+    std::string image_issue;
+    const ui::ImageModel icon = Image(source, image_issue);
+    std::string().swap(source.image);
+    const int alternate_base = source.alternate ? previous : 0;
+    auto [it, inserted] = commands_.emplace(
+        native_id, Command{std::move(source),
+                           &model,
+                           index,
+                           parent_id,
+                           std::nullopt,
+                           {},
+                           std::move(image_issue),
+                           alternate_base});
     auto& command = it->second;
+    const auto& item = command.item;
     if (item.alternate && !command.alternate_base)
       command.alternate_issue = "missing_base";
     else if (item.alternate)
@@ -432,7 +445,7 @@ void ShellMenuModel::Build(const std::vector<ShellMenuItem>& items,
                           item.modifiers, command.alternate_issue);
     if (item.children) {
       auto submenu = std::make_unique<ui::SimpleMenuModel>(this);
-      Build(*item.children, *submenu, native_id);
+      Build(children, *submenu, native_id);
       model.AddSubMenu(native_id, item.title, submenu.get());
       submenus_.push_back(std::move(submenu));
     } else {
@@ -456,7 +469,7 @@ void ShellMenuModel::Build(const std::vector<ShellMenuItem>& items,
     // Legacy hints remain display-only, and never override an actual shortcut.
     if (!command.accelerator && !item.shortcut.empty())
       model.SetMinorText(index, item.shortcut);
-    model.SetIcon(index, Image(item, command.image_issue));
+    model.SetIcon(index, icon);
     model.SetVisibleAt(index, !item.hidden && !item.alternate);
     // Titles from app/user data are literal, not accidental '&' mnemonics.
     model.SetMayHaveMnemonicsAt(index, false);

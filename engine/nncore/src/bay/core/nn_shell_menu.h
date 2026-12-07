@@ -41,7 +41,7 @@ class ShellMenuCompletion {
 // Every occurrence gets a native ID, even when application IDs are duplicated.
 class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
  public:
-  ShellMenuModel(const std::vector<ShellMenuItem>& items,
+  ShellMenuModel(std::vector<ShellMenuItem> items,
                  ShellMenuActions actions,
                  base::RepeatingCallback<void(ShellMenuSelection)> selected);
   ~ShellMenuModel() override;
@@ -74,7 +74,8 @@ class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
 
  private:
   struct Command;
-  void Build(const std::vector<ShellMenuItem>& items,
+  // Consumes `items`, moving each subtree into its submenu.
+  void Build(std::vector<ShellMenuItem>& items,
              ui::SimpleMenuModel& model,
              int parent_id);
   base::ListValue Describe(const ui::SimpleMenuModel& model) const;

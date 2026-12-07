@@ -285,12 +285,34 @@ TEST(ShellMenuModelTest, DecodesOnlyBoundedPngAndNeverFetchesAnImageUrl) {
   external.image = "https://example.invalid/icon.png";
   auto symbol = Item("folder");
   symbol.symbol = "folder";
-  ShellMenuModel menu({valid, huge, external, symbol}, {}, {});
+  // Nested images decode at each level, from the one moved-in subtree.
+  auto inner = valid;
+  inner.children = std::vector{valid, huge};
+  auto outer = valid;
+  outer.children = std::vector{inner};
+  ShellMenuModel menu({valid, huge, external, symbol, outer}, {}, {});
   auto description = menu.Describe();
   EXPECT_EQ(description[0].GetDict().FindBool("image"), true);
   EXPECT_EQ(description[1].GetDict().FindBool("image"), false);
   EXPECT_EQ(description[2].GetDict().FindBool("image"), false);
   EXPECT_EQ(description[3].GetDict().FindBool("image"), true);
+  EXPECT_EQ(description[4].GetDict().FindBool("image"), true);
+  const auto& nested =
+      (*description[4].GetDict().FindList("children"))[0].GetDict();
+  EXPECT_EQ(nested.FindBool("image"), true);
+  const auto& leaves = *nested.FindList("children");
+  ASSERT_EQ(leaves.size(), 2u);
+  EXPECT_EQ(leaves[0].GetDict().FindBool("image"), true);
+  EXPECT_EQ(*leaves[1].GetDict().FindString("imageUnavailable"),
+            "unsupported_or_invalid_image");
+  // A submenu, even with its subtree moved out, never executes.
+  bool chose = false;
+  ShellMenuModel chooser(
+      {outer}, {},
+      base::BindRepeating([](bool* chose, ShellMenuSelection) { *chose = true; },
+                          &chose));
+  chooser.ExecuteCommand(chooser.model().GetCommandIdAt(0), 0);
+  EXPECT_FALSE(chose);
 }
 
 TEST(ShellMenuCompletionTest, CancellationSettlesOnceWhenRunnerOmitsClose) {

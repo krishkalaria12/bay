@@ -476,12 +476,12 @@ class ShellUI::FilePicker final : public base::RefCounted<FilePicker>,
 // is how Chrome's own context menus are placed there.
 class ShellUI::ContextMenu final : public views::WidgetObserver {
  public:
-  ContextMenu(const std::vector<ShellMenuItem>& items,
+  ContextMenu(std::vector<ShellMenuItem> items,
               nncore::ShellMenuActions actions,
               Response response,
               base::OnceClosure done)
       : completion_(std::move(response), std::move(done), actions),
-        model_(items,
+        model_(std::move(items),
                std::move(actions),
                base::BindRepeating(&ContextMenu::Selected,
                                    base::Unretained(this))) {}
@@ -721,7 +721,7 @@ bool ShellUI::Dispatch(const HostContext& context,
     const uint64_t token = next_token_++;
     context_menu_token_ = token;
     context_menu_ = std::make_unique<ContextMenu>(
-        *items,
+        std::move(*items),
         menu_action_factory_ ? menu_action_factory_.Run(context)
                              : nncore::ShellMenuActions(),
         std::move(callback),
