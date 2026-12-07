@@ -194,9 +194,6 @@ jobs:
           sparkle_dir="$(scripts/gpui/fetch-sparkle.sh)"
           echo "SPARKLE_DIR=$sparkle_dir" >> "$GITHUB_ENV"
           echo "SPARKLE_FRAMEWORK=$sparkle_dir/Sparkle.framework" >> "$GITHUB_ENV"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
       - name: Tree is clean
         run: |
           dirty="$(git status --porcelain -- apps/browser apps/cli packages engine | grep -v ' apps/browser/build' || true)"

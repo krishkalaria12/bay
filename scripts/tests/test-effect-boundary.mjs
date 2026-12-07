@@ -35,10 +35,9 @@ function sources(dir) {
 const effectImports = (file) => [...readFileSync(file, "utf8").matchAll(IMPORT)].map((m) => m[1]);
 
 const DESKTOP = path.join("apps", "browser");
-const CLI = path.join("apps", "cli");
 
 /** The apps that run on Effect. */
-const EFFECT_APPS = new Set([DESKTOP, CLI]);
+const EFFECT_APPS = new Set([DESKTOP]);
 
 const workspaces = () =>
   ["apps", "packages"].flatMap((group) =>
@@ -47,7 +46,7 @@ const workspaces = () =>
       .filter((dir) => statSync(dir).isDirectory()),
   );
 
-test("only the desktop app and the CLI depend on effect", () => {
+test("only the desktop app depends on effect", () => {
   const pins = {};
 
   for (const dir of workspaces()) {
@@ -66,10 +65,7 @@ test("only the desktop app and the CLI depend on effect", () => {
     if (named.includes("effect")) pins[rel] = deps.effect;
 
     if (rel === DESKTOP) assert.deepEqual(named, ["effect"], "the desktop app pins effect alone");
-    else if (rel === CLI) {
-      assert.deepEqual(named.sort(), ["@effect/platform-bun", "effect"], "the CLI pins effect and its Bun platform");
-      assert.equal(deps.effect, deps["@effect/platform-bun"], "the CLI's effect and its Bun platform are one release");
-    } else assert.deepEqual(named, [], `${rel} stays free of effect`);
+    else assert.deepEqual(named, [], `${rel} stays free of effect`);
   }
 
   // The repo never runs two Effect releases: a version moves in one commit for every app.
