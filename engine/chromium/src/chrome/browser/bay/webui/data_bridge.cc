@@ -11,7 +11,6 @@
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
-#include "base/path_service.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
@@ -23,7 +22,6 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
-#include "chrome/common/chrome_paths.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #if BUILDFLAG(IS_LINUX)
@@ -158,9 +156,7 @@ void InitializeDataBridge(
   static bool initialized = false;
   if (initialized)
     return;
-  base::FilePath directory;
-  CHECK(base::PathService::Get(chrome::DIR_USER_DATA, &directory));
-  data::Configure(NativePath(directory), [](const std::string& id) {
+  data::Configure([](const std::string& id) {
     base::AutoLock lock(Profiles().lock);
     auto found = Profiles().paths.find(id);
     return found == Profiles().paths.end() ? data::ProfilePaths{}

@@ -251,7 +251,6 @@ source_set("impl") {
       ":document_store",
       ":secret_storage_linux",
       ":shell_clipboard",
-      ":sync_ui_linux",
       ":window_button_layout_linux",
       "//components/input",
       "//components/os_crypt/async/browser",
@@ -880,41 +879,6 @@ if (is_win || is_linux) {
       "//base/test:run_all_unittests",
       "//base/test:test_support",
       "//testing/gtest",
-    ]
-  }
-}
-
-if (is_linux) {
-  # The asynchronous picker adapter, on the UI sequence.
-  source_set("sync_ui_linux") {
-    sources = [
-      "sync_ui_linux.cc",
-      "sync_ui_linux.h",
-    ]
-    deps = [
-      ":webui",
-      "//base",
-      "//chrome/browser/bay/data:data_services",
-      "//chrome/browser/ui/browser_window",
-      "//content/public/browser",
-      "//ui/shell_dialogs",
-    ]
-  }
-
-  test("sync_ui_linux_unittests") {
-    sources = [ "sync_ui_linux_unittest.cc" ]
-    deps = [
-      ":impl",
-      ":sync_ui_linux",
-      ":webui",
-      "//base/test:test_support",
-      "//chrome/browser/bay/data:data_services",
-      "//chrome/browser/ui:test_support",
-      "//chrome/common:constants",
-      "//chrome/test:test_support_unit",
-      "//content/test:test_support",
-      "//testing/gtest",
-      "//ui/shell_dialogs",
     ]
   }
 }

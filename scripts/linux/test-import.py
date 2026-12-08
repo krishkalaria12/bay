@@ -33,7 +33,7 @@ def main():
     if sys.platform == "linux":
         flags += shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "gio-2.0"], text=True))
         flags += ["-ldl"]
-    # The sync format the shared C++ calls is bay-sync's, in Bay's desktop Rust library.
+    # Profile listing is bay-import's, in Bay's desktop Rust library.
     flags += shlex.split(subprocess.check_output([sys.executable, str(REPO / "scripts/lib/rust_desktop.py")], text=True))
     sources = [
         "packages/import/portable/ImportService.cpp",
@@ -43,7 +43,7 @@ def main():
         "packages/import/linux/ChromiumSecrets.cpp",
         "packages/import/linux/SecretService.cpp",
         "packages/sync/portable/SyncCrypto.cpp",
-        "packages/sync/portable/tests/OpenSSLBackend.cpp",
+        "packages/sync/linux/SyncCryptoLinux.cpp",
     ]
     with tempfile.TemporaryDirectory(prefix="bay-import-service-fixtures-") as directory:
         discovery = Path(directory) / "discovery-tests"
@@ -63,10 +63,7 @@ def main():
             ("data", [data / "data_services.cc", data / "tests/Services.cpp"]),
         ):
             binary = Path(directory) / (name + "-tests")
-            sync_sources = [] if name == "service" else [
-                REPO / "packages/sync/portable" / source for source in
-                ("SyncService.cpp", "SyncVault.cpp", "RecoveryKit.cpp")
-            ]
+            sync_sources = [] if name == "service" else [REPO / "packages/sync/portable/SyncService.cpp"]
             subprocess.run([compiler, "-std=c++17", "-DBAY_IMPORT_LINUX_TEST", "-DBAY_SYNC_PORTABLE_TEST", "-pthread",
                             "-I" + str(data / "vendor"), "-I" + str(data), "-I" + str(REPO),
                             *[str(REPO / source) for source in sources], *map(str, sync_sources), *map(str, tests),

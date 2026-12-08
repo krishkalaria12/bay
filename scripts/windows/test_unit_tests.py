@@ -36,8 +36,6 @@ class UnitTestRunnerTests(unittest.TestCase):
             return code, calls, root
 
     def test_linux_runs_its_own_tests_under_chromiums_xvfb_wrapper(self):
-        self.assertIn("sync_ui_linux_unittests", unit_tests.TESTS["linux"])
-        self.assertNotIn("sync_ui_linux_unittests", unit_tests.TESTS["win"])
         self.assertTrue(set(unit_tests.TESTS["win"]) <= set(unit_tests.TESTS["linux"]))
         code, calls, root = self.run_platform("linux", unit_tests.TESTS["linux"])
         self.assertEqual(code, 0)

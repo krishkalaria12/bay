@@ -2,8 +2,8 @@
 """Compile and run shared native algorithms on macOS or the Windows CNG backend.
 
 Windows requires a Visual Studio Developer PowerShell. The vendored dependency
-is nlohmann/json 3.11.3, verified by SHA-256 before use. macOS uses OpenSSL only
-for the test adapter; the shipped Windows code uses CNG.
+is nlohmann/json 3.11.3, verified by SHA-256 before use. Elsewhere the Linux
+OpenSSL backend stands in for Windows' CNG.
 """
 from __future__ import annotations
 import argparse
@@ -36,7 +36,7 @@ def run(command):
 
 
 def rust_desktop():
-    """Bay's desktop Rust library (scripts/lib/rust_desktop.py): the sync format SyncCrypto.cpp calls."""
+    """Bay's desktop Rust library (scripts/lib/rust_desktop.py): the import readers the C++ calls."""
     spec = importlib.util.spec_from_file_location("rust_desktop", REPO / "scripts/lib/rust_desktop.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -45,7 +45,7 @@ def rust_desktop():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("sync", "import", "all"), default="all")
+    parser.add_argument("--suite", choices=("import", "all"), default="all")
     parser.add_argument("--json-include", type=Path)
     args = parser.parse_args()
     include = json_include(args.json_include)
@@ -57,12 +57,10 @@ def main():
         root = Path(temporary)
         def compile(sources, binary, libraries=(), extra_includes=()):
             sources = [REPO / source for source in sources]
-            if any(source.name == "SyncCrypto.cpp" for source in sources):
-                archive, rust_libraries, rust_includes = rust_desktop()
-                libraries = [*libraries, archive, *rust_libraries]
-                extra_includes = [*extra_includes, *rust_includes]
-                if windows:
-                    sources.append(REPO / "packages/sync/portable/SyncCryptoWindows.cpp")
+            sources.append(REPO / ("packages/sync/portable/SyncCryptoWindows.cpp" if windows else "packages/sync/linux/SyncCryptoLinux.cpp"))
+            archive, rust_libraries, rust_includes = rust_desktop()
+            libraries = [*libraries, archive, *rust_libraries]
+            extra_includes = [*extra_includes, *rust_includes]
             if windows:
                 # One object per source: Readers.cpp and tests/Readers.cpp would otherwise both write Readers.obj.
                 objects = [root / f"{binary.stem}-{index}-{source.stem}.obj" for index, source in enumerate(sources)]
@@ -71,22 +69,12 @@ def main():
                 run([compiler, "/nologo", *objects, f"/Fe{binary}", "/link", *libraries])
             else:
                 run([compiler, "-std=c++17", "-DBAY_SYNC_PORTABLE_TEST", f"-I{include}", *[f"-I{path}" for path in extra_includes], *sources, *libraries, "-o", binary])
-        if args.suite in ("sync", "all"):
-            sources = ["packages/sync/portable/SyncCrypto.cpp", "packages/sync/portable/SyncVault.cpp", "packages/sync/portable/RecoveryKit.cpp", "packages/sync/portable/tests/Compatibility.cpp"]
-            libraries = ["bcrypt.lib", "crypt32.lib", "advapi32.lib"]
-            if not windows:
-                sources.append("packages/sync/portable/tests/OpenSSLBackend.cpp")
-                libraries = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "openssl"], text=True))
-            binary = root / ("sync-test.exe" if windows else "sync-test")
-            compile(sources, binary, libraries)
-            run([binary, REPO / "packages/sync/fixtures/golden.json", root / "vault"])
         if args.suite in ("import", "all"):
             binary = root / ("import-test.exe" if windows else "import-test")
             sources = ["packages/import/portable/Readers.cpp", "packages/import/portable/Secrets.cpp", "packages/sync/portable/SyncCrypto.cpp", "packages/import/portable/tests/Readers.cpp"]
             libraries = ["bcrypt.lib", "crypt32.lib", "advapi32.lib"]
             if not windows:
-                sources.append("packages/sync/portable/tests/OpenSSLBackend.cpp")
-                libraries = [*shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "openssl"], text=True))]
+                libraries = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "openssl"], text=True))
             compile(sources, binary, libraries)
             run([binary, REPO / "packages/import/fixtures", root / "import-db"])
         if args.suite == "all":
@@ -99,12 +87,9 @@ def main():
                 sources = [data / "data_services.cc", data / "tests/Services.cpp"]
                 sources.extend(production / "import/portable" / name for name in ("ImportService.cpp", "Readers.cpp", "Secrets.cpp"))
                 sources.append(production / "import/portable/BrowserDiscovery.cpp")
-                sources.extend(production / "sync/portable" / name for name in ("SyncService.cpp", "SyncCrypto.cpp", "SyncVault.cpp", "RecoveryKit.cpp"))
+                sources.extend(production / "sync/portable" / name for name in ("SyncService.cpp", "SyncCrypto.cpp"))
                 libraries = ["bcrypt.lib", "crypt32.lib", "advapi32.lib", "gdi32.lib", "ole32.lib", "shell32.lib", "user32.lib", "uuid.lib"]
-                if windows:
-                    sources.append(production / "sync/portable/RecoveryKitWindows.cpp")
-                else:
-                    sources.append(REPO / "packages/sync/portable/tests/OpenSSLBackend.cpp")
+                if not windows:
                     libraries = ["-lsqlite3", *shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "openssl"], text=True))]
                 binary = root / ("data-services-test.exe" if windows else "data-services-test")
                 compile(sources, binary, libraries, [data])

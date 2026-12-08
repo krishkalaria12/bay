@@ -876,7 +876,6 @@ dependencies = [
  "bay-lists",
  "bay-plugins",
  "bay-switches",
- "bay-sync",
 ]
 
 [[package]]

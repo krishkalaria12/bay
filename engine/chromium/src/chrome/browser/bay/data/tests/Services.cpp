@@ -2,7 +2,6 @@
 #include "data_services.h"
 #include "packages/import/portable/ImportCore.h"
 #include "packages/sync/portable/SyncCrypto.h"
-#include "packages/sync/portable/SyncService.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -359,15 +358,10 @@ int main(int argc, char **argv) {
     Require(std::find(methods.begin(), methods.end(), "readPasswords") !=
                 methods.end(),
             "Sync did not register password reads");
-    Require(Invoke("BaySync", "newDeviceId", "[]")["value"].is_string(),
-            "Sync dispatch did not reach cryptography");
     Require(bay::data::MethodNames("MissingModule").empty(),
             "An unknown module advertised methods");
     std::string resolved;
-    bay::data::Configure(NativePath(root), [&](const std::string &profile) {
-      // Profile resolution may run on a UI sequence that also queries keys.
-      // Reentry here must not wait on the password reader's key-state lock.
-      (void)bay::sync::RecoveryKeyGeneration();
+    bay::data::Configure([&](const std::string &profile) {
       resolved = profile;
       if (profile == "loaded")
         return bay::data::ProfilePaths{NativePath(root),
@@ -465,34 +459,6 @@ int main(int argc, char **argv) {
         Invoke("BaySync", "readPasswords", "[\"loaded\"]")["value"].is_null(),
         "An unreadable database was reported as an empty password list");
 #endif
-#if defined(BAY_IMPORT_LINUX_TEST)
-    auto callSync = [](const std::string &method, Json args = Json::array()) {
-      auto envelope = Invoke("BaySync", method, args.dump());
-      Require(envelope.contains("value"), "Sync lifecycle dispatch failed");
-      return envelope.at("value");
-    };
-    Require(callSync("createPhrase", {"fixture-account"}) == true,
-            "Sync did not create a recovery key");
-    auto words = callSync("recoveryWords");
-    Require(words.size() == 24, "Sync did not derive recovery words");
-    auto sealed = callSync("sealLocal", {"private fixture payload"});
-    Require(callSync("openLocal", {sealed}) == "private fixture payload",
-            "Sync did not decrypt local ciphertext");
-    const auto chain = NativePath(root / "sync-folder");
-    callSync("createChain", {chain});
-    auto file =
-        callSync("write", {chain, "fixture-scope", "sync fixture payload"});
-    auto listing = callSync("read", {chain, "fixture-scope", Json::array()});
-    Require(listing["files"].size() == 1 && listing["files"][0]["id"] == file &&
-                listing["files"][0]["payload"] == "sync fixture payload",
-            "Sync vault dispatch did not round-trip its payload");
-    callSync("forget", {"fixture-account"});
-    Require(callSync("unlock", {"fixture-account"}) == false &&
-                callSync("openLocal", {sealed}).is_null() &&
-                Invoke("BaySync", "recoveryWords", "[]")["error"]["code"] ==
-                    "locked",
-            "Forgetting sync retained an unlocked recovery key");
-#endif
 #if defined(__linux__) || defined(BAY_IMPORT_LINUX_TEST)
     ImportProtocol(root);
 #endif
@@ -518,16 +484,14 @@ int main(int argc, char **argv) {
                 "unsupported",
             "An unknown module was accepted");
     Require(bay::data::RequiresUIThread("BayImport", "chooseImportFile") &&
-                bay::data::RequiresUIThread("BaySync", "saveRecoveryKit") &&
                 !bay::data::RequiresUIThread("BaySync", "readPasswords") &&
                 !bay::data::RequiresUIThread("BayImport", "importData"),
             "Blocking work or native dialogs use the wrong thread");
-    bay::data::Configure(NativePath(root), {});
+    bay::data::Configure({});
     Require(Invoke("BaySync", "readPasswords",
                    "[\"loaded\"]")["error"]["code"] == "profile_unavailable",
             "A missing profile resolver was accepted");
     bay::data::Configure(
-        NativePath(root),
         [](const std::string &) -> bay::data::ProfilePaths { throw 42; });
     Require(Invoke("BaySync", "readPasswords",
                    "[\"loaded\"]")["error"]["code"] == "native_failure",

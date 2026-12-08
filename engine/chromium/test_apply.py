@@ -57,9 +57,6 @@ class ChromiumLayerTests(unittest.TestCase):
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            sync = checkout / "packages/rust/bay-sync/include"
-            sync.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-sync/include/bay_sync.h", sync)
             imports = checkout / "packages/rust/bay-import/include"
             imports.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)
@@ -134,9 +131,6 @@ class ChromiumLayerTests(unittest.TestCase):
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            sync = checkout / "packages/rust/bay-sync/include"
-            sync.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-sync/include/bay_sync.h", sync)
             imports = checkout / "packages/rust/bay-import/include"
             imports.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)
@@ -186,9 +180,6 @@ class ChromiumLayerTests(unittest.TestCase):
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            sync = checkout / "packages/rust/bay-sync/include"
-            sync.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-sync/include/bay_sync.h", sync)
             imports = checkout / "packages/rust/bay-import/include"
             imports.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)

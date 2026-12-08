@@ -3,11 +3,11 @@ import { fileURLToPath } from "node:url";
 
 const suite = process.argv[2];
 
-if (suite !== "import" && !(suite === "sync" && process.platform === "win32")) throw new Error("Expected the import suite (sync runs on Windows)");
+if (suite !== "import") throw new Error("Expected the import suite");
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-// The Swift packages link Bay's desktop Rust library (bay-sync, bay-import); build it first. Windows' runner builds its own.
+// The Swift packages link Bay's desktop Rust library (bay-import); build it first. Windows' runner builds its own.
 if (process.platform !== "win32") {
   const env = { ...process.env, PATH: `${process.env.HOME}/.cargo/bin:${process.env.PATH}`, MACOSX_DEPLOYMENT_TARGET: "14.0" };
   const cargo = spawnSync("cargo", ["build", "--locked", "--package", "bay-desktop"], { cwd: `${root}/packages/rust`, env, stdio: "inherit" });

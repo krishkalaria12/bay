@@ -35,7 +35,6 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
-#include <unistd.h>
 #include "base/files/file_path.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/bay/webui/app_services_linux.h"
@@ -45,7 +44,6 @@
 #include "chrome/browser/bay/webui/secret_storage_linux.h"
 #include "chrome/browser/bay/webui/shell_clipboard.h"
 #include "chrome/browser/bay/webui/shell_files.h"
-#include "chrome/browser/bay/webui/sync_ui_linux.h"
 #include "chrome/browser/bay/webui/window_button_layout_linux.h"
 #include "net/base/filename_util.h"
 #include "url/gurl.h"
@@ -142,7 +140,6 @@ DesktopServices::DesktopServices(HostContext context,
   app_services_ = std::make_unique<AppServicesLinux>(
       context_, g_browser_process->GetApplicationLocale());
   files_ = std::make_unique<ShellFiles>(context_);
-  sync_ui_ = std::make_unique<SyncUI>();
   secret_storage_ = std::make_unique<SecretStorage>();
   documents_ = std::make_unique<DocumentStore>(
       DocumentStore::DefaultDirectory(), changed_);
@@ -165,7 +162,6 @@ DesktopServices::~DesktopServices() {
 #endif
 #if BUILDFLAG(IS_LINUX)
   button_layout_.reset();
-  sync_ui_.reset();
   secret_storage_.reset();
   documents_.reset();
   files_.reset();
@@ -372,12 +368,6 @@ base::DictValue DesktopServices::Snapshots() const {
                 base::DictValue()
                     .Set("files", base::DictValue())
                     .Set("downloadsFolder", files_->downloads_folder()));
-  char device_name[256]{};
-  const bool named =
-      gethostname(device_name, sizeof(device_name) - 1) == 0 && device_name[0];
-  snapshots.Set("BaySync",
-                base::DictValue().Set(
-                    "deviceName", named ? device_name : "This Linux device"));
 #endif
   return snapshots;
 }
@@ -507,22 +497,11 @@ bool DesktopServices::DispatchImpl(const std::string& module,
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (module == "BayImport" || module == "BaySync") {
     if (module == "BaySync" && context_.is_window()) {
-      bool local = false;
-      for (const char* name :
-           {"chooseFolder", "folderInfo", "revealFolder", "deviceName",
-            "newDeviceId", "recoveryKitPreview", "saveRecoveryKit",
-            "copyRecoveryKit", "shareRecoveryKit", "qrCode", "recoveryWords",
-            "copyRecoveryPhrase"})
-        local |= method == name;
-      if (!local) {
-        std::move(response).Run(Failure(
-            "forbidden", "The application coordinator owns sync operations"));
-        return true;
-      }
+      std::move(response).Run(Failure(
+          "forbidden", "The application coordinator owns sync operations"));
+      return true;
     }
 #if BUILDFLAG(IS_LINUX)
-    if (sync_ui_->Dispatch(context_, module, method, args, response))
-      return true;
     if (module == "BayImport" && method == "chooseImportFile") {
       ChooseImportFile(args, std::move(response));
       return true;

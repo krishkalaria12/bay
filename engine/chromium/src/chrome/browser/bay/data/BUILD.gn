@@ -36,15 +36,17 @@ static_library("data_services") {
   configs += [ "//build/config/compiler:exceptions" ]
   configs -= chromium_style_checks
 
-  # rust/: bay_import.h, the import readers' C ABI (Bay's desktop Rust library,
-  # linked through :sync_services).
+  # rust/: bay_import.h, the import readers' C ABI, from Bay's desktop Rust
+  # library (packages/rust), which scripts/engine.py builds. A GPUI build links
+  # bay-desktop-app, which carries those functions: a binary holds one Rust std.
   include_dirs = [
     "vendor",
     "rust",
   ]
 
-  # Native picker adapters use the host-only sync recovery continuation API.
+  # The importers' byte helpers and platform cryptography.
   public_deps = [ ":sync_services" ]
+  deps = [ "//chrome/browser/bay/gpui/app:rust_app" ]
   if (is_win) {
     # Canonical package paths use the C++17 UTF-8 std::string interface, as
     # on Linux below.
@@ -79,87 +81,33 @@ static_library("data_services") {
       "//build/config/linux:glib",
       "//build/linux:gio_config",
     ]
-    deps = [ "//third_party/boringssl" ]
+    deps += [ "//third_party/boringssl" ]
     libs = [ "dl" ]
   }
 }
 
 static_library("sync_services") {
   sources = [
-    "packages/sync/portable/Base64.h",
-    "packages/sync/portable/RecoveryKit.cpp",
-    "packages/sync/portable/RecoveryKit.h",
-    "packages/sync/portable/RecoveryKitInternal.h",
     "packages/sync/portable/SyncCrypto.cpp",
     "packages/sync/portable/SyncCrypto.h",
     "packages/sync/portable/SyncService.h",
-    "packages/sync/portable/SyncVault.cpp",
-    "packages/sync/portable/SyncVault.h",
   ]
   configs -= [ "//build/config/compiler:no_exceptions" ]
   configs += [ "//build/config/compiler:exceptions" ]
   configs -= chromium_style_checks
-
-  # vendor/: nlohmann JSON. rust/: bay_sync.h, the sync format's C ABI, from
-  # Bay's desktop Rust library (packages/rust), which scripts/engine.py builds.
-  include_dirs = [
-    "vendor",
-    "rust",
-  ]
-
-  # A GPUI build links bay-desktop-app, which carries bay_sync's functions too:
-  # a binary holds only one Rust std (webui/BUILD.gn does the same).
-  deps = []
-  libs = []
   if (is_win) {
-    # What Rust's standard library needs on Windows, as webui/BUILD.gn.
-    libs += [
-      "ntdll.lib",
-      "userenv.lib",
-      "ws2_32.lib",
-    ]
-  }
-  deps += [ "//chrome/browser/bay/gpui/app:rust_app" ]
-  if (is_win) {
-    sources += [
-      "packages/sync/portable/RecoveryKitWindows.cpp",
-      "packages/sync/portable/SyncCryptoWindows.cpp",
-    ]
+    sources += [ "packages/sync/portable/SyncCryptoWindows.cpp" ]
     cflags_cc = [ "/Zc:char8_t-" ]
     defines = [
       "NOMINMAX",
       "WIN32_LEAN_AND_MEAN",
     ]
-    libs += [
-      "advapi32.lib",
+    libs = [
       "bcrypt.lib",
       "crypt32.lib",
-      "gdi32.lib",
-      "ole32.lib",
-      "shell32.lib",
-      "user32.lib",
-      "uuid.lib",
     ]
   } else if (is_linux) {
-    sources += [
-      "packages/sync/linux/RecoveryKitLinux.cpp",
-      "packages/sync/linux/SyncCryptoLinux.cpp",
-      "packages/sync/linux/SyncKeyStore.cpp",
-      "packages/sync/linux/SyncPlatformLinux.cpp",
-    ]
-    configs += [ ":sync_libsecret" ]
-    deps += [
-      "//base",
-      "//skia",
-      "//third_party/boringssl",
-      "//ui/base/clipboard",
-      "//ui/gfx",
-    ]
-  }
-}
-
-if (is_linux) {
-  pkg_config("sync_libsecret") {
-    packages = [ "libsecret-1" ]
+    sources += [ "packages/sync/linux/SyncCryptoLinux.cpp" ]
+    deps = [ "//third_party/boringssl" ]
   }
 }

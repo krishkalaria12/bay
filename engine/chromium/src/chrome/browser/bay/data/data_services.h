@@ -25,7 +25,7 @@ using EventSink = std::function<void(const std::string& module,
 using EngineCall = std::function<std::string(const std::string& name,
                                              const std::string& profile,
                                              const std::string& arguments)>;
-void Configure(std::string data_directory, ProfileResolver resolve_profile);
+void Configure(ProfileResolver resolve_profile);
 void SetEventSink(EventSink sink);
 void SetEngineCall(EngineCall engine_call);
 // Installed once the browser's async crypt providers are ready. The callback

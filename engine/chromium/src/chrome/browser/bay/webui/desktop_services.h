@@ -30,7 +30,6 @@ class ShellAccessibility;
 class ShellAppearance;
 class ShellFiles;
 class ShellUI;
-class SyncUI;
 class UpdaterService;
 class WindowButtonLayoutLinux;
 
@@ -121,7 +120,6 @@ class DesktopServices final {
   std::unique_ptr<DefaultBrowser> default_browser_;
   std::unique_ptr<Autostart> autostart_;
   std::unique_ptr<AppServicesLinux> app_services_;
-  std::unique_ptr<SyncUI> sync_ui_;
   std::unique_ptr<SecretStorage> secret_storage_;
   std::unique_ptr<DocumentStore> documents_;
   bool documents_ready_ = false;

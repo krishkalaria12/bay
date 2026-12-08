@@ -42,7 +42,6 @@ TESTS = {
         "frame_linux_unittests",
         "secret_storage_linux_unittests",
         "shell_files_unittests",
-        "sync_ui_linux_unittests",
         "window_button_layout_linux_unittests",
     ]),
 }

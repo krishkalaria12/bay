@@ -47,12 +47,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev libsqlite3-dev libglib2.0-dev rpm desktop-file-utils appstream \
             apt-utils createrepo-c
-      - name: Test Linux sync services
-        run: |
-          python scripts/linux/test-import.py --services-only
-          bash packages/sync/scripts/check-linux-crypto.sh
-          python packages/sync/linux/tests/service-test.py
-          python packages/sync/linux/tests/recovery-kit-test.py
+      - name: Test Linux import services
+        run: python scripts/linux/test-import.py --services-only
       - name: Test patch routing and layer installation
         run: |
           python -m unittest discover -s engine/patches -p 'test_*.py' -v

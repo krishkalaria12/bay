@@ -123,8 +123,7 @@ Json WriteImported(const EngineCall& call,
 }
 }  // namespace
 
-void Configure(std::string directory, ProfileResolver resolve_profile) {
-  sync::SetDataDirectory(std::move(directory));
+void Configure(ProfileResolver resolve_profile) {
   {
     std::lock_guard<std::mutex> lock(configuration_mutex);
     profile_resolver = std::move(resolve_profile);
@@ -178,8 +177,6 @@ const std::vector<std::string>& MethodNames(const std::string& module) {
 bool RequiresUIThread(const std::string& module, const std::string& method) {
   if (module == importer::kModuleName)
     return importer::RequiresUIThread(method);
-  if (module == sync::kModuleName)
-    return sync::RequiresUIThread(method);
   return false;
 }
 std::string Invoke(const std::string& module,
