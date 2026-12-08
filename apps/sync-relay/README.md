@@ -6,10 +6,14 @@ scope, each named by an HMAC. The relay keeps those same files, by those same na
 folder in the cloud. The pairing boxes after Yab's (`sync-server/src/pairing.ts`, Apache-2.0) hand the key to a new
 device.
 
-- `src/index.ts`: the router. `GET /v1/health` answers `{"ok":true,"v":1}`.
-- `src/chain.ts`: one Durable Object (SQLite) per chain: its claim, its files in 1 MB parts, a version that changes
+The Worker is Rust (`workers-rs`), in this directory:
+
+- `src/lib.rs`: the router. `GET /v1/health` answers `{"ok":true,"v":1}`.
+- `src/chain.rs`: one Durable Object (SQLite) per chain: its claim, its files in 1 MB parts, a version that changes
   with every write.
-- `src/pairing.ts`: the ten-minute pairing boxes, one object for all of them.
+- `src/pairing.rs`: the ten-minute pairing boxes, one object for all of them.
+- `src/protocol.rs`: names, secrets, digests, base64, request bodies and routing, kept apart from the Workers API so
+  `cargo test` runs them on any machine.
 
 Deployed as `bay-sync`: <https://bay-sync.codewithkrish12.workers.dev>.
 
@@ -44,12 +48,14 @@ Boxes live ten minutes; an address asking more than 100 times a minute gets 429.
 
 ## Test, run and deploy
 
+`wrangler` is only the deploy tool; the Worker itself is Rust.
+
 ```sh
 cd apps/sync-relay
-pnpm install
-pnpm test          # vitest inside the Workers runtime
-pnpm typecheck
-pnpm dev           # http://localhost:8787
+cargo test                                     # the wire format, on any machine
+cargo check --target wasm32-unknown-unknown     # the Worker, for its runtime
+cargo install worker-build                      # once: builds the Worker and its JS shim
+pnpm install && pnpm dev                        # http://localhost:8787
 CLOUDFLARE_API_TOKEN=… pnpm run deploy
 ```
 

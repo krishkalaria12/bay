@@ -91,3 +91,4 @@ __pycache__/
 
 # Wrangler's local state (apps/sync-relay).
 .wrangler/
+apps/sync-relay/target/
