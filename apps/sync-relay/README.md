@@ -52,10 +52,11 @@ Boxes live ten minutes; an address asking more than 100 times a minute gets 429.
 
 ```sh
 cd apps/sync-relay
-cargo test                                     # the wire format, on any machine
-cargo check --target wasm32-unknown-unknown     # the Worker, for its runtime
-cargo install worker-build                      # once: builds the Worker and its JS shim
-pnpm install && pnpm dev                        # http://localhost:8787
+cargo test                                      # the wire format, on any machine
+cargo check --target wasm32-unknown-unknown      # the Worker, for its runtime
+cargo install worker-build                       # once: builds the Worker and its JS shim
+pnpm install && pnpm dev                         # http://localhost:8787
+BAY_RELAY_URL=http://localhost:8787 cargo test --test relay -- --ignored   # the relay as a device sees it
 CLOUDFLARE_API_TOKEN=… pnpm run deploy
 ```
 
