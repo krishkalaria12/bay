@@ -232,54 +232,6 @@ pub fn connected_as(doc: Option<&str>, source: &str) -> Option<String> {
     }
 }
 
-/// The built-in sources: id, name, site, and what a folder of it shows (SOURCES, DESCRIPTIONS).
-pub const SOURCES: [(&str, &str, &str, &str); 6] = [
-    (
-        "github",
-        "GitHub",
-        "https://github.com",
-        "Your open pull requests and the ones waiting for your review, with checks and conflicts.",
-    ),
-    (
-        "gitlab",
-        "GitLab",
-        "https://gitlab.com",
-        "Your open merge requests and the ones waiting for your review, on GitLab.com or your own site, with pipelines.",
-    ),
-    (
-        "bitbucket",
-        "Bitbucket",
-        "https://bitbucket.org",
-        "Your open pull requests on Bitbucket Cloud, with build status.",
-    ),
-    (
-        "notion",
-        "Notion",
-        "https://www.notion.so",
-        "Pages recently edited in your workspace.",
-    ),
-    (
-        "confluence",
-        "Confluence",
-        "https://www.atlassian.com",
-        "Pages you created, edited or watch.",
-    ),
-    (
-        "gdrive",
-        "Google Drive",
-        "https://drive.google.com",
-        "Documents recently changed in your Drive.",
-    ),
-];
-
-/// A source's name (a plugin's id stays as it is).
-pub fn source_name(id: &str) -> &str {
-    SOURCES
-        .iter()
-        .find(|(s, ..)| *s == id)
-        .map_or(id, |(_, name, ..)| name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,16 +307,5 @@ mod tests {
         let next = without_folder(Some(DOC), "lf-1");
         assert_eq!(folders(Some(&next)).len(), 1);
         assert!(!next.contains("Reviews"));
-    }
-
-    #[test]
-    fn says_who_a_source_is_connected_as() {
-        assert_eq!(
-            connected_as(Some(DOC), "github").as_deref(),
-            Some("Octo Cat (octo)")
-        );
-        assert_eq!(connected_as(Some(DOC), "notion").as_deref(), Some("Me"));
-        assert_eq!(connected_as(Some(DOC), "gitlab"), None);
-        assert_eq!(source_name("gdrive"), "Google Drive");
     }
 }

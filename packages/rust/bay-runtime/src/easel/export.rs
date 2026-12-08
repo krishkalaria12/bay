@@ -267,9 +267,6 @@ pub fn html(doc: &Easel, png: Option<&Png>) -> String {
     )
 }
 
-/// The largest PNG a shared page takes.
-pub const MAX_SHARE_PNG: usize = 12_000_000;
-
 /// What a shared Easel's page shows (easelShareSnapshot): only the rendered picture and its unique safe links.
 pub fn share_snapshot(doc: &Easel, title: &str, png: Option<&Png>) -> Result<String, String> {
     if !doc.items.is_empty() && png.is_none() {

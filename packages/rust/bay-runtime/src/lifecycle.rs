@@ -10,7 +10,6 @@ use bay_state::Browser;
 /// The sweep's interval, the clean-up's, and how long a page has to say whether it holds unsaved input.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
 pub const CLEAN_UP_EVERY_MS: f64 = 30. * 60. * 1000.;
-pub const UNSAVED_CHECK_TIMEOUT_MS: f64 = 2_000.;
 /// How long after launch, and after each other, the recent tabs reopen.
 pub const RELOAD_SPACING_MS: f64 = 2_000.;
 const PER_SWEEP: usize = 6;

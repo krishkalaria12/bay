@@ -15,8 +15,6 @@ use serde_json::Value;
 use sign_ins::{PageStorage, write_storage_script};
 use visits::Visits;
 
-/// How long a switching page's picture covers it at most, while the other engine loads it.
-pub const HOLD_MS: u64 = 3000;
 /// How long a switch waits for the site's cookies to reach the other engine.
 pub const CARRY_DEADLINE_MS: u64 = 1500;
 /// How long the app waits for a page to say whether it holds unsaved work.

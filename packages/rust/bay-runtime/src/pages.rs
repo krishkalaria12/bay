@@ -142,10 +142,6 @@ struct Wanted<'a> {
 }
 
 impl Pages {
-    pub fn is_mounted(&self, tab_id: &str) -> bool {
-        self.mounted.contains_key(tab_id)
-    }
-
     /// The window a tab's view is in.
     pub fn window_of(&self, tab_id: &str) -> Option<&str> {
         self.mounted.get(tab_id).map(|m| m.window_id.as_str())

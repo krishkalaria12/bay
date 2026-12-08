@@ -104,10 +104,6 @@ impl ListLayout {
         self.keys.get(index).map(String::as_str)
     }
 
-    pub fn index_of(&self, key: &str) -> Option<usize> {
-        self.index.get(key).copied()
-    }
-
     /// A row's top and height.
     pub fn band(&self, index: usize) -> Option<(f32, f32)> {
         let top = *self.tops.get(index)?;
@@ -125,34 +121,5 @@ impl ListLayout {
         let start = self.bottoms.partition_point(|b| *b <= top);
         let end = self.tops.partition_point(|t| *t < bottom);
         start..end.max(start)
-    }
-
-    /// The scroll position that shows the row, from `scroll_top` with a viewport of `height`; None when the key isn't
-    /// in the list (or, for `Nearest`, when the row shows whole already).
-    pub fn scroll_to(&self, key: &str, scroll_top: f32, height: f32, align: Align) -> Option<f32> {
-        let (top, row) = self.band(self.index_of(key)?)?;
-        let max = (self.total - height).max(0.0);
-        let target = match align {
-            Align::Top => top,
-            Align::Center => top - (height - row) / 2.0,
-            Align::Nearest if top < scroll_top => top,
-            Align::Nearest if top + row > scroll_top + height => top + row - height,
-            Align::Nearest => return None,
-        };
-        Some(target.clamp(0.0, max))
-    }
-
-    /// The row `delta` rows from `from` (the first or last when there's none), clamped to the list; for the keyboard.
-    pub fn step(&self, from: Option<&str>, delta: isize) -> Option<&str> {
-        if self.is_empty() {
-            return None;
-        }
-        let last = self.len() as isize - 1;
-        let at = match from.and_then(|k| self.index_of(k)) {
-            Some(i) => (i as isize + delta).clamp(0, last),
-            None if delta >= 0 => 0,
-            None => last,
-        };
-        self.key(at as usize)
     }
 }

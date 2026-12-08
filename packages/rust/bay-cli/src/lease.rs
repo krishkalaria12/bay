@@ -70,8 +70,3 @@ pub fn lease_root() -> std::io::Result<PathBuf> {
 
     Ok(version.to_path_buf())
 }
-
-/// The installer's copy of the layout rule.
-pub fn make_lease_dir(root: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(root.join(".leases"))
-}

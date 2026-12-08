@@ -18,9 +18,6 @@ use serde::{Deserialize, Serialize};
 /// Bay's feed keys, raw Ed25519 public keys in base64. A new key goes in before the old one is retired.
 pub const PUBLIC_KEYS: &[&str] = &["k5bcnQ1b2B1lf5w+HmTtIRJyYUJhZajsmDGEE0DnlOg="];
 
-/// The platforms a switch can name: the desktop hosts' own names.
-pub const PLATFORMS: &[&str] = &["macos", "windows", "linux"];
-
 #[derive(Debug, Deserialize)]
 struct Feed {
     /// Seconds since 1970 when the feed was signed; never lower than the last one's.

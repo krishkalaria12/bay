@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::userscript::{self, Build, Meta, check_glob, check_match, manifest_entries};
 
@@ -1518,21 +1518,6 @@ pub async fn wait_for_status(
 
         tokio::time::sleep(Duration::from_millis(STATUS_POLL)).await;
     }
-}
-
-/// A change's result, as the scripts commands describe it.
-pub fn record_json(record: &ScriptRecord) -> Value {
-    let mut map = Map::new();
-
-    map.insert("name".to_owned(), json!(record.name));
-    map.insert("version".to_owned(), json!(record.version));
-    map.insert("id".to_owned(), json!(record.id));
-    map.insert("matches".to_owned(), json!(record.matches));
-    map.insert("includes".to_owned(), json!(record.includes));
-    map.insert("run_at".to_owned(), json!(record.run_at));
-    map.insert("world".to_owned(), json!(record.world));
-
-    Value::Object(map)
 }
 
 /// Repairs an interrupted change, when there is a store to repair. Holds the lock while it does.

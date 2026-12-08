@@ -311,7 +311,6 @@ pub fn grow_frame(from: [f64; 4], to: [f64; 4], t: f64) -> [f64; 4] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * e)
 }
 
-pub const GROW_SECONDS: f64 = 0.2;
 /// The card a dragged tab shows as (Dia's, Windows.swift DragPreview.card).
 pub const DRAG_CARD: (f64, f64) = (209., 110.);
 

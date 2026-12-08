@@ -218,25 +218,4 @@ impl Browser {
             .filter(|d| download_visible_in(d, w))
             .collect()
     }
-
-    /// The downloads document to save: none of a private window's, and one still downloading as failed (the
-    /// engine won't resume it after a quit).
-    pub fn to_downloads(&self) -> crate::Downloads {
-        crate::Downloads {
-            version: crate::downloads::DOWNLOADS_VERSION,
-            downloads: self
-                .downloads
-                .iter()
-                .filter(|d| d.profile.as_deref().is_none_or(|p| !is_incognito_space(p)))
-                .map(|d| {
-                    let mut d = d.clone();
-                    if d.state == "downloading" {
-                        d.state = "failed".to_owned();
-                    }
-                    d
-                })
-                .collect(),
-            extra: Default::default(),
-        }
-    }
 }

@@ -31,7 +31,7 @@ use crate::adapters::{
 use crate::doc::{
     APP_SCOPE, DataTypes, JOURNAL_FILE, MirrorState, ProfileLink, STATE_FILE, SYNC_DOC, SyncDoc,
 };
-use crate::folder::{FolderInfo, Folders, has_sync_data};
+use crate::folder::{Folders, has_sync_data};
 use crate::host::{Host, on_store};
 use crate::mirror::MirrorTransport;
 use crate::vault::{FolderTransport, Vault};
@@ -1133,10 +1133,6 @@ impl Engine {
     }
 
     // MARK: Setup
-
-    pub fn folder_info(&self, path: Option<&str>) -> FolderInfo {
-        self.setup.folders.info(path.or(self.doc.folder.as_deref()))
-    }
 
     pub fn set_folder(&mut self, path: &str) {
         if self.doc.enabled || self.quit_paused {

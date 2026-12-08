@@ -37,22 +37,6 @@ pub const INTRO: &str = "Sync your spaces, bookmarks, history, open tabs, pinned
 /// The note under the Off state's group.
 pub const NO_SERVER: &str = "No server and no account: your Macs meet in the sync folder. Your recovery phrase never leaves your devices, and without it the folder is unreadable, file names included.";
 
-const ICLOUD: &str = "Library/Mobile Documents/com~apple~CloudDocs";
-
-/// iCloud Drive's folder in a home folder.
-pub fn icloud_drive(home: &str) -> String {
-    format!("{}/{ICLOUD}", home.trim_end_matches('/'))
-}
-
-/// The folder sync uses unless one is chosen (SyncModule defaultFolder): "Bay Sync" in the data folder of a test
-/// instance, else in iCloud Drive.
-pub fn default_folder(home: &str, data_dir: Option<&str>) -> String {
-    match data_dir {
-        Some(dir) => format!("{}/Bay Sync", dir.trim_end_matches('/')),
-        None => format!("{}/Bay Sync", icloud_drive(home)),
-    }
-}
-
 /// The sync folder as the pane names it: a path in iCloud Drive from there, any other with ~ for the home folder
 /// (folderLabel).
 pub fn folder_label(path: &str) -> String {
@@ -104,22 +88,6 @@ pub fn ago(at_ms: f64, now_ms: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn folders() {
-        let home = "/Users/ada";
-        assert_eq!(
-            default_folder(home, None),
-            "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/Bay Sync"
-        );
-        assert_eq!(default_folder(home, Some("/tmp/d/")), "/tmp/d/Bay Sync");
-        assert_eq!(
-            folder_label(&default_folder(home, None)),
-            "iCloud Drive › Bay Sync"
-        );
-        assert_eq!(folder_label("/Users/ada/Dropbox/Bay"), "~/Dropbox/Bay");
-        assert_eq!(folder_label("/Volumes/NAS/Bay"), "/Volumes/NAS/Bay");
-    }
 
     #[test]
     fn ages() {

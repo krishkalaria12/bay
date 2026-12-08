@@ -5,7 +5,7 @@
 //!
 //! No engine here: `BookmarkSync` says what to ask of Chrome (`Job`), and the app hands back the answers.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use bay_state::Browser;
 use bay_state::JsNumber;
@@ -810,14 +810,5 @@ impl BookmarkSync {
     /// Whether the trees changed since the cache was last written.
     pub fn cache_due(&self) -> bool {
         self.cache_due
-    }
-
-    /// The profiles read from Chrome at least once.
-    pub fn read_profiles(&self) -> HashSet<String> {
-        self.engines
-            .iter()
-            .filter(|(_, s)| s.shadow.is_some())
-            .map(|(p, _)| p.clone())
-            .collect()
     }
 }

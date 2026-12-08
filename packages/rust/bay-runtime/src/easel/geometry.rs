@@ -124,10 +124,6 @@ pub fn is_live(item: &EaselItem) -> bool {
     item.extra.get("live").and_then(Value::as_bool) == Some(true)
 }
 
-pub fn set_live(item: &mut EaselItem, live: bool) {
-    item.extra.insert("live".into(), Value::Bool(live));
-}
-
 /// Where the item is and how big, at least a point each way (itemRect).
 pub fn item_rect(item: &EaselItem) -> Rect {
     Rect::new(

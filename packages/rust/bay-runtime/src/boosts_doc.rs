@@ -3,9 +3,6 @@
 
 use serde_json::{Map, Value};
 
-/// The document's name in the data folder (BOOSTS_FILE).
-pub const BOOSTS_DOC: &str = "boosts.json";
-
 fn parse(doc: Option<&str>) -> Option<Map<String, Value>> {
     match doc {
         None => Some(Map::new()),

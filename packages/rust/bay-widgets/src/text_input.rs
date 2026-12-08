@@ -159,10 +159,6 @@ impl TextInput {
         }
     }
 
-    pub fn is_masked(&self) -> bool {
-        self.masked
-    }
-
     pub fn is_multiline(&self) -> bool {
         self.rows > 1
     }

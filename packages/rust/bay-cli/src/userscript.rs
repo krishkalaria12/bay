@@ -16,7 +16,6 @@ pub const RUN_AT: [&str; 3] = ["document-start", "document-end", "document-idle"
 pub const INJECT_INTO: [&str; 3] = ["page", "auto", "content"];
 pub const INCLUDE_MATCHES: [&str; 1] = ["*://*/*"];
 pub const SOURCE_URL_PREFIX: &str = "bay-userscript:///";
-pub const CHROME_TARGET: &str = "chrome130";
 
 /// The keys Bay reads, as the documentation describes them.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

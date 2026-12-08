@@ -11,8 +11,6 @@ pub struct Stop {
     pub status: i32,
 }
 
-pub type CmdResult<T = i32> = Result<T, Stop>;
-
 /// Writes a redacted line to stdout.
 pub fn say(text: &str) {
     let mut out = std::io::stdout().lock();
@@ -29,9 +27,4 @@ pub fn complain(text: &str) {
 pub fn fail(status: i32, text: &str) -> Stop {
     complain(text);
     Stop { status }
-}
-
-/// The proper name of an error, in words.
-pub fn message_of(error: &dyn std::error::Error) -> String {
-    error.to_string()
 }

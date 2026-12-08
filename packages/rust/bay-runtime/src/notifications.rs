@@ -94,9 +94,6 @@ pub fn settings_question(window_id: Option<&str>) -> ConfirmOptions {
     }
 }
 
-/// Where the app's notification settings are.
-pub const SETTINGS_ADDRESS: &str = "x-apple.systempreferences:com.apple.preference.notifications";
-
 /// What `Shown::show` decides about a page's notification.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Show {

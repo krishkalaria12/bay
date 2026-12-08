@@ -119,8 +119,6 @@ pub const DIA_NOT_SHARED: &str = "Custom tab names, colours, spaces and folders 
 /// How long the finished progress list stays before the summary.
 pub const DONE_DELAY_MS: u64 = 700;
 
-/// Dia launched from here gets this long to open a window before an empty read counts.
-pub const DIA_LAUNCH_MS: u64 = 15_000;
 pub const DIA_POLL_MS: u64 = 1500;
 
 pub fn kind_title(kind: &str) -> &str {
@@ -754,14 +752,6 @@ pub fn still_locked_text(locked: &[Locked], still: &[Locked]) -> Option<String> 
     })
 }
 
-/// The primary password step's subtitle.
-pub fn primary_password_subtitle(browser: &str, locked: &[Locked]) -> String {
-    format!(
-        "Everything else from {} is in Bay. Its saved passwords are locked with the primary password you set in {browser}.",
-        names(locked)
-    )
-}
-
 /// The warnings worth showing at the end: what didn't decrypt, was skipped or stayed locked (importWarningNotes).
 pub fn warning_notes(result: &Value) -> Vec<String> {
     let listed = |key: &str| result[key].as_array().into_iter().flatten();
@@ -776,15 +766,6 @@ pub fn warning_notes(result: &Value) -> Vec<String> {
         })
         .filter_map(|w| w["message"].as_str().map(|m| format!("{m}.")))
         .collect()
-}
-
-/// An extension that didn't come, and where it was going (ExtensionFailure).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExtensionFailure {
-    pub space: String,
-    pub name: String,
-    pub store_url: Option<String>,
-    pub message: String,
 }
 
 /// Whether Bay may ask Dia for its tabs (DiaAutomationStatus), and the asking itself.

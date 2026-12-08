@@ -58,11 +58,6 @@ pub fn share_url(id: &str) -> String {
     format!("{ORIGIN}/easel/{id}/")
 }
 
-/// The request's address: the website's API for the page.
-pub fn api_url(id: &str) -> String {
-    format!("{ORIGIN}/api/easels/{id}")
-}
-
 fn hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

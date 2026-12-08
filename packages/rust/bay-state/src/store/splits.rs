@@ -426,34 +426,6 @@ impl Browser {
         Ok((tab_id, split_id))
     }
 
-    /// The tab takes a pane's place in its split; the pane's tab goes.
-    pub fn replace_split_pane(&mut self, pane_tab_id: &str, tab_id: &str) {
-        let Some(split) = self.split_of(pane_tab_id).cloned() else {
-            return;
-        };
-        let (Some(pane), Some(tab)) = (self.tabs.get(pane_tab_id).cloned(), self.tabs.get(tab_id))
-        else {
-            return;
-        };
-        if split.tab_ids.iter().any(|id| id == tab_id) || tab.space_id != pane.space_id {
-            return;
-        }
-        if self.is_pinned_split(&split) {
-            self.pinned_along(tab_id, pane.folder_id.clone());
-        }
-        remove_from_splits(&mut self.splits, &HashSet::from([tab_id.to_owned()]));
-        self.gather(pane_tab_id, &[pane_tab_id.to_owned(), tab_id.to_owned()]);
-        if let Some(current) = self.splits.get_mut(&split.id) {
-            for id in &mut current.tab_ids {
-                if id == pane_tab_id {
-                    *id = tab_id.to_owned();
-                }
-            }
-        }
-        self.remove_tabs(&[pane_tab_id.to_owned()], false);
-        self.activate_in(tab_id, Some(&pane.window_id));
-    }
-
     /// The tab leaves its split, listed after the panes left.
     pub fn remove_tab_from_split(&mut self, tab_id: &str) {
         let Some(split) = self.split_of(tab_id).cloned() else {

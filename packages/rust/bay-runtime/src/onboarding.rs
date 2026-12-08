@@ -547,8 +547,6 @@ pub const SHARING_ROW: &str =
 pub const SHARING_SUBTITLE: &str =
     "Off unless you turn it on. You can change it any time in Settings › Privacy & Security.";
 pub const SHARING_FOOTNOTE: &str = "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.";
-/// The telemetry state's document (TELEMETRY_STATE_DOC).
-pub const TELEMETRY_DOC: &str = "telemetry.json";
 
 /// Whether the saved telemetry state shares.
 pub fn sharing(saved: Option<&str>) -> bool {

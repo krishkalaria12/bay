@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// The current user's home folder, as the platform keeps it.
 pub fn home_dir() -> PathBuf {
@@ -37,10 +37,6 @@ pub fn is_record(value: &Value) -> bool {
     matches!(value, Value::Object(_))
 }
 
-pub fn as_record(value: &Value) -> Option<&Map<String, Value>> {
-    value.as_object()
-}
-
 pub fn as_string(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str)
 }
@@ -62,13 +58,6 @@ pub async fn sleep(ms: u64) {
     if ms > 0 {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
-}
-
-pub fn now_ms() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or(0)
 }
 
 /// A `*`/`?` glob over a whole string: `*` any run of characters, `?` one.
@@ -102,15 +91,6 @@ pub fn wildcard_match(pattern: &str, value: &str) -> bool {
     }
 
     p == pattern.len()
-}
-
-/// `1234 ms`, or `1.2 s` once it is a second or more.
-pub fn format_relative_ms(ms: f64) -> String {
-    if ms < 1000.0 {
-        format!("{} ms", ms.round())
-    } else {
-        format!("{:.1} s", ms / 1000.0)
-    }
 }
 
 #[cfg(test)]

@@ -216,15 +216,4 @@ impl Browser {
             pin.expanded = expanded;
         }
     }
-
-    /// A space's pins as they were, for undo; access grants are unaffected.
-    pub fn restore_local_files(&mut self, space_id: &str, pins: &[LocalFilePin]) {
-        if !self.spaces.contains_key(space_id) {
-            return;
-        }
-        self.local_files.retain(|_, p| p.space_id != space_id);
-        let restored = normalize_local_files(pins, Some(&self.spaces));
-        self.local_files
-            .extend(restored.into_iter().filter(|(_, p)| p.space_id == space_id));
-    }
 }

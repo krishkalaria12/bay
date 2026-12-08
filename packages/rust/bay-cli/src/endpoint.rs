@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use url::Url;
 
-use crate::output::CmdResult;
 use crate::redact::{add_secret, quote_token};
 use crate::util::{as_string, expand_home, home_dir, is_record};
 
@@ -365,14 +364,6 @@ pub fn alive(pid: u32) -> bool {
     {
         let _ = pid;
         true
-    }
-}
-
-/// Resolves the endpoint or ends the command the way every `bay` command does: `bay: <why>`, status 2.
-pub async fn resolve_or_fail(choice: &EndpointChoice) -> CmdResult<Endpoint> {
-    match resolve_endpoint(choice).await {
-        Ok(endpoint) => Ok(endpoint),
-        Err(error) => Err(crate::output::fail(2, &format!("bay: {error}"))),
     }
 }
 

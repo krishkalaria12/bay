@@ -110,21 +110,6 @@ impl Browser {
         }
     }
 
-    /// The window's selected tabs in its list's order, else the tab it shows.
-    pub fn selected_tab_ids(&self, window_id: &str) -> Vec<String> {
-        let view = self.view_tab_ids(window_id, None);
-        let chosen = self.selection.get(window_id).cloned().unwrap_or_default();
-        let selected: Vec<String> = view
-            .iter()
-            .filter(|id| chosen.contains(id))
-            .cloned()
-            .collect();
-        if !selected.is_empty() {
-            return selected;
-        }
-        self.active_tab_id(window_id, None).into_iter().collect()
-    }
-
     pub fn set_selection(&mut self, window_id: &str, ids: &[String]) {
         let view: HashSet<String> = self.view_tab_ids(window_id, None).into_iter().collect();
         let mut next: Vec<String> = Vec::new();
@@ -303,34 +288,6 @@ impl Browser {
             }
         }
         false
-    }
-
-    /// A window's blank tabs nobody looks at: never loaded, not shown, not pinned. It keeps at least one tab.
-    pub fn abandoned_new_tabs(&self, window_id: &str) -> Vec<String> {
-        let Some(w) = self.windows.get(window_id) else {
-            return Vec::new();
-        };
-        let selected: HashSet<&String> = w.active_tab_ids.values().collect();
-        let shown = w.active_tab_ids.get(&w.space_id);
-        let mine = self.window_tab_ids(window_id);
-        let out: Vec<String> = mine
-            .iter()
-            .filter(|id| {
-                let t = &self.tabs[*id];
-                t.url.is_empty()
-                    && t.navigation.is_none()
-                    && t.adopt_id.is_none()
-                    && !t.pinned
-                    && Some(*id) != shown
-                    && !selected.contains(id)
-            })
-            .cloned()
-            .collect();
-        if out.len() >= mine.len() {
-            out[..mine.len().saturating_sub(1)].to_vec()
-        } else {
-            out
-        }
     }
 
     /// As Arc's ⌃Tab: the most recent tabs of every space the window can show (not one another window shows now).
@@ -521,46 +478,6 @@ impl Browser {
         ids
     }
 
-    /// A copy of the group after it: its tabs, unpinned, in a group of its name, colour and icon.
-    pub fn duplicate_group(&mut self, group_id: &str) -> Option<String> {
-        let g = self.groups.get(group_id)?.clone();
-        let window_id = self.group_window(&g)?;
-        let list = self.list_of_tab(g.tab_ids.first()?)?;
-        let after = list
-            .tab_ids
-            .iter()
-            .position(|id| Some(id) == g.tab_ids.last())
-            .map_or(0, |i| i + 1);
-        let entries = g
-            .tab_ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                (
-                    TabSnapshot {
-                        pinned: false,
-                        ..snapshot_tab(&self.tabs[id])
-                    },
-                    Some(after + i),
-                )
-            })
-            .collect();
-        let ids = self.restore_snapshots(&window_id, entries);
-        let copy = self.with_group(
-            &ids,
-            GroupOptions {
-                name: Some(g.name.clone()),
-                pinned: g.pinned,
-                ..Default::default()
-            },
-        )?;
-        if let Some(c) = self.groups.get_mut(&copy) {
-            c.icon = g.icon;
-            c.color = g.color;
-        }
-        Some(copy)
-    }
-
     /// A new tab at the end of the group, which opens.
     pub fn new_tab_in_group(&mut self, group_id: &str, url: Option<&str>) -> Option<String> {
         let g = self.groups.get(group_id)?.clone();
@@ -671,47 +588,6 @@ impl Browser {
             })
             .cloned()
             .collect()
-    }
-
-    /// What the divider's Tidy goes by: the list's unpinned tabs, and the loose ones among them.
-    pub fn tidy_tab_counts(&self, window_id: &str, space_id: Option<&str>) -> (usize, Vec<String>) {
-        let Some(w) = self.windows.get(window_id) else {
-            return (0, Vec::new());
-        };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
-        let grouped: HashSet<&str> = self
-            .groups
-            .values()
-            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
-            .collect();
-        let in_splits: HashSet<&str> = self
-            .splits
-            .values()
-            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
-            .collect();
-        let mut count = 0usize;
-        let mut loose = Vec::new();
-        for id in self.list_ids(key) {
-            let Some(t) = self.tabs.get(id).filter(|t| t.space_id == space) else {
-                continue;
-            };
-            if t.pinned_page() {
-                continue;
-            }
-            count += 1;
-            if is_tidy_url(&t.url)
-                && !grouped.contains(id.as_str())
-                && !in_splits.contains(id.as_str())
-            {
-                loose.push(id.clone());
-            }
-        }
-        (count, loose)
     }
 
     /// Short-circuiting check for whether Tidy is offered (min unpinned tabs and at least one unseen loose web tab).
@@ -1035,17 +911,6 @@ impl Browser {
             }
         }
         restored
-    }
-
-    pub fn close_abandoned_new_tabs(&mut self) {
-        let abandoned: Vec<String> = self
-            .windows
-            .keys()
-            .flat_map(|w| self.abandoned_new_tabs(w))
-            .collect();
-        if !abandoned.is_empty() {
-            self.remove_tabs(&abandoned, false);
-        }
     }
 
     /// A closed private window's cleaned-up tabs and site mutes go with it.

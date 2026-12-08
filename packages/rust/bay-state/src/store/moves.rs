@@ -391,19 +391,6 @@ impl Browser {
         }
     }
 
-    pub fn reopen_closed_tab(&mut self, window_id: Option<&str>) {
-        let target = self.resolve_window_id(window_id);
-        let entry = self
-            .closed_tabs
-            .iter()
-            .rev()
-            .find(|c| self.can_restore_tab_into(c, target.as_deref()))
-            .map(|c| c.id.clone());
-        if let Some(id) = entry {
-            self.restore_closed(&id, target.as_deref());
-        }
-    }
-
     pub fn reopen_closed_window(&mut self) {
         if let Some(id) = self.closed_windows.last().map(|c| c.id.clone()) {
             self.restore_closed(&id, None);

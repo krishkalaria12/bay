@@ -12,7 +12,6 @@ use bay_core::sync::pairing::Joining;
 use futures::channel::oneshot;
 
 use crate::engine::{Engine, Found, PhraseOutcome, Setup, SyncStatus, SyncUi};
-use crate::folder::FolderInfo;
 use crate::host::Host;
 use crate::{AFTER_EDIT_MS, CYCLE_MS};
 
@@ -29,7 +28,6 @@ enum Request {
     AddRemoteProfile(String, Reply<Option<String>>),
     SetFolder(String),
     SetRelay(bool),
-    FolderInfo(Option<String>, Reply<FolderInfo>),
     FindPhone(String, Reply<Result<String, Found>>),
     LetPhoneIn(Reply<bool>),
     ForgetPhone,
@@ -74,10 +72,6 @@ impl SyncHandle {
         }
     }
 
-    pub fn schedule(&self, delay: u64) {
-        self.send(Request::Schedule(delay));
-    }
-
     /// A cycle now (Sync Now); done once it ran.
     pub fn sync_now(&self) -> oneshot::Receiver<()> {
         self.ask(Request::Now)
@@ -116,11 +110,6 @@ impl SyncHandle {
 
     pub fn set_relay(&self, on: bool) {
         self.send(Request::SetRelay(on));
-    }
-
-    pub fn folder_info(&self, path: Option<&str>) -> oneshot::Receiver<FolderInfo> {
-        let path = path.map(str::to_owned);
-        self.ask(move |reply| Request::FolderInfo(path, reply))
     }
 
     /// Finds the phone showing `code`; the digits it shows too, to compare before letting it in.
@@ -337,9 +326,6 @@ impl Worker {
             Request::SetRelay(on) => {
                 self.engine.set_relay(on);
                 self.schedule(0);
-            }
-            Request::FolderInfo(path, reply) => {
-                let _ = reply.send(self.engine.folder_info(path.as_deref()));
             }
             Request::FindPhone(code, reply) => {
                 let found = self.engine.find_phone(&code).map(|phone| {
