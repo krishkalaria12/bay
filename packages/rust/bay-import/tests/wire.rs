@@ -1,5 +1,5 @@
-//! Every reader gives what the C++ readers gave for the shared fixtures (`packages/import/fixtures/wire`, written by
-//! `packages/import/scripts/record-wire.py`). The fixtures are copied first, as a profile another browser has open.
+//! Every reader gives what the C++ readers gave for the shared fixtures (`packages/import/fixtures/wire`, recorded
+//! before the readers moved here). The fixtures are copied first, as a profile another browser has open.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

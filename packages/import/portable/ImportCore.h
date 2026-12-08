@@ -22,8 +22,6 @@ struct Options {
 using Observer = std::function<void(const Json &)>;
 std::string readText(const Path &path);
 Bytes readBytes(const Path &path);
-Json parsePasswordsCSV(const std::string &text);
-Json parseNetscapeBookmarks(const std::string &text);
 Json chromiumBookmarks(const Path &profile);
 Json firefoxBookmarks(const Path &profile, const std::atomic_bool &cancelled);
 Json history(const Path &profile, bool firefox, const Options &options,

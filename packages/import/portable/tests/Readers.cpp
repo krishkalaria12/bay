@@ -20,33 +20,6 @@ int main(int argc, char **argv) {
     require(argc == 3, "expected fixtures and temporary directory");
     Path fixtures(argv[1]), temporary(argv[2]);
     std::filesystem::create_directories(temporary);
-    auto csv =
-        parsePasswordsCSV(readText(fixtures / "csv/chrome-passwords.csv"));
-    require(csv.size() >= 2, "Chrome CSV logins missing");
-    auto quoted = parsePasswordsCSV(
-        "url,username,password\r\nhttps://example.test,\"a,b\",\"line 1\nline "
-        "2 \"\"quoted\"\"\"\r\n");
-    require(quoted.size() == 1 && quoted[0]["username"] == "a,b" &&
-                quoted[0]["password"] == "line 1\nline 2 \"quoted\"",
-            "CSV quoted fields lost data");
-    auto bitwarden =
-        parsePasswordsCSV(readText(fixtures / "csv/bitwarden.csv"));
-    require(!bitwarden.empty(), "Bitwarden CSV logins missing");
-    bool refused = false;
-    try {
-      parsePasswordsCSV(readText(fixtures / "csv/not-passwords.csv"));
-    } catch (const Failure &) {
-      refused = true;
-    }
-    require(refused, "non-password CSV accepted");
-    auto html = parseNetscapeBookmarks(
-        readText(fixtures / "html/chrome-bookmarks.html"));
-    require(html["children"][0]["role"] == "toolbar",
-            "bookmark toolbar role missing");
-    auto tool = html["children"][0]["children"][2]["children"][0];
-    require(tool["title"] == "Tool <beta> ✓" &&
-                tool["url"] == "https://tool.example/?q=\"x\"&y='1'",
-            "bookmark entities lost data");
     auto profile =
         fixtures / "home/Library/Application Support/Google/Chrome/Default";
     require(!chromiumBookmarks(profile)["children"].empty(),
@@ -54,11 +27,6 @@ int main(int argc, char **argv) {
     std::atomic_bool cancelled{false};
     auto tabs = chromiumTabs(profile, cancelled);
     require(!tabs["tabs"].empty(), "Chromium session tabs missing");
-    auto inlineTitle =
-        parseNetscapeBookmarks("<DL><DT><A HREF='https://example.test'>one "
-                               "<b>two</b> &amp; three</A></DL>");
-    require(inlineTitle["children"][0]["title"] == "one two & three",
-            "HTML inline markup truncated a bookmark title");
     auto firefoxSource =
         fixtures / "home/Library/Application "
                    "Support/Firefox/Profiles/abcd1234.default-release";
@@ -109,7 +77,7 @@ int main(int argc, char **argv) {
       const char data[] = {'S', 'N', 'S', 'S', 5, 0, 0, 0};
       file.write(data, sizeof(data));
     }
-    refused = false;
+    bool refused = false;
     try {
       chromiumTabs(invalid, cancelled);
     } catch (const Failure &error) {
@@ -315,9 +283,8 @@ int main(int argc, char **argv) {
         << R"({"windows":[{"tabs":[{"entries":[{"url":"https://a.test/"}],"index":1}]}]})";
     require(zenSpaces(zen, "p").empty(), "a Firefox session has Zen spaces");
 
-    std::cout << "CSV, HTML, Chromium/Firefox/Arc/Zen readers, encrypted "
-                 "logins, WAL snapshots and "
-                 "cancellation passed\n";
+    std::cout << "Chromium/Firefox/Arc/Zen readers, encrypted logins, WAL "
+                 "snapshots and cancellation passed\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

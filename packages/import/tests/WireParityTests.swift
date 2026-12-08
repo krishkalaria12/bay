@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import BayImportCore
 
-/// The Swift readers answer as the shared readers did for every fixture profile (fixtures/wire, recorded by
-/// scripts/record-wire.py from the code Windows and Linux run), so macOS and the other desktops import the same things.
+/// The Swift readers answer as the shared readers did for every fixture profile (fixtures/wire, which bay-import's
+/// readers also match), so macOS and the other desktops import the same things.
 final class WireParityTests: XCTestCase {
   struct Tabs: Decodable, Equatable {
     var tabs: [ImportedTab]

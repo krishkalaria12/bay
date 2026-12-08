@@ -84,12 +84,6 @@ Json read(const Json &request, const std::atomic_bool *cancelled = nullptr,
 }
 std::string pathText(const Path &path) { return path.u8string(); }
 } // namespace
-Json parsePasswordsCSV(const std::string &text) {
-  return read({{"reader", "passwordsCsv"}, {"text", text}});
-}
-Json parseNetscapeBookmarks(const std::string &html) {
-  return read({{"reader", "netscapeBookmarks"}, {"text", html}});
-}
 Json chromiumBookmarks(const Path &profile) {
   return read({{"reader", "chromiumBookmarks"}, {"profile", pathText(profile)}});
 }

@@ -681,24 +681,12 @@ std::string Invoke(const std::string &, const std::string &method,
                   : extensions(
                         fs::u8path(found.second.at("path").get<std::string>())))
                  .dump();
-  } else if (method == "importBookmarksHTML")
-    result = parseNetscapeBookmarks(
-                 readText(fs::u8path(args.at(0).get<std::string>())))
-                 .dump();
-  else if (method == "importPasswordsCSV")
-    result =
-        parsePasswordsCSV(readText(fs::u8path(args.at(0).get<std::string>())))
-            .dump();
-  else if (method == "chooseImportFile") {
+  } else if (method == "chooseImportFile") {
     auto kind = args.at(0).get<std::string>();
     if (kind == "safariExport")
       throw Failure("unsupported", "Safari import is available on macOS");
     result = chooseFile(kind);
-  } else if (method == "safariHasFullDiskAccess")
-    result = false;
-  else if (method == "diaAutomationStatus" || method == "requestDiaAutomation")
-    result = Json("notInstalled").dump();
-  else
+  } else
     throw Failure("unsupported",
                   "This import method is unavailable on Windows");
   return result.dump();
@@ -708,8 +696,7 @@ const std::vector<std::string> &MethodNames() {
       "listBrowsers",    "importData",          "cancelImport",
       "unlockBrowser",   "isBrowserUnlocked",   "forgetUnlockedKeys",
       "writeImported",   "discardImported",     "listExtensions",
-      "writeExtension",  "importBookmarksHTML", "importPasswordsCSV",
-      "chooseImportFile"};
+      "writeExtension",  "chooseImportFile"};
   return methods;
 }
 bool RequiresUIThread(const std::string &method) {
