@@ -4,9 +4,7 @@
 
 class BrowserWindowInterface;
 
-// What Bay's WebUI browser window asks the GPUI host (gpui_host.cc) when
-// BUILDFLAG(BAY_GPUI_RUNTIME) selects it. Only that configuration calls or
-// links these; the WebUI runtime never does.
+// What Bay's browser window asks the GPUI host (gpui_host.cc).
 namespace bay::gpui {
 
 // Show or ShowInactive on a Bay window. GPUI's own windows wait for the app's

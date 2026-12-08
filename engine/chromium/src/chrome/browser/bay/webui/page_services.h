@@ -19,7 +19,7 @@ base::DictValue GetPageSecurityInfo(content::WebContents* contents);
 
 // Runs on the UI sequence. Returns false without consuming the callback when
 // the command is not implemented here. Every handled command replies once with
-// the NativeHost JSON wire envelope, including after its page is destroyed.
+// the JSON wire envelope, including after its page is destroyed.
 bool DispatchPageMethod(content::WebContents* contents,
                         const std::string& command,
                         const base::ListValue& params,

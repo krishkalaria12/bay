@@ -127,7 +127,7 @@ TEST_F(ShellAppearanceTest, RejectsInvalidModesWithoutChangingThePreference) {
     EXPECT_EQ(*code, "invalid_args");
     EXPECT_EQ(theme()->GetBrowserColorScheme(), Scheme::kDark);
   }
-  // Exact arity belongs to NativeHost, as it did before extraction.
+  // Extra arguments are ignored.
   EXPECT_EQ(Invoke(Context(), "setAppearance",
                    base::ListValue().Append("light").Append(1)),
             R"({"value":null})");

@@ -7,7 +7,6 @@
 #include <string_view>
 
 #include "base/functional/callback.h"
-#include "base/memory/ref_counted_memory.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/values.h"
 
@@ -30,10 +29,6 @@ class LibraryFiles {
                        Response& callback);
   // A page's picture (base64 PNG) in the cache: {path, width, height}.
   static void StoreCapture(std::string base64, StoredImage done);
-  // chrome://bay/library-media/<relative>, on a blocking sequence. Null for
-  // anything but a file this class named.
-  static scoped_refptr<base::RefCountedMemory> ReadAsset(
-      std::string_view relative);
 };
 
 }  // namespace bay

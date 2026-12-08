@@ -571,16 +571,4 @@ TEST_F(HostSessionTest, EventAndHostInfoCallbacksMayDestroyTheirSession) {
   EXPECT_FALSE(session_);
 }
 
-TEST_F(HostSessionTest, PageViewSinkTracksWebUIOwnership) {
-  EXPECT_FALSE(HostSession::HasPageViewSink());
-  EXPECT_FALSE(session_->ShowsPage(nullptr));
-  HostSession::SetPageViewSink(base::BindLambdaForTesting(
-      [](content::WebContents*, const char*, base::DictValue) {
-        return false;
-      }));
-  EXPECT_TRUE(HostSession::HasPageViewSink());
-  HostSession::SetPageViewSink({});
-  EXPECT_FALSE(HostSession::HasPageViewSink());
-}
-
 }  // namespace bay

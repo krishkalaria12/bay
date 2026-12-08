@@ -321,7 +321,6 @@ if (is_mac) {
     if (is_win || is_linux) {
       deps += [
         "//chrome/browser/bay/gpui:host",
-        "//chrome/browser/bay/gpui/app:buildflags",
         "//chrome/browser/bay/webui:notifications",
         "//chrome/browser/notifications",
       ]

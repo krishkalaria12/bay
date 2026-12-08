@@ -38,7 +38,7 @@ class ProfileBrowserWindow;
 // persisted JS id has been adopted or assigned by Open(). Document replacement
 // disconnects a host without discarding the native window's identity.
 // Settings, Import and Task Manager: windows the shared state has no record
-// of (runtime_state.h).
+// of.
 bool IsUtilityWindowKind(const std::string& kind);
 
 class WindowRegistry final : public BrowserCollectionObserver {
@@ -54,7 +54,7 @@ class WindowRegistry final : public BrowserCollectionObserver {
   // Snapshots allow synchronous native callbacks to close other sessions.
   std::vector<base::WeakPtr<HostSession>> Sessions() const;
   // Supplied by the browser-owned runtime. A role alone never selects the
-  // active coordinator; WebUI uses AppRuntime's current connection.
+  // active coordinator.
   using CoordinatorSessionProvider =
       base::RepeatingCallback<base::WeakPtr<HostSession>()>;
   void SetCoordinatorSessionProvider(CoordinatorSessionProvider provider);
@@ -107,26 +107,16 @@ class WindowRegistry final : public BrowserCollectionObserver {
   std::optional<base::DictValue> State(const std::string& id) const;
 
   // A normal window Chrome opens on its own (a relaunch, the taskbar, an
-  // extension) has no Bay window id and is absorbed: its document refuses to
-  // start, and on Show its tabs join the most recently active Bay window
-  // before it closes unshown: its pages are offered to the coordinator
-  // (AppRuntime::AdoptPage).
+  // extension) has no Bay window id and is absorbed: it closes unshown.
   bool IsAbsorbed(BrowserWindowInterface* browser) const;
   // Returns true when `browser` is absorbed and must not be shown.
   bool AbsorbOnShow(BrowserWindowInterface* browser);
-  // A page Chrome adds to a Bay window by itself (a link another app opened,
-  // a startup URL, an extension's new tab) has no Bay tab. It is offered as a
-  // tab of that window, or of the most recently active regular Bay window,
-  // once accepted state names one. Pages a page opened belong to
-  // AppRuntime::OpenPage.
-  void AdoptLaunchPages();
 
  private:
   friend class base::NoDestructor<WindowRegistry>;
   friend class HostSessionTest;
   class Entry;
   struct PendingOpen;
-  struct LaunchPage;
 
   WindowRegistry();
   ~WindowRegistry() override;
@@ -154,7 +144,6 @@ class WindowRegistry final : public BrowserCollectionObserver {
   void TakeLaunchPage(base::WeakPtr<BrowserWindowInterface> browser,
                       base::WeakPtr<content::WebContents> contents,
                       bool foreground);
-  void ScheduleLaunchPageAdoption();
   void ReleasePrivateProfile(base::WeakPtr<Profile> profile);
 #if BUILDFLAG(IS_WIN)
   // The frame's pointer entered or left the window's hidden caption bar band.
@@ -177,7 +166,6 @@ class WindowRegistry final : public BrowserCollectionObserver {
   };
   std::map<BrowserWindowInterface*, Held> held_;
   std::map<Profile*, base::WeakPtr<Profile>> private_profiles_;
-  std::vector<LaunchPage> launch_pages_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
 };

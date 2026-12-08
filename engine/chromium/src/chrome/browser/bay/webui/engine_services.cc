@@ -17,7 +17,6 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "bay/core/nn_page_channel.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/bay_switches.h"
 #include "chrome/browser/bay/webui/content_blocker.h"
 #include "chrome/browser/bay/webui/auto_picture_in_picture.h"
@@ -331,7 +330,7 @@ void AdaptResult(const Method* method,
           if (id.is_int() && id.GetInt() > 0)
             browser_ids.Append(id.GetInt());
       }
-      // Desktop NativeHost browser ids are Chrome's SessionTabHelper ids.
+      // Desktop browser ids are Chrome's SessionTabHelper ids.
       task.Set("browserIds", std::move(browser_ids));
       tasks.Append(std::move(task));
     }
@@ -723,9 +722,7 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
                                     "The host profile is no longer available"));
     return true;
   }
-  const bool allow_coordinator_tab = !context_.is_window() &&
-                                     !AppRuntime::GetIfStarted() &&
-                                     !HostSession::HasPageViewSink();
+  const bool allow_coordinator_tab = !context_.is_window();
   if (((window_method && !allow_coordinator_tab) ||
        method == "exportPasswords") &&
       !context_.window()) {

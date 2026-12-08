@@ -13,7 +13,6 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
@@ -108,8 +107,7 @@ class Picker : public ::DesktopMediaPicker,
     if (!web_contents())
       return false;
     if (!context.is_window()) {
-      return !AppRuntime::GetIfStarted() && !HostSession::HasPageViewSink() &&
-             WindowRegistry::Get().HoldsTab(web_contents());
+      return WindowRegistry::Get().HoldsTab(web_contents());
     }
     if (!context.window())
       return false;

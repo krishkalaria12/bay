@@ -38,6 +38,10 @@ class TabBroker final {
     bool created = false;
   };
   static TabBroker& Get();
+  // Every page a page opens, whether the runtime offers it or not. Such a page
+  // is never one Chrome opened by itself (WindowRegistry::TakeLaunchPage).
+  static void MarkOpenedByPage(content::WebContents* opened);
+  static bool IsOpenedByPage(content::WebContents* contents);
   // Mounts a page of the profile `props` names in Bay window `window`.
   Result Mount(BrowserWindowInterface* window,
                const base::DictValue& props,
@@ -90,9 +94,9 @@ class TabBroker final {
   // Must run before explicit app quit starts destroying browser profiles.
   void Shutdown();
 
-  // A browser-owned runtime other than AppRuntime (the GPUI host) answering
-  // for workspace pages while AppRuntime is not started: whether tab key
-  // `key` mounts in window `window_id` with `profile`, and each page's facts.
+  // The browser-owned runtime (the GPUI host) answering for workspace pages:
+  // whether tab key `key` mounts in window `window_id` with `profile`, and each
+  // page's facts.
   struct PageRuntime {
     base::RepeatingCallback<bool(const std::string& window_id,
                                  const std::string& key,

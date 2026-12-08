@@ -10,15 +10,11 @@
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/content_blocker.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
-#include "chrome/browser/bay/webui/host_session.h"
-#include "chrome/browser/bay/webui/native_host.h"
 #include "chrome/browser/bay/webui/page_services.h"
 #include "chrome/browser/bay/webui/page_media_events.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
-#include "chrome/browser/bay/webui/page_swipe_events.h"
 #include "chrome/browser/bay/webui/form_prompts.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/window_registry.h"
@@ -61,20 +57,6 @@ const char* CrashReason(base::TerminationStatus status) {
   }
 }
 }  // namespace
-TabObserver::TabObserver(content::WebContents* contents,
-                         int tag,
-                         uint64_t lease,
-                         std::optional<std::string> requested_url,
-                         base::WeakPtr<NativeHost> host)
-    : WebContentsObserver(contents),
-      tag_(tag),
-      lease_(lease),
-      requested_url_(std::move(requested_url)),
-      host_(std::move(host)) {
-  discarded_ = contents->WasDiscarded() &&
-               !contents->GetPrimaryMainFrame()->IsRenderFrameLive();
-  EnsureObservers();
-}
 TabObserver::TabObserver(content::WebContents* contents, FactCallback facts)
     : WebContentsObserver(contents), facts_(std::move(facts)) {
   discarded_ = contents->WasDiscarded() &&
@@ -82,46 +64,13 @@ TabObserver::TabObserver(content::WebContents* contents, FactCallback facts)
   EnsureObservers();
 }
 TabObserver::~TabObserver() = default;
-void TabObserver::DidOpenRequestedURL(
-    content::WebContents* opened, content::RenderFrameHost*, const GURL& url,
-    const content::Referrer&, WindowOpenDisposition disposition,
-    ui::PageTransition, bool, bool) {
-  AppRuntime::MarkOpenedByPage(opened);
-  // App tabs have one broker-owned observer. Standalone extension views only
-  // have this lease-scoped observer, so use their trusted host window instead.
-  if (facts_ || !host_ || !current() ||
-      TabBroker::Get().HasPageKey(web_contents()) || !host_->browser())
-    return;
-  if (auto* runtime = AppRuntime::GetIfStarted())
-    runtime->OpenPage(web_contents(), opened, {},
-                      WindowRegistry::Get().IdFor(host_->browser()), url,
-                      disposition);
-}
-content::WebContents* TabObserver::contents() const {
-  return web_contents();
-}
-uint64_t TabObserver::lease() const {
-  return lease_;
-}
-const std::optional<std::string>& TabObserver::requested_url() const {
-  return requested_url_;
-}
-void TabObserver::set_requested_url(std::optional<std::string> url) {
-  requested_url_ = std::move(url);
-}
-bool TabObserver::current() const {
-  return TabBroker::Get().IsCurrent(web_contents(), lease_);
-}
 bool TabObserver::CanEmit() const {
-  return web_contents() && (facts_ || (host_ && current()));
+  return web_contents() && facts_;
 }
 void TabObserver::Emit(const char* event, base::DictValue payload) {
   if (!CanEmit())
     return;
-  if (facts_)
-    facts_.Run(event, std::move(payload));
-  else
-    host_->ViewEvent(tag_, event, std::move(payload));
+  facts_.Run(event, std::move(payload));
 }
 void TabObserver::EnsureObservers() {
   if (!web_contents())
@@ -130,18 +79,9 @@ void TabObserver::EnsureObservers() {
     media_events_ = std::make_unique<PageMediaEvents>(
         web_contents(), base::BindRepeating(&TabObserver::Emit,
                                             base::Unretained(this)));
-  // These are UI interactions, not replayable WebUI coordinator facts. One sink
-  // per mounted lease prevents the popup list from receiving duplicates; when
-  // no WebUI document is running (GPUI host), the broker's observer is the only
-  // observer for the page.
-  const bool view_events =
-      !facts_ || (!AppRuntime::GetIfStarted() && !HostSession::HasPageViewSink());
-  if (view_events && !interaction_events_)
+  // The broker's observer is the only observer for the page.
+  if (!interaction_events_)
     interaction_events_ = std::make_unique<PageInteractionEvents>(
-        web_contents(), base::BindRepeating(&TabObserver::Emit,
-                                            base::Unretained(this)));
-  if (!facts_ && !swipe_events_)
-    swipe_events_ = std::make_unique<PageSwipeEvents>(
         web_contents(), base::BindRepeating(&TabObserver::Emit,
                                             base::Unretained(this)));
   if (!favicon_observation_.IsObserving()) {
@@ -186,24 +126,6 @@ base::DictValue TabObserver::NavigationState(const GURL& url) const {
       .Set("audible", contents->IsCurrentlyAudible())
       .Set("muted", contents->IsAudioMuted());
 }
-bool TabObserver::discarded() const { return discarded_; }
-void TabObserver::ReplaceContents(content::WebContents* contents) {
-  if (!contents || contents == web_contents())
-    return;
-  media_events_.reset();
-  interaction_events_.reset();
-  swipe_events_.reset();
-  favicon_observation_.Reset();
-  find_observation_.Reset();
-  zoom_observation_.Reset();
-  last_security_.reset();
-  last_load_error_.reset();
-  initial_state_sent_ = false;
-  crashed_ = false;
-  discarded_ = true;
-  pinch_scale_ = 1;
-  Observe(contents);
-}
 void TabObserver::WasDiscarded() {
   discarded_ = true;
   Emit("onDiscarded", base::DictValue().Set(
@@ -225,24 +147,16 @@ void TabObserver::State() {
     if (discarded_)
       Emit("onDiscarded", base::DictValue().Set(
           "url", web_contents()->GetLastCommittedURL().spec()));
-    const bool view_events =
-        !facts_ ||
-        (!AppRuntime::GetIfStarted() && !HostSession::HasPageViewSink());
-    if (view_events)
-      PageLifecycleEvents::Replay(web_contents());
+    PageLifecycleEvents::Replay(web_contents());
     if (interaction_events_)
       interaction_events_->State();
     // Prompt controllers follow the page while it changes window or mount.
-    // Only the mounted view (or browser-owned GPUI runtime) receives sensitive
-    // display fields.
-    if (view_events) {
-      PageMessageEvents::Replay(web_contents(), base::BindRepeating(
-          &TabObserver::Emit, base::Unretained(this)));
-      if (auto password = FormPrompts::Password(web_contents()))
-        Emit("onPasswordPrompt", std::move(*password));
-      if (auto autofill = FormPrompts::Autofill(web_contents()))
-        Emit("onAutofillPrompt", std::move(*autofill));
-    }
+    PageMessageEvents::Replay(web_contents(), base::BindRepeating(
+        &TabObserver::Emit, base::Unretained(this)));
+    if (auto password = FormPrompts::Password(web_contents()))
+      Emit("onPasswordPrompt", std::move(*password));
+    if (auto autofill = FormPrompts::Autofill(web_contents()))
+      Emit("onAutofillPrompt", std::move(*autofill));
     LoadProgressChanged(web_contents()->GetLoadProgress());
     Favicon();
     Zoom();
@@ -457,7 +371,5 @@ void TabObserver::WebContentsDestroyed() {
   favicon_observation_.Reset();
   find_observation_.Reset();
   zoom_observation_.Reset();
-  if (host_ && TabBroker::Get().IsLastLease(web_contents(), lease_))
-    host_->ViewEvent(tag_, "onWindowClose", base::DictValue());
 }
 }  // namespace bay

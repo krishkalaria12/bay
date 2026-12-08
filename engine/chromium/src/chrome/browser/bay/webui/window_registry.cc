@@ -12,7 +12,6 @@
 #include "base/path_service.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/profile_window.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
@@ -66,7 +65,6 @@ bool ValidName(const std::string& name) {
              "-") == std::string::npos;
 }
 // Launch pages wait for accepted state; a flood of them is not kept.
-constexpr size_t kMaximumLaunchPages = 64;
 bool KnownKind(const std::string& kind) {
   return kind == "browser" || kind == "small" || IsUtilityWindowKind(kind);
 }
@@ -138,11 +136,6 @@ struct WindowRegistry::PendingOpen {
   raw_ptr<Profile> profile;
   std::string id;
   base::DictValue options;
-};
-struct WindowRegistry::LaunchPage {
-  base::WeakPtr<BrowserWindowInterface> browser;
-  base::WeakPtr<content::WebContents> contents;
-  bool foreground;
 };
 
 WindowRegistry& WindowRegistry::Get() {
@@ -362,12 +355,6 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
     return Failure(
         "A private handoff requires the coordinator and an OTR profile");
   Profile* profile = private_handoff;
-  if (!profile && !context.is_window()) {
-    if (auto* runtime = AppRuntime::GetIfStarted())
-      profile = runtime->PageOpenProfileForWindow(id);
-    if (profile && !incognito)
-      return Failure("The offered page requires a private window");
-  }
   const bool offered_profile = !!profile;
   if (!profile) {
     base::FilePath root;
@@ -388,12 +375,6 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
     if (!profile)
       return Failure("Could not create an incognito profile");
     private_profiles_[profile] = profile->GetWeakPtr();
-  }
-  // Only the authenticated coordinator may claim the exact initial shell.
-  // A missing requester or a matching profile alone grants no authority.
-  if (!context.is_window() && !requester && kind == "browser") {
-    if (auto* runtime = AppRuntime::GetIfStarted())
-      requester = runtime->TakeStartupWindowForAdoption(profile);
   }
   if (requester) {
     auto& current = EnsureEntry(requester);
@@ -426,7 +407,6 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
       PublishHostInfo();
       if (focus)
         requester->GetWindow()->Activate();
-      ScheduleLaunchPageAdoption();
       return Success();
     }
   }
@@ -782,7 +762,6 @@ void WindowRegistry::OnBrowserCreated(BrowserWindowInterface* browser) {
       browser->GetProfile() == pending_open_->profile) {
     entry.id = pending_open_->id;
     entry.options = pending_open_->options.Clone();
-    ScheduleLaunchPageAdoption();
     if (!GlobalWindowCoordinates()) {
       WindowPlacement placement;
       if (ParseWindowPlacement(entry.options, false, placement).empty() &&
@@ -829,20 +808,6 @@ void WindowRegistry::MoveIntoBayWindow(
       base::nix::SetActivationToken(token);
   }
 #endif
-  auto* runtime = AppRuntime::GetIfStarted();
-  if (target && runtime) {
-    // Offering a page parks it, out of this tab strip.
-    TabStripModel* from = source->GetTabStripModel();
-    const auto* active = from->GetActiveWebContents();
-    std::vector<base::WeakPtr<content::WebContents>> pages;
-    for (int i = 0; i < from->count(); ++i)
-      pages.push_back(from->GetWebContentsAt(i)->GetWeakPtr());
-    for (const auto& page : pages) {
-      if (page)
-        runtime->AdoptPage(page.get(), IdFor(target), page.get() == active);
-    }
-    target->GetWindow()->Activate();
-  }
   if (source)
     source->GetWindow()->Close();
 }
@@ -882,46 +847,10 @@ void WindowRegistry::TakeLaunchPage(
   // An absorbed window's pages move with the window (MoveIntoBayWindow).
   if (!browser || !contents || IsAbsorbed(browser.get()) ||
       TabBroker::Get().Tracks(contents.get()) ||
-      AppRuntime::IsOpenedByPage(contents.get()))
+      TabBroker::IsOpenedByPage(contents.get()))
     return;
-  if (TabBroker::Get().OfferExternalPage(contents.get(), IdFor(browser.get()),
-                                         foreground))
-    return;
-  if (launch_pages_.size() >= kMaximumLaunchPages)
-    return;
-  launch_pages_.push_back(
-      {std::move(browser), std::move(contents), foreground});
-  AdoptLaunchPages();
-}
-void WindowRegistry::AdoptLaunchPages() {
-  auto* runtime = AppRuntime::GetIfStarted();
-  if (!runtime)
-    return;
-  // Offering parks the page, which changes only its tab strip.
-  for (auto& page : std::exchange(launch_pages_, {})) {
-    if (!page.contents || !page.browser ||
-        TabBroker::Get().Tracks(page.contents.get()))
-      continue;
-    std::string window_id = IdFor(page.browser.get());
-    if (!runtime->CanAdoptInto(window_id)) {
-      auto* other = MostRecentBayWindow(nullptr);
-      window_id = other ? IdFor(other) : std::string();
-    }
-    if (!runtime->CanAdoptInto(window_id)) {
-      // Wait for accepted state to name a window.
-      launch_pages_.push_back(std::move(page));
-      continue;
-    }
-    // A private page or a new tab page is refused and stays where it is.
-    runtime->AdoptPage(page.contents.get(), window_id, page.foreground);
-  }
-}
-void WindowRegistry::ScheduleLaunchPageAdoption() {
-  if (launch_pages_.empty())
-    return;
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&WindowRegistry::AdoptLaunchPages,
-                                base::Unretained(this)));
+  TabBroker::Get().OfferExternalPage(contents.get(), IdFor(browser.get()),
+                                     foreground);
 }
 void WindowRegistry::OnBrowserClosed(BrowserWindowInterface* browser) {
   // A profile's Browser in a window: the window itself goes on.

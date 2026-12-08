@@ -19,7 +19,6 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/device_choosers.h"
 #include "chrome/browser/bay/webui/host_session.h"
@@ -689,9 +688,7 @@ bool BrowserServices::DispatchChromeUI(const std::string& method,
         Failure("route_unavailable", "The cast route no longer exists"));
     return true;
   }
-  const bool allow_coordinator_tab = !context_.is_window() &&
-                                     !AppRuntime::GetIfStarted() &&
-                                     !HostSession::HasPageViewSink();
+  const bool allow_coordinator_tab = !context_.is_window();
   if (!context_.window() && !allow_coordinator_tab) {
     std::move(response).Run(Failure(
         "window_required", "This tab operation requires a window host"));

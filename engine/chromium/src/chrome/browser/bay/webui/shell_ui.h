@@ -27,7 +27,7 @@ class HostContext;
 struct ShellFilePickerRequest;
 
 // UI-sequence owner for native shell dialogs, context menus and icon requests.
-// Destroying the owning NativeHost dismisses dialogs and menus and settles each
+// Destroying the owner dismisses dialogs and menus and settles each
 // callback once. File picker detachment waits for the native callback stack to
 // unwind.
 class ShellUI {

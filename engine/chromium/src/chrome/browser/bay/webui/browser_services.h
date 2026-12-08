@@ -19,7 +19,7 @@ namespace bay {
 // UI-sequence services for Chrome's browser features. Profile IDs supplied to
 // EngineInvoker are logical Bay IDs, resolved and validated by the host. The
 // invoker replies with a complete native wire envelope whose value is the
-// parsed engine result, as NativeHost::InvokeEngine(raw_json=false) does.
+// parsed engine result.
 class BrowserServices {
  public:
   using Response = base::OnceCallback<void(const std::string&)>;

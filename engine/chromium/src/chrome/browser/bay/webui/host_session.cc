@@ -16,7 +16,6 @@
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/nn_dispatch.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/browser_services.h"
 #include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/context_search.h"
@@ -117,10 +116,6 @@ void EmitSystemState(base::DictValue state) {
       host->Emit("BayCEF", "onSystemState", value.Clone());
   }
 }
-HostSession::PageViewSink& ActivePageViewSink() {
-  static base::NoDestructor<HostSession::PageViewSink> sink;
-  return *sink;
-}
 HostSession* SessionShowing(content::WebContents* contents) {
   if (!contents)
     return nullptr;
@@ -180,14 +175,6 @@ bool EmitChromeUI(content::WebContents* contents,
 bool EmitPageEvent(content::WebContents* contents,
                    const char* event,
                    base::DictValue payload) {
-  if (auto view_sink = ActivePageViewSink()) {
-    if (view_sink.Run(contents, event, payload.Clone()))
-      return true;
-  }
-  // When WebUI's AppRuntime is active, view-only events never leak to the
-  // coordinator's page-fact stream.
-  if (AppRuntime::GetIfStarted())
-    return false;
   if (!contents || !TabBroker::Get().HasPageKey(contents) ||
       !SessionShowing(contents)) {
     return false;
@@ -203,18 +190,6 @@ bool EmitPageMessageEvent(content::WebContents* contents,
                           const char* event,
                           base::DictValue payload) {
   const bool is_media = std::string_view(event) == "onMedia";
-  if (auto view_sink = ActivePageViewSink()) {
-    // Media remains a coordinator fact while a tab is parked. The other
-    // channel events replay from their page-owned cache on the next mount.
-    if (is_media)
-      TabBroker::Get().EmitPageFact(contents, event, payload.Clone());
-    return view_sink.Run(contents, event, std::move(payload));
-  }
-  if (AppRuntime::GetIfStarted()) {
-    if (is_media)
-      TabBroker::Get().EmitPageFact(contents, event, std::move(payload));
-    return false;
-  }
   if (!contents || !TabBroker::Get().HasPageKey(contents))
     return false;
   // Media, now-playing and notification closures still update parked GPUI tabs.
@@ -404,12 +379,6 @@ HostSession::PageFocus HostSession::GetPageFocusCallback() {
           session->FocusPage(lease);
       },
       GetWeakPtr());
-}
-void HostSession::SetPageViewSink(PageViewSink sink) {
-  ActivePageViewSink() = std::move(sink);
-}
-bool HostSession::HasPageViewSink() {
-  return !ActivePageViewSink().is_null();
 }
 void HostSession::SetEventSink(EventSink events) {
   events_ = std::move(events);

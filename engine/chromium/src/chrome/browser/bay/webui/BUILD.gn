@@ -1,17 +1,10 @@
 # Copyright 2026 Bay. Apache-2.0.
 import("//build/config/features.gni")
 import("//build/config/ui.gni")
-import("//chrome/browser/bay/gpui/app/runtime.gni")
-import("//mojo/public/tools/bindings/mojom.gni")
 import("//testing/test.gni")
 
 if (is_linux) {
   import("//build/config/linux/pkg_config.gni")
-}
-
-mojom("mojom") {
-  sources = [ "native_host.mojom" ]
-  webui_module_path = "/"
 }
 
 source_set("webui") {
@@ -19,7 +12,6 @@ source_set("webui") {
     "bay_webui.h",
     "host_context.h",
     "host_session.h",
-    "native_host.h",
     "tab_broker.h",
   ]
   if (is_win || is_linux) {
@@ -29,7 +21,6 @@ source_set("webui") {
     ]
   }
   public_deps = [
-    ":mojom",
     "//base",
     "//bay/core:shell_menu_types",
     "//chrome/browser/ui/webui_browser",
@@ -40,8 +31,6 @@ source_set("webui") {
 
 source_set("impl") {
   sources = [
-    "app_runtime.cc",
-    "app_runtime.h",
     "auto_picture_in_picture.cc",
     "auto_picture_in_picture.h",
     "bay_webui.cc",
@@ -49,11 +38,6 @@ source_set("impl") {
     "browser_services.h",
     "cast_dialogs.cc",
     "cast_dialogs.h",
-    "clear_specks.cc",
-    "clear_specks.h",
-    "clear_specks_rows.cc",
-    "cli_installer.cc",
-    "cli_installer.h",
     "context_search.cc",
     "context_search.h",
     "desktop_services.cc",
@@ -68,8 +52,6 @@ source_set("impl") {
     "display_media_picker.h",
     "download_controls.cc",
     "download_controls.h",
-    "easel_sharing.cc",
-    "easel_sharing.h",
     "engine_services.cc",
     "engine_services.h",
     "external_app_prompts.cc",
@@ -88,7 +70,6 @@ source_set("impl") {
     "install_prompts.h",
     "library_files.cc",
     "library_files.h",
-    "native_host.cc",
     "page_interaction_events.cc",
     "page_interaction_events.h",
     "page_lifecycle_events.cc",
@@ -104,8 +85,6 @@ source_set("impl") {
     "page_script.g.h",
     "page_services.cc",
     "page_services.h",
-    "page_swipe_events.cc",
-    "page_swipe_events.h",
     "permission_prompts.cc",
     "permission_prompts.h",
     "plugins.cc",
@@ -114,14 +93,8 @@ source_set("impl") {
     "profile_data.h",
     "profile_window.cc",
     "profile_window.h",
-    "profiling_watch.cc",
-    "profiling_watch.h",
-    "runtime_state.cc",
-    "runtime_state.h",
     "shared_folders.cc",
     "shared_folders.h",
-    "shortcut_recorder.cc",
-    "shortcut_recorder.h",
     "system_state.cc",
     "system_state.h",
     "tab_broker.cc",
@@ -129,8 +102,6 @@ source_set("impl") {
     "tab_strip_mirror.h",
     "tracing_session.cc",
     "tracing_session.h",
-    "user_scripts.cc",
-    "user_scripts.h",
     "window_registry.cc",
     "window_registry.h",
   ]
@@ -212,18 +183,10 @@ source_set("impl") {
       "content_blocker.h",
       "content_blocker_rules.cc",
       "content_blocker_rules.h",
-      "crash_reports.cc",
-      "crash_reports.h",
       "data_bridge.cc",
       "data_bridge.h",
-      "drag_preview.cc",
-      "drag_preview.h",
-      "little_bay_access.cc",
-      "little_bay_access.h",
       "local_files.cc",
       "local_files.h",
-      "native_file_drag.cc",
-      "native_file_drag.h",
       "shell_menu_keys.cc",
       "shell_menu_keys.h",
       "shell_ui.cc",
@@ -247,14 +210,8 @@ source_set("impl") {
         "ws2_32.lib",
       ]
     }
-    if (bay_gpui_runtime) {
-      deps += [ "//chrome/browser/bay/gpui/app:rust_app" ]
-    } else if (is_win) {
-      libs += [ "$root_out_dir/bay_desktop/bay_desktop.lib" ]
-    } else {
-      libs = [ "$root_out_dir/bay_desktop/libbay_desktop.a" ]
-    }
     deps += [
+      "//chrome/browser/bay/gpui/app:rust_app",
       ":keychain",
       ":notifications",
       ":shell_accessibility",
@@ -265,7 +222,6 @@ source_set("impl") {
       "//chrome/browser:icon_loader",
       "//chrome/browser/bay/data:data_services",
       "//chrome/browser/bay/gpui:hooks",
-      "//chrome/browser/bay/gpui/app:buildflags",
       "//chrome/browser/lifetime:termination_notification",
       "//chrome/browser/status_icons",
       "//chrome/common:constants",
@@ -286,7 +242,6 @@ source_set("impl") {
   }
   if (is_linux) {
     sources += [
-      "quit_shortcut_linux.h",
       "shared_folders_trash_linux.cc",
     ]
     deps += [
@@ -687,19 +642,6 @@ if (is_linux) {
     deps = [ "//ui/views" ]
   }
 
-  test("quit_shortcut_linux_unittests") {
-    sources = [
-      "quit_shortcut_linux.h",
-      "quit_shortcut_linux_unittest.cc",
-    ]
-    deps = [
-      "//base/test:run_all_unittests",
-      "//testing/gtest",
-      "//ui/base",
-      "//ui/events",
-    ]
-  }
-
   test("window_button_layout_linux_unittests") {
     sources = [ "window_button_layout_linux_unittest.cc" ]
     deps = [
@@ -727,44 +669,6 @@ if (is_linux) {
   }
 }
 
-# Pure browser-side privacy/command checks can run without a browser window.
-test("runtime_unittests") {
-  sources = [
-    "runtime_state.cc",
-    "runtime_state.h",
-    "runtime_state_unittest.cc",
-  ]
-  deps = [
-    "//base",
-    "//base/test:run_all_unittests",
-    "//testing/gtest",
-  ]
-}
-
-if (is_win || is_linux) {
-  test("crash_reports_unittests") {
-    sources = [
-      "crash_reports.cc",
-      "crash_reports.h",
-      "crash_reports_unittest.cc",
-    ]
-    deps = [
-      "//base",
-      "//base/test:run_all_unittests",
-      "//components/crash/core/app",
-      "//testing/gtest",
-      "//third_party/crashpad/crashpad/client",
-      "//third_party/crashpad/crashpad/snapshot",
-      "//third_party/crashpad/crashpad/snapshot:test_support",
-      "//third_party/crashpad/crashpad/util",
-    ]
-    if (is_win) {
-      # Chrome's crash calls go through chrome_elf's exports, which tests stub.
-      deps += [ "//components/crash/core/app:test_support" ]
-    }
-  }
-}
-
 if (is_win || is_linux) {
   test("local_files_unittests") {
     sources = [
@@ -784,21 +688,6 @@ if (is_win || is_linux) {
 }
 
 if (is_win || is_linux) {
-  test("native_file_drag_unittests") {
-    sources = [ "native_file_drag_unittest.cc" ]
-    deps = [
-      ":impl",
-      ":webui",
-      "//base/test:test_support",
-      "//chrome/test:test_support_unit",
-      "//content/test:test_support",
-      "//testing/gtest",
-      "//ui/base",
-    ]
-  }
-}
-
-if (is_win || is_linux) {
   test("window_key_watch_unittests") {
     sources = [
       "window_key_rules.cc",
@@ -812,36 +701,6 @@ if (is_win || is_linux) {
       "//ui/events:events_base",
     ]
   }
-}
-
-test("clear_specks_unittests") {
-  sources = [
-    "clear_specks.h",
-    "clear_specks_rows.cc",
-    "clear_specks_unittest.cc",
-  ]
-  deps = [
-    "//base",
-    "//base/test:run_all_unittests",
-    "//skia",
-    "//testing/gtest",
-    "//ui/gfx/geometry",
-  ]
-}
-
-test("shortcut_recorder_unittests") {
-  sources = [
-    "shortcut_recorder.cc",
-    "shortcut_recorder.h",
-    "shortcut_recorder_unittest.cc",
-  ]
-  deps = [
-    "//base",
-    "//base/test:run_all_unittests",
-    "//testing/gtest",
-    "//ui/base",
-    "//ui/events:events_base",
-  ]
 }
 
 test("shell_ui_options_unittests") {
@@ -945,22 +804,17 @@ if (is_linux) {
   test("native_host_unittests") {
     sources = [
       "../nn_scripts_policy_unittest.cc",
-      "cli_installer_unittest.cc",
       "dev_window_unittest.cc",
       "display_media_picker_unittest.cc",
-      "easel_sharing_unittest.cc",
       "form_prompts_unittest.cc",
       "host_session_unittest.cc",
-      "native_host_unittest.cc",
       "page_interaction_events_unittest.cc",
       "page_lifecycle_events_unittest.cc",
       "page_media_events_unittest.cc",
       "page_message_events_unittest.cc",
       "page_observer_unittest.cc",
-      "page_swipe_events_unittest.cc",
       "tab_strip_mirror_unittest.cc",
       "tracing_session_unittest.cc",
-      "user_scripts_unittest.cc",
     ]
     deps = [
       ":impl",
@@ -1031,7 +885,7 @@ if (is_win || is_linux) {
 }
 
 if (is_linux) {
-  # NativeHost owns the asynchronous picker adapter on the UI sequence.
+  # The asynchronous picker adapter, on the UI sequence.
   source_set("sync_ui_linux") {
     sources = [
       "sync_ui_linux.cc",
@@ -1117,7 +971,6 @@ if (is_win) {
       "page_media_events_unittest.cc",
       "page_message_events_unittest.cc",
       "page_observer_unittest.cc",
-      "page_swipe_events_unittest.cc",
     ]
     deps = [
       ":impl",

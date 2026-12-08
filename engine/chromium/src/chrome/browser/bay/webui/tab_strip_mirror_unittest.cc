@@ -9,7 +9,6 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
@@ -32,17 +31,11 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   }
   void SetUp() override {
     BrowserWithTestWindowTest::SetUp();
-    // The broker mounts only the pages accepted state gives this window.
-    base::DictValue tabs;
-    for (const char* key : {"a", "b", "c"})
-      tabs.Set(key, base::DictValue()
-                        .Set("spaceId", "default")
-                        .Set("windowId", "strip-test"));
-    AppRuntime::StartForTesting(
-        *browser(),
-        base::DictValue()
-            .Set("spaces", base::DictValue().Set("default", base::DictValue()))
-            .Set("tabs", std::move(tabs)));
+    // The broker mounts only the pages the runtime gives this window.
+    TabBroker::Get().SetPageRuntime(
+        {.can_mount = base::BindRepeating(
+             [](const std::string& window_id, const std::string&,
+                const std::string&) { return window_id == "strip-test"; })});
     ASSERT_TRUE(
         WindowRegistry::Get()
             .Open(HostContext::ForWindow(*browser()), "strip-test",
@@ -58,7 +51,7 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   }
   void TearDown() override {
     TabStripMirror::Get().Start(TabStripMirror::Sink());
-    AppRuntime::ShutdownIfStarted();
+    TabBroker::Get().SetPageRuntime({});
     BrowserWithTestWindowTest::TearDown();
   }
   void Mount(const std::string& key) {

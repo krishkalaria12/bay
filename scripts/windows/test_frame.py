@@ -47,10 +47,10 @@ class FrameHookTests(unittest.TestCase):
         self.assertIn("new WindowTreeHost(GetWidget(), this, params.startup_id)", frame)
         show = frame[frame.index("void Show(ui::mojom::WindowShowState show_state,"):]
         self.assertLess(show.index("DesktopWindowTreeHostLinux::Show("), show.index("NotifyStartupComplete(startup_id_)"))
-        # An absorbed launch window never shows; its token focuses the Bay window instead.
+        # An absorbed launch window never shows; its token goes to the Bay window instead.
         registry = (WEBUI / "window_registry.cc").read_text()
         absorb = registry[registry.index("void WindowRegistry::MoveIntoBayWindow("):]
-        self.assertLess(absorb.index("base::nix::SetActivationToken(token)"), absorb.index("target->GetWindow()->Activate()"))
+        self.assertLess(absorb.index("base::nix::SetActivationToken(token)"), absorb.index("source->GetWindow()->Close()"))
 
     def test_hook_is_installed_before_profiles_create_windows(self):
         patch = added((REPO / "engine/patches/chromium-bay-native-widget.patch").read_text())

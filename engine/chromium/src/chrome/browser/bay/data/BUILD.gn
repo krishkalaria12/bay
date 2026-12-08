@@ -4,8 +4,6 @@
 # enables exceptions in Chromium callers.
 assert(is_win || is_linux)
 
-import("//chrome/browser/bay/gpui/app/runtime.gni")
-
 if (is_linux) {
   import("//build/config/features.gni")
   import("//build/config/linux/pkg_config.gni")
@@ -121,13 +119,7 @@ static_library("sync_services") {
       "ws2_32.lib",
     ]
   }
-  if (bay_gpui_runtime) {
-    deps += [ "//chrome/browser/bay/gpui/app:rust_app" ]
-  } else if (is_win) {
-    libs += [ "$root_out_dir/bay_desktop/bay_desktop.lib" ]
-  } else {
-    libs += [ "$root_out_dir/bay_desktop/libbay_desktop.a" ]
-  }
+  deps += [ "//chrome/browser/bay/gpui/app:rust_app" ]
   if (is_win) {
     sources += [
       "packages/sync/portable/RecoveryKitWindows.cpp",

@@ -19,36 +19,22 @@
 #include "content/public/browser/web_contents_observer.h"
 
 namespace bay {
-class NativeHost;
 class PageMediaEvents;
 class PageInteractionEvents;
-class PageSwipeEvents;
 
-// View observers follow a mount lease. Broker-owned fact observers follow the
-// WebContents through parking and transfers without retaining a renderer host.
+// The broker's observer of a page: it follows the WebContents through parking
+// and transfers without retaining a renderer host.
 class TabObserver final : public content::WebContentsObserver,
                           public favicon::FaviconDriverObserver,
                           public find_in_page::FindResultObserver,
                           public zoom::ZoomObserver {
  public:
-  TabObserver(content::WebContents* contents,
-              int tag,
-              uint64_t lease,
-              std::optional<std::string> requested_url,
-              base::WeakPtr<NativeHost> host);
   using FactCallback =
       base::RepeatingCallback<void(const char*, base::DictValue)>;
   TabObserver(content::WebContents* contents, FactCallback facts);
   ~TabObserver() override;
-  content::WebContents* contents() const;
-  uint64_t lease() const;
-  const std::optional<std::string>& requested_url() const;
-  void set_requested_url(std::optional<std::string> url);
-  bool current() const;
   void State();
   void Media();
-  void ReplaceContents(content::WebContents* contents);
-  bool discarded() const;
 
  private:
   bool CanEmit() const;
@@ -60,14 +46,6 @@ class TabObserver final : public content::WebContentsObserver,
   void Security();
   void LoadError(const GURL& url, int code);
 
-  void DidOpenRequestedURL(content::WebContents* opened,
-                           content::RenderFrameHost* source_frame,
-                           const GURL& url,
-                           const content::Referrer& referrer,
-                           WindowOpenDisposition disposition,
-                           ui::PageTransition transition,
-                           bool from_context_menu,
-                           bool renderer_initiated) override;
   void TitleWasSet(content::NavigationEntry*) override;
   void DidStartLoading() override;
   void WasDiscarded() override;
@@ -108,14 +86,9 @@ class TabObserver final : public content::WebContentsObserver,
   void DidUpdateAudioMutingState(bool) override;
   void WebContentsDestroyed() override;
 
-  int tag_ = 0;
-  uint64_t lease_ = 0;
   FactCallback facts_;
-  std::optional<std::string> requested_url_;
-  base::WeakPtr<NativeHost> host_;
   std::unique_ptr<PageMediaEvents> media_events_;
   std::unique_ptr<PageInteractionEvents> interaction_events_;
-  std::unique_ptr<PageSwipeEvents> swipe_events_;
   base::ScopedObservation<favicon::FaviconDriver,
                           favicon::FaviconDriverObserver>
       favicon_observation_{this};

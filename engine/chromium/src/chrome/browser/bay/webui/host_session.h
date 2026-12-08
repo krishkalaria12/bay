@@ -66,14 +66,9 @@ class HostSession final {
   bool UnmountPage(uint64_t lease);
   using PageLookup = base::RepeatingCallback<content::WebContents*(uint64_t)>;
   using PageFocus = base::RepeatingCallback<void(uint64_t)>;
-  using PageViewSink = base::RepeatingCallback<
-      bool(content::WebContents*, const char*, base::DictValue)>;
   // Both callbacks cancel weakly when this session is destroyed.
   PageLookup GetPageLookup();
   PageFocus GetPageFocusCallback();
-  // Optional WebUI document view sink installed while any NativeHost is live.
-  static void SetPageViewSink(PageViewSink sink);
-  static bool HasPageViewSink();
 
   void SetEventSink(EventSink events);
   bool can_receive_events() const { return !events_.is_null(); }
@@ -89,9 +84,9 @@ class HostSession final {
   void SetDocument(base::WeakPtr<content::WebContents> document);
   content::WebContents* document_contents() const;
 
-  // Same contracts, errors and wire envelopes as NativeHost. Handles the shared
-  // browser/engine facades, generic engineCall and window operations. Document
-  // methods without a browser-owned backend return unsupported_method here.
+  // Handles the shared browser/engine facades, generic engineCall and window
+  // operations. Document methods without a browser-owned backend return
+  // unsupported_method here.
   void Invoke(const std::string& module,
               const std::string& method,
               const std::string& args_json,

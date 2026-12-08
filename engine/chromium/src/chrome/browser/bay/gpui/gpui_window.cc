@@ -60,9 +60,7 @@
 #include "ui/views/win/hwnd_util.h"
 #endif
 
-#include "chrome/browser/bay/gpui/app/buildflags.h"
 
-#if BUILDFLAG(BAY_GPUI_RUNTIME)
 namespace bay::gpui {
 namespace {
 nncore_gpui_str Borrow(const std::string& value) {
@@ -1618,4 +1616,3 @@ bool HostWindow::ReplyKey(uint64_t token, bool handled) {
 
 }  // namespace bay::gpui
 
-#endif

@@ -14,7 +14,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/display_media_picker.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/page_observer.h"
@@ -81,16 +80,10 @@ class TabBroker::Entry final : public content::WebContentsObserver {
                     ->GetWeakPtr()) {}
   ~Entry() override {
     facts.reset();
-    ForgetPage();
     Observe(nullptr);
     parked.reset();
   }
-  void ForgetPage() {
-    if (auto* runtime = AppRuntime::GetIfStarted(); runtime && !key.empty())
-      runtime->ForgetPage(key);
-  }
   void WebContentsDestroyed() override {
-    ForgetPage();
     contents = nullptr;
   }
   void AboutToBeDiscarded(content::WebContents* replacement) override {
@@ -114,12 +107,10 @@ class TabBroker::Entry final : public content::WebContentsObserver {
                            ui::PageTransition,
                            bool,
                            bool) override {
-    AppRuntime::MarkOpenedByPage(opened);
+    TabBroker::MarkOpenedByPage(opened);
     if (key.empty() || !contents || !profile)
       return;
-    if (auto* runtime = AppRuntime::GetIfStarted())
-      runtime->OpenPage(contents, opened, key, {}, url, disposition);
-    else if (const auto& open = TabBroker::Get().page_runtime_.open_page) {
+    if (const auto& open = TabBroker::Get().page_runtime_.open_page) {
       const char* intent = nullptr;
       switch (disposition) {
         case WindowOpenDisposition::NEW_BACKGROUND_TAB:
@@ -157,13 +148,8 @@ class TabBroker::Entry final : public content::WebContentsObserver {
         Profile::FromBrowserContext(contents->GetBrowserContext()) !=
             profile.get())
       return;
-    if (auto* runtime = AppRuntime::GetIfStarted()) {
-      runtime->PageEvent(key, native_profile,
-                         sessions::SessionTabHelper::IdForTab(contents).id(),
-                         event, std::move(payload));
-    } else if (const auto& other = TabBroker::Get().page_runtime_.page_event) {
+    if (const auto& other = TabBroker::Get().page_runtime_.page_event)
       other.Run(key, event, std::move(payload));
-    }
   }
   void ObserveFacts(const std::string& profile_id) {
     if (key.empty()) {
@@ -195,6 +181,17 @@ class TabBroker::Entry final : public content::WebContentsObserver {
   std::unique_ptr<tabs::TabModel> parked;
   base::WeakPtrFactory<Entry> weak_factory{this};
 };
+namespace {
+const void* const kOpenedByPageKey = &kOpenedByPageKey;
+}  // namespace
+void TabBroker::MarkOpenedByPage(content::WebContents* opened) {
+  if (opened)
+    opened->SetUserData(kOpenedByPageKey,
+                        std::make_unique<base::SupportsUserData::Data>());
+}
+bool TabBroker::IsOpenedByPage(content::WebContents* contents) {
+  return contents && contents->GetUserData(kOpenedByPageKey);
+}
 TabBroker& TabBroker::Get() {
   static base::NoDestructor<TabBroker> broker;
   return *broker;
@@ -389,13 +386,10 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
                                      : profile_name == "Default" ? ""
                                                                  : profile_name;
   if (!key.empty()) {
-    auto* runtime = AppRuntime::GetIfStarted();
     const auto window_id = WindowRegistry::Get().IdFor(browser);
     const bool allowed =
-        runtime ? runtime->CanMountPage(window_id, key, native_profile, adopt_id)
-        : page_runtime_.can_mount
-            ? page_runtime_.can_mount.Run(window_id, key, native_profile)
-            : false;
+        page_runtime_.can_mount &&
+        page_runtime_.can_mount.Run(window_id, key, native_profile);
     if (!allowed)
       return {.error =
                   "The tab key does not belong to this window and profile"};
@@ -453,7 +447,6 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
     }
   }
   if (entry->key != key) {
-    entry->ForgetPage();
     entry->facts.reset();
   }
   entry->key = key;
@@ -466,10 +459,6 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
   CHECK_NE(entry->lease, 0u);
   entry->ObserveFacts(native_profile);
   TabStripMirror::Get().Refresh();
-  if (!adopt_id.empty()) {
-    if (auto* runtime = AppRuntime::GetIfStarted())
-      runtime->PageOpenMounted(adopt_id, key);
-  }
   return {entry->contents.get(), entry->lease, reused, {}};
 }
 std::optional<std::string> TabBroker::PrepareTransfer(const std::string& key) {
@@ -665,7 +654,7 @@ TabBroker::OfferResult TabBroker::Offer(content::WebContents* contents, bool par
 bool TabBroker::OfferExternalPage(content::WebContents* contents,
                                   const std::string& window_id,
                                   bool foreground) {
-  if (!contents || AppRuntime::GetIfStarted() || !page_runtime_.open_page ||
+  if (!contents || !page_runtime_.open_page ||
       window_id.empty())
     return false;
   page_runtime_.open_page.Run(

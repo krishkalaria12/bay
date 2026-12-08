@@ -200,13 +200,6 @@ std::string SaveDownload(std::string base64,
   return Success(base::Value(file.AsUTF8Unsafe()));
 }
 
-bool IsGeneratedName(std::string_view name) {
-  return name.size() > 4 && name.size() <= 64 && name.ends_with(".png") &&
-         std::ranges::all_of(name.substr(0, name.size() - 4), [](char c) {
-           return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-';
-         });
-}
-
 template <typename Task>
 void Post(Task task, LibraryFiles::Response& callback) {
   base::ThreadPool::PostTaskAndReplyWithResult(
@@ -279,25 +272,6 @@ void LibraryFiles::StoreCapture(std::string base64, StoredImage done) {
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
       base::BindOnce(&StoreCaptureOnWorker, std::move(base64)),
       std::move(done));
-}
-
-// static
-scoped_refptr<base::RefCountedMemory> LibraryFiles::ReadAsset(
-    std::string_view relative) {
-  auto file = MediaDirectory();
-  const std::string_view prefix = "cache/";
-  if (relative.starts_with(prefix)) {
-    file = file.AppendASCII(kCacheFolder);
-    relative.remove_prefix(prefix.size());
-  }
-  if (file.empty() || !IsGeneratedName(relative))
-    return nullptr;
-  std::string bytes;
-  if (!base::ReadFileToStringWithMaxSize(file.AppendASCII(relative), &bytes,
-                                         kMaximumImageBytes)) {
-    return nullptr;
-  }
-  return base::MakeRefCounted<base::RefCountedString>(std::move(bytes));
 }
 
 }  // namespace bay

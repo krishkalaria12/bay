@@ -15,12 +15,10 @@
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
-#include "chrome/browser/bay/gpui/app/buildflags.h"
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
 #include "chrome/browser/bay/public/nn_engine.h"
-#include "chrome/browser/bay/webui/app_runtime.h"
 #include "chrome/browser/bay/webui/document_store.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/page_services.h"
@@ -43,7 +41,6 @@
 #include "ui/base/base_window.h"
 #include "ui/display/screen.h"
 
-#if BUILDFLAG(BAY_GPUI_RUNTIME)
 extern "C" int nn_engine_abi_version(void);
 
 namespace bay::gpui {
@@ -818,7 +815,7 @@ bool Host::HoldShow(BrowserWindowInterface* browser, bool focus) {
             for (int i = 0; i < tabs->count(); ++i) {
               auto* page = tabs->GetWebContentsAt(i);
               // Entry's DidOpenRequestedURL retains the opener and disposition.
-              if (!AppRuntime::IsOpenedByPage(page)) {
+              if (!TabBroker::IsOpenedByPage(page)) {
                 pages.push_back(page->GetWeakPtr());
               } else {
                 // A standalone extension page may have marked the popup but
@@ -898,4 +895,3 @@ bool HoldShow(BrowserWindowInterface* browser, bool focus) {
   return Host::Get().HoldShow(browser, focus);
 }
 }  // namespace bay::gpui
-#endif  // BUILDFLAG(BAY_GPUI_RUNTIME)
