@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/memory/raw_ref.h"
 #include "bay/core/public/nncore_gpui_composition.h"
 
 namespace bay::gpui {
@@ -128,7 +129,7 @@ class FrameReservations {
     FrameParams params;
     std::shared_ptr<FrameBudget::Lease> lease;
   };
-  FrameBudget& budget_;
+  const raw_ref<FrameBudget> budget_;
   std::optional<Pending> pending_;
 };
 

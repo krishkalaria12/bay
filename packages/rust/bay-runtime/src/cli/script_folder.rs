@@ -441,6 +441,7 @@ mod tests {
     use super::*;
 
     struct Fixture {
+        #[cfg_attr(not(unix), allow(dead_code))]
         data: tempfile::TempDir,
         scripts: ScriptFolder,
     }
