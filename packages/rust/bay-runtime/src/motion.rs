@@ -205,11 +205,6 @@ pub fn ease_out_cubic(t: f64) -> f64 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
 
-/// Easing.in(Easing.ease): Reanimated's ease is bezier(0.42, 0, 1, 1).
-pub fn ease_in(t: f64) -> f64 {
-    cubic_bezier(0.42, 0., 1., 1., t)
-}
-
 /// Reanimated's interpolate with clamping: `x` along `input`'s stops to `output`'s.
 pub fn interpolate(x: f64, input: &[f64], output: &[f64]) -> f64 {
     let n = input.len().min(output.len());
@@ -302,13 +297,6 @@ pub struct FlightFrame {
     pub y: f64,
     pub scale: f64,
     pub opacity: f64,
-}
-
-/// A frame between `from` and `to` (x, y, width, height), `t` along an ease-out (the torn-off tab growing into its
-/// window, Windows.swift DragPreview: 0.2 s).
-pub fn grow_frame(from: [f64; 4], to: [f64; 4], t: f64) -> [f64; 4] {
-    let e = ease_out_cubic(t);
-    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * e)
 }
 
 /// The card a dragged tab shows as (Dia's, Windows.swift DragPreview.card).
@@ -871,7 +859,6 @@ mod tests {
         assert!(close(cubic_bezier(0., 0., 1., 1., 0.3), 0.3));
         // Leaves fast: past halfway at a quarter of the time.
         assert!(cubic_bezier(0.2, 0.8, 0.2, 1., 0.25) > 0.5);
-        assert!(ease_in(0.25) < 0.25);
     }
 
     #[test]
@@ -917,15 +904,6 @@ mod tests {
         let end = download_flight(1., start, target);
         assert_eq!((end.x, end.y, end.opacity, end.scale), (20., 700., 0., 0.3));
         assert!(close(download_flight_progress(0.7), 1.));
-    }
-
-    #[test]
-    fn a_torn_off_tab_grows_into_its_window() {
-        let from = [100., 100., 209., 110.];
-        let to = [0., 0., 1200., 800.];
-        assert_eq!(grow_frame(from, to, 0.), from);
-        assert_eq!(grow_frame(from, to, 1.), to);
-        assert!(grow_frame(from, to, 0.5)[2] > (209. + 1200.) / 2.);
     }
 
     #[test]

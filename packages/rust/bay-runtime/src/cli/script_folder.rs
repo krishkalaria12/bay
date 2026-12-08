@@ -202,11 +202,6 @@ impl ScriptFolder {
         }
     }
 
-    /// What the app last told the bay command.
-    pub fn read_status(&self) -> Option<String> {
-        fs::read_to_string(self.dir.join("status.json")).ok()
-    }
-
     /// Tells the bay command how the scripts went, whole or not at all.
     pub fn write_status(&self, json: &str) -> std::io::Result<()> {
         fs::create_dir_all(&self.dir)?;
@@ -623,11 +618,16 @@ mod tests {
     fn the_status_is_written_whole_and_isnt_a_change_of_the_scripts() {
         let f = Fixture::new();
         f.publish(manifest());
-        assert_eq!(f.scripts.read_status(), None);
+        assert_eq!(
+            fs::read_to_string(f.scripts.dir.join("status.json")).ok(),
+            None
+        );
         let signature = f.scripts.signature();
         f.scripts.write_status(r#"{"generation":1}"#).unwrap();
         assert_eq!(
-            f.scripts.read_status().as_deref(),
+            fs::read_to_string(f.scripts.dir.join("status.json"))
+                .ok()
+                .as_deref(),
             Some(r#"{"generation":1}"#)
         );
         assert_eq!(f.scripts.signature(), signature);

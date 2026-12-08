@@ -108,15 +108,6 @@ pub fn renderable(card: &QuoteCard) -> bool {
         })
 }
 
-/// The passage's size in points, by its length.
-pub fn quote_font_size(text: &str) -> f64 {
-    match text.trim().chars().count() {
-        0..=220 => 34.,
-        221..=700 => 28.,
-        _ => 24.,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,12 +176,5 @@ mod tests {
             quote_card(&none, "https://example.test", "T", &[], false),
             Err(QuoteProblem::NoSelection)
         );
-    }
-
-    #[test]
-    fn the_passage_gets_smaller_as_it_grows() {
-        assert_eq!(quote_font_size("short"), 34.);
-        assert_eq!(quote_font_size(&"x".repeat(500)), 28.);
-        assert_eq!(quote_font_size(&"x".repeat(900)), 24.);
     }
 }

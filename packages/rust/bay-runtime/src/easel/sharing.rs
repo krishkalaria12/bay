@@ -155,10 +155,6 @@ impl EaselShares {
         }
     }
 
-    pub fn busy(&self, easel_id: &str) -> bool {
-        self.busy.contains(easel_id)
-    }
-
     fn save(
         &mut self,
         host: &mut dyn ShareHost,

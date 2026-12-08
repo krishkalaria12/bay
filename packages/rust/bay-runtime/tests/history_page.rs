@@ -1,7 +1,7 @@
 //! components/pages/HistoryPage.tsx's list and PageLayout.tsx's labels.
 
 use bay_runtime::history_page::{
-    HistoryItem, day_label, day_start, host_label, list_items, matches_query, time_label,
+    HistoryItem, day_start, host_label, list_items, matches_query, time_label,
 };
 use bay_state::number::JsNumber;
 use bay_state::store::HistoryEntry;
@@ -68,10 +68,6 @@ fn labels_read_as_the_page_writes_them() {
     assert_eq!(
         day_start(at(2026, 11, 29, 15, 0)),
         at(2026, 11, 29, 0, 0) as i64
-    );
-    assert_eq!(
-        day_label(day_start(at(2026, 1, 2, 3, 0)), at(2026, 11, 29, 1, 0)),
-        "Friday, January 2, 2026"
     );
     assert_eq!(host_label("https://www.Example.com:8080/x"), "example.com");
     assert_eq!(host_label("not a url"), "not a url");

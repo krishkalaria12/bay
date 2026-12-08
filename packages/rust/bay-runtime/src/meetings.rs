@@ -352,40 +352,6 @@ fn js_round(x: f64) -> i64 {
     (x + 0.5).floor() as i64
 }
 
-/// "just now", "5 min ago", "2 hr ago", "yesterday", "3 days ago" (ago).
-pub fn ago(at: f64, now: f64) -> String {
-    let min = ((now - at).max(0.) / MINUTE).floor() as i64;
-    if min < 1 {
-        return "just now".into();
-    }
-    if min < 60 {
-        return format!("{min} min ago");
-    }
-    let hr = min / 60;
-    if hr < 24 {
-        return format!("{hr} hr ago");
-    }
-    let days = hr / 24;
-    if days == 1 {
-        "yesterday".into()
-    } else {
-        format!("{days} days ago")
-    }
-}
-
-/// "12 min left", "1 hr 5 min left", "Ending now" (timeRemaining).
-pub fn time_remaining(end: f64, now: f64) -> String {
-    let min = ((end - now) / MINUTE).ceil() as i64;
-    if min <= 0 {
-        return "Ending now".into();
-    }
-    if min >= 60 {
-        format!("{} hr {} min left", min / 60, min % 60)
-    } else {
-        format!("{min} min left")
-    }
-}
-
 /// A participant's name, else their address's name (displayName).
 pub fn display_name(p: &Participant) -> String {
     if !p.name.is_empty() {
@@ -782,21 +748,6 @@ mod tests {
             None
         );
         assert_eq!(badge_text(&[], NOW, 60. * MINUTE), None);
-    }
-
-    #[test]
-    fn says_how_long_until_and_since() {
-        assert_eq!(relative_time(NOW, NOW), "Now");
-        assert_eq!(relative_time(NOW + 5. * MINUTE, NOW), "in 5 min");
-        assert_eq!(relative_time(NOW - 90. * MINUTE, NOW), "1 hr 30 min ago");
-        assert_eq!(relative_time(NOW + 120. * MINUTE, NOW), "in 2 hr");
-        assert_eq!(ago(NOW - 30_000., NOW), "just now");
-        assert_eq!(ago(NOW - 5. * MINUTE, NOW), "5 min ago");
-        assert_eq!(ago(NOW - 26. * 60. * MINUTE, NOW), "yesterday");
-        assert_eq!(ago(NOW - 72. * 60. * MINUTE, NOW), "3 days ago");
-        assert_eq!(time_remaining(NOW + 12. * MINUTE, NOW), "12 min left");
-        assert_eq!(time_remaining(NOW + 65. * MINUTE, NOW), "1 hr 5 min left");
-        assert_eq!(time_remaining(NOW, NOW), "Ending now");
     }
 
     #[test]

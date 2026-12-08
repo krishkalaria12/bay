@@ -125,9 +125,6 @@ impl Reorder {
             lifted: false,
         }
     }
-    pub fn travel(&mut self, dx: f64, lifted: bool, now: f64, reduced: bool) {
-        self.travel_bounded(dx, lifted, None, now, reduced);
-    }
     pub fn travel_bounded(
         &mut self,
         dx: f64,
@@ -289,14 +286,14 @@ mod tests {
     #[test]
     fn neighbours_slide_then_reverse_and_the_store_waits_for_the_landing() {
         let mut drag = Reorder::new(slots(), 0);
-        drag.travel(80., false, 1., false);
+        drag.travel_bounded(80., false, None, 1., false);
         assert_eq!(drag.to, 1);
         let neighbour = drag.frame("b", 1.04).offset;
         assert!(neighbour < -80. && neighbour > -104.);
-        drag.travel(-1., false, 1.04, false);
+        drag.travel_bounded(-1., false, None, 1.04, false);
         assert_eq!(drag.frame("b", 1.04).offset, neighbour);
         assert_eq!(drag.to, 0);
-        drag.travel(250., false, 1.08, false);
+        drag.travel_bounded(250., false, None, 1.08, false);
         assert_eq!(drag.to, 2);
         drag.release(false, 1.08, false);
         assert!(!drag.done(1.08));
@@ -306,11 +303,11 @@ mod tests {
     #[test]
     fn lifted_margin_reverses_over_150ms_and_reduced_motion_settles() {
         let mut drag = Reorder::new(slots(), 0);
-        drag.travel(30., true, 1., false);
+        drag.travel_bounded(30., true, None, 1., false);
         assert!((drag.frame("a", 1.075).lift - 0.875).abs() < 1e-8);
-        drag.travel(30., false, 1.075, false);
+        drag.travel_bounded(30., false, None, 1.075, false);
         assert!((drag.frame("a", 1.075).lift - 0.875).abs() < 1e-8);
-        drag.travel(80., false, 1.1, true);
+        drag.travel_bounded(80., false, None, 1.1, true);
         drag.release(false, 1.1, true);
         assert!(drag.done(1.1));
         assert_eq!(drag.frame("a", 1.1).offset, 44.);

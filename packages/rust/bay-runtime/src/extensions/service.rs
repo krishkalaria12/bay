@@ -163,12 +163,4 @@ impl Service {
     pub fn report(&mut self, key: &str) -> bool {
         self.reported.insert(key.to_owned())
     }
-
-    /// The app's teardown: nothing more is due, and the profiles are read afresh when it starts again.
-    pub fn stop(&mut self) {
-        self.read.clear();
-        self.reconciled.clear();
-        self.waiting.clear();
-        self.settling.clear();
-    }
 }

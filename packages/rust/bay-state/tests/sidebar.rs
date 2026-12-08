@@ -135,12 +135,3 @@ fn numbered_tabs_take_a_splits_shown_pane() {
     );
     assert_eq!(numbered[0], f.favorite, "the tiles come first");
 }
-
-#[test]
-fn the_tab_order_lists_every_pane_and_member() {
-    let (s, f) = fixture();
-    let order = s.sidebar_tab_order(&f.w);
-    for id in [&f.favorite, &f.page, &f.a, &f.b, &f.c, &f.d] {
-        assert!(order.contains(id), "{id} in {order:?}");
-    }
-}

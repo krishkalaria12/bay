@@ -67,14 +67,6 @@ fn name_key(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Whether the sidebar offers Tidy: enough tabs, one of them loose, and one that came in since the last run (`tidied`:
-/// the tabs it left loose, none before any run). A run that grouped nothing would only do so again on the same tabs.
-pub fn offers_tidy(tab_count: usize, loose: &[String], tidied: Option<&HashSet<String>>) -> bool {
-    tab_count >= MIN_TIDY_TABS
-        && !loose.is_empty()
-        && tidied.is_none_or(|seen| loose.iter().any(|id| !seen.contains(id)))
-}
-
 /// The request: each tab's (title and site) place in this list is its id. The existing groups let new tabs join what's
 /// already sorted.
 pub fn prompt(tabs: &[(String, String)], existing: &[String]) -> String {

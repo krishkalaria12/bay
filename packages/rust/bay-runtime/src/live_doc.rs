@@ -151,87 +151,6 @@ pub fn with_dismissed_alert(doc: Option<&str>, occurrence: &str) -> String {
     Value::Object(map).to_string()
 }
 
-/// A live folder as Settings lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Folder {
-    pub id: String,
-    pub name: String,
-    pub space_id: String,
-    pub sources: Vec<String>,
-}
-
-/// The folders, in their order.
-pub fn folders(doc: Option<&str>) -> Vec<Folder> {
-    let map = parse(doc);
-    let all = map.get("folders");
-    map.get("folderOrder")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|id| {
-            let f = all?.get(id.as_str()?)?;
-            Some(Folder {
-                id: id.as_str()?.to_owned(),
-                name: f
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                space_id: f
-                    .get("spaceId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                sources: f
-                    .get("sources")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s.as_str().map(str::to_owned))
-                    .collect(),
-            })
-        })
-        .collect()
-}
-
-/// The document without a folder and what it fetched (removeFolder).
-pub fn without_folder(doc: Option<&str>, id: &str) -> String {
-    let mut map = parse(doc);
-    if let Some(Value::Array(order)) = map.get_mut("folderOrder") {
-        order.retain(|v| v.as_str() != Some(id));
-    }
-    for key in [
-        "folders",
-        "items",
-        "known",
-        "unread",
-        "completed",
-        "expandedStacks",
-    ] {
-        if let Some(Value::Object(m)) = map.get_mut(key) {
-            m.remove(id);
-        }
-    }
-    Value::Object(map).to_string()
-}
-
-/// Who a source is connected as (connectedAs), or None when it isn't.
-pub fn connected_as(doc: Option<&str>, source: &str) -> Option<String> {
-    let map = parse(doc);
-    let account = map.get("accounts")?.get(source)?;
-    let login = account.get("login")?.as_str()?.to_owned();
-    match account.get("name").and_then(Value::as_str) {
-        Some(name) if !name.is_empty() && name != login => {
-            Some(if source == "github" || source == "gdrive" {
-                format!("{name} ({login})")
-            } else {
-                name.to_owned()
-            })
-        }
-        _ => Some(login),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,16 +215,5 @@ mod tests {
         let kept = dismissed_alerts(Some(&doc));
         assert_eq!(kept.len(), 200);
         assert_eq!(kept.last().map(String::as_str), Some("x@204"));
-    }
-
-    #[test]
-    fn lists_and_removes_folders() {
-        let list = folders(Some(DOC));
-        let names: Vec<&str> = list.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["Docs", "Reviews"]);
-        assert_eq!(list[1].sources, ["github", "gitlab"]);
-        let next = without_folder(Some(DOC), "lf-1");
-        assert_eq!(folders(Some(&next)).len(), 1);
-        assert!(!next.contains("Reviews"));
     }
 }

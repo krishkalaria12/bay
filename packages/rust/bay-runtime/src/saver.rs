@@ -40,10 +40,6 @@ impl Saver {
         }
     }
 
-    pub fn dir(&self) -> &DataDir {
-        &self.dir
-    }
-
     /// The store changed: a save is due once it's quiet.
     pub fn changed(&mut self, b: &Browser) {
         self.changed_at = Some(b.now());

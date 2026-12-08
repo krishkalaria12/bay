@@ -37,15 +37,6 @@ pub struct SplitGeometry {
     pub dividers: Vec<Divider>,
 }
 
-impl SplitGeometry {
-    pub fn pane(&self, tab_id: &str) -> Option<Rect> {
-        self.panes
-            .iter()
-            .find(|(id, _)| id == tab_id)
-            .map(|(_, r)| *r)
-    }
-}
-
 /// `total` cut into `sizes`' shares, `gap` apart: each part's start and size.
 fn cut(total: f64, sizes: &[f64], gap: f64) -> Vec<(f64, f64)> {
     let free = (total - gap * (sizes.len().saturating_sub(1)) as f64).max(0.);
@@ -196,11 +187,15 @@ mod tests {
         .unwrap()
     }
 
+    fn pane(g: &SplitGeometry, tab_id: &str) -> Option<Rect> {
+        g.panes.iter().find(|(id, _)| id == tab_id).map(|(_, r)| *r)
+    }
+
     #[test]
     fn two_panes_side_by_side_share_the_width_less_the_gap() {
         let g = split_geometry(&split(&["a", "b"], "horizontal"), 1007., 600.);
         assert_eq!(
-            g.pane("a"),
+            pane(&g, "a"),
             Some(Rect {
                 x: 0.,
                 y: 0.,
@@ -209,7 +204,7 @@ mod tests {
             })
         );
         assert_eq!(
-            g.pane("b"),
+            pane(&g, "b"),
             Some(Rect {
                 x: 507.,
                 y: 0.,
@@ -228,8 +223,8 @@ mod tests {
         s.stack =
             serde_json::from_value(serde_json::json!({ "index": 1, "sizes": [0.5, 0.5] })).unwrap();
         let g = split_geometry(&s, 1007., 607.);
-        assert_eq!(g.pane("b").unwrap().height, 300.);
-        assert_eq!(g.pane("c").unwrap().y, 307.);
+        assert_eq!(pane(&g, "b").unwrap().height, 300.);
+        assert_eq!(pane(&g, "c").unwrap().y, 307.);
         assert_eq!(g.dividers.len(), 2);
     }
 

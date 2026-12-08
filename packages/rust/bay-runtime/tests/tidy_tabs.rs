@@ -2,7 +2,6 @@
 //! the store (lib/tidyWorkService.test.mjs, lib/tidyTabs.test.mjs).
 
 use std::cell::Cell;
-use std::collections::HashSet;
 
 use bay_runtime::tidy_tabs::*;
 use bay_state::Browser;
@@ -18,20 +17,6 @@ fn proposal(name: &str, tabs: &[f64]) -> Proposal {
         name: name.to_owned(),
         tabs: tabs.to_vec(),
     }
-}
-
-#[test]
-fn offered_from_six_tabs_with_one_loose_and_again_only_after_a_new_tab() {
-    let seen = HashSet::from(["a".to_owned()]);
-    assert!(!offers_tidy(MIN_TIDY_TABS - 1, &strings(&["a"]), None));
-    assert!(offers_tidy(MIN_TIDY_TABS, &strings(&["a"]), None));
-    assert!(!offers_tidy(MIN_TIDY_TABS, &[], None));
-    assert!(!offers_tidy(MIN_TIDY_TABS, &strings(&["a"]), Some(&seen)));
-    assert!(offers_tidy(
-        MIN_TIDY_TABS,
-        &strings(&["a", "b"]),
-        Some(&seen)
-    ));
 }
 
 #[test]

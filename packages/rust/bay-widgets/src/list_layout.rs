@@ -88,10 +88,6 @@ impl ListLayout {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.tops.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.tops.is_empty()
     }

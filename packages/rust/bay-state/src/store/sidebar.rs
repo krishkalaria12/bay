@@ -178,40 +178,6 @@ impl Browser {
         }
     }
 
-    /// Every tab the sidebar lists, top to bottom: the favourites, then each row's (a folder's or a group's members, a
-    /// split's panes).
-    pub fn sidebar_tab_order(&self, window_id: &str) -> Vec<String> {
-        let entries = self.sidebar_entries(window_id, None);
-        let mut out = entries.tiles.clone();
-        for entry in entries.rows() {
-            self.row_tabs(&entry, &mut out);
-        }
-        out
-    }
-
-    fn row_tabs(&self, entry: &str, out: &mut Vec<String>) {
-        match Entry::parse(entry) {
-            Some(Entry::Group(id)) => {
-                for child in self.group_entries(id) {
-                    self.row_tabs(&child, out);
-                }
-            }
-            Some(Entry::Folder(id)) => {
-                for child in self.folder_entries(id) {
-                    self.row_tabs(&child, out);
-                }
-            }
-            Some(Entry::Split(id)) => out.extend(
-                self.splits
-                    .get(id)
-                    .map(|v| v.tab_ids.clone())
-                    .unwrap_or_default(),
-            ),
-            Some(Entry::Tab(id)) => out.push(id.to_owned()),
-            None => {}
-        }
-    }
-
     /// A group's rows: its tabs, a split of them as one row.
     pub fn group_entries(&self, group_id: &str) -> Vec<String> {
         let Some(g) = self.groups.get(group_id) else {

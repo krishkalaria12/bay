@@ -241,10 +241,6 @@ pub struct FileTree {
 }
 
 impl FileTree {
-    pub fn access(&self, path: &str) -> Option<&Access> {
-        self.access.get(path)
-    }
-
     pub fn inspected(&mut self, path: &str, access: Access) {
         self.asked.remove(&Ask::Inspect {
             path: path.to_owned(),

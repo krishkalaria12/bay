@@ -548,44 +548,6 @@ pub const SHARING_SUBTITLE: &str =
     "Off unless you turn it on. You can change it any time in Settings › Privacy & Security.";
 pub const SHARING_FOOTNOTE: &str = "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.";
 
-/// Whether the saved telemetry state shares.
-pub fn sharing(saved: Option<&str>) -> bool {
-    saved
-        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .and_then(|v| v.get("sharing").and_then(Value::as_bool))
-        .unwrap_or(false)
-}
-
-/// The telemetry state after the choice (setSharing): turned on it gets a new install id; off, it forgets it.
-pub fn sharing_doc(saved: Option<&str>, on: bool, now: f64, install_id: &str) -> String {
-    let mut doc = json!({
-        "version": 1, "sharing": false, "decidedAt": null, "askDoneAt": null, "installId": null, "crashCursor": 0,
-        "lastVersion": null, "sessionOpen": false,
-    });
-    if let Some(Value::Object(old)) = saved.and_then(|t| serde_json::from_str(t).ok()) {
-        doc.as_object_mut().expect("an object").extend(old);
-    }
-    let was = doc["sharing"].as_bool().unwrap_or(false);
-    let ask_done = if doc["askDoneAt"].is_null() {
-        json!(now)
-    } else {
-        doc["askDoneAt"].clone()
-    };
-    doc["decidedAt"] = json!(now);
-    doc["askDoneAt"] = ask_done;
-    if on != was {
-        doc["sharing"] = json!(on);
-        if on {
-            doc["installId"] = json!(install_id);
-            doc["crashCursor"] = json!(now);
-        } else {
-            doc["installId"] = Value::Null;
-            doc["sessionOpen"] = json!(false);
-        }
-    }
-    doc.to_string()
-}
-
 // MARK: Default browser (steps.tsx DefaultBrowserStep)
 
 /// The postcard's lines for the system choices made.
@@ -715,25 +677,6 @@ mod tests {
         assert_eq!(
             offered_engines(&all, "google"),
             ["google", "duckduckgo", "bing"]
-        );
-    }
-
-    #[test]
-    fn sharing_gets_an_id_and_loses_it() {
-        let on = sharing_doc(None, true, 7., "id-1");
-        assert!(sharing(Some(&on)));
-        let doc: Value = serde_json::from_str(&on).unwrap();
-        assert_eq!(doc["installId"], "id-1");
-        let off: Value = serde_json::from_str(&sharing_doc(Some(&on), false, 8., "id-2")).unwrap();
-        assert_eq!(off["installId"], Value::Null);
-        assert_eq!(off["askDoneAt"], 7.);
-        assert_eq!(
-            system_picked(true, true, false, true, false, true),
-            [
-                "A week as your default browser",
-                "In your Dock",
-                "Opens at login"
-            ]
         );
     }
 }

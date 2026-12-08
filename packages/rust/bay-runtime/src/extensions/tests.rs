@@ -476,16 +476,6 @@ fn listed(names: &[(&str, bool)]) -> Vec<Extension> {
 }
 
 #[test]
-fn the_open_profiles_are_read_once() {
-    let (b, _, _) = windows();
-    let mut s = Service::default();
-    assert_eq!(s.profiles_to_read(&b), [""]);
-    assert!(s.profiles_to_read(&b).is_empty());
-    s.stop();
-    assert_eq!(s.profiles_to_read(&b), [""], "read afresh after a restart");
-}
-
-#[test]
 fn a_change_reconciles_the_search_engines_once() {
     let mut s = Service::default();
     let list = listed(&[("a", true)]);

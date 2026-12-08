@@ -1061,10 +1061,6 @@ impl EaselEditor {
         }
     }
 
-    pub fn blur(&mut self) {
-        self.space_held = false;
-    }
-
     fn cancel_gesture(&mut self) {
         if let Some(before) = self.before_drag.take() {
             let changed = before.items != self.document.items;

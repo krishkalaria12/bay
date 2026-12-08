@@ -561,16 +561,6 @@ fn fuzzy_score_prepped(q: &str, q_tokens: &[(&str, i64)], text: &str) -> i64 {
     score - tw.len() as i64
 }
 
-/// How well `text` matches the query (fuzzyScore): whole, from its start, word by word; 0 for no match.
-pub fn fuzzy_score(query: &str, text: &str) -> i64 {
-    let q = query.trim().to_lowercase();
-    let tokens: Vec<(&str, i64)> = word_slices(&q)
-        .into_iter()
-        .map(|w| (w, w.chars().count() as i64))
-        .collect();
-    fuzzy_score_prepped(&q, &tokens, text)
-}
-
 /// An action that matched, how well, and whether a name of it is what was typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionMatch {
@@ -658,14 +648,6 @@ mod tests {
             },
         );
         (b, w)
-    }
-
-    #[test]
-    fn scores_as_the_react_bar_does() {
-        assert_eq!(fuzzy_score("new tab", "New Tab"), 1000);
-        assert!(fuzzy_score("clear coo", "Clear Cookies and Cache") > 200);
-        assert_eq!(fuzzy_score("zzz", "New Tab"), 0);
-        assert!(fuzzy_score("ck", "Clear Cookies and Cache") > 0);
     }
 
     #[test]

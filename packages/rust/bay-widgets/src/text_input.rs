@@ -834,20 +834,6 @@ impl TextInput {
             .find_map(|(idx, _)| (idx > offset).then_some(idx))
             .unwrap_or(self.content.len())
     }
-
-    pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.content = "".into();
-        self.selected_range = 0..0;
-        self.selection_reversed = false;
-        self.marked_range = None;
-        self.is_selecting = false;
-        self.scroll_x = px(0.);
-        self.scroll_y = px(0.);
-        self.reveal_cursor = true;
-        self.goal_x = None;
-        window.notify_text_input_changed(&self.focus_handle);
-        cx.notify();
-    }
 }
 
 impl EntityInputHandler for TextInput {

@@ -175,12 +175,6 @@ pub fn put_away_choices(hours: Option<f64>) -> (String, Vec<(String, String)>) {
     (value, choices)
 }
 
-/// The Little Bay shortcut a recording makes, or None when it has no ⌘, ⌥ or ⌃ (a bare key would take typing from
-/// every app). The function modifier is dropped. Uses the US mapping when no host layout is available.
-pub fn little_bay_shortcut(combo: &Combo) -> Option<Value> {
-    little_bay_shortcut_with_code(combo, crate::shortcuts::mac_key_code(&combo.key))
-}
-
 /// A recorded shortcut with the key code the host resolved from its current keyboard layout.
 pub fn little_bay_shortcut_with_code(combo: &Combo, code: Option<u16>) -> Option<Value> {
     let modifiers: Vec<&str> = combo
@@ -380,36 +374,5 @@ mod tests {
         let (value, choices) = put_away_choices(Some(3.));
         assert_eq!(value, "3");
         assert_eq!(choices.last().unwrap().1, "After 3 hours");
-    }
-
-    #[test]
-    fn little_bay_shortcuts_need_a_real_modifier() {
-        assert_eq!(little_bay_shortcut(&Combo::new("n", &["shift"])), None);
-        assert_eq!(
-            little_bay_shortcut(&Combo::new("n", &["option", "command", "function"])),
-            Some(default_little_bay_shortcut())
-        );
-        let combo = little_bay_combo(Some(&default_little_bay_shortcut())).unwrap();
-        let label = crate::shortcuts::format_shortcut(&combo);
-        assert_eq!(
-            little_bay_description(Some(&combo), false, &[], &Overrides::new()),
-            format!("{label} opens Little Bay ready to type, from any app.")
-        );
-        let item = MenuShortcut {
-            id: "newWindow".into(),
-            title: "New Window".into(),
-            path: vec!["File".into()],
-            default_key: "n".into(),
-            default_modifiers: vec!["command".into(), "option".into()],
-            remappable: true,
-        };
-        assert_eq!(
-            little_bay_description(Some(&combo), false, &[item], &Overrides::new()),
-            format!("Also Bay's New Window: in Bay, {label} opens Little Bay instead.")
-        );
-        assert_eq!(
-            little_bay_description(Some(&combo), true, &[], &Overrides::new()),
-            format!("{label} is taken by another app or by macOS. Choose another.")
-        );
     }
 }

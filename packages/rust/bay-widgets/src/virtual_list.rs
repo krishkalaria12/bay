@@ -75,12 +75,6 @@ pub fn visible_range(layout: &ListLayout, scroll: &ScrollHandle) -> Range<usize>
     layout.visible(scroll_top, viewport, OVERSCAN)
 }
 
-impl VirtualList {
-    pub fn layout(&self) -> &ListLayout {
-        &self.layout
-    }
-}
-
 impl RenderOnce for VirtualList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let range = visible_range(&self.layout, &self.scroll);

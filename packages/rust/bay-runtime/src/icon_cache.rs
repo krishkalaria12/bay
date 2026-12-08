@@ -23,14 +23,6 @@ impl<V> IconCache<V> {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     /// The entry for `url` in `profile`, marked as read.
     pub fn get(&mut self, profile: &str, url: &str) -> Option<&V> {
         let slot = self.by_profile.get_mut(profile)?.get_mut(url)?;
@@ -90,7 +82,7 @@ mod tests {
         assert_eq!(cache.get("work", "https://a/"), Some(&2));
         assert_eq!(cache.get("work", "https://b/"), None);
         assert_eq!(cache.insert("", "https://a/", 3), vec![1]);
-        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.len, 2);
     }
 
     #[test]
@@ -101,13 +93,13 @@ mod tests {
         }
         // The fourth sweeps: all were just put in (read), so all stay, now unread.
         assert!(cache.insert("", "d", 3).is_empty());
-        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.len, 4);
         cache.get("", "b");
         let mut gone = cache.insert("", "e", 4);
         gone.sort();
         assert_eq!(gone, vec![0, 2, 3]);
         assert_eq!(cache.get("", "b"), Some(&1));
         assert_eq!(cache.get("", "e"), Some(&4));
-        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.len, 2);
     }
 }

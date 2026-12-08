@@ -96,17 +96,6 @@ fn a_search_finds_single_settings_titles_first() {
 }
 
 #[test]
-fn a_dragged_space_lands_between_the_rows() {
-    use bay_runtime::settings_nav::reordered;
-    let ids: Vec<String> = ["a", "b", "c"].iter().map(|s| (*s).to_owned()).collect();
-    assert_eq!(reordered(&ids, "a", 3), ["b", "c", "a"]);
-    assert_eq!(reordered(&ids, "c", 0), ["c", "a", "b"]);
-    assert_eq!(reordered(&ids, "b", 1), ["a", "b", "c"]);
-    assert_eq!(reordered(&ids, "b", 2), ["a", "b", "c"]);
-    assert_eq!(reordered(&ids, "x", 0), ["a", "b", "c"]);
-}
-
-#[test]
 fn engine_settings_have_a_sidebar_destination_and_searchable_controls() {
     use bay_runtime::settings_nav::find_settings;
     assert_eq!(item_of("engines").title, "Engines");

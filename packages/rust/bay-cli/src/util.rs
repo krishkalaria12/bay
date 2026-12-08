@@ -60,56 +60,9 @@ pub async fn sleep(ms: u64) {
     }
 }
 
-/// A `*`/`?` glob over a whole string: `*` any run of characters, `?` one.
-pub fn wildcard_match(pattern: &str, value: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let value: Vec<char> = value.chars().collect();
-    let mut p = 0;
-    let mut s = 0;
-    let mut star: Option<usize> = None;
-    let mut mark = 0;
-
-    while s < value.len() {
-        if p < pattern.len() && (pattern[p] == value[s] || pattern[p] == '?') {
-            p += 1;
-            s += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some(p);
-            mark = s;
-            p += 1;
-        } else if let Some(at) = star {
-            p = at + 1;
-            mark += 1;
-            s = mark;
-        } else {
-            return false;
-        }
-    }
-
-    while p < pattern.len() && pattern[p] == '*' {
-        p += 1;
-    }
-
-    p == pattern.len()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn globs_whole_urls() {
-        assert!(wildcard_match(
-            "https://example.com/*",
-            "https://example.com/a/b"
-        ));
-        assert!(wildcard_match("**?q=*", "https://x/?q=1"));
-        assert!(!wildcard_match(
-            "https://example.com/a",
-            "https://example.com/b"
-        ));
-        assert!(wildcard_match("*", ""));
-    }
 
     #[test]
     fn clips_by_characters() {

@@ -73,12 +73,6 @@ fn titled(title: &str) -> String {
 /// How far the address's end fades (FadeLabel's fadeWidth in the sidebar field).
 pub const FADE_WIDTH: f32 = 14.;
 
-/// A glyph's opacity at `x` (its centre) in a line `width` wide drawn in `room`: whole until the last `FADE_WIDTH`
-/// points of the room when the line overflows it, then falling to nothing at the room's end.
-pub fn fade_opacity(x: f32, width: f32, room: f32) -> f32 {
-    fade_opacity_over(x, width, room, FADE_WIDTH)
-}
-
 /// FadeLabel's fade over its last `fade` points (24 by default, as rows' titles have it).
 pub fn fade_opacity_over(x: f32, width: f32, room: f32, fade: f32) -> f32 {
     if width <= room || room <= 0. {
@@ -95,16 +89,6 @@ pub fn fade_opacity_over(x: f32, width: f32, room: f32, fade: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_overflowing_address_fades_over_its_last_points() {
-        assert_eq!(fade_opacity(95., 90., 100.), 1.);
-        assert_eq!(fade_opacity(80., 200., 100.), 1.);
-        assert!((fade_opacity(93., 200., 100.) - 0.5).abs() < 1e-6);
-        assert!((fade_opacity_over(88., 200., 100., 24.) - 0.5).abs() < 1e-6);
-        assert_eq!(fade_opacity(120., 200., 100.), 0.);
-        assert_eq!(fade_opacity(5., 200., 10.), 0.5);
-    }
 
     fn parts(url: &str, title: &str, full: bool) -> (String, String, String) {
         let a = address(url, title, full);

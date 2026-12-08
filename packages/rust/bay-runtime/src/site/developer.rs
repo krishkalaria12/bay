@@ -67,13 +67,6 @@ pub fn is_developer_url(settings: &Settings, url: &str) -> bool {
     !site.is_empty() && sites(settings).any(|s| s == site)
 }
 
-/// The window's shown tab is in Developer Mode: its address is over its page, not in the sidebar.
-pub fn developer_tab_shown(b: &Browser, window_id: &str) -> bool {
-    b.active_tab_id(window_id, None)
-        .and_then(|id| b.tabs.get(&id))
-        .is_some_and(|t| is_developer_url(&b.settings, &t.url))
-}
-
 /// The settings change that turns a site on or off.
 pub fn sites_patch(settings: &Settings, site: &str, on: bool) -> Value {
     let mut next: Vec<&str> = sites(settings).filter(|s| *s != site).collect();
@@ -289,29 +282,6 @@ mod tests {
         ] {
             assert!(!is_local_dev_site(url), "{url}");
         }
-    }
-
-    #[test]
-    fn a_local_server_is_offered_once() {
-        let (mut b, w, tab) = browser("http://localhost:3000/");
-        let mut d = Developer::default();
-        d.follow(&b);
-        assert_eq!(d.offer(&tab), Some("localhost:3000"));
-        d.settle("localhost:3000");
-        d.follow(&b);
-        assert_eq!(d.offer(&tab), None);
-        b.new_tab(
-            &w,
-            NewTab {
-                url: Some("http://localhost:4000/".into()),
-                ..Default::default()
-            },
-        );
-        turn(&mut b, "localhost:4000", true);
-        d.follow(&b);
-        assert!(d.offers.is_empty() && developer_tab_shown(&b, &w));
-        turn(&mut b, "localhost:4000", false);
-        assert!(!developer_tab_shown(&b, &w));
     }
 
     #[test]

@@ -68,13 +68,6 @@ pub fn day_start(ms: f64) -> i64 {
         .map_or(ms as i64, |m| m.timestamp_millis())
 }
 
-/// "Today – Saturday, November 29, 2026", "Yesterday – …", or the date (dayLabel).
-pub fn day_label(start: i64, now: f64) -> String {
-    let today = day_start(now);
-    let yesterday = day_start(today as f64 - 1.);
-    day_label_with(start, today, yesterday)
-}
-
 fn day_label_with(start: i64, today: i64, yesterday: i64) -> String {
     let d = local(start as f64);
     let full = format!(

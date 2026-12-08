@@ -1,19 +1,10 @@
 //! Where the players and their lists go, and how a long title slides (HoverPlayer.tsx, SessionList.tsx,
 //! Marquee.tsx).
 
-use super::{MARQUEE_PAUSE_MS, MARQUEE_SPEED, MINI_PLAYER_WIDTH};
+use super::{MARQUEE_PAUSE_MS, MARQUEE_SPEED};
 
 /// A sliding title's frame: 30 a second, a point a frame at its speed.
 pub const MARQUEE_FRAME_MS: f64 = 1000. / 30.;
-
-/// The hover player's left edge, clear of the sidebar's inner edge (`sidebar_left`: the sidebar's left in the window).
-pub fn hover_player_left(sidebar_left: f64, sidebar_width: f64, inset: f64, right: bool) -> f64 {
-    if right {
-        (sidebar_left + inset - 8. - MINI_PLAYER_WIDTH).max(8.)
-    } else {
-        sidebar_left + sidebar_width - inset + 8.
-    }
-}
 
 /// The Media Tabs list's frame (left, top, width, height) above its +N button (`anchor`: x, y, width, height), kept in
 /// the window.
@@ -75,20 +66,6 @@ pub fn hover_segment(at: f64, segments: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_hover_player_sits_beside_the_sidebar_on_the_pages_side() {
-        assert_eq!(hover_player_left(0., 260., 8., false), 260.);
-        assert_eq!(
-            hover_player_left(900., 260., 8., true),
-            900. + 8. - 8. - 320.
-        );
-        assert_eq!(
-            hover_player_left(100., 260., 8., true),
-            8.,
-            "kept in the window"
-        );
-    }
 
     #[test]
     fn the_media_list_opens_above_its_button_within_the_window() {

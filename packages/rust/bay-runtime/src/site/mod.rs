@@ -113,10 +113,6 @@ impl SiteTabs {
         self.tabs.entry(tab_id.to_owned()).or_default()
     }
 
-    pub fn popover(&self, tab_id: &str) -> Option<Popover> {
-        self.tabs.get(tab_id).and_then(|t| t.popover)
-    }
-
     /// Opens `popover`, or closes it when it's the one open (setPopover's toggles); whether it's open now.
     pub fn toggle(&mut self, tab_id: &str, popover: Popover) -> bool {
         let tab = self.tab(tab_id);
@@ -287,10 +283,10 @@ mod tests {
             "it opens on its first view"
         );
         assert!(s.toggle("t", Popover::Zoom));
-        assert_eq!(s.popover("t"), Some(Popover::Zoom));
+        assert_eq!(s.get("t").and_then(|t| t.popover), Some(Popover::Zoom));
         assert!(s.close("t"));
         assert!(!s.close("t"));
-        assert_eq!(s.popover("t"), None);
+        assert_eq!(s.get("t").and_then(|t| t.popover), None);
     }
 
     #[test]
@@ -374,7 +370,10 @@ mod tests {
             s.page_event("t", "navigation", &nav("https://a.test/x#y"), 0.),
             Reaction::None
         );
-        assert_eq!(s.popover("t"), Some(Popover::SiteControls));
+        assert_eq!(
+            s.get("t").and_then(|t| t.popover),
+            Some(Popover::SiteControls)
+        );
         assert_eq!(
             s.page_event("t", "navigation", &nav("https://b.test/"), 0.),
             Reaction::Redraw

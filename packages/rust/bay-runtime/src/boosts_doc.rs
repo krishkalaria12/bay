@@ -24,13 +24,6 @@ pub fn state(doc: Option<&str>) -> (bool, usize) {
     (on, count)
 }
 
-/// The document with every Boost on or off (setBoostsOn); None when it can't be read, so it's left alone.
-pub fn with_on(doc: Option<&str>, on: bool) -> Option<String> {
-    let mut map = parse(doc)?;
-    map.insert("on".into(), Value::Bool(on));
-    Some(Value::Object(map).to_string())
-}
-
 /// The Boosts row's description (BoostsRow).
 pub fn description(count: usize) -> String {
     let counted = match count {
@@ -44,17 +37,6 @@ pub fn description(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_and_switches_boosts() {
-        assert_eq!(state(None), (true, 0));
-        let doc = r#"{"on": false, "boosts": {"a": {"id": "a"}, "b": {"id": "b"}}, "scripts": {}}"#;
-        assert_eq!(state(Some(doc)), (false, 2));
-        let on = with_on(Some(doc), true).unwrap();
-        assert_eq!(state(Some(&on)), (true, 2));
-        assert!(on.contains("scripts"));
-        assert_eq!(with_on(Some("[1]"), true), None);
-    }
 
     #[test]
     fn describes_the_count() {
