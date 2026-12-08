@@ -7,7 +7,6 @@
 //   __bayNextEvent()    -> one CDP event, as JSON
 //   __bayLog(level, text)
 // Globals: __bayEndpoint, __bayRoot, __bayFilename, __bayHome.
-/* oxlint-disable anti-slop/no-runtime-typeof -- QuickJS prelude inspects untyped user JS values and CDP JSON payloads */
 
 const NOT_REACHABLE = 'Bay isn\'t running, or "Let the bay command control Bay" is off in Settings.';
 const NO_PAGE_TAB = "the user isn't on a web page (New Tab or another Bay view); open one with new_tab(url) or pick one from tabs";

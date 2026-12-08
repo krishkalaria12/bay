@@ -1,5 +1,4 @@
 // Standard helpers used by command snippets. Browser-page JavaScript still runs in the page's own runtime.
-/* oxlint-disable anti-slop/no-runtime-typeof -- this boundary accepts JavaScript values from snippets */
 (() => {
   const unpack = (raw) => {
     const answer = JSON.parse(raw);
