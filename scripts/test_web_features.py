@@ -47,39 +47,36 @@ class Reading(unittest.TestCase):
     def test_permission_types_without_bounds(self):
         self.assertEqual(web_features.permission_types(PERMISSIONS), ["MIDI_SYSEX", "NOTIFICATIONS", "GEOLOCATION"])
 
-    def test_acceptance_checks(self):
-        self.assertEqual(web_features.acceptance_checks('await check("window-open", async () => {});\ncheck("a-b2", f)'), {"window-open", "a-b2"})
 
 
 class Problems(unittest.TestCase):
     table = {
-        "delegate": {"OpenURLFromTab": "check:target-blank", "Gone": "default: Chrome's"},
+        "delegate": {"OpenURLFromTab": "checklist: target blank", "Gone": "default: Chrome's"},
         "permissions": {"MIDI_SYSEX": "checklist: SysEx asks", "NOTIFICATIONS": "check:missing"},
         "extras": {"sharing:web-share": "maybe", "x": "n/a:"},
     }
 
     def test_every_disagreement_is_named(self):
-        found = web_features.problems(self.table, ["OpenURLFromTab", "SaveFrame"], ["MIDI_SYSEX", "NOTIFICATIONS"], {"target-blank"})
+        found = web_features.problems(self.table, ["OpenURLFromTab", "SaveFrame"], ["MIDI_SYSEX", "NOTIFICATIONS"])
         self.assertEqual(
             sorted(line.split(":")[0] for line in found),
             sorted(["delegate.SaveFrame", "delegate.Gone", "permissions.NOTIFICATIONS", "extras.sharing", "extras.x"]),
         )
 
     def test_a_matching_map_has_none(self):
-        table = {"delegate": {"OpenURLFromTab": "check:target-blank"}, "permissions": {"MIDI_SYSEX": "n/a: none"}}
-        self.assertEqual(web_features.problems(table, ["OpenURLFromTab"], ["MIDI_SYSEX"], {"target-blank"}), [])
+        table = {"delegate": {"OpenURLFromTab": "checklist: target blank"}, "permissions": {"MIDI_SYSEX": "n/a: none"}}
+        self.assertEqual(web_features.problems(table, ["OpenURLFromTab"], ["MIDI_SYSEX"]), [])
 
     def test_checklist_lines_once_with_their_rows(self):
-        table = {"delegate": {"A": "checklist: one", "B": "checklist: one"}, "extras": {"c": "checklist: two", "d": "check:x"}}
+        table = {"delegate": {"A": "checklist: one", "B": "checklist: one"}, "extras": {"c": "checklist: two", "d": "default: x"}}
         self.assertEqual(web_features.checklist(table), [("one", ["A", "B"]), ("two", ["c"])])
 
 
 class TheShippedMap(unittest.TestCase):
-    def test_every_row_says_what_covers_it_and_names_real_checks(self):
+    def test_every_row_says_what_covers_it(self):
         table = json.loads(web_features.MAP.read_text(encoding="utf-8"))
-        checks = web_features.acceptance_checks(web_features.ACCEPTANCE.read_text(encoding="utf-8"))
         names = lambda section: list(table[section])
-        self.assertEqual(web_features.problems(table, names("delegate"), names("permissions"), checks), [])
+        self.assertEqual(web_features.problems(table, names("delegate"), names("permissions")), [])
 
     def test_check_reads_a_checkout(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -8,13 +8,12 @@ A row is one WebContentsDelegate method (content/public/browser/web_contents_del
 (third_party/blink/public/common/permissions/permission_utils.h), or an extra (choosers, payments, sharing,
 credentials…) that reaches the browser some other way. Its value says what covers it:
 
-  check:<name>      an acceptance check (packages/chromium/scripts/acceptance.mjs), which must exist
   checklist: <line> a line of the release checklist, done by hand before a release (docs/releasing.md)
   default: <why>    Chrome's own handling, with nothing of Bay's in the way
   n/a: <why>        no desktop page reaches it
 
 `check` fails when Chromium has a method or permission the map lacks, the map has one Chromium no longer does, a row
-says nothing of these, or a check it names doesn't exist. The engine builds run it before compiling
+says nothing of these. The engine builds run it before compiling
 (scripts/engine.py, engine/patches/build/05-build.sh).
 """
 from __future__ import annotations
@@ -27,10 +26,9 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 MAP = REPO / "engine/web-features.json"
-ACCEPTANCE = REPO / "packages/chromium/scripts/acceptance.mjs"
 DELEGATE_HEADER = "content/public/browser/web_contents_delegate.h"
 PERMISSION_HEADER = "third_party/blink/public/common/permissions/permission_utils.h"
-KINDS = ("check:", "checklist:", "default:", "n/a:")
+KINDS = ("checklist:", "default:", "n/a:")
 
 
 def strip_comments(text: str) -> str:
@@ -60,11 +58,7 @@ def permission_types(header: str) -> list[str]:
     return [n for n in names if n not in ("MIN_VALUE", "MAX_VALUE", "NUM")]
 
 
-def acceptance_checks(source: str) -> set[str]:
-    return set(re.findall(r"""\bcheck\("([a-z0-9-]+)\"""", source))
-
-
-def problems(table: dict, methods: list[str], permissions: list[str], checks: set[str]) -> list[str]:
+def problems(table: dict, methods: list[str], permissions: list[str]) -> list[str]:
     found: list[str] = []
     for section, names in (("delegate", methods), ("permissions", permissions)):
         rows = table.get(section, {})
@@ -77,10 +71,8 @@ def problems(table: dict, methods: list[str], permissions: list[str], checks: se
     for section in ("delegate", "permissions", "extras"):
         for name, value in table.get(section, {}).items():
             if not isinstance(value, str) or not value.startswith(KINDS):
-                found.append(f"{section}.{name}: say check:, checklist:, default: or n/a:")
-            elif value.startswith("check:") and value[len("check:"):] not in checks:
-                found.append(f"{section}.{name}: no acceptance check named {value[len('check:'):]}")
-            elif not value.startswith("check:") and not value.split(":", 1)[1].strip():
+                found.append(f"{section}.{name}: say checklist:, default: or n/a:")
+            elif not value.split(":", 1)[1].strip():
                 found.append(f"{section}.{name}: say why")
     return found
 
@@ -99,7 +91,7 @@ def check(src: pathlib.Path) -> int:
     table = json.loads(MAP.read_text(encoding="utf-8"))
     methods = delegate_methods((src / DELEGATE_HEADER).read_text(encoding="utf-8"))
     permissions = permission_types((src / PERMISSION_HEADER).read_text(encoding="utf-8"))
-    found = problems(table, methods, permissions, acceptance_checks(ACCEPTANCE.read_text(encoding="utf-8")))
+    found = problems(table, methods, permissions)
     for line in found:
         print(f"web-features: {line}", file=sys.stderr)
     if found:
