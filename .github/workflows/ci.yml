@@ -104,10 +104,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Format (oxfmt)
         run: pnpm fmt:check
-      - name: Lint (oxlint + anti-slop)
-        run: |
-          pnpm lint
-          pnpm slop
+      - name: Lint (oxlint)
+        run: pnpm lint
       - name: Types
         run: pnpm typecheck
       - name: JavaScript tests

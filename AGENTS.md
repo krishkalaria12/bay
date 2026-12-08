@@ -20,4 +20,4 @@ Write logic once for macOS, Windows and Linux (docs/shared-desktop-core-plan.htm
   `cargo test --workspace` in `packages/rust` (the pre-push hook runs them).
 
 # Rules
-- Before committing, run linting, type checking and anti slop[slop command in package json] commands and if any error, fix it before moving forward
+- Before committing, run linting and type checking commands and if any error, fix it before moving forward

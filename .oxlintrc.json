@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["**/fixtures/**", "engine/**", "**/dist/**", "**/build/**", "**/build-*/**", "tools/oxlint/anti-slop/**"],
+  "ignorePatterns": ["**/fixtures/**", "engine/**", "**/dist/**", "**/build/**", "**/build-*/**"],
   "overrides": [
     {
       "files": ["apps/browser/src/**"],
@@ -21,7 +21,9 @@
     },
     {
       "files": ["apps/browser/src/lib/nodeTag.ts"],
-      "rules": { "no-restricted-imports": "off" }
+      "rules": {
+        "no-restricted-imports": "off"
+      }
     }
   ]
 }

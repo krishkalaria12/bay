@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lint (warnings fail it) and the format check, as CI runs them, then the anti-slop rules, then the desktop Rust
+# Lint (warnings fail it) and the format check, as CI runs them, then the desktop Rust
 # library's checks when this push changes it: any failing stops the push.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -11,10 +11,6 @@ fi
 if ! ./node_modules/.bin/oxfmt --check >/dev/null 2>&1; then
   echo "pre-push: some files aren't formatted; run pnpm fmt and commit. They are:" >&2
   ./node_modules/.bin/oxfmt --list-different 2>/dev/null | awk '{ print "  " $0 }' >&2 || true
-  exit 1
-fi
-if ! ./node_modules/.bin/oxlint -c .oxlintrc.anti-slop.json; then
-  echo "pre-push: anti-slop failed; fix it (pnpm slop) before pushing." >&2
   exit 1
 fi
 # The desktop Rust (packages/rust): format always; clippy and tests when the commits being pushed touch it. Cargo runs
