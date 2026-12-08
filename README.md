@@ -266,8 +266,8 @@ fix, open an issue first so we can agree on the approach before you spend time o
 
 1. Fork the repository and create a branch from `main`.
 2. Set up the project ([Building from source](#building-from-source) below). `pnpm install` also turns
-   on the git hooks: a commit formats its files with oxfmt, and a push stops if lint, the format
-   check or the anti-slop rules (`pnpm slop`) fail.
+   on the git hooks: a commit formats its files with oxfmt, and a push stops if lint or the format
+   check fails.
 3. Make your change. Keep it focused: one fix or feature per pull request.
 4. Run the checks CI runs:
    ```bash
@@ -355,9 +355,8 @@ pnpm macos
 `~/Library/Application Support/Bay Dev`.
 
 Other tasks: `pnpm typecheck`, `pnpm test`, `pnpm lint` (oxlint), `pnpm fmt` / `pnpm fmt:check` (oxfmt),
-`pnpm shaders:check` (compiles the embedded Metal offline), `pnpm build` (Release `.app` with a Hermes bytecode
-bundle in `apps/browser/build/`). CI (`.github/workflows`) runs the same checks on every push and pull request.
-`pnpm slop` runs the anti-slop lint rules (`tools/oxlint/anti-slop`); the pre-push hook enforces them, CI doesn't.
+`pnpm shaders:check` (compiles the embedded Metal offline), `pnpm build` (Release `.app`). CI
+(`.github/workflows`) runs the same checks on every push and pull request.
 Swift package tests need full Xcode for XCTest. The test runner uses `/Applications/Xcode.app`
 if the selected Command Line Tools lack XCTest. Set `DEVELOPER_DIR` to use another Xcode installation;
 the runner leaves the global `xcode-select` setting unchanged.
@@ -389,7 +388,7 @@ Most are for tests and hidden instances rather than normal use.
 ### The icon
 
 Dusk: the sun going down over the bay, three lines of water under it. The sources are in
-`apps/browser/assets/`:
+`packages/rust/bay-app/assets/`:
 
 | File | What it's for |
 |---|---|
@@ -401,19 +400,9 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 `app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
 task manager. `macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
-`AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The same script
-writes the website's icons and the phone apps' (full-bleed for iOS, inside the safe zone for
+`AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons
+and the phone apps' are drawn from the same sources (full-bleed for iOS, inside the safe zone for
 Android's adaptive icon, one of each per alternate).
-
-Rebuild every PNG from the sources:
-
-```bash
-scripts/make-icon.sh
-```
-
-It renders each SVG through headless Chrome at 1024 and downsamples with Lanczos, so it needs
-Chrome and ImageMagick. The geometry in the SVGs is computed, not drawn by hand: the squircle is
-`|x/a|⁵ + |y/a|⁵ = 1`, and the cable hangers sit on the same cubic béziers the cable is drawn from.
 
 ## License
 

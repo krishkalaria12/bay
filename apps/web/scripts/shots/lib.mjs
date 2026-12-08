@@ -2,16 +2,13 @@
 // (scenes.mjs) and captured window by window, so they can be retaken whenever the UI changes.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { launch, session, sleep } from "../../../../scripts/lib/instance.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const repo = resolve(here, "../../../..");
+// BAY_SHOTS_APP points at the Release build to photograph.
+export const buildApp = process.env.BAY_SHOTS_APP;
 
-// BAY_SHOTS_APP points at another Release build (another checkout's, say).
-export const buildApp = process.env.BAY_SHOTS_APP ?? join(repo, "apps/browser/build-dev/Build/Products/Release/Bay.app");
+if (!buildApp) throw new Error("Set BAY_SHOTS_APP to a Release build of Bay.");
 
 // Favicons by site, so that a tab that hasn't loaded still shows its real icon.
 export const site = {
