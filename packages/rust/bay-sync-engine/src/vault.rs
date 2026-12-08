@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use bay_core::sync::bytes::is_tag;
-use bay_core::sync::keys::SyncKeys;
 use bay_core::sync::transport::{Listing, Transport, TransportError};
+use bay_sync::SyncKeys;
+use bay_sync::is_tag;
 
 const SUFFIX: &str = ".nns";
 /// A file iCloud Drive has only listed, before macOS 14 made them look like any other.

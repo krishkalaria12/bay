@@ -12,9 +12,9 @@ use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-use super::bytes::{base64, from_base64};
 use super::http::{Relay, RelayError};
-use super::keys::{NONCE, hkdf32, hmac_sha256, open_gcm, random_bytes, seal_gcm};
+use bay_sync::{NONCE, hkdf32, hmac_sha256, open_gcm, random_bytes, seal_gcm};
+use bay_sync::{base64, from_base64};
 
 /// The code's letters: no 0, O, 1 or I, which read alike.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

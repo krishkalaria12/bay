@@ -13,6 +13,6 @@ mod phrase;
 mod qr;
 
 pub use bytes::{base32, base64, base64url, from_base64, is_tag};
-pub use keys::{NONCE, SealError, SyncKeys, random_bytes};
+pub use keys::{NONCE, SealError, SyncKeys, hkdf32, hmac_sha256, open_gcm, random_bytes, seal_gcm};
 pub use phrase::{PHRASE_WORDS, PhraseProblem, phrase_entropy, phrase_words};
 pub use qr::phrase_qr;

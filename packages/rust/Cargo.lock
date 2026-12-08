@@ -842,14 +842,11 @@ dependencies = [
 name = "bay-core"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "async-trait",
- "bip39",
+ "bay-sync",
  "fancy-regex",
  "getrandom 0.4.3",
  "hex",
- "hkdf 0.13.0",
- "hmac 0.13.0",
  "icu_collator",
  "indexmap 2.14.2",
  "libm",
@@ -1043,6 +1040,7 @@ dependencies = [
  "qrcodegen",
  "serde_json",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
  "zeroize",
 ]
 
@@ -1055,6 +1053,7 @@ dependencies = [
  "bay-import",
  "bay-secrets",
  "bay-state",
+ "bay-sync",
  "block2 0.6.2",
  "futures",
  "indexmap 2.14.2",

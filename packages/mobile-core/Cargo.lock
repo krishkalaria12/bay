@@ -220,15 +220,12 @@ dependencies = [
 name = "bay-core"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "async-trait",
  "bay-adblock",
- "bip39",
+ "bay-sync",
  "fancy-regex",
  "getrandom",
  "hex",
- "hkdf",
- "hmac",
  "icu_collator",
  "indexmap",
  "libm",
@@ -247,6 +244,21 @@ dependencies = [
  "x25519-dalek",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "bay-sync"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "bip39",
+ "getrandom",
+ "hkdf",
+ "hmac",
+ "qrcodegen",
+ "sha2",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -1332,6 +1344,12 @@ name = "psl-types"
 version = "2.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quote"

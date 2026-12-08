@@ -7,13 +7,13 @@ use sha2::{Digest, Sha256};
 pub const PHRASE_WORDS: usize = 24;
 
 /// Why a phrase didn't read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PhraseProblem {
-    /// A recovery phrase has 24 words; this has `count`.
+    #[error("A recovery phrase has 24 words; this has {count}")]
     WordCount { count: u32 },
-    /// `word` isn't a recovery phrase word.
+    #[error("\"{word}\" isn't a recovery phrase word")]
     UnknownWord { word: String },
-    /// These words aren't a recovery phrase: one may be wrong or out of order.
+    #[error("These words aren't a recovery phrase: one may be wrong or out of order")]
     Checksum,
 }
 

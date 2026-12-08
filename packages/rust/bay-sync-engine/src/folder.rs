@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bay_core::sync::bytes::is_tag;
+use bay_sync::is_tag;
 
 /// Where sync's folders are on this Mac.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,20 +7,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::bytes::{base32, base64, from_base64};
 use super::http::{DEFAULT_RELAY, HttpClient, Relay, RelayError};
-use super::keys::{SyncKeys, random_bytes};
 use super::pairing::{Poll, Waiting};
 use super::phone::adapters::StoreAccess;
 use super::phone::engine::{
     CycleDeps, RemoteTabs, SyncDoc, SyncTypes, SyncedDevice, remote_tabs, run_cycle, synced_devices,
 };
-use super::phrase::{PhraseProblem, phrase_entropy, phrase_words};
 use super::scope::ScopeError;
 use super::transport::RelayTransport;
 use crate::store::handle::BrowserStore;
 use crate::store::model::HISTORY_LIMIT;
 use crate::store::{Action, BrowserData};
+use bay_sync::{PhraseProblem, phrase_entropy, phrase_words};
+use bay_sync::{SyncKeys, random_bytes};
+use bay_sync::{base32, base64, from_base64};
+
+/// Why a phrase didn't read, as the apps see it (bay-sync owns the type).
+#[uniffi::remote(Error)]
+pub enum PhraseProblem {
+    WordCount { count: u32 },
+    UnknownWord { word: String },
+    Checksum,
+}
 
 /// The chain's key, base64, in the secure store.
 pub const KEY: &str = "bay.sync.key";

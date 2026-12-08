@@ -6,12 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bay_core::sync::bytes::{base64, from_base64};
 use bay_core::sync::hlc::Clock;
 use bay_core::sync::http::Relay;
-use bay_core::sync::keys::{SyncKeys, random_bytes};
 use bay_core::sync::pairing::{FindProblem, Joining};
-use bay_core::sync::phrase::{PhraseProblem, phrase_entropy, phrase_words};
 use bay_core::sync::scope::{
     Adapter, LogFile, Persist, ScopeOptions, ScopeState, restore_journal, sync_scope, visible,
     written_seq,
@@ -19,6 +16,9 @@ use bay_core::sync::scope::{
 use bay_core::sync::transport::{RelayTransport, Transport};
 use bay_state::store::{DEFAULT_SPACE_ID, is_incognito_space};
 use bay_state::{Browser, DataDir};
+use bay_sync::{PhraseProblem, phrase_entropy, phrase_words};
+use bay_sync::{SyncKeys, random_bytes};
+use bay_sync::{base64, from_base64};
 use futures::executor::block_on;
 use indexmap::IndexMap;
 use serde_json::Value;

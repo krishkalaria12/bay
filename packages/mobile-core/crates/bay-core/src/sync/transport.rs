@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::bytes::from_base64;
 use super::http::{Relay, RelayError};
-use super::keys::SyncKeys;
+use bay_sync::SyncKeys;
+use bay_sync::from_base64;
 
 /// The protocol this code speaks (apps/sync-relay/README.md).
 pub const RELAY_PROTOCOL: u32 = 1;

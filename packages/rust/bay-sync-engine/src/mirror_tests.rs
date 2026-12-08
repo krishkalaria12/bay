@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bay_core::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Relay};
-use bay_core::sync::keys::SyncKeys;
 use bay_core::sync::stand_in::StandInRelay;
+use bay_sync::SyncKeys;
 use futures::executor::block_on;
 
 use super::*;

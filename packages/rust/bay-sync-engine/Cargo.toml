@@ -9,6 +9,7 @@ description = "The desktop app's sync: the store's spaces, bookmarks, history, t
 [dependencies]
 # The chain's merge, clocks, order keys, sealed files, relay and pairing: one Rust copy with the phones.
 bay-core = { path = "../../mobile-core/crates/bay-core" }
+bay-sync.workspace = true
 bay-import = { path = "../bay-import" }
 bay-secrets = { path = "../bay-secrets" }
 bay-state = { path = "../bay-state" }
