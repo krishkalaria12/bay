@@ -25,17 +25,7 @@ const { values: opt } = parseArgs({
           ? join(target, "gpui-release/Bay GPUI.app")
           : join(root, process.platform === "win32" ? "dist/windows-app" : "dist/linux-app"),
     },
-    rn: {
-      type: "string",
-      default: join(
-        root,
-        process.platform === "darwin"
-          ? "apps/browser/build-ref/Build/Products/Release/Bay.app"
-          : process.platform === "win32"
-            ? "dist/windows-webui-app"
-            : "dist/linux-webui-app",
-      ),
-    },
+    rn: { type: "string" },
     webui: { type: "string" },
     runs: { type: "string", default: "3" },
     tabs: { type: "string", default: "500" },
@@ -76,6 +66,8 @@ function number(key, min, max) {
 }
 
 opt.gpui = resolve(opt.gpui);
+
+if (!opt.webui && !opt.rn) throw new Error("--rn or --webui names the app to compare against");
 
 opt.rn = resolve(opt.webui ?? opt.rn);
 
