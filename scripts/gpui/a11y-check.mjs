@@ -130,7 +130,7 @@ let launched;
 try {
   if (opt.app) {
     if (process.platform === "darwin") throw new Error("--app is for Windows/Linux; use the existing macOS scratch launcher");
-    launched = await launchDesktop(checkedBuild(opt.app, root, "gpui"), "gpui", { data, background: true });
+    launched = await launchDesktop(checkedBuild(opt.app, root), { data, background: true });
   }
 
   const readinessDeadline = Date.now() + 30000;

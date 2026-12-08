@@ -7,7 +7,6 @@
     "start": "bash scripts/gpui/run.sh",
     "dev:app": "bash scripts/gpui/run.sh",
     "gpui": "bash scripts/gpui/run.sh",
-    "gpui:bench": "node scripts/gpui/bench.mjs",
     "gpui:a11y": "node scripts/gpui/a11y-check.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
