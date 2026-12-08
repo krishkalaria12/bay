@@ -78,7 +78,7 @@ jobs:
             [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]] || fail "a nightly is <next stable>-nightly.<n>, not $VERSION (or leave it empty)"
             [ -n "$VERSION" ] || VERSION="$(scripts/release/next-nightly.sh)"
             last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
-            if [ -n "$last" ] && [ "$FORCE" != true ] && git diff --quiet "$last" HEAD -- apps/browser apps/cli packages engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml; then
+            if [ -n "$last" ] && [ "$FORCE" != true ] && git diff --quiet "$last" HEAD -- apps/cli packages packaging engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml; then
               echo "::notice::the app hasn't changed since $last: no nightly tonight"
               skip=true
             fi
@@ -139,7 +139,7 @@ jobs:
           for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do
             bash -n "$script"
           done
-          pnpm turbo run test --filter=@bay/core --filter=@bay/browser
+          pnpm turbo run test --filter=@bay/core
           pnpm --filter @bay/sync exec node --test "src/**/*.test.ts"
 
   # The archive, signed ad hoc: no secrets here, so no dependency code runs next to the keys.
@@ -196,7 +196,7 @@ jobs:
           echo "SPARKLE_FRAMEWORK=$sparkle_dir/Sparkle.framework" >> "$GITHUB_ENV"
       - name: Tree is clean
         run: |
-          dirty="$(git status --porcelain -- apps/browser apps/cli packages engine | grep -v ' apps/browser/build' || true)"
+          dirty="$(git status --porcelain -- apps/cli packages packaging engine || true)"
           [ -z "$dirty" ] || { echo "::error::installing changed tracked files, so release.sh would refuse the tree:"; echo "$dirty"; exit 1; }
       - name: Update channels
         run: node packages/desktop/scripts/test-updater.mjs

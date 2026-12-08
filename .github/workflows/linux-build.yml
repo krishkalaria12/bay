@@ -17,11 +17,6 @@ name: Linux build from source
 on:
   workflow_dispatch:
     inputs:
-      runtime:
-        description: "Desktop runtime to build"
-        type: choice
-        options: [webui, gpui]
-        default: webui
       version:
         description: "Version, X.Y.Z (default 0.1.<run number>)"
         required: false
@@ -37,13 +32,13 @@ permissions:
   actions: read
 concurrency:
   # A test build replaces the one before it, but never cancels a release.
-  group: linux-build${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'linux-build-gpui-')) && '-gpui' || '' }}${{ inputs.publish && '-release' || '' }}
+  group: linux-build-gpui${{ inputs.publish && '-release' || '' }}
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  BAY_DESKTOP_RUNTIME: ${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'linux-build-gpui-')) && 'gpui' || 'webui' }}
-  STATE_ARTIFACT: linux-engine-state-2${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'linux-build-gpui-')) && '-gpui' || '' }}
-  ENGINE_ARTIFACT: linux-engine${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'linux-build-gpui-')) && '-gpui' || '' }}
+  BAY_DESKTOP_RUNTIME: gpui
+  STATE_ARTIFACT: linux-engine-state-3-gpui
+  ENGINE_ARTIFACT: linux-engine-gpui
   # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.
   ENGINE_ROOT: /engine/be
   STATE_DIR: /engine/state
@@ -257,10 +252,8 @@ jobs:
           # Both Qt shims are checked; Widgets pulls in each version's Core and Gui libraries.
           sudo apt-get install -y -q zstd zsync rpm xvfb xdotool fonts-liberation libasound2t64 libatk-bridge2.0-0t64 \
             libatk1.0-0t64 libcups2t64 libgbm1 libgtk-3-0t64 libnss3 libsecret-1-0 libvulkan1 libxkbcommon0 \
-            libxcomposite1 libxdamage1 libxrandr2 libqt5widgets5t64 libqt6widgets6t64
-          if [[ "$BAY_DESKTOP_RUNTIME" == gpui ]]; then
-            sudo apt-get install -y -q libegl1 libfontconfig1 libfreetype6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon-x11-0
-          fi
+            libxcomposite1 libxdamage1 libxrandr2 libqt5widgets5t64 libqt6widgets6t64 \
+            libegl1 libfontconfig1 libfreetype6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon-x11-0
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
             https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -

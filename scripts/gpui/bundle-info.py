@@ -15,7 +15,7 @@ def distribution_info(version, build, channel):
         raise ValueError("build must be a dotted numeric build")
     if channel not in ("nightly", "stable"):
         raise ValueError("channel must be nightly or stable")
-    with (ROOT / "apps/browser/macos/Bay-macOS/Info.plist").open("rb") as file:
+    with (ROOT / "packaging/macos/Info.plist").open("rb") as file:
         info = plistlib.load(file)
     values = {
         "BAY_UPDATE_CHANNEL": channel,

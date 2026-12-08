@@ -21,8 +21,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-assets="$root/apps/browser/assets"
-catalog="$root/apps/browser/macos/Bay-macOS/Assets.xcassets"
+assets="$root/packages/rust/bay-app/assets"
+catalog="$root/packaging/macos/Assets.xcassets"
 set_dir="$catalog/AppIcon.appiconset"
 web="$root/apps/web"
 ios="$root/apps/ios/Bay/Resources"

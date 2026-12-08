@@ -2,8 +2,7 @@
 
 use serde_json::json;
 
-const SOURCE: &str =
-    include_str!("../../../../../apps/browser/src/components/boosts/pickerScript.ts");
+const SOURCE: &str = include_str!("../../assets/pickerScript.ts");
 
 fn part(name: &str) -> &'static str {
     let marker = format!("const {name} = String.raw`");

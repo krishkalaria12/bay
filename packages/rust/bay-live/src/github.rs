@@ -521,10 +521,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn fixture() -> Value {
-        serde_json::from_str(include_str!(
-            "../../../../apps/browser/src/activity/fixtures/github.json"
-        ))
-        .unwrap()
+        serde_json::from_str(include_str!("../fixtures/github.json")).unwrap()
     }
 
     fn all() -> Vec<Value> {

@@ -88,11 +88,11 @@ date=${date:-$(date -u +%Y-%m-%d)}
 sed "s|</component>|  <releases>\n    <release version=\"$version\" date=\"$date\" />\n  </releases>\n</component>|" \
   "$packaging/in.baybrowser.bay.metainfo.xml" >"$root/usr/share/metainfo/in.baybrowser.bay.metainfo.xml"
 # The Mac app's icon set: the small cut at 16 and 32, the full mark above (README › The icon).
-icons="$repo/apps/browser/macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset"
+icons="$repo/packaging/macos/Assets.xcassets/AppIcon.appiconset"
 for pair in 16:icon_16x16_1x 32:icon_32x32_1x 64:icon_32x32_2x 128:icon_128x128_1x 256:icon_256x256_1x 512:icon_512x512_1x; do
   install -Dm 0644 "$icons/${pair#*:}.png" "$root/usr/share/icons/hicolor/${pair%%:*}x${pair%%:*}/apps/bay.png"
 done
-install -Dm 0644 "$repo/apps/browser/assets/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/bay.svg"
+install -Dm 0644 "$repo/packages/rust/bay-app/assets/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/bay.svg"
 
 if want tar; then
   # Unpacks to bay-<version>/ holding opt/, usr/ and etc/: copy it to / or run opt/bay/bay-wrapper where it is. The

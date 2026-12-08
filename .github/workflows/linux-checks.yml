@@ -42,10 +42,6 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
       - run: pnpm typecheck
-      - run: pnpm typecheck:web
-      - run: pnpm build:web
-      - name: Boot the web app in Chromium
-        run: CHROMIUM="$(command -v google-chrome || command -v chromium)" pnpm test:web-boot
       - name: Install native fixture dependencies
         run: |
           sudo apt-get update
@@ -53,11 +49,8 @@ jobs:
             apt-utils createrepo-c
       - name: Run portable JavaScript tests
         run: |
-          pnpm --filter @bay/core --filter @bay/platform --filter @bay/shaders --filter @bay/browser test
+          pnpm --filter @bay/core test
           pnpm --filter @bay/sync exec node --test 'src/**/*.test.ts'
-      - name: Check WebGL shaders in Chromium
-        timeout-minutes: 5
-        run: CHROMIUM="$(command -v google-chrome || command -v chromium)" pnpm --filter @bay/shaders test:web
       - name: Test Linux sync services
         run: |
           python scripts/linux/test-import.py --services-only

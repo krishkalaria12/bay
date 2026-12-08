@@ -108,9 +108,9 @@ printf 'APPL????' >"$contents/PkgInfo"
 # What the host glue reads from the bundle: the page script and the content blocker's lists and resources.
 glue="$repo/packages/chromium/ios"
 cp "$glue/page_script.js" "$glue/filter_lists.json" "$contents/Resources/"
-cp "$repo/apps/browser/macos/Bay-macOS/Bay.sdef" "$contents/Resources/"
+cp "$repo/packaging/macos/Bay.sdef" "$contents/Resources/"
 # The Dock tile uses the same artwork as Settings, even after the app quits.
-art="$repo/apps/browser/macos/Bay-macOS/Assets.xcassets"
+art="$repo/packaging/macos/Assets.xcassets"
 cp "$art/AppIcon.appiconset/icon_512x512_1x.png" "$contents/Resources/AppIcon.png"
 for icon in Navy Coral Noir Cobalt Bridge; do
   lower=$(printf '%s' "$icon" | tr '[:upper:]' '[:lower:]')

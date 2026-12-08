@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 macro_rules! icons {
     ($($name:literal),*) => {
-        &[$(($name, include_bytes!(concat!("../../../../../apps/browser/assets/site-icons/", $name, ".png")).as_slice())),*]
+        &[$(($name, include_bytes!(concat!("../../assets/site-icons/", $name, ".png")).as_slice())),*]
     };
 }
 

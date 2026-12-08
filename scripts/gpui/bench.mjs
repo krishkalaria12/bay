@@ -702,7 +702,7 @@ try {
     buildTool("bench-probe.dylib", join(here, "bench-probe.m"), clang),
   ];
 
-  const probe = buildTool("nnperf", join(root, "apps/browser/scripts/perf/nnperf.swift"), ["swiftc", "-O"]);
+  const probe = buildTool("nnperf", join(root, "scripts/gpui/nnperf.swift"), ["swiftc", "-O"]);
   const pageText = "browser benchmark deterministic local paragraph ".repeat(30);
   server = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");

@@ -44,28 +44,23 @@ fn cached_build_script_uses_each_runtime_manifest_directory() {
     for label in ["first", "second"] {
         let root = scratch.0.join(label);
         let manifest = root.join("packages/rust/bay-app");
-        let components = root.join("apps/browser/src/components");
+        let scripts = manifest.join("scripts");
         let out = root.join("out");
-        for path in [
-            &manifest,
-            &out,
-            &components.join("site"),
-            &components.join("developer"),
-        ] {
+        for path in [&manifest, &out, &scripts] {
             std::fs::create_dir_all(path).unwrap();
         }
         write(
-            &components.join("site/selection.ts"),
+            &scripts.join("selection.ts"),
             label,
             "const FOCUSED = `LABEL`;\nconst REPLACE = `${FOCUSED}:replace`;\nconst JUMP_TO_SELECTION = `${FOCUSED}:jump`;\n",
         );
         write(
-            &components.join("developer/inspectorScript.ts"),
+            &scripts.join("inspectorScript.ts"),
             label,
             "const SCRIPT = String.raw`LABEL:inspector`;\n",
         );
         write(
-            &components.join("developer/jsonViewerScript.ts"),
+            &scripts.join("jsonViewerScript.ts"),
             label,
             "const JSON_VIEWER_SCRIPT = String.raw`LABEL:json`;\n",
         );
@@ -96,7 +91,7 @@ fn cached_build_script_uses_each_runtime_manifest_directory() {
             );
         }
         let directives = String::from_utf8(run.stdout).unwrap();
-        let selection = manifest.join("../../../apps/browser/src/components/site/selection.ts");
+        let selection = manifest.join("scripts/selection.ts");
         assert!(directives.contains(&format!("cargo:rerun-if-changed={}", selection.display())));
         assert!(directives.contains(&format!(
             "cargo:rustc-link-arg=-Wl,-rpath,{}",

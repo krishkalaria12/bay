@@ -37,8 +37,7 @@ _gn_args=(
   'branding_file_path="//chrome/app/theme/bay/BRANDING"'
 )
 # Windows/Linux's Chrome driver reads the same choice in scripts/engine.py.
-case "${BAY_DESKTOP_RUNTIME:-webui}" in
-  webui) ;;
+case "${BAY_DESKTOP_RUNTIME:-gpui}" in
   gpui) _gn_args+=(bay_gpui_runtime=true) ;;
   *) echo "unsupported BAY_DESKTOP_RUNTIME: $BAY_DESKTOP_RUNTIME" >&2; return 1 ;;
 esac

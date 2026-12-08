@@ -419,7 +419,7 @@ class BuildTests(unittest.TestCase):
             engine.gn_args("win", "react")
 
     def test_cli_selects_the_runtime_from_its_option_or_the_environment(self):
-        for argv, environment, expected in (([], {}, "webui"), ([], {"BAY_DESKTOP_RUNTIME": "gpui"}, "gpui"),
+        for argv, environment, expected in (([], {}, "gpui"), ([], {"BAY_DESKTOP_RUNTIME": "webui"}, "webui"),
                                             (["--runtime", "gpui"], {}, "gpui")):
             with self.subTest(argv=argv, environment=environment), tempfile.TemporaryDirectory() as directory, \
                  mock.patch.object(sys, "platform", "win32"), \
@@ -556,7 +556,7 @@ class BuildTests(unittest.TestCase):
              self.assertRaises(SystemExit) as stopped:
             engine.main()
         self.assertEqual(stopped.exception.code, engine.STOPPED_EXIT_CODE)
-        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "webui"})
+        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "gpui"})
         self.assertEqual(engine.GN_ARGS["symbol_level"], 1)
 
     def test_cli_times_a_linux_ci_build_with_ci_arguments(self):
@@ -573,7 +573,7 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(engine.GN_ARGS["symbol_level"], 0)
         self.assertEqual(stopped.exception.code, engine.STOPPED_EXIT_CODE)
         self.assertEqual(build.call_args.args[4], "linux")
-        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "webui"})
+        self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5, "runtime": "gpui"})
 
     def posix_run_until(self, wait):
         process = mock.Mock(pid=4321)

@@ -11,7 +11,6 @@
     "test": "node ../../scripts/test-native.mjs sync && node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
-    "@bay/platform": "workspace:*",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
@@ -20,9 +19,5 @@
   },
   "devDependencies": {
     "@types/node": "^24.13.6"
-  },
-  "peerDependencies": {
-    "expo": "*",
-    "react-native": "*"
   }
 }

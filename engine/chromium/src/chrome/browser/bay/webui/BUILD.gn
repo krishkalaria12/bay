@@ -137,7 +137,6 @@ source_set("impl") {
   deps = [
     ":webui",
     ":window_placement",
-    "resources:build_ts",
     "//bay/core:portable",
     "//bay/filter",
     "//chrome/app:command_ids",

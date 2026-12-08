@@ -76,8 +76,7 @@ else
     || die "a stable version is <major>.<minor>.<patch> (got $version; nightlies take --channel nightly)"
 fi
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-app_dir="$root/apps/browser"
-macos="$app_dir/macos"
+macos="$root/packaging/macos"
 nncore="$root/packages/chromium"
 repo="krishkalaria12/bay"
 bundle_id="in.krishkalaria.bay"
@@ -99,7 +98,7 @@ sparkle="${SPARKLE_BIN:-$root/packages/rust/target/sparkle/bin}"
 if [ "$rc" = 1 ]; then dist="$root/dist/$version-rc"; else dist="$root/dist/$version"; fi
 # A candidate can go elsewhere (RC_DIST=dist/final-<version>-rc; keep the -rc ending, unregister-builds keeps those registered) while a copy of the last one is still open from its folder.
 [ "$rc" = 1 ] && [ -n "${RC_DIST:-}" ] && dist="$(cd "$root" && mkdir -p "$RC_DIST" && cd "$RC_DIST" && pwd)"
-build="${RELEASE_BUILD_DIR:-$app_dir/build-release}"
+build="${RELEASE_BUILD_DIR:-$root/packages/rust/target/release-build}"
 archive="$dist/Bay.xcarchive"
 app="$dist/export/Bay.app"
 zip="$dist/Bay-$version.zip"
@@ -235,7 +234,7 @@ fi
 
 # A release ships a commit: anything uncommitted in the app's sources would ship with it (another agent's work in
 # progress, say). A candidate builds the working tree and records what it included.
-dirty="$(git -C "$root" status --porcelain -- apps/browser apps/cli packages engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml | grep -v ' apps/browser/build' || true)"
+dirty="$(git -C "$root" status --porcelain -- apps/cli packages packaging engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml || true)"
 if [ -n "$dirty" ]; then
   [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in release sources (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
@@ -352,7 +351,7 @@ sign() {
 [ -n "$provisioning_profile" ] || die "GPUI export requires RELEASE_PROVISIONING_PROFILE"
 echo "==> Export (Developer ID, $(basename "$provisioning_profile"))"
 "$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Bay.app" "$app" "$provisioning_profile" \
-  "$macos/Bay-macOS/Bay.entitlements" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
+  "$macos/Bay.entitlements" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
 
 echo "==> Sign Chrome's framework"
 # The export signs what it knows: the app (with the Developer ID profile its keychain groups need), Sparkle,

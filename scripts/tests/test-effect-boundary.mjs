@@ -34,11 +34,6 @@ function sources(dir) {
 
 const effectImports = (file) => [...readFileSync(file, "utf8").matchAll(IMPORT)].map((m) => m[1]);
 
-const DESKTOP = path.join("apps", "browser");
-
-/** The apps that run on Effect. */
-const EFFECT_APPS = new Set([DESKTOP]);
-
 const workspaces = () =>
   ["apps", "packages"].flatMap((group) =>
     readdirSync(path.join(ROOT, group))
@@ -46,9 +41,7 @@ const workspaces = () =>
       .filter((dir) => statSync(dir).isDirectory()),
   );
 
-test("only the desktop app depends on effect", () => {
-  const pins = {};
-
+test("no workspace depends on effect", () => {
   for (const dir of workspaces()) {
     let manifest;
 
@@ -62,44 +55,12 @@ test("only the desktop app depends on effect", () => {
     const named = Object.keys(deps).filter((name) => name === "effect" || name.startsWith("@effect/"));
     const rel = path.relative(ROOT, dir);
 
-    if (named.includes("effect")) pins[rel] = deps.effect;
-
-    if (rel === DESKTOP) assert.deepEqual(named, ["effect"], "the desktop app pins effect alone");
-    else assert.deepEqual(named, [], `${rel} stays free of effect`);
+    assert.deepEqual(named, [], `${rel} stays free of effect`);
   }
-
-  // The repo never runs two Effect releases: a version moves in one commit for every app.
-  assert.equal(new Set(Object.values(pins)).size, 1, `every app pins one effect release: ${JSON.stringify(pins)}`);
 });
 
-test("no shared package or other app imports effect", () => {
+test("no workspace imports effect", () => {
   for (const dir of workspaces()) {
-    const rel = path.relative(ROOT, dir);
-
-    if (EFFECT_APPS.has(rel)) continue;
-
     for (const file of sources(dir)) assert.deepEqual(effectImports(file), [], path.relative(ROOT, file));
-  }
-});
-
-test("the desktop app imports core effect only, and its store code none of it", () => {
-  const src = path.join(ROOT, "apps", "browser", "src");
-
-  for (const file of sources(src)) {
-    const rel = path.relative(src, file);
-    const found = effectImports(file);
-
-    // Node, Bun and browser-DOM platform adapters have no place in Hermes.
-    assert.deepEqual(
-      found.filter((name) => name.startsWith("@effect/")),
-      [],
-      `${rel} imports a platform package`,
-    );
-
-    // The store is plain synchronous state: no effect, and no runtime. Its tests may drive a service.
-    if (rel.startsWith(`store${path.sep}`) && !/\.test\.m?[jt]s$/.test(rel)) {
-      assert.deepEqual(found, [], `${rel} imports effect`);
-      assert.doesNotMatch(readFileSync(file, "utf8"), /effect\/runtime/, `${rel} reaches the runtime`);
-    }
   }
 });

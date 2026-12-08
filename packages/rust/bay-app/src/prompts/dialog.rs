@@ -37,7 +37,7 @@ const DESTRUCTIVE: u32 = 0xd9271c;
 thread_local! {
     static APP_ICON: Arc<Image> = Arc::new(Image::from_bytes(
         ImageFormat::Png,
-        include_bytes!("../../../../../apps/browser/assets/app-icon.png").to_vec(),
+        include_bytes!("../../assets/app-icon.png").to_vec(),
     ));
 }
 

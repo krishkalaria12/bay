@@ -44,7 +44,7 @@ class BundleIdentityTests(unittest.TestCase):
         self.assertIn("split-debuginfo=packed", args[compiler_flags + 1:])
 
     def test_distribution_preserves_update_and_handler_contracts(self):
-        with (BUNDLE.ROOT / "apps/browser/macos/Bay-macOS/Info.plist").open("rb") as file:
+        with (BUNDLE.ROOT / "packaging/macos/Info.plist").open("rb") as file:
             shipping = plistlib.load(file)
         actual = BUNDLE.distribution_info("1.5.4-nightly.3", "42.3", "nightly")
         for key in (
@@ -81,7 +81,7 @@ class BundleIdentityTests(unittest.TestCase):
         self.assertIn("stable or nightly", result.stderr)
 
     def test_entitlements_keep_existing_chromium_keychain_groups(self):
-        path = BUNDLE.ROOT / "apps/browser/macos/Bay-macOS/Bay.entitlements"
+        path = BUNDLE.ROOT / "packaging/macos/Bay.entitlements"
         with path.open("rb") as file:
             entitlements = plistlib.load(file)
         groups = entitlements["keychain-access-groups"]

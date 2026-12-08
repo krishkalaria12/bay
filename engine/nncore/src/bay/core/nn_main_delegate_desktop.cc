@@ -296,7 +296,7 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
     std::string enabled = command->GetSwitchValueASCII("enable-features");
     if (!enabled.empty())
       enabled += ",";
-    enabled += "Webium,SurfaceEmbed,WebContentsDiscard";
+    enabled += "Webium,WebContentsDiscard";
     command->AppendSwitchASCII("enable-features", enabled);
     command->AppendSwitch("no-first-run");
     command->AppendSwitch("no-default-browser-check");

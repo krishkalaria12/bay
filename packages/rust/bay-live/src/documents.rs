@@ -283,18 +283,16 @@ pub(crate) mod tests {
     pub fn fixture(name: &str) -> Value {
         let text = match name {
             "notion-search" => {
-                include_str!("../../../../apps/browser/src/activity/fixtures/notion-search.json")
+                include_str!("../fixtures/notion-search.json")
             }
             "notion-users" => {
-                include_str!("../../../../apps/browser/src/activity/fixtures/notion-users.json")
+                include_str!("../fixtures/notion-users.json")
             }
             "notion-me" => {
-                include_str!("../../../../apps/browser/src/activity/fixtures/notion-me.json")
+                include_str!("../fixtures/notion-me.json")
             }
-            "confluence-search" => include_str!(
-                "../../../../apps/browser/src/activity/fixtures/confluence-search.json"
-            ),
-            _ => include_str!("../../../../apps/browser/src/activity/fixtures/drive-files.json"),
+            "confluence-search" => include_str!("../fixtures/confluence-search.json"),
+            _ => include_str!("../fixtures/drive-files.json"),
         };
         serde_json::from_str(text).unwrap()
     }

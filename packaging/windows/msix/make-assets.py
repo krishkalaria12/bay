@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ICONS = HERE.parents[2] / 'apps/browser/macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset'
+ICONS = HERE.parents[2] / 'packaging/macos/Assets.xcassets/AppIcon.appiconset'
 OUTPUT = HERE / 'Assets'
 SCALES = (100, 125, 150, 200, 400)
 # Logo name, its size at 100%, and how much of the shorter side the icon fills.

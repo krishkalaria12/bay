@@ -71,8 +71,8 @@ def main():
     parser.add_argument("--skip-web-build", action="store_true", help="stage an existing web export")
     parser.add_argument("--cli-directory", type=pathlib.Path, help="reuse a verified CLI bundle instead of compiling it")
     parser.add_argument("--cli-version", help="CLI version, default: apps/cli/package.json")
-    parser.add_argument("--runtime", choices=fetch.engine.RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "webui",
-                        help="the engine's desktop runtime (default: $BAY_DESKTOP_RUNTIME, else webui); gpui stages no web UI")
+    parser.add_argument("--runtime", choices=fetch.engine.RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "gpui",
+                        help="the engine's desktop runtime (default: $BAY_DESKTOP_RUNTIME, else gpui)")
     args = parser.parse_args()
     if args.verify:
         web_artifacts.verify_manifest(args.verify.resolve())

@@ -18,9 +18,9 @@ fn dots(dark: bool) -> Arc<Image> {
         images[usize::from(dark)]
             .get_or_insert_with(|| {
                 let bytes: &[u8] = if dark {
-                    include_bytes!("../../../../../apps/browser/assets/theme-dots-dark.png")
+                    include_bytes!("../../assets/theme-dots-dark.png")
                 } else {
-                    include_bytes!("../../../../../apps/browser/assets/theme-dots-light.png")
+                    include_bytes!("../../assets/theme-dots-light.png")
                 };
                 Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
             })

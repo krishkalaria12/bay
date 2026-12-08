@@ -15,11 +15,6 @@ name: Windows build from source
 on:
   workflow_dispatch:
     inputs:
-      runtime:
-        description: "Desktop runtime to build"
-        type: choice
-        options: [webui, gpui]
-        default: webui
       version:
         description: "Version, X.Y.Z (default 0.1.<run number>)"
         required: false
@@ -35,13 +30,13 @@ permissions:
   actions: read
 concurrency:
   # A test build replaces the one before it, but never cancels a release.
-  group: windows-build${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}${{ inputs.publish && '-release' || '' }}
+  group: windows-build-gpui${{ inputs.publish && '-release' || '' }}
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  BAY_DESKTOP_RUNTIME: ${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && 'gpui' || 'webui' }}
-  STATE_ARTIFACT: windows-engine-state-3${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}
-  ENGINE_ARTIFACT: windows-engine${{ (inputs.runtime == 'gpui' || startsWith(github.ref_name, 'windows-build-gpui-')) && '-gpui' || '' }}
+  BAY_DESKTOP_RUNTIME: gpui
+  STATE_ARTIFACT: windows-engine-state-4-gpui
+  ENGINE_ARTIFACT: windows-engine-gpui
 defaults:
   run:
     shell: pwsh

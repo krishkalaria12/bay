@@ -216,8 +216,7 @@ def sha256(path):
 def source_digest(platform="win", runtime="webui"):
     # The WebUI digest predates runtimes, so only GPUI adds its name.
     digest = hashlib.sha256(platform.encode() + b"\0" + (b"" if check_runtime(runtime) == "webui" else b"gpui\0"))
-    gpui_inputs = ("apps/browser/assets", "apps/browser/macos/Bay-macOS/Assets.xcassets",
-                   "apps/browser/src/components/site", "apps/browser/src/components/developer") if runtime == "gpui" else ()
+    gpui_inputs = ("packaging/macos/Assets.xcassets",) if runtime == "gpui" else ()
     for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                       "packages/adblock/include", "packages/adblock/src", "packages/rust",
                       "packages/mobile-core/crates/bay-core",
@@ -835,8 +834,8 @@ def main():
     parser.add_argument("--target", action="append", default=[])
     parser.add_argument("--ci-minutes", type=int,
                         help=f"build for free CI runners, stopping after this long with exit code {STOPPED_EXIT_CODE}")
-    parser.add_argument("--runtime", choices=RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "webui",
-                        help="desktop UI the browser runs (default: $BAY_DESKTOP_RUNTIME, else webui)")
+    parser.add_argument("--runtime", choices=RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "gpui",
+                        help="desktop UI the browser runs (default: $BAY_DESKTOP_RUNTIME, else gpui)")
     args = parser.parse_args()
     platform, runtime = args.platform, check_runtime(args.runtime)
     if args.command == "pin":

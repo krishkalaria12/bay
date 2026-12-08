@@ -38,7 +38,7 @@ jobs:
       # The Swift suites run on macOS (swift.yml); here, every JavaScript suite.
       - name: Tests
         run: |
-          pnpm turbo run test --filter=@bay/core --filter=@bay/browser --filter=@bay/mobile-pagescripts
+          pnpm turbo run test --filter=@bay/core --filter=@bay/mobile-pagescripts
           pnpm --filter @bay/sync exec node --test "src/**/*.test.ts"
           node --test "apps/android/scripts/*.test.ts"
       - name: Engine freshness checks
@@ -57,8 +57,6 @@ jobs:
       # Effect is the desktop and CLI apps': the shared packages, the other apps and the pure state code stay free of it.
       - name: Effect boundary
         run: node --test scripts/tests/test-effect-boundary.mjs
-      - name: React Compiler
-        run: pnpm compiler:check
       - name: Rust content blocker
         run: |
           cargo fmt --check --manifest-path packages/adblock/Cargo.toml

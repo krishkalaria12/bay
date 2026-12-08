@@ -40,7 +40,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", parent.display());
         println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     }
-    let selection = manifest.join("../../../apps/browser/src/components/site/selection.ts");
+    let selection = manifest.join("scripts/selection.ts");
     println!("cargo:rerun-if-changed={}", selection.display());
     let source = std::fs::read_to_string(&selection).expect("selection.ts");
     let out = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).to_owned();
@@ -58,9 +58,7 @@ fn main() {
             "json_viewer.js",
         ),
     ] {
-        let path = manifest
-            .join("../../../apps/browser/src/components/developer")
-            .join(file);
+        let path = manifest.join("scripts").join(file);
         println!("cargo:rerun-if-changed={}", path.display());
         let source = std::fs::read_to_string(path).expect("developer script");
         let marker = format!("const {name} = String.raw`");

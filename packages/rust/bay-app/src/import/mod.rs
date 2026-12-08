@@ -121,7 +121,7 @@ pub fn may_focus() -> bool {
 
 macro_rules! bundled {
     ($($id:literal),*) => {
-        &[$(($id, include_bytes!(concat!("../../../../../apps/browser/assets/browsers/", $id, ".png")))),*]
+        &[$(($id, include_bytes!(concat!("../../assets/browsers/", $id, ".png")))),*]
     };
 }
 
@@ -131,7 +131,7 @@ const BROWSER_ICONS: &[(&str, &[u8])] = bundled!(
     "vivaldi", "chromium", "helium", "island"
 );
 
-const APP_ICON: &[u8] = include_bytes!("../../../../../apps/browser/assets/app-icon.png");
+const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon.png");
 
 thread_local! {
     static ICONS: RefCell<HashMap<&'static str, Arc<Image>>> = RefCell::new(HashMap::new());

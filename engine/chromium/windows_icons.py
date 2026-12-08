@@ -7,7 +7,7 @@ import struct
 import zlib
 
 HERE = Path(__file__).resolve().parent
-ASSETS = HERE.parents[1] / "apps/browser/macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset"
+ASSETS = HERE.parents[1] / "packaging/macos/Assets.xcassets/AppIcon.appiconset"
 OUTPUT = HERE / "assets/windows/bay.ico"
 IMAGES = ((16, "icon_16x16_1x.png"), (32, "icon_32x32_1x.png"),
           (64, "icon_32x32_2x.png"), (128, "icon_128x128_1x.png"),

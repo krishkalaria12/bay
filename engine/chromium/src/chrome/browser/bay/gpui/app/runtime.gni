@@ -1,7 +1,5 @@
 # Copyright 2026 Bay. Apache-2.0.
 declare_args() {
-  # Run the shared GPUI desktop app in the Windows or Linux browser process
-  # instead of the WebUI shell (docs/gpui-windows-linux-plan.html). Set by
-  # `scripts/engine.py --runtime gpui`.
-  bay_gpui_runtime = false
+  # Run the shared GPUI desktop app in the Windows or Linux browser process.
+  bay_gpui_runtime = true
 }

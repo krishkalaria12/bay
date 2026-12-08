@@ -25,42 +25,42 @@ const VARIANTS: [(&str, &str, &[u8]); 6] = [
         "default",
         "Paper",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset/icon_512x512_1x.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512_1x.png"
         ),
     ),
     (
         "navy",
         "Navy",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIconNavy.imageset/navy.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIconNavy.imageset/navy.png"
         ),
     ),
     (
         "coral",
         "Coral",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIconCoral.imageset/coral.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIconCoral.imageset/coral.png"
         ),
     ),
     (
         "noir",
         "Noir",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIconNoir.imageset/noir.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIconNoir.imageset/noir.png"
         ),
     ),
     (
         "cobalt",
         "Cobalt",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIconCobalt.imageset/cobalt.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIconCobalt.imageset/cobalt.png"
         ),
     ),
     (
         "bridge",
         "Bridge",
         include_bytes!(
-            "../../../../../../apps/browser/macos/Bay-macOS/Assets.xcassets/AppIconBridge.imageset/bridge.png"
+            "../../../../../../packaging/macos/Assets.xcassets/AppIconBridge.imageset/bridge.png"
         ),
     ),
 ];
