@@ -3,6 +3,7 @@
 //! the engine's own OSCrypt) and only that crosses in: macOS gives its unlocked `v10` key, and any value the key
 //! doesn't open goes to the host's opener. A value no one opens is counted, not guessed at.
 
+use percent_encoding::percent_decode_str;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -481,22 +482,7 @@ pub fn chromium_autofill(
 }
 
 fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%'
-            && let Some(hex) = text.get(at + 1..at + 3)
-            && let Ok(byte) = u8::from_str_radix(hex, 16)
-        {
-            out.push(byte);
-            at += 3;
-            continue;
-        }
-        out.push(bytes[at]);
-        at += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    percent_decode_str(text).decode_utf8_lossy().into_owned()
 }
 
 /// `(https,example.com[,port])` as Chromium's top-level site (`https://example.com`; a schemeful site has no port).

@@ -11,6 +11,7 @@ name = "bay"
 path = "src/main.rs"
 
 [dependencies]
+percent-encoding = "2"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }

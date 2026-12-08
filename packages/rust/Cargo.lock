@@ -823,6 +823,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span",
  "oxc_transformer",
+ "percent-encoding",
  "rcgen",
  "regex",
  "reqwest",
@@ -921,9 +922,11 @@ name = "bay-import"
 version = "0.1.0"
 dependencies = [
  "aes 0.9.4",
+ "base64 0.22.1",
  "des",
  "getrandom 0.4.3",
  "hmac 0.13.0",
+ "percent-encoding",
  "regex",
  "rusqlite",
  "serde_json",
@@ -979,6 +982,7 @@ dependencies = [
  "ed25519-dalek",
  "indexmap 2.14.2",
  "libc",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",
@@ -993,6 +997,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "core-foundation",
+ "data-encoding",
  "libloading",
  "security-framework-sys",
  "serde_json",
@@ -1007,6 +1012,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "indexmap 2.14.2",
+ "percent-encoding",
  "serde",
  "serde_json",
  "serde_with",
@@ -1032,7 +1038,9 @@ name = "bay-sync"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "base64 0.22.1",
  "bip39",
+ "data-encoding",
  "getrandom 0.4.3",
  "hex",
  "hkdf 0.13.0",

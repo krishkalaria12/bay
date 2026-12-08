@@ -7,6 +7,7 @@ license.workspace = true
 description = "The desktop app's state: its model and the documents it saves, read and written as the React Native app does."
 
 [dependencies]
+percent-encoding = "2"
 indexmap = { version = "2", features = ["serde"] }
 serde.workspace = true
 # Settings and fields this build doesn't model keep their order, as the React Native app writes them.

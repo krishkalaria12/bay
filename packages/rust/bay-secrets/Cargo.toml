@@ -7,6 +7,7 @@ license.workspace = true
 description = "The desktop app's secrets: connected accounts and the sync key, in the platform's store (Keychain, Credential Manager, Secret Service) as Bay's other apps keep them, or in a test instance's data folder."
 
 [dependencies]
+data-encoding = "2"
 base64 = "0.22"
 serde_json.workspace = true
 sha2 = "0.10"

@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
+percent-encoding = "2"
 aes = "0.9"
 des = "0.9"
 getrandom = "0.4"

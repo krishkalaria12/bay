@@ -4,6 +4,7 @@
 //! Mirrors apps/cli/src/redact.ts. Rust writes whole lines, so a secret cannot straddle two writes as it can in
 //! JavaScript; `redact` masks every occurrence in a string instead.
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::sync::{OnceLock, RwLock};
 
 pub const MASK: &str = "***";
@@ -23,7 +24,7 @@ pub fn add_secret(secret: &str) {
     let mut secrets = secrets()
         .write()
         .expect("the secret list is never poisoned");
-    let encoded = percent_encode(secret);
+    let encoded = quote_token(secret);
 
     for value in [secret, encoded.as_str()] {
         if !secrets.iter().any(|known| known == value) {
@@ -63,37 +64,20 @@ fn redact_token_query(text: &str) -> String {
     token.replace_all(text, "${1}***").into_owned()
 }
 
-fn percent_encode(text: &str) -> String {
-    const KEEP: &[u8] = b"-_.!~*'()";
-    let mut out = String::with_capacity(text.len());
-
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || KEEP.contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push_str(&format!("{byte:02X}"));
-        }
-    }
-
-    out
-}
-
 /// `encodeURIComponent`, as the bay command quotes a token into a URL.
 pub fn quote_token(token: &str) -> String {
-    const KEEP: &[u8] = b"-_.!~*'()";
-    let mut out = String::with_capacity(token.len());
-
-    for byte in token.bytes() {
-        if byte.is_ascii_alphanumeric() || KEEP.contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push_str(&format!("{byte:02X}"));
-        }
-    }
-
-    out
+    /// What `encodeURIComponent` leaves as it is besides letters and digits.
+    const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'!')
+        .remove(b'~')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+    utf8_percent_encode(token, COMPONENT).to_string()
 }
 
 #[cfg(test)]

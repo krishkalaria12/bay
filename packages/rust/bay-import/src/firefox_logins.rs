@@ -2,6 +2,7 @@
 //! when none is set), decrypts each field of logins.json. The same steps as NSS's softoken (sftkdb_passwordToKey,
 //! PBES2 or the legacy SHA-1/3DES PBE), so no installed Firefox library is needed on any desktop.
 
+use base64::Engine;
 use std::path::Path;
 
 use aes::Aes256;
@@ -322,23 +323,8 @@ pub fn firefox_master_key(key4: &Path, primary_password: &str) -> Result<Vec<u8>
 }
 
 fn base64(text: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut buffer, mut bits) = (0u32, 0u32);
-    for byte in text.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
-        if byte == b'=' {
-            break;
-        }
-        let index = ALPHABET.iter().position(|c| *c == byte)? as u32;
-        buffer = buffer << 6 | index;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
+    let text: String = text.split_whitespace().collect();
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 /// One encrypted logins.json field, or `None` when it doesn't open.

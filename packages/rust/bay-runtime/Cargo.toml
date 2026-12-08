@@ -7,6 +7,7 @@ license.workspace = true
 description = "What the desktop app's store asks of the engine and the windows, and what their reports change in it: windows to open and close, pages to mount and load, page events, saving. No GPUI and no engine here: the app runs the plans this crate makes."
 
 [dependencies]
+percent-encoding = "2"
 bay-core = { path = "../../mobile-core/crates/bay-core" }
 bay-state = { path = "../bay-state" }
 bay-switches.workspace = true
