@@ -14,44 +14,8 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
           args:(nullable NSDictionary<NSString *, id> *)args
     completion:(NNCoreResult)completion NS_SWIFT_NAME(call(_:profile:args:completion:));
 
-// Passwords (nn_passwords_*).
-+ (void)listPasswords:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(listPasswords(profile:completion:));
-+ (void)unlockPasswords:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(unlockPasswords(profile:completion:));
-+ (void)password:(NSString *)profile origin:(NSString *)origin username:(NSString *)username completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(password(profile:origin:username:completion:));
-+ (void)savePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username password:(NSString *)password
-          completion:(NNCoreResult)completion NS_SWIFT_NAME(savePassword(profile:origin:username:password:completion:));
-+ (void)updatePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username
-           newUsername:(nullable NSString *)newUsername newPassword:(nullable NSString *)newPassword completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(updatePassword(profile:origin:username:newUsername:newPassword:completion:));
-+ (void)deletePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(deletePassword(profile:origin:username:completion:));
-+ (void)neverSaveOrigins:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(neverSaveOrigins(profile:completion:));
-+ (void)allowSaving:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(allowSaving(profile:origin:completion:));
 + (void)exportPasswords:(NSString *)profile path:(nullable NSString *)path completion:(NNCoreResult)completion
     NS_SWIFT_NAME(exportPasswords(profile:path:completion:));
-
-// Chrome's own preferences the settings panes switch (credentials_enable_service, autofill.*).
-+ (BOOL)boolPreference:(NSString *)name profile:(NSString *)profile NS_SWIFT_NAME(boolPreference(_:profile:));
-+ (void)setBoolPreference:(NSString *)name value:(BOOL)value profile:(NSString *)profile NS_SWIFT_NAME(setBoolPreference(_:value:profile:));
-
-// Autofill (nn_autofill_*).
-+ (void)addresses:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(addresses(profile:completion:));
-+ (void)saveAddress:(NSDictionary<NSString *, id> *)address profile:(NSString *)profile completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(saveAddress(_:profile:completion:));
-+ (void)cards:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(cards(profile:completion:));
-+ (void)saveCard:(NSDictionary<NSString *, id> *)card number:(nullable NSString *)number profile:(NSString *)profile
-      completion:(NNCoreResult)completion NS_SWIFT_NAME(saveCard(_:number:profile:completion:));
-+ (void)deleteAutofillEntry:(NSString *)entryId profile:(NSString *)profile completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(deleteAutofillEntry(_:profile:completion:));
-+ (void)revealCardNumber:(NSString *)cardId profile:(NSString *)profile completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(revealCardNumber(_:profile:completion:));
-
-// Zoom (nn_zoom_*), as zoom factors by host.
-+ (void)zoomLevels:(NSString *)profile completion:(void (^)(NSDictionary<NSString *, NSNumber *> *levels))completion
-    NS_SWIFT_NAME(zoomLevels(profile:completion:));
-+ (void)setZoom:(double)zoom profile:(NSString *)profile host:(NSString *)host NS_SWIFT_NAME(setZoom(_:profile:host:));
 
 // Extensions (nn_extensions_*, nn_search_engines_list).
 @property(class, nonatomic, copy, nullable) void (^extensionsHandler)(NSString *name, NSDictionary<NSString *, id> *payload);
@@ -59,9 +23,6 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
 + (NSDictionary<NSString *, id> *)inspectUnpacked:(NSString *)path;
 + (void)installExtension:(NSString *)path profile:(NSString *)profile completion:(NNCoreResult)completion
     NS_SWIFT_NAME(installExtension(path:profile:completion:));
-// A .crx file, as one dropped on chrome://extensions: the app's install prompt, then Chrome's "added" bubble.
-+ (void)installCrx:(NSString *)path profile:(NSString *)profile completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(installCrx(path:profile:completion:));
 + (void)setExtension:(NSString *)extensionId enabled:(BOOL)enabled profile:(NSString *)profile completion:(NNCoreResult)completion
     NS_SWIFT_NAME(setExtension(_:enabled:profile:completion:));
 + (void)uninstallExtension:(NSString *)extensionId profile:(NSString *)profile completion:(NNCoreResult)completion
@@ -75,28 +36,13 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
 // Downloads (nn_downloads_*): the app's Download dictionaries; every change goes to the handler.
 @property(class, nonatomic, copy, nullable) void (^downloadsHandler)(NSDictionary<NSString *, id> *download);
 + (void)watchDownloads:(NSString *)profile NS_SWIFT_NAME(watchDownloads(profile:));
-+ (void)downloadCommand:(NSString *)command id:(NSString *)downloadId NS_SWIFT_NAME(downloadCommand(_:id:));
 
 // Site settings (nn_site_settings_*, nn_site_data_clear).
 + (void)siteSettings:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion
     NS_SWIFT_NAME(siteSettings(profile:origin:completion:));
-+ (void)setSiteSetting:(NSString *)value profile:(NSString *)profile origin:(NSString *)origin type:(NSString *)type
-    NS_SWIFT_NAME(setSiteSetting(_:profile:origin:type:));
-+ (void)siteSettingsOrigins:(NSString *)profile completion:(void (^)(NSArray<NSString *> *origins))completion
-    NS_SWIFT_NAME(siteSettingsOrigins(profile:completion:));
-+ (void)resetSiteSettings:(NSString *)profile origin:(NSString *)origin NS_SWIFT_NAME(resetSiteSettings(profile:origin:));
 + (void)clearSiteData:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion
     NS_SWIFT_NAME(clearSiteData(profile:origin:completion:));
 
-// External apps' "always allow" choices (nn_external_apps_*).
-+ (void)externalAppAllowances:(NSString *)profile completion:(void (^)(NSArray *allowances))completion
-    NS_SWIFT_NAME(externalAppAllowances(profile:completion:));
-+ (void)removeExternalAppAllowance:(NSString *)profile origin:(NSString *)origin scheme:(NSString *)scheme
-    NS_SWIFT_NAME(removeExternalAppAllowance(profile:origin:scheme:));
-
-// Process-wide: the task manager and the component updater (nn_tasks_*, nn_components_list).
-+ (void)tasks:(void (^)(NSArray *tasks))completion NS_SWIFT_NAME(tasks(_:));
-+ (void)killTask:(long long)taskId completion:(void (^)(BOOL killed))completion NS_SWIFT_NAME(killTask(_:completion:));
 + (void)components:(void (^)(NSArray *components))completion NS_SWIFT_NAME(components(_:));
 
 // Browsing data (nn_browsing_data_clear and Chrome's remover).
@@ -132,28 +78,11 @@ extern NSNotificationName const NNCoreContentBlockerChangedNotification;
 // Visit Anyway on a page the blocker stops: for this run of the app, or kept (remember). The site's requests are still
 // filtered. Not allowed ends both, for the host and whatever covers it.
 + (void)setPageAllowed:(BOOL)allowed onHost:(NSString *)host remember:(BOOL)remember completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setPageAllowed(_:host:remember:completion:));
-// Tests: the next change fails (and changes nothing).
-+ (void)devFailNextMessage;
-// Tests: the next engine build goes into force `ms` later.
-+ (void)devDelayNextLoad:(double)ms;
-@end
-
-// Remote kill switches (bay-switches, packages/rust/bay-switches): which switches in Bay's signed feed apply to this
-// platform and release, as bay_switches_check's JSON ({"ok":true,"issued":N,"switches":[…]} or {"ok":false,"error":…}).
-@interface NNCoreSwitches : NSObject
-+ (NSString *)check:(NSString *)feed
-          signature:(NSString *)signature
-            version:(NSString *)version
-                now:(int64_t)now
-         lastIssued:(int64_t)lastIssued NS_SWIFT_NAME(check(feed:signature:version:now:lastIssued:));
 @end
 
 // Plugins (bay-plugins, packages/rust/bay-plugins): the plugins folder, and the files a plugin's sandbox may read
-// (PluginsModule.swift). JSON as bay_plugins_list and bay_plugins_install answer it.
+// (PluginsModule.swift).
 @interface NNCorePlugins : NSObject
-+ (NSString *)listIn:(NSString *)root NS_SWIFT_NAME(list(root:));
-+ (NSString *)install:(NSString *)source into:(NSString *)root NS_SWIFT_NAME(install(source:root:));
-+ (BOOL)remove:(NSString *)pluginId from:(NSString *)root NS_SWIFT_NAME(remove(id:root:));
 // {"data": NSData, "mime": NSString}, or nil for a file the sandbox may not read.
 + (nullable NSDictionary<NSString *, id> *)file:(NSString *)path
                                        ofPlugin:(NSString *)pluginId

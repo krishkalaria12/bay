@@ -21,34 +21,6 @@ NSString *JSON(NSDictionary *value) {
   return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 
-// The origin the engine keys logins by (scheme://host[:port]), as packages/cefPatches's OriginOf.
-NSString *OriginOf(NSString *url) {
-  NSURLComponents *c = [NSURLComponents componentsWithString:url ?: @""];
-  if (!c.scheme.length || !c.host.length) return url ?: @"";
-  return c.port ? [NSString stringWithFormat:@"%@://%@:%@", c.scheme, c.host, c.port] : [NSString stringWithFormat:@"%@://%@", c.scheme, c.host];
-}
-
-NSDictionary *Login(NSString *origin, NSString *username) {
-  return @{@"origin" : OriginOf(origin), @"username" : username ?: @""};
-}
-
-// The app's created/modified fields, which Chrome's settings never filled either.
-NNCoreResult Dated(NSString *key, NNCoreResult completion) {
-  return ^(NSDictionary *result) {
-    NSArray *list = result[key];
-    if (![list isKindOfClass:NSArray.class]) return completion(result);
-    NSMutableArray *dated = [NSMutableArray array];
-    for (NSDictionary *entry in list) {
-      if (![entry isKindOfClass:NSDictionary.class]) continue;
-      NSMutableDictionary *item = [entry mutableCopy];
-      item[@"created"] = @0;
-      item[@"modified"] = @0;
-      [dated addObject:item];
-    }
-    completion(@{key : dated});
-  };
-}
-
 void (^gExtensionsHandler)(NSString *, NSDictionary *);
 
 void Changed(NSString *profile, NSString *extensionId, NSString *event) {
@@ -81,52 +53,6 @@ NSString *StoreFolder(NSString *profile, NSString *extensionId, id version) {
 
 // MARK: Passwords
 
-+ (void)listPasswords:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_list" profile:profile args:nil completion:^(NSDictionary *result) {
-    NSArray *list = result[@"passwords"];
-    if (![list isKindOfClass:NSArray.class]) return completion(result);
-    NSMutableArray *passwords = [NSMutableArray array];
-    for (NSDictionary *entry in list)
-      [passwords addObject:@{@"origin" : entry[@"origin"] ?: @"", @"username" : entry[@"username"] ?: @"", @"created" : @0, @"modified" : @0}];
-    completion(@{@"passwords" : passwords});
-  }];
-}
-
-+ (void)unlockPasswords:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_unlock" profile:profile args:nil completion:completion];
-}
-
-+ (void)password:(NSString *)profile origin:(NSString *)origin username:(NSString *)username completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_reveal" profile:profile args:Login(origin, username) completion:completion];
-}
-
-+ (void)savePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username password:(NSString *)password
-          completion:(NNCoreResult)completion {
-  NSMutableDictionary *args = [Login(origin, username) mutableCopy];
-  args[@"password"] = password ?: @"";
-  [self call:@"nn_passwords_add" profile:profile args:args completion:completion];
-}
-
-+ (void)updatePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username
-           newUsername:(NSString *)newUsername newPassword:(NSString *)newPassword completion:(NNCoreResult)completion {
-  NSMutableDictionary *args = [Login(origin, username) mutableCopy];
-  if (newUsername) args[@"newUsername"] = newUsername;
-  if (newPassword) args[@"newPassword"] = newPassword;
-  [self call:@"nn_passwords_update" profile:profile args:args completion:completion];
-}
-
-+ (void)deletePassword:(NSString *)profile origin:(NSString *)origin username:(NSString *)username completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_remove" profile:profile args:Login(origin, username) completion:completion];
-}
-
-+ (void)neverSaveOrigins:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_exceptions" profile:profile args:nil completion:completion];
-}
-
-+ (void)allowSaving:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion {
-  [self call:@"nn_passwords_allow" profile:profile args:@{@"origin" : OriginOf(origin)} completion:completion];
-}
-
 + (void)exportPasswords:(NSString *)profile path:(NSString *)path completion:(NNCoreResult)completion {
   void (^run)(NSString *) = ^(NSString *target) {
     if (!target) return completion(@{@"status" : @"cancelled"});
@@ -144,73 +70,6 @@ NSString *StoreFolder(NSString *profile, NSString *extensionId, id version) {
   panel.canCreateDirectories = YES;
   panel.message = @"Anyone who can open this file can read your passwords.";
   [panel beginWithCompletionHandler:^(NSModalResponse response) { run(response == NSModalResponseOK ? panel.URL.path : nil); }];
-}
-
-// MARK: Preferences
-
-+ (BOOL)boolPreference:(NSString *)name profile:(NSString *)profile {
-  NNCoreProfile *p = nncore_host::LoadedProfile(nncore_host::IsIncognito(profile) ? @"" : profile);
-  if (![p respondsToSelector:@selector(boolPreference:)]) return YES;
-  NSNumber *value = [p boolPreference:name];
-  return value ? value.boolValue : YES;
-}
-
-+ (void)setBoolPreference:(NSString *)name value:(BOOL)value profile:(NSString *)profile {
-  NNCoreProfile *p = nncore_host::LoadedProfile(nncore_host::IsIncognito(profile) ? @"" : profile);
-  if ([p respondsToSelector:@selector(setBoolPreference:value:)]) [p setBoolPreference:name value:value];
-}
-
-// MARK: Autofill
-
-+ (void)addresses:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_autofill_addresses" profile:profile args:nil completion:Dated(@"addresses", completion)];
-}
-
-+ (void)saveAddress:(NSDictionary *)address profile:(NSString *)profile completion:(NNCoreResult)completion {
-  NSMutableDictionary *fields = [NSMutableDictionary dictionary];
-  for (NSString *key in address)
-    if ([address[key] isKindOfClass:NSString.class] || [address[key] isKindOfClass:NSNumber.class]) fields[key] = [address[key] description];
-  [self call:@"nn_autofill_save_address" profile:profile args:@{@"address" : fields} completion:completion];
-}
-
-+ (void)cards:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_autofill_cards" profile:profile args:nil completion:Dated(@"cards", completion)];
-}
-
-+ (void)saveCard:(NSDictionary *)card number:(NSString *)number profile:(NSString *)profile completion:(NNCoreResult)completion {
-  NSMutableDictionary *args = [NSMutableDictionary dictionaryWithObject:card ?: @{} forKey:@"card"];
-  if (number) args[@"number"] = number;
-  [self call:@"nn_autofill_save_card" profile:profile args:args completion:completion];
-}
-
-+ (void)deleteAutofillEntry:(NSString *)entryId profile:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_autofill_remove" profile:profile args:@{@"id" : entryId ?: @""} completion:completion];
-}
-
-+ (void)revealCardNumber:(NSString *)cardId profile:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_autofill_card_number" profile:profile args:@{@"id" : cardId ?: @""} completion:^(NSDictionary *result) {
-    completion([result[@"number"] isKindOfClass:NSString.class] ? @{@"number" : result[@"number"]} : @{});
-  }];
-}
-
-// MARK: Zoom
-
-+ (void)zoomLevels:(NSString *)profile completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion {
-  // A private window's zoom levels are its own and go with it.
-  if (nncore_host::IsIncognito(profile)) return completion(@{});
-  [self call:@"nn_zoom_list" profile:profile args:nil completion:^(NSDictionary *result) {
-    NSMutableDictionary *levels = [NSMutableDictionary dictionary];
-    NSDictionary *hosts = [result[@"levels"] isKindOfClass:NSDictionary.class] ? result[@"levels"] : @{};
-    for (NSString *host in hosts) levels[host] = @(round(pow(1.2, [hosts[host] doubleValue]) * 100) / 100);
-    completion(levels);
-  }];
-}
-
-+ (void)setZoom:(double)zoom profile:(NSString *)profile host:(NSString *)host {
-  host = host.lowercaseString;
-  if (!host.length || zoom <= 0) return;
-  const double level = fabs(zoom - 1) < 1e-6 ? 0 : log(zoom) / log(1.2);
-  [self call:@"nn_zoom_set" profile:profile args:@{@"host" : host, @"level" : @(level)} completion:^(NSDictionary *) {}];
 }
 
 // MARK: Extensions
@@ -267,13 +126,6 @@ NSString *StoreFolder(NSString *profile, NSString *extensionId, id version) {
 
 + (void)installExtension:(NSString *)path profile:(NSString *)profile completion:(NNCoreResult)completion {
   [self call:@"nn_extensions_install" profile:profile args:@{@"path" : path ?: @""} completion:^(NSDictionary *result) {
-    if ([result[@"id"] isKindOfClass:NSString.class]) Changed(profile, result[@"id"], @"installed");
-    completion(result);
-  }];
-}
-
-+ (void)installCrx:(NSString *)path profile:(NSString *)profile completion:(NNCoreResult)completion {
-  [self call:@"nn_extensions_install_crx" profile:profile args:@{@"path" : path ?: @""} completion:^(NSDictionary *result) {
     if ([result[@"id"] isKindOfClass:NSString.class]) Changed(profile, result[@"id"], @"installed");
     completion(result);
   }];
@@ -347,12 +199,6 @@ NSMutableDictionary<NSString *, NSString *> *DownloadProfiles() {
   }];
 }
 
-+ (void)downloadCommand:(NSString *)command id:(NSString *)downloadId {
-  NSString *profile = DownloadProfiles()[downloadId ?: @""] ?: @"";
-  [self call:[@"nn_downloads_" stringByAppendingString:command] profile:profile args:@{@"id" : downloadId ?: @""}
-      completion:^(NSDictionary *) {}];
-}
-
 // MARK: Site settings
 
 + (void)siteSettings:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion {
@@ -361,67 +207,13 @@ NSMutableDictionary<NSString *, NSString *> *DownloadProfiles() {
   }];
 }
 
-+ (void)setSiteSetting:(NSString *)value profile:(NSString *)profile origin:(NSString *)origin type:(NSString *)type {
-  [self call:@"nn_site_settings_set" profile:profile args:@{@"origin" : origin ?: @"", @"type" : type ?: @"", @"value" : value ?: @""}
-      completion:^(NSDictionary *) {}];
-}
-
-+ (void)siteSettingsOrigins:(NSString *)profile completion:(void (^)(NSArray<NSString *> *))completion {
-  [self call:@"nn_site_settings_origins" profile:profile args:nil completion:^(NSDictionary *result) {
-    completion([result[@"origins"] isKindOfClass:NSArray.class] ? result[@"origins"] : @[]);
-  }];
-}
-
-+ (void)resetSiteSettings:(NSString *)profile origin:(NSString *)origin {
-  [self call:@"nn_site_settings_reset" profile:profile args:@{@"origin" : origin ?: @""} completion:^(NSDictionary *) {}];
-}
-
 + (void)clearSiteData:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion {
   [self call:@"nn_site_data_clear" profile:profile args:@{@"origin" : origin ?: @""} completion:^(NSDictionary *result) {
     completion(result[@"error"] ? @{@"cookies" : @NO, @"storage" : @NO} : result);
   }];
 }
 
-// MARK: External apps
-
-+ (void)externalAppAllowances:(NSString *)profile completion:(void (^)(NSArray *))completion {
-  [self call:@"nn_external_apps_allowances" profile:profile args:nil completion:^(NSDictionary *result) {
-    completion([result[@"allowances"] isKindOfClass:NSArray.class] ? result[@"allowances"] : @[]);
-  }];
-}
-
-+ (void)removeExternalAppAllowance:(NSString *)profile origin:(NSString *)origin scheme:(NSString *)scheme {
-  [self call:@"nn_external_apps_remove" profile:profile args:@{@"origin" : origin ?: @"", @"scheme" : scheme ?: @""}
-      completion:^(NSDictionary *) {}];
-}
-
 // MARK: Tasks and components
-
-+ (void)tasks:(void (^)(NSArray *))completion {
-  [self call:@"nn_tasks_list" profile:@"" args:nil completion:^(NSDictionary *result) {
-    NSMutableArray *tasks = [NSMutableArray array];
-    for (NSDictionary *task in [result[@"tasks"] isKindOfClass:NSArray.class] ? result[@"tasks"] : @[]) {
-      if (![task isKindOfClass:NSDictionary.class]) continue;
-      NSMutableDictionary *t = [task mutableCopy];
-      // The app's browser ids for Chrome's tab ids.
-      NSMutableArray *browserIds = [NSMutableArray array];
-      for (NSNumber *tabId in [task[@"tabIds"] isKindOfClass:NSArray.class] ? task[@"tabIds"] : @[])
-        for (NNCoreWindowController *c in NNCoreWindowController.all)
-          for (NNCoreProfile *p in nncore_host::LoadedProfiles())
-            for (NNCoreTab *tab in [c.coreWindow tabsForProfile:p])
-              if (tab.tabId == tabId.intValue) [browserIds addObject:@(nncore_host::BrowserId(tab))];
-      t[@"browserIds"] = browserIds;
-      [tasks addObject:t];
-    }
-    completion(tasks);
-  }];
-}
-
-+ (void)killTask:(long long)taskId completion:(void (^)(BOOL))completion {
-  [self call:@"nn_tasks_kill" profile:@"" args:@{@"id" : @(taskId)} completion:^(NSDictionary *result) {
-    completion([result[@"ok"] boolValue]);
-  }];
-}
 
 + (void)components:(void (^)(NSArray *))completion {
   [self call:@"nn_components_list" profile:@"" args:nil completion:^(NSDictionary *result) {
