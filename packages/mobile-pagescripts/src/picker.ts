@@ -1,4 +1,4 @@
-import { SELECTOR_FOR } from "@bay/core/src/selectorFor.ts";
+import { SELECTOR_FOR } from "./selectorFor.ts";
 import { withArgs } from "./args.ts";
 
 // Hide elements: while editing, a tap on the page picks the element under it instead of acting; it's outlined, and the

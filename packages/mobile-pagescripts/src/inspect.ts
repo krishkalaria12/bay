@@ -1,4 +1,4 @@
-import { ELEMENT_INFO } from "@bay/core/src/elementInfo.ts";
+import { ELEMENT_INFO } from "./elementInfo.ts";
 
 // Inspect: the picker (picker.ts) selects an element; this reads what it is with the code desktop's Developer Mode
 // inspector uses, and which font renders its text.

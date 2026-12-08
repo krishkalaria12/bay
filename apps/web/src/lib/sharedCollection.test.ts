@@ -8,11 +8,11 @@ import {
   sharedCollectionToken,
   sharedCollectionUrl,
   sharedLinkCount,
+  type JsonValue,
   type SharedCollection,
   type SharedItem,
   type SharedLink,
 } from "./sharedCollection.ts";
-import type { JsonValue } from "./json.ts";
 
 // Some malformed fixtures carry an explicit undefined field, so cases also allow it.
 type RawValue = JsonValue | undefined;

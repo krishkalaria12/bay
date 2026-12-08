@@ -1,7 +1,84 @@
 import LZString from "lz-string";
 import * as v from "valibot";
-import { punycodeDecode } from "./idn.ts";
-import { isJsonObject, type JsonObject, type JsonValue } from "./json.ts";
+
+/** A value read back from JSON: the only shapes `JSON.parse` can produce. */
+export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+
+export interface JsonObject {
+  [key: string]: JsonValue;
+}
+
+/** Plain objects only: arrays and the other object kinds are not JSON objects. */
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return v.is(v.object({}), value) && !Array.isArray(value);
+}
+
+// MARK: Punycode (RFC 3492)
+
+const BASE = 36;
+const T_MIN = 1;
+const T_MAX = 26;
+const SKEW = 38;
+const DAMP = 700;
+const INITIAL_BIAS = 72;
+const INITIAL_N = 128;
+const MAX_CODE_POINT = 0x10ffff;
+
+function adapt(delta: number, points: number, first: boolean): number {
+  delta = first ? Math.floor(delta / DAMP) : delta >> 1;
+  delta += Math.floor(delta / points);
+  let k = 0;
+
+  for (; delta > ((BASE - T_MIN) * T_MAX) >> 1; k += BASE) delta = Math.floor(delta / (BASE - T_MIN));
+
+  return k + Math.floor(((BASE - T_MIN + 1) * delta) / (delta + SKEW));
+}
+
+const digitValue = (c: number) => (c >= 0x30 && c <= 0x39 ? c - 22 : c >= 0x41 && c <= 0x5a ? c - 0x41 : c >= 0x61 && c <= 0x7a ? c - 0x61 : BASE);
+
+function punycodeDecode(input: string): string | null {
+  const output: number[] = [];
+  const delimiter = input.lastIndexOf("-");
+
+  for (let j = 0; j < Math.max(delimiter, 0); j++) {
+    const c = input.charCodeAt(j);
+
+    if (c >= 0x80) return null;
+    output.push(c);
+  }
+
+  let n = INITIAL_N;
+  let bias = INITIAL_BIAS;
+  let i = 0;
+
+  for (let index = delimiter > 0 ? delimiter + 1 : 0; index < input.length;) {
+    const oldI = i;
+
+    for (let w = 1, k = BASE; ; k += BASE) {
+      if (index >= input.length) return null;
+      const digit = digitValue(input.charCodeAt(index++));
+
+      if (digit >= BASE || digit > Math.floor((MAX_CODE_POINT - i) / w)) return null;
+      i += digit * w;
+      const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
+
+      if (digit < t) break;
+      w *= BASE - t;
+    }
+
+    const points = output.length + 1;
+    bias = adapt(i - oldI, points, oldI === 0);
+    n += Math.floor(i / points);
+    i %= points;
+
+    if (n > MAX_CODE_POINT || (n >= 0xd800 && n <= 0xdfff)) return null;
+    output.splice(i++, 0, n);
+  }
+
+  return String.fromCodePoint(...output);
+}
+
+// MARK: Shared collection codec
 
 export type SharedLink = { kind: "link"; title: string; url: string };
 

@@ -139,8 +139,7 @@ jobs:
           for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do
             bash -n "$script"
           done
-          pnpm turbo run test --filter=@bay/core
-          pnpm --filter @bay/sync exec node --test "src/**/*.test.ts"
+          pnpm turbo run test --filter=@bay/mobile-pagescripts
 
   # The archive, signed ad hoc: no secrets here, so no dependency code runs next to the keys.
   build:
