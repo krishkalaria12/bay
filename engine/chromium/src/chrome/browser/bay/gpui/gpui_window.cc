@@ -738,9 +738,9 @@ void HostWindow::ShowSystemMenu(float x, float y) {
     kKeepOnTop = 4,
     kClose = 5,
   };
-  class Delegate final : public ui::SimpleMenuModel::Delegate {
+  class SystemMenuDelegate final : public ui::SimpleMenuModel::Delegate {
    public:
-    explicit Delegate(base::WeakPtr<HostWindow> window)
+    explicit SystemMenuDelegate(base::WeakPtr<HostWindow> window)
         : window_(std::move(window)) {}
     bool IsCommandIdChecked(int id) const override {
       return id == kKeepOnTop && window_ && window_->widget_ &&
@@ -789,15 +789,18 @@ void HostWindow::ShowSystemMenu(float x, float y) {
    private:
     base::WeakPtr<HostWindow> window_;
   };
-  struct OwnedModel final : public ui::SimpleMenuModel {
-    explicit OwnedModel(std::unique_ptr<Delegate> delegate)
-        : ui::SimpleMenuModel(delegate.get()),
-          owned_delegate(std::move(delegate)) {}
-    ~OwnedModel() override { set_delegate(nullptr); }
-    std::unique_ptr<Delegate> owned_delegate;
+  // The delegate lives in a base listed before the model, so the model is
+  // destroyed first and never holds a dangling delegate.
+  struct DelegateHolder {
+    std::unique_ptr<SystemMenuDelegate> owned_delegate;
+  };
+  struct OwnedModel final : private DelegateHolder, public ui::SimpleMenuModel {
+    explicit OwnedModel(std::unique_ptr<SystemMenuDelegate> delegate)
+        : DelegateHolder{std::move(delegate)},
+          ui::SimpleMenuModel(owned_delegate.get()) {}
   };
   auto model =
-      std::make_unique<OwnedModel>(std::make_unique<Delegate>(weak_factory_.GetWeakPtr()));
+      std::make_unique<OwnedModel>(std::make_unique<SystemMenuDelegate>(weak_factory_.GetWeakPtr()));
   model->AddItem(kRestore, u"Restore");
   model->AddItem(kMinimize, u"Minimize");
   model->AddItem(kMaximize, u"Maximize");
