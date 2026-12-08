@@ -54,10 +54,6 @@ pub(crate) fn route_window(chrome: &shell::ChromeWindow) -> bool {
 pub(crate) fn data_dir() -> Option<bay_state::DataDir> {
     bay_state::DataDir::from_host(engine::document_root(), None)
 }
-#[allow(dead_code)]
-pub(crate) fn development_data_dir() -> Option<std::path::PathBuf> {
-    None
-}
 pub(crate) fn open_file(path: &str) {
     shell::file_action(bay_engine::host::FileAction::Open, path);
 }
