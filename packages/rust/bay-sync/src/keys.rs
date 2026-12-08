@@ -241,4 +241,56 @@ pub(crate) mod tests {
         assert_eq!(sealed.len(), 4 + 12 + 1024 + 16);
         assert_eq!(keys.open(&sealed, "scope", &id).unwrap(), b"hello");
     }
+
+    #[test]
+    fn seeded_sealed_files_roundtrip_and_bind_their_payload_scope_and_name() {
+        const SEED: u64 = 0x5ea1_2026_1208;
+        let mut state = SEED;
+        let mut byte = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        };
+        for case in 0..32 {
+            let entropy = std::array::from_fn(|_| byte());
+            let nonce = std::array::from_fn(|_| byte());
+            let keys = SyncKeys::new(entropy);
+            let scope = keys.scope_tag(&format!("scope-{case}"));
+            let file_id = format!("file-{case}");
+            // Include both sides of the kilobyte padding boundaries.
+            let length: usize = [0, 1, 1019, 1020, 1021, 2044, 2045, 4096][case % 8];
+            let payload: Vec<u8> = (0..length).map(|_| byte()).collect();
+            let sealed = keys.seal_with_nonce(&payload, &scope, &file_id, &nonce);
+            assert_eq!(
+                keys.open(&sealed, &scope, &file_id),
+                Ok(payload),
+                "seed={SEED:#x} case={case}"
+            );
+            let padded = (4 + length).div_ceil(PADDING) * PADDING;
+            assert_eq!(
+                sealed.len(),
+                MAGIC.len() + NONCE + padded + TAG,
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                keys.open(&sealed, &format!("{scope}-other"), &file_id),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                keys.open(&sealed, &scope, &format!("{file_id}-other")),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case}"
+            );
+            let mut damaged = sealed;
+            let index = MAGIC.len() + (usize::from(byte()) % (damaged.len() - MAGIC.len()));
+            damaged[index] ^= 1 << (byte() % 8);
+            assert_eq!(
+                keys.open(&damaged, &scope, &file_id),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case} index={index}"
+            );
+        }
+    }
 }

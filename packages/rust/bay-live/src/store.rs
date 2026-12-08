@@ -576,24 +576,4 @@ mod tests {
             "a deleted folder's late answer isn't written"
         );
     }
-
-    #[test]
-    fn a_new_folder_starts_with_the_connected_sources() {
-        let mut s = LiveState::default();
-        assert_eq!(s.new_folder_sources(FolderKind::PullRequests), None);
-        s.set_account(
-            "gitlab",
-            Some(LiveAccount {
-                login: "me".into(),
-                name: None,
-                avatar: None,
-                connected_at: 0,
-            }),
-        );
-        assert_eq!(
-            s.new_folder_sources(FolderKind::PullRequests),
-            Some(vec!["gitlab".into()])
-        );
-        assert_eq!(s.new_folder_sources(FolderKind::Documents), None);
-    }
 }

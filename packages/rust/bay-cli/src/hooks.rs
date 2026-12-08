@@ -658,33 +658,9 @@ mod tests {
         assert!(hook_filter(Some("example.com")).is_err());
     }
 
-    #[test]
-    fn hook_input_sets_env_and_json_stdin() {
-        let input = hook_input(&Fired {
-            event: HookEvent::TabOpened,
-            tab_id: "A".to_owned(),
-            url: "https://a.example/".to_owned(),
-            title: "A".to_owned(),
-        });
-
-        assert_eq!(
-            input.env,
-            [
-                ("BAY_EVENT", "tab-opened".to_owned()),
-                ("BAY_TAB_ID", "A".to_owned()),
-                ("BAY_URL", "https://a.example/".to_owned()),
-                ("BAY_TITLE", "A".to_owned()),
-            ]
-        );
-        let parsed: Value = serde_json::from_str(&input.stdin).unwrap();
-        assert_eq!(
-            parsed,
-            json!({"event": "tab-opened", "tabId": "A", "url": "https://a.example/", "title": "A"})
-        );
-    }
-
     struct FakeBackend {
         sent: Mutex<Vec<(String, Option<String>)>>,
+        called: Notify,
         sender: Mutex<Option<mpsc::UnboundedSender<Value>>>,
         closed_flag: std::sync::atomic::AtomicBool,
         closed_notify: Notify,
@@ -695,11 +671,29 @@ mod tests {
         fn new() -> Arc<Self> {
             Arc::new(Self {
                 sent: Mutex::new(Vec::new()),
+                called: Notify::new(),
                 sender: Mutex::new(None),
                 closed_flag: std::sync::atomic::AtomicBool::new(false),
                 closed_notify: Notify::new(),
                 seq: AtomicUsize::new(0),
             })
+        }
+
+        async fn wait_for_call(&self, method: &str) -> Option<String> {
+            loop {
+                let notified = self.called.notified();
+                if let Some((_, session)) = self
+                    .sent
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(m, _)| m == method)
+                    .cloned()
+                {
+                    return session;
+                }
+                notified.await;
+            }
         }
 
         fn emit(&self, method: &str, params: Value, session_id: Option<&str>) {
@@ -743,6 +737,7 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
             let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
             self.sent.lock().unwrap().push((method.clone(), session));
+            self.called.notify_waiters();
 
             Box::pin(async move {
                 if method == "Target.attachToTarget" {
@@ -773,8 +768,7 @@ mod tests {
     #[tokio::test]
     async fn watch_hooks_runs_matching_events_until_closed() {
         let backend = FakeBackend::new();
-        let runs = Arc::new(Mutex::new(Vec::<String>::new()));
-        let runs_clone = Arc::clone(&runs);
+        let (run_tx, mut run_rx) = mpsc::unbounded_channel::<String>();
 
         let task = tokio::spawn({
             let backend = Arc::clone(&backend);
@@ -788,7 +782,7 @@ mod tests {
                         once: false,
                         parallel: 2,
                         spawn: Some(Arc::new(move |_cmd, input| {
-                            let runs = Arc::clone(&runs_clone);
+                            let run_tx = run_tx.clone();
                             Box::pin(async move {
                                 let url = input
                                     .env
@@ -796,7 +790,7 @@ mod tests {
                                     .find(|(k, _)| *k == "BAY_URL")
                                     .map(|(_, v)| v.clone())
                                     .unwrap();
-                                runs.lock().unwrap().push(url);
+                                let _ = run_tx.send(url);
                                 Ok(0)
                             })
                         })),
@@ -807,22 +801,22 @@ mod tests {
             }
         });
 
-        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-        backend.emit(
-            "Target.targetCreated",
-            info("A", "https://a.example/", "", "page"),
-            None,
-        );
+        backend.wait_for_call("Target.setDiscoverTargets").await;
         backend.emit(
             "Target.targetCreated",
             info("B", "https://b.other/", "", "page"),
             None,
         );
-        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        backend.emit(
+            "Target.targetCreated",
+            info("A", "https://a.example/", "", "page"),
+            None,
+        );
+        assert_eq!(run_rx.recv().await.as_deref(), Some("https://a.example/"));
         backend.close();
 
         assert_eq!(task.await.unwrap().unwrap(), WatchOutcome::ConnectionLost);
-        assert_eq!(*runs.lock().unwrap(), vec!["https://a.example/".to_owned()]);
+        assert!(run_rx.try_recv().is_err());
         let methods: Vec<String> = backend
             .sent
             .lock()
@@ -856,14 +850,9 @@ mod tests {
             }
         });
 
-        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         let session = backend
-            .sent
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(m, _)| m == "Page.enable")
-            .and_then(|(_, s)| s.clone())
+            .wait_for_call("Page.enable")
+            .await
             .expect("Page.enable should be sent");
         backend.emit("Page.loadEventFired", json!({}), Some(&session));
 

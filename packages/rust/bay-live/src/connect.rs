@@ -604,4 +604,35 @@ mod tests {
             LiveErrorKind::SignedOut
         );
     }
+
+    #[test]
+    fn seeded_device_polling_preserves_server_tokens_and_slows_default_retries() {
+        const SEED: u64 = 0x9011_2026_1208;
+        let mut state = SEED;
+        for case in 0..64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let interval = state % 3600;
+            assert_eq!(
+                read_poll(&serde_json::json!({"error": "slow_down"}), interval),
+                Poll::Wait(Some(interval + 5)),
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                read_poll(
+                    &serde_json::json!({"error": "authorization_pending"}),
+                    interval
+                ),
+                Poll::Wait(None),
+                "seed={SEED:#x} case={case}"
+            );
+            let token = format!("token-{state:x}");
+            assert_eq!(
+                read_poll(&serde_json::json!({"access_token": token}), interval),
+                Poll::Token(token),
+                "seed={SEED:#x} case={case}"
+            );
+        }
+    }
 }

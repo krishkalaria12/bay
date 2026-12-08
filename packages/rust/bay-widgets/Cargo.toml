@@ -18,7 +18,3 @@ unicode-segmentation = "1"
 
 [build-dependencies]
 cc = "1"
-
-[[test]]
-name = "menus"
-harness = false

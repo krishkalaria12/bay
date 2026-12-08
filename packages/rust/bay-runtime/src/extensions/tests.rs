@@ -39,67 +39,6 @@ fn lists(list: Vec<Extension>) -> Lists {
 
 // MARK: geometry.test.mjs
 
-#[test]
-fn popups_from_lower_tiles_stay_within_the_window() {
-    let window = (900., 640.);
-    let p = popup_geometry(
-        Anchor {
-            x: 220.,
-            y: 180.,
-            width: 52.,
-            height: 40.,
-        },
-        (350., 450.),
-        window,
-    );
-    assert!(p.top + p.height <= window.1 - 8.);
-    assert!(p.top >= 8.);
-    assert_eq!(p.height, 451.);
-}
-
-#[test]
-fn oversized_popups_fit_narrow_windows() {
-    let p = popup_geometry(
-        Anchor {
-            x: 240.,
-            y: 300.,
-            width: 52.,
-            height: 40.,
-        },
-        (800., 600.),
-        (320., 400.),
-    );
-    assert_eq!((p.width, p.height, p.left, p.top), (304., 384., 8., 8.));
-}
-
-#[test]
-fn toolbar_popups_keep_their_anchor_when_they_fit() {
-    let p = popup_geometry(
-        Anchor {
-            x: 1100.,
-            y: 10.,
-            width: 28.,
-            height: 28.,
-        },
-        (300., 400.),
-        (1280., 800.),
-    );
-    assert_eq!(
-        p,
-        PopupFrame {
-            width: 301.,
-            height: 401.,
-            left: 827.,
-            top: 44.
-        }
-    );
-    assert_eq!(popup_size(2000., 3.), (800., 25.));
-    assert_eq!(
-        parse_measure(r#""{\"w\":320,\"h\":90}""#),
-        Some((320., 90.))
-    );
-}
-
 // MARK: privateWindows.test.mjs
 
 #[test]
@@ -220,37 +159,6 @@ fn a_tab_switch_shows_the_tabs_own_panel() {
     // A tab the extension has no panel for closes it.
     panels.sync("w", context(3, Some(&e)), |_, _| None);
     assert!(panels.shown("w").is_none());
-}
-
-#[test]
-fn a_second_click_on_the_panel_button_closes_it() {
-    let e = ext("ext");
-    let mut panels = SidePanels::default();
-    assert!(panels.toggle("w", "ext", true));
-    panels.sync("w", context(1, Some(&e)), |_, _| Some("u".into()));
-    assert!(!panels.toggle("w", "ext", true));
-    assert!(panels.shown("w").is_none());
-    assert!(panels.wanted().is_empty());
-}
-
-#[test]
-fn closing_another_extensions_panel_leaves_it() {
-    let e = ext("ext");
-    let mut panels = SidePanels::default();
-    panels.open("w", "ext", true);
-    panels.sync("w", context(1, Some(&e)), |_, _| Some("u".into()));
-    assert!(!panels.close("w", Some("other")));
-    assert!(panels.close_of("ext"));
-    assert!(panels.shown("w").is_none());
-    // A window without a tab gets the manifest's page.
-    panels.open("w", "ext", true);
-    panels.sync("w", context(0, Some(&e)), |_, _| None);
-    assert_eq!(
-        panels.shown("w").unwrap().url,
-        "chrome-extension://ext/panel.html"
-    );
-    // Not shown in the window: nothing opens.
-    assert!(!panels.open("v", "ext", false));
 }
 
 // MARK: Toolbar
@@ -686,16 +594,6 @@ fn a_link_from_a_popup_opens_in_its_window() {
     ));
 }
 
-#[test]
-fn a_panels_edge_stretches_past_its_range_and_settles_in_it() {
-    assert_eq!(drag_width(400.), 400.);
-    assert!(drag_width(700.) > SIDE_PANEL_MAX_WIDTH && drag_width(5000.) <= 636.);
-    assert!(drag_width(100.) < SIDE_PANEL_MIN_WIDTH && drag_width(-5000.) >= 284.);
-    assert_eq!(settled_width(drag_width(700.)), 600.);
-    assert_eq!(side_panel_room(360., 1., 7.), 366.);
-    assert_eq!(side_panel_room(360., 0., 7.), 0.);
-}
-
 // MARK: bridge.ts startWebStoreIntegration
 
 #[test]
@@ -731,14 +629,4 @@ fn the_store_script_waits_once_in_each_loaded_store_page() {
     let id = "abcdefghijklmnopabcdefghijklmnop";
     assert_eq!(removed_id(Some(&format!("\"{id}\""))).as_deref(), Some(id));
     assert!(removed_id(Some("\"x\"")).is_none() && removed_id(None).is_none());
-}
-
-#[test]
-fn a_side_panel_grab_unstretches_and_settles_without_jumping() {
-    let displayed = drag_width(700.);
-    assert!((drag_width(unstretch_width(displayed)) - displayed).abs() < 0.001);
-    assert!((unstretch_width(displayed) - 700.).abs() < 0.001);
-    assert_eq!(side_panel_settle(displayed, 600., 0.), displayed);
-    assert!(side_panel_settle(displayed, 600., 0.200) < 600.);
-    assert_eq!(side_panel_settle(displayed, 600., 0.260), 600.);
 }

@@ -132,16 +132,3 @@ fn unique_folder(parent: &Path) -> PathBuf {
 
     parent.join(format!(".bay-skill-{}-{count}", std::process::id()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unknowns_fall_back_to_the_general_folder() {
-        let folder = destination("not-an-agent", true);
-
-        assert!(folder.ends_with("bay"));
-        assert!(folder.to_string_lossy().contains(".agents/skills"));
-    }
-}

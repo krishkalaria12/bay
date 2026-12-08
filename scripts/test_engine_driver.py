@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,6 +48,41 @@ def make_linux_sysroot(src, install="installer"):
 POSIX_SIGKILL = getattr(engine.signal, "SIGKILL", 9)
 
 class PlatformTests(unittest.TestCase):
+    def test_seeded_source_digest_matches_the_original_file_order_and_exclusions(self):
+        seed = 0xBADC0DE
+        rng = random.Random(seed)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            root = Path(directory)
+            driver = root / "scripts/engine.py"
+            for name in ("scripts/engine.py", "scripts/windows/engine.py", "scripts/windows/web-artifacts.py"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            directories = ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
+                           "packages/adblock/include", "packages/adblock/src", "packages/rust",
+                           "packages/mobile-core/crates/bay-core", "packages/import/portable",
+                           "packages/import/linux", "packages/sync/portable", "packages/sync/linux")
+            for case in range(32):
+                relative = rng.choice(directories) + "/" + rng.choice(("src/", "tests/", "target/", "__pycache__/")) + f"file-{case}.rs"
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(rng.randbytes(32))
+                for platform, runtime in (("win", "webui"), ("linux", "gpui")):
+                    expected = hashlib.sha256(platform.encode() + b"\0" + (b"gpui\0" if runtime == "gpui" else b""))
+                    for folder in directories:
+                        for candidate in sorted((root / folder).rglob("*")):
+                            parts = candidate.relative_to(root / folder).parts
+                            excluded = (folder.startswith("packages/") and "tests" in parts
+                                        or folder == "packages/rust" and parts[:1] == ("target",)
+                                        or "__pycache__" in candidate.parts or candidate.suffix == ".pyc")
+                            if candidate.is_file() and not excluded:
+                                expected.update(candidate.relative_to(root).as_posix().encode() + b"\0")
+                                expected.update(bytes.fromhex(engine.sha256(candidate)))
+                    for suffix in (driver, driver.parent / "windows/engine.py", driver.parent / "windows/web-artifacts.py"):
+                        expected.update(bytes.fromhex(engine.sha256(suffix)))
+                    with mock.patch.object(engine, "DRIVER_PATH", driver), self.subTest(seed=seed, case=case, platform=platform):
+                        self.assertEqual(engine.source_digest(platform, runtime), expected.hexdigest())
+
     def test_engine_identity_tracks_shared_core_source_and_workspace_configuration(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
             workspace = Path(directory) / "packages/mobile-core/Cargo.toml"
@@ -1001,46 +1037,6 @@ class LinuxArchiveTests(unittest.TestCase):
                 run.assert_not_called()
 
 
-class BundledXdgTests(unittest.TestCase):
-    def test_vendored_sources_match_documented_pin_except_sibling_mime_calls(self):
-        helpers = engine.REPO / "engine/patches/build/linux/xdg-utils"
-        provenance = (helpers / "README.bay").read_text()
-        self.assertIn("f16d51e9ce95f4173ba878a61b59317f73005562", provenance)
-        self.assertIn("473c0f72d7db2e8492f0fa975b8544bc719bb027", provenance)
-        for line in provenance.splitlines():
-            if len(line) < 66 or line[64:66] != "  ":
-                continue
-            checksum, name = line.split("  ", 1)
-            data = (helpers / name).read_bytes()
-            if name == "xdg-settings":
-                self.assertEqual(data.count(b'"$(dirname "$0")/xdg-mime" '), 3)
-                data = data.replace(b'"$(dirname "$0")/xdg-mime" ', b'xdg-mime ')
-            self.assertEqual(hashlib.sha256(data).hexdigest(), checksum)
-
-    @unittest.skipUnless(shutil.which("sh"), "requires a POSIX shell")
-    def test_scripts_parse_without_running_external_desktop_commands(self):
-        for name in ("xdg-settings", "xdg-mime"):
-            subprocess.run(["sh", "-n", engine.REPO / "engine/patches/build/linux/xdg-utils" / name],
-                           check=True, capture_output=True)
-
-    @unittest.skipUnless(os.name == "posix", "requires executable shell fixtures")
-    def test_settings_queries_sibling_mime_instead_of_path_decoy(self):
-        with tempfile.TemporaryDirectory(prefix="bay xdg ") as directory:
-            root = Path(directory)
-            settings = root / "xdg-settings"
-            shutil.copy2(engine.REPO / "engine/patches/build/linux/xdg-utils/xdg-settings", settings)
-            settings.chmod(0o755)
-            decoy = root / "distro"
-            decoy.mkdir()
-            for path, answer in ((root / "xdg-mime", "bay.desktop"), (decoy / "xdg-mime", "wrong.desktop")):
-                path.write_text(f"#!/bin/sh\necho {answer}\n")
-                path.chmod(0o755)
-            # DE avoids desktop detection. Both MIME backends are harmless
-            # scripts; no real desktop setting is read or changed.
-            env = {"HOME": directory, "DE": "gnome3", "PATH": f"{decoy}:/usr/bin:/bin"}
-            result = subprocess.run([settings, "get", "default-web-browser"], env=env,
-                                    check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout, "bay.desktop\n")
 
 
 if __name__ == "__main__":

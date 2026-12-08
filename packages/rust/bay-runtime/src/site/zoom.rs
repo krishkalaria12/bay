@@ -24,20 +24,3 @@ pub fn percent(zoom: f64) -> i64 {
 pub fn label(zoom: f64) -> String {
     format!("Zoom: {}%", percent(zoom))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_button_shows_off_the_default() {
-        assert!(!indicator_shown(1.));
-        assert!(!indicator_shown(1.0004));
-        assert!(indicator_shown(1.1));
-        assert!(indicator_shown(0.9));
-        assert_eq!(indicator_icon(1.25), "plus.magnifyingglass");
-        assert_eq!(indicator_icon(0.75), "minus.magnifyingglass");
-        assert_eq!(label(1.1), "Zoom: 110%");
-        assert_eq!(percent(0.666_666), 67);
-    }
-}

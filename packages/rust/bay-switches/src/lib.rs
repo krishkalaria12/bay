@@ -358,4 +358,64 @@ mod tests {
 
         assert!(check(&feed, &signature, "macos", "1.6.2", 0, 0).is_ok());
     }
+
+    #[test]
+    fn seeded_signed_feeds_reject_tampering_and_rollback() {
+        const SEED: u64 = 0xed25_2026_1208;
+        let key = key();
+        let public = public(&key);
+        let mut state = SEED;
+        for case in 0..32 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let issued = (state % 1_000_000) as i64;
+            let feed = format!(r#"{{"issued":{issued},"switches":[]}}"#);
+            let signature = sign(&key, &feed);
+            assert_eq!(
+                check_with(
+                    feed.as_bytes(),
+                    &signature,
+                    &[&public],
+                    "linux",
+                    "1.0.0",
+                    issued,
+                    issued
+                )
+                .unwrap()
+                .issued,
+                issued,
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                check_with(
+                    feed.as_bytes(),
+                    &signature,
+                    &[&public],
+                    "linux",
+                    "1.0.0",
+                    issued,
+                    issued + 1
+                ),
+                Err(Refusal::Stale),
+                "seed={SEED:#x} case={case}"
+            );
+            let mut altered = feed.into_bytes();
+            let index = state as usize % altered.len();
+            altered[index] ^= 1;
+            assert_eq!(
+                check_with(
+                    &altered,
+                    &signature,
+                    &[&public],
+                    "linux",
+                    "1.0.0",
+                    issued,
+                    0
+                ),
+                Err(Refusal::Signature),
+                "seed={SEED:#x} case={case} index={index}"
+            );
+        }
+    }
 }

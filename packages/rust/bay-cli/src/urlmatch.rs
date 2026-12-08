@@ -131,6 +131,50 @@ pub fn decode(data: &[u8]) -> Vec<i32> {
     points
 }
 
+#[cfg(test)]
+mod seeded_decode_properties {
+    use super::{decode, unescape};
+
+    #[test]
+    fn seeded_decode_preserves_unicode_and_bounds_malformed_input() {
+        const SEED: u64 = 0xdec0_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            let bytes: Vec<u8> = (0..case % 64)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (state >> 32) as u8
+                })
+                .collect();
+            let decoded = decode(&bytes);
+            assert!(
+                decoded.len() <= bytes.len(),
+                "seed={SEED:#x} case={case} bytes={bytes:?}"
+            );
+            assert!(
+                decoded
+                    .iter()
+                    .all(|p| *p == -1 || char::from_u32(*p as u32).is_some()),
+                "seed={SEED:#x} case={case}"
+            );
+            let text = String::from_utf8_lossy(&bytes);
+            let reference: Vec<_> = text.chars().map(|c| c as i32).collect();
+            assert_eq!(
+                decode(text.as_bytes()),
+                reference,
+                "seed={SEED:#x} case={case}"
+            );
+            let _ = unescape(&bytes);
+            let escaped = format!("%2F%3F%00%20%23%7F%25-{case}-%C3%A9");
+            assert_eq!(
+                unescape(escaped.as_bytes()),
+                format!("%2F%3F%00%20%23%7F%25-{case}-é").as_bytes(),
+                "seed={SEED:#x} case={case}"
+            );
+        }
+    }
+}
+
 fn escaped_byte(data: &[u8], index: usize) -> Option<u8> {
     if index + 2 >= data.len() || data[index] != b'%' {
         return None;

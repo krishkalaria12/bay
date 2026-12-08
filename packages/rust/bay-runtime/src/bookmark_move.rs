@@ -156,7 +156,7 @@ pub fn launch_trees(b: &Browser, legacy: &Bookmarks) -> IndexMap<String, Flat> {
                         ..
                     } => {
                         *own = id(own);
-                        *parent_id = parent_id.as_deref().map(&id);
+                        *parent_id = parent_id.as_deref().map(id);
                         *children = children.iter().map(|c| id(c)).collect();
                     }
                 }

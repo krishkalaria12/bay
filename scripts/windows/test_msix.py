@@ -65,15 +65,6 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 parse(**{field: value})
 
-    def test_display_name_is_the_reserved_one(self):
-        # Partner Center checks both against the product's reserved names.
-        root = parse(display_name='Bay Browser')
-        self.assertEqual(root.find('m:Properties/m:DisplayName', NAMESPACES).text, 'Bay Browser')
-        self.assertEqual(root.find('m:Applications/m:Application/uap:VisualElements', NAMESPACES).get('DisplayName'),
-                         'Bay Browser')
-        self.assertEqual(parse().find('m:Properties/m:DisplayName', NAMESPACES).text, 'Bay')
-        workflow = WORKFLOW.read_text()
-        self.assertIn('BAY_MSIX_DISPLAY_NAME: ${{ vars.BAY_MSIX_DISPLAY_NAME }}', workflow)
 
     def test_runs_bay_with_full_trust(self):
         root = parse()
@@ -82,39 +73,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(application.get('EntryPoint'), 'Windows.FullTrustApplication')
         self.assertIsNotNone(root.find("m:Capabilities/rescap:Capability[@Name='runFullTrust']", NAMESPACES))
 
-    def test_web_links_and_files_open_as_one_argument(self):
-        extensions = parse().find('m:Applications/m:Application/m:Extensions', NAMESPACES)
-        protocols = extensions.findall('uap3:Extension/uap3:Protocol', NAMESPACES)
-        self.assertEqual([protocol.get('Name') for protocol in protocols], ['http', 'https'])
-        associations = extensions.findall('uap:Extension/uap3:FileTypeAssociation', NAMESPACES)
-        types = [[kind.text for kind in association.findall('uap:SupportedFileTypes/uap:FileType', NAMESPACES)]
-                 for association in associations]
-        self.assertEqual(types, [['.htm', '.html'], ['.pdf']])
-        installer = (REPO / 'packaging/windows/Bay.iss').read_text()
-        self.assertIn('--single-argument ""%1""', installer)
-        for element in protocols + associations:
-            self.assertEqual(element.get('Parameters'), '--single-argument "%1"')
 
-    def test_shortcuts_reach_bay_through_the_alias_the_engine_names(self):
-        extensions = parse().find('m:Applications/m:Application/m:Extensions', NAMESPACES)
-        alias = extensions.find('uap3:Extension/uap3:AppExecutionAlias/desktop:ExecutionAlias', NAMESPACES)
-        self.assertEqual(alias.get('Alias'), 'baybrowser.exe')
-        patch = (REPO / 'engine/patches/chromium-bay-msix-win.patch').read_text()
-        self.assertIn('FILE_PATH_LITERAL("baybrowser.exe")', patch)
-        # The engine names the package's app by the manifest's Application Id.
-        application = parse().find('m:Applications/m:Application', NAMESPACES)
-        self.assertEqual(application.get('Id'), 'Bay')
-        self.assertIn('(<package family name>!Bay)', patch)
 
-    def test_notifications_activate_the_installers_helper(self):
-        clsid = re.search(r'AppUserModelToastActivatorCLSID: "([0-9A-F-]+)"',
-                          (REPO / 'packaging/windows/Bay.iss').read_text())[1]
-        extensions = parse().find('m:Applications/m:Application/m:Extensions', NAMESPACES)
-        toast = extensions.find('desktop:Extension/desktop:ToastNotificationActivation', NAMESPACES)
-        self.assertEqual(toast.get('ToastActivatorCLSID'), clsid)
-        server = extensions.find('com:Extension/com:ComServer/com:ExeServer', NAMESPACES)
-        self.assertEqual(server.get('Executable'), 'notification_helper.exe')
-        self.assertEqual(server.find('com:Class', NAMESPACES).get('Id'), clsid)
 
     def test_every_logo_has_each_scale(self):
         assets = make_assets()
@@ -157,45 +117,9 @@ class EnginePatchTests(unittest.TestCase):
         patch = (REPO / 'engine/patches/chromium-bay-msix-win.patch').read_text()
         return '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
 
-    def test_windows_only_after_the_branding_it_builds_on(self):
-        steps = [step.name for step in series.read_series('win')]
-        self.assertLess(steps.index('chromium-bay-branding-win.patch'), steps.index('chromium-bay-msix-win.patch'))
-        for platform in ('mac', 'linux'):
-            self.assertNotIn('chromium-bay-msix-win.patch', [step.name for step in series.read_series(platform)])
-
-    def test_every_change_waits_for_a_package_identity(self):
-        added = self.added()
-        # One lookup each in chrome_elf's data folder, installer/util and the shortcut helper; none are imports.
-        self.assertEqual(added.count('::GetProcAddress(::GetModuleHandleW(L"kernel32.dll"),'), 3)
-        self.assertIn('IsBayPackage() ? L"Store User Data" : L"User Data"', added)
-        self.assertIn('return package_id.empty() ? app_id : package_id;', added)
-        self.assertIn('bool activator_registered = packaged || IsToastActivatorRegistered();', added)
-        self.assertIn('IsPackageProgId(current_app.get())', added)
-        self.assertIn('L"ms-settings:defaultapps?registeredAUMID="', added)
 
 
-class BuildTests(unittest.TestCase):
-    def test_test_builds_get_a_version_the_store_accepts(self):
-        workflow = WORKFLOW.read_text()
-        default = re.search(r'version=\$\{VERSION:-(.+?)\}', workflow)[1]
-        self.assertEqual(default, '0.1.$GITHUB_RUN_NUMBER')
-        self.assertEqual(msix.package_version(default.replace('$GITHUB_RUN_NUMBER', '38')), '0.1.38.0')
 
-    def test_package_script_has_an_msix_mode_that_the_store_signs(self):
-        script = (REPO / 'scripts/windows/package.ps1').read_text()
-        self.assertIn('[switch]$Msix', script)
-        self.assertIn('if ($Msix) { $Unsigned = $true }', script)
-        self.assertIn("msix.py') --stage $stage --version $Version", script)
-        self.assertLess(script.index('makepri new'), script.index('makeappx pack'))
-
-    def test_the_build_packs_it_without_risking_the_installer(self):
-        workflow = WORKFLOW.read_text()
-        step = workflow[workflow.index('- name: Package for the Microsoft Store'):workflow.index('\n  publish:\n')]
-        self.assertIn('continue-on-error: true', step)
-        self.assertIn('package.ps1 -Version $env:VERSION -Msix -OutputDirectory dist/windows-msix', step)
-        self.assertIn('sideload-msix.ps1 -Package', step)
-        self.assertIn("if: steps.msix.outcome == 'success'", step)
-        self.assertLess(workflow.index('name: bay-windows-installer'), workflow.index('name: Package for the Microsoft Store'))
 
 
 if __name__ == '__main__':

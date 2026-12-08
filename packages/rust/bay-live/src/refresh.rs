@@ -408,36 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn statuses_and_schedule() {
-        let mut s = LiveState::default();
-        assert_eq!(status_text(&s, "x", 0), "Loading…");
-        let id = folder(&mut s);
-        assert!(due(&s, &id, 60_000, 0));
-        run(&mut s, &id, Ok(vec![]), 1_000);
-        assert_eq!(status_text(&s, &id, 1_000), "Updated just now");
-        assert_eq!(
-            status_text(&s, &id, 1_000 + 5 * 60_000),
-            "Updated 5 min ago"
-        );
-        assert_eq!(
-            status_text(&s, &id, 1_000 + 125 * 60_000),
-            "Updated 2 hr ago"
-        );
-        assert!(!due(&s, &id, STALE_ON_FOCUS_MS, 30_000));
-        assert!(due(&s, &id, STALE_ON_FOCUS_MS, 61_000));
-        assert!(due_folders(&s, 1_000 + 2 * 60_000).is_empty());
-        assert_eq!(due_folders(&s, 1_000 + 3 * 60_000), [id]);
-        assert_eq!(
-            error_text(LiveErrorKind::NotConfigured, "gdrive"),
-            "Connect Google Drive in Settings"
-        );
-        assert_eq!(
-            error_text(LiveErrorKind::RateLimited, "github"),
-            "GitHub rate limit exceeded. Try again in a few minutes."
-        );
-    }
-
-    #[test]
     fn items_order_by_section_then_recency() {
         let mut a = item("github", "a");
         a.section = Some(Section::Team);

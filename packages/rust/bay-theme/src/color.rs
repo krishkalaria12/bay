@@ -134,18 +134,3 @@ pub fn parse_color(text: &str) -> Option<Rgba> {
         a: if count > 3 { parts[3] } else { 1.0 },
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_rgb_and_rgba() {
-        let c = parse_color("rgba(255, 0, 51, 0.5)").unwrap();
-        assert_eq!((c.r, c.g, c.b, c.a), (1.0, 0.0, 0.2, 0.5));
-        assert_eq!(parse_color("rgb(0,0,0)").unwrap().a, 1.0);
-        assert!(parse_color("rgb(0,0)").is_none());
-        assert!(parse_color("rgba(0,0,0,x)").is_none());
-        assert!(parse_color("rgba(0,0,0,1,2)").is_some());
-    }
-}

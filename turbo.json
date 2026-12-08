@@ -14,9 +14,6 @@
     "shaders:check": {
       "inputs": ["ios/**/*.metal"]
     },
-    "compiler:check": {
-      "cache": false
-    },
     "dev": {
       "cache": false,
       "persistent": true

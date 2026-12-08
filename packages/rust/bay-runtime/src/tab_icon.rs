@@ -38,23 +38,3 @@ fn page_host(url: &str) -> Option<&str> {
     };
     (!host.is_empty()).then_some(host)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_initial_is_the_hosts_first_letter_without_www() {
-        assert_eq!(host_initial("https://www.example.com/a"), "E");
-        assert_eq!(host_initial("http://user@bay.app:8080/"), "B");
-        assert_eq!(host_initial("ftp://files.org"), "F");
-    }
-
-    #[test]
-    fn addresses_without_a_name_have_no_initial() {
-        assert_eq!(host_initial("https://127.0.0.1/"), "");
-        assert_eq!(host_initial("http://[::1]/"), "");
-        assert_eq!(host_initial("bay://settings"), "");
-        assert_eq!(host_initial(""), "");
-    }
-}

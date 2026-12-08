@@ -7,8 +7,7 @@ name: Linux build from source
 # a full build. The engine targets Chromium's Debian Bullseye sysroot, so the
 # runner's Ubuntu doesn't limit which distributions the packages run on.
 #
-# Start a run: git tag linux-build-N && git push origin linux-build-N
-# GPUI uses linux-build-gpui-N tags or workflow_dispatch runtime=gpui; WebUI stays the default.
+# Start a run: git tag linux-build-N && git push origin linux-build-N (GPUI desktop runtime).
 #
 # A release is the same run with a version and publish: the packages job's AppImage check must pass, then publish
 # (scripts/linux/publish.sh) signs them, adds them to the release linux-v<version> and refreshes the APT and RPM
@@ -97,7 +96,7 @@ jobs:
           newest='[.artifacts[] | select(.expired | not) | select(.workflow_run.repository_id == .workflow_run.head_repository_id)] | sort_by(.created_at) | last | .workflow_run.id // empty'
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$STATE_ARTIFACT&per_page=100" --jq "$newest")
           echo "run=$run" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.DONE != 'true'
       - uses: actions/setup-python@v5
         if: env.DONE != 'true'
@@ -138,11 +137,11 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
       - name: Verify state archive support
-        if: env.DONE != 'true'
+        if: env.DONE != 'true' && matrix.stage == 1
         run: python -m unittest scripts/windows/test_engine_state.py -v
       - name: Download saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ env.STATE_ARTIFACT }}
           path: ${{ env.STATE_DIR }}
@@ -190,7 +189,7 @@ jobs:
         run: python scripts/engine.py --platform linux archive --root "$ENGINE_ROOT" --output dist/engine
       - name: Upload engine
         if: steps.reuse.outputs.reused == 'true' || (env.DONE != 'true' && steps.compile.outputs.code == '0')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ENGINE_ARTIFACT }}
           path: dist/engine/*
@@ -214,7 +213,7 @@ jobs:
           ls -lh "$STATE_DIR/state.tar.zst"
       - name: Upload state
         if: ${{ !cancelled() && steps.compile.outputs.code != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.STATE_ARTIFACT }}
           path: ${{ env.STATE_DIR }}/state.tar.zst
@@ -231,17 +230,15 @@ jobs:
       # Runners have no FUSE: appimagetool and the AppImage under test unpack themselves instead of mounting.
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          cache: pnpm
+          package-manager-cache: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ env.ENGINE_ARTIFACT }}
           path: dist/engine
@@ -260,7 +257,12 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/appimagetool" /usr/local/bin/appimagetool
       - name: Rust toolchain for bay-cli
         working-directory: packages/rust
-        run: rustup toolchain install
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: linux-bay-cli-release
+          cache-on-failure: true
       - name: Build app
         run: |
           # The engine must be the one this checkout's sources build.
@@ -324,7 +326,7 @@ jobs:
           path: dist/linux-release/bay-browser_${{ needs.plan.outputs.version }}_amd64.snap
           archive: false
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bay-linux-packages
           path: dist/linux-release/
@@ -344,8 +346,8 @@ jobs:
       cancel-in-progress: false
     steps:
       # Only the scripts: nothing the build installed runs next to the keys.
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: bay-linux-packages
           path: dist/linux-release

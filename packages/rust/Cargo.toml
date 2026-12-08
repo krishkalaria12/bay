@@ -53,6 +53,7 @@ adblock = { path = "../adblock/vendor/adblock" }
 
 # Zed's own crates that GPUI pulls from git (gpui_apple, gpui_wgpu…) name gpui from git too: point them at the copy.
 [patch."https://github.com/zed-industries/zed"]
+gpui_macros = { path = "third_party/gpui/gpui_macros" }
 gpui = { path = "third_party/gpui/gpui" }
 gpui_linux = { path = "third_party/gpui/gpui_linux" }
 gpui_macos = { path = "third_party/gpui/gpui_macos" }
@@ -61,11 +62,18 @@ gpui_windows = { path = "third_party/gpui/gpui_windows" }
 gpui_wgpu = { path = "third_party/gpui/gpui_wgpu" }
 
 # GPUI is unusably slow unoptimized: debug builds optimize the dependencies and lightly optimize Bay's own crates.
+# Line tables keep full panic backtraces while cutting DWARF size, link time, and CI cache weight dramatically;
+# third-party dependencies need no debuginfo at all.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
+
+[profile.test]
+debug = "line-tables-only"
 
 # For bay-desktop, the static library the hosts link: small.
 [profile.release]

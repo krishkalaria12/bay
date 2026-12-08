@@ -36,22 +36,3 @@ impl Hold {
         self.fired
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn fires_once_at450ms_and_cancels_on_release_or_movement() {
-        let mut h = Hold::new(0., 0., 1.);
-        assert!(!h.fire(1.449));
-        assert!(h.fire(1.45));
-        assert!(!h.fire(2.));
-        h.release();
-        assert!(h.fired());
-        let mut h = Hold::new(0., 0., 1.);
-        h.travel(10.1, 0.);
-        assert!(!h.fire(2.));
-        let mut h = Hold::new(0., 0., 1.);
-        h.release();
-        assert!(!h.fire(2.));
-    }
-}

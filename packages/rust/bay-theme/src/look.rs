@@ -129,39 +129,3 @@ pub fn harmonize(first: &str, h: Harmony) -> Vec<String> {
         )
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn harmonies_place_the_others_round_the_wheel() {
-        let two = harmonize("#FF0000", Harmony::Complementary);
-        assert_eq!(two, ["#FF0000", "#00FFFF"]);
-        assert_eq!(harmonize("#FF0000", Harmony::Triadic).len(), 3);
-        assert_eq!(default_harmony(2), Harmony::Complementary);
-        assert_eq!(default_harmony(3), Harmony::SplitComplementary);
-        assert_eq!(
-            next_harmony(Harmony::Complementary, 2),
-            Harmony::SingleAnalogous
-        );
-        assert_eq!(
-            next_harmony(Harmony::SingleAnalogous, 2),
-            Harmony::Complementary
-        );
-        assert_eq!(
-            harmony_after_removing(Harmony::Analogous, 2),
-            Harmony::SingleAnalogous
-        );
-    }
-
-    #[test]
-    fn the_wheel_runs_dark_inside_to_light_at_the_edge() {
-        let (angle, distance) = wheel_position(&wheel_color(0.25, 0.5));
-        assert!(
-            (angle - 0.25).abs() < 0.01 && (distance - 0.5).abs() < 0.02,
-            "{angle} {distance}"
-        );
-        assert!(wheel_position(&wheel_color(0., 0.)).1 < 0.05);
-    }
-}

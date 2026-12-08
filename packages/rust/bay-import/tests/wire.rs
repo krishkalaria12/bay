@@ -7,6 +7,89 @@ use std::sync::atomic::AtomicBool;
 use bay_import::{Cancel, HistoryOptions};
 use serde_json::Value;
 
+#[test]
+fn seeded_import_times_are_integral_and_csv_quoting_roundtrips() {
+    const SEED: u64 = 0x1a90_2026;
+    let mut state = SEED;
+    let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    for case in 0..128 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let micros = state as i64;
+        let time = bay_import::chromium_time(micros);
+        assert!(
+            time.is_finite() && time.fract() == 0.0,
+            "seed={SEED:#x} case={case} micros={micros}"
+        );
+        if micros <= 0 {
+            assert_eq!(time, 0.0, "seed={SEED:#x} case={case}");
+        }
+        let username = format!("user,{state:x}\"日本語");
+        let password = format!("pass\n{state:x},\"🔑");
+        let csv = format!(
+            "\u{feff}url,username,password\r\nhttps://example.test/,{},{}\r\n",
+            quote(&username),
+            quote(&password)
+        );
+        let credentials = bay_import::parse_passwords_csv(&csv).unwrap();
+        assert_eq!(
+            credentials[0]["username"], username,
+            "seed={SEED:#x} case={case}"
+        );
+        assert_eq!(
+            credentials[0]["password"], password,
+            "seed={SEED:#x} case={case}"
+        );
+        assert_eq!(
+            credentials.as_array().unwrap().len(),
+            1,
+            "seed={SEED:#x} case={case}"
+        );
+    }
+}
+
+#[test]
+fn seeded_arc_folder_cycles_preserve_each_leaf_and_bound_folder_depth() {
+    use serde_json::json;
+    const SEED: u64 = 0xa2c0_2026;
+    let mut state = SEED;
+    for case in 0..32 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let count = state as usize % 48 + 1;
+        let mut items = vec![json!({"id": "root", "childrenIds": ["folder-0"]})];
+        for index in 0..count {
+            let mut children = vec![format!("leaf-{index}")];
+            if index + 1 < count {
+                children.push(format!("folder-{}", index + 1));
+            }
+            // Every folder points back into the chain, including self-cycles.
+            children.push(format!("folder-{}", (state as usize + index) % (index + 1)));
+            items.push(json!({"id": format!("folder-{index}"), "title": "Folder", "data": {"list": {}}, "childrenIds": children}));
+            items.push(json!({"id": format!("leaf-{index}"), "data": {"tab": {"savedURL": format!("https://example.test/{index}")}}}));
+        }
+        let source = json!({"sidebar": {"containers": [{"items": items, "spaces": [{"id": "space", "containerIDs": ["pinned", "root"]}]}]}});
+        let output = bay_import::arc_sidebar_from_json(&source.to_string()).unwrap();
+        let mut pending = vec![(&output["spaces"][0]["pinned"], 0)];
+        let mut leaves = std::collections::HashSet::new();
+        while let Some((rows, depth)) = pending.pop() {
+            for row in rows.as_array().unwrap() {
+                if row["type"] == "folder" {
+                    assert!(depth < 5, "seed={SEED:#x} case={case} depth={depth}");
+                    pending.push((&row["children"], depth + 1));
+                } else {
+                    assert!(
+                        leaves.insert(row["url"].as_str().unwrap().to_owned()),
+                        "seed={SEED:#x} case={case} duplicate={row}"
+                    );
+                }
+            }
+        }
+        let expected: std::collections::HashSet<_> = (0..count)
+            .map(|i| format!("https://example.test/{i}"))
+            .collect();
+        assert_eq!(leaves, expected, "seed={SEED:#x} case={case}");
+    }
+}
+
 fn fixtures() -> PathBuf {
     Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
         .join("../../import/fixtures")

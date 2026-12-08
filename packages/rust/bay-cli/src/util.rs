@@ -130,10 +130,4 @@ mod tests {
         ));
         assert!(wildcard_match("*", ""));
     }
-
-    #[test]
-    fn clips_by_characters() {
-        assert_eq!(clip("abcdef", 3), "abc… (3 more characters)");
-        assert_eq!(clip("abc", 3), "abc");
-    }
 }

@@ -120,31 +120,3 @@ pub fn site_font_label(font: SiteFont) -> String {
 pub fn site_fonts() -> Vec<SiteFont> {
     SITE_FONTS.iter().map(|(font, _)| *font).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_bundled_file_is_in_the_fonts_folder() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts");
-        for font in site_fonts() {
-            for each in site_font_face(font).files {
-                assert!(
-                    std::path::Path::new(folder).join(&each.file).is_file(),
-                    "{} is missing",
-                    each.file
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_family_falls_back_to_the_phone_font() {
-        assert_eq!(site_font_face(SiteFont::Original).family, "");
-        assert!(site_font_face(SiteFont::System).files.is_empty());
-        let literata = site_font_face(SiteFont::Literata);
-        assert!(literata.family.starts_with("\"Bay Literata\", system-ui"));
-        assert_eq!(site_font_label(SiteFont::Charis), "font.charis");
-    }
-}

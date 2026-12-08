@@ -356,7 +356,7 @@ fn measure(
     }
     let mut sorted = samples.clone();
     sorted.sort_by(f64::total_cmp);
-    let median = if rounds % 2 == 0 {
+    let median = if rounds.is_multiple_of(2) {
         (sorted[rounds / 2 - 1] + sorted[rounds / 2]) / 2.0
     } else {
         sorted[rounds / 2]

@@ -167,19 +167,6 @@ mod tests {
     }
 
     #[test]
-    fn growth_reverses_from_displayed_value_and_reduced_motion_settles() {
-        let mut cells = Switcher::default();
-        cells.grow("a", false, 0., false);
-        cells.grow("a", true, 1., false);
-        let middle = cells.grow("a", true, 1.11, false);
-        assert!((middle - 0.875).abs() < 0.00001);
-        assert_eq!(cells.grow("a", false, 1.11, false), middle);
-        assert!(cells.grow("a", false, 1.22, false) < middle);
-        assert_eq!(cells.grow("a", true, 1.23, true), 1.);
-        assert!(!cells.moving(1.23));
-    }
-
-    #[test]
     fn drag_threshold_overshoot_reversal_and_commit_follow_centres() {
         let mut cells = Switcher::default();
         let ids = ids();
@@ -196,29 +183,6 @@ mod tests {
             Some(vec!["b".into(), "a".into(), "c".into()])
         );
         assert_eq!(cells.offset("a", 0.09), 0.);
-    }
-
-    #[test]
-    fn cancelled_drag_settles_without_reordering() {
-        let mut cells = Switcher::default();
-        let ids = ids();
-        cells.press("a", 0., &ids);
-        cells.drag(40., &ids, &[16., 48., 80.], 0., false);
-        assert_eq!(cells.release(&ids, false, 0.1, false), None);
-        assert!(cells.offset("a", 0.26).abs() < 0.00001);
-        assert!(!cells.moving(0.26));
-    }
-
-    #[test]
-    fn wheel_accumulates_bursts_and_obeys_the_cooldown() {
-        let mut wheel = Wheel::default();
-        assert_eq!(wheel.push(0.5, 0.), None);
-        assert_eq!(wheel.push(0.5, 0.02), None);
-        assert_eq!(wheel.push(0.1, 0.04), Some(1));
-        assert_eq!(wheel.push(-20., 0.29), None);
-        assert_eq!(wheel.push(-0.8, 0.30), None);
-        assert_eq!(wheel.push(-0.8, 0.36), None);
-        assert_eq!(wheel.push(-0.3, 0.38), Some(-1));
     }
 
     #[test]

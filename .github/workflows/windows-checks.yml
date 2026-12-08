@@ -1,50 +1,103 @@
+# Windows-specific Rust lint/tests, native sync tests, installer/MSIX templates, and packaging scripts.
+# OS-neutral JS/TS checks and formatting run in ci.yml.
 name: Windows desktop checks
+
 on:
   pull_request:
+    paths:
+      - "packages/rust/**"
+      - "packages/adblock/**"
+      - "packages/mobile-core/crates/bay-core/**"
+      - "packages/import/**"
+      - "packages/sync/**"
+      - "engine/**"
+      - "packaging/windows/**"
+      - "scripts/windows/**"
+      - "scripts/lib/**"
+      - "scripts/engine.py"
+      - ".github/workflows/windows-checks.yml"
   push:
     branches: [main, feat/windows]
+    paths:
+      - "packages/rust/**"
+      - "packages/adblock/**"
+      - "packages/mobile-core/crates/bay-core/**"
+      - "packages/import/**"
+      - "packages/sync/**"
+      - "engine/**"
+      - "packaging/windows/**"
+      - "scripts/windows/**"
+      - "scripts/lib/**"
+      - "scripts/engine.py"
+      - ".github/workflows/windows-checks.yml"
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: windows-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  shared:
+  rust:
+    name: Windows Rust lint and tests
     runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pnpm install --frozen-lockfile
-      # packages/rust pins its Rust (rust-toolchain.toml); cargo run inside it, as the native tests' build is, needs it.
+      - uses: actions/checkout@v7
       - name: Rust toolchain for packages/rust
         working-directory: packages/rust
-        run: rustup toolchain install
+        run: rustup show active-toolchain
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: rust-desktop-windows
+          cache-on-failure: true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Test the Rust CLI
-        working-directory: packages/rust
-        run: cargo test --locked -p bay-cli
-      # Bay's desktop Rust library, on this OS: the readers, sync format and blocker lists both desktop hosts link.
-      # Clippy here is the only lint of the code compiled for this OS alone. PowerShell fails a step only on its last
-      # command, so each command's exit code is checked.
-      - name: Desktop Rust library
+      - name: Desktop Rust workspace (Windows)
         working-directory: packages/rust
         run: |
-          cargo fmt --check --all
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --workspace --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --workspace
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: python -m unittest scripts/test_engine_driver.py scripts/test_web_features.py -v
-      - run: python -m unittest discover -s scripts/windows -p 'test_*.py' -v
+          cargo nextest run --locked --workspace --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  windows-tooling:
+    name: Windows native services, scripts and packaging
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain for bay-desktop
+        working-directory: packages/rust
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: windows-bay-desktop-crt-static
+          cache-on-failure: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Test Windows sync native library
+        run: python scripts/windows/test-native.py --suite sync
+      - name: Test Windows scripts
+        run: python -m unittest discover -s scripts/windows -p 'test_*.py' -v
       - name: Compile installer template
         shell: pwsh
         run: |
@@ -86,21 +139,21 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+
   app:
     # Configure these repository variables after publishing the first engine.
     if: ${{ vars.BAY_WINDOWS_ENGINE_URL != '' && vars.BAY_WINDOWS_ENGINE_SHA256 != '' }}
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "24"
-          cache: pnpm
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pnpm install --frozen-lockfile
       - name: Fetch verified pinned engine
         env:
           BAY_ENGINE_URL: ${{ vars.BAY_WINDOWS_ENGINE_URL }}
@@ -108,11 +161,16 @@ jobs:
         run: python scripts/windows/fetch-engine.py --url "$env:BAY_ENGINE_URL" --sha256 "$env:BAY_ENGINE_SHA256" --destination dist/windows-engine
       - name: Rust toolchain for bay-cli
         working-directory: packages/rust
-        run: rustup toolchain install
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: windows-bay-cli-release
+          cache-on-failure: true
       - name: Build desktop app
         run: python scripts/windows/build-app.py --engine dist/windows-engine --output dist/windows-app
       - name: Archive desktop app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bay-windows-x64
           path: dist/windows-app/

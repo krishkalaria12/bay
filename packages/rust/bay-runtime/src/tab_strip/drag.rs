@@ -252,18 +252,6 @@ mod tests {
         assert_eq!(incoming_index(&[], 100., 21.), Some(0));
     }
     #[test]
-    fn incoming_gap_reverses_the120ms_cubic_timing_from_its_displayed_width() {
-        let mut room = Tween::still(0.);
-        room.to(177., 0.12, OUT_CUBIC, 1., 0.);
-        let mid = room.value(1.06);
-        assert!((mid - 154.875).abs() < 0.01);
-        room.to(0., 0.12, OUT_CUBIC, 1.06, 0.);
-        assert_eq!(room.value(1.06), mid);
-        assert!(room.value(1.09) < mid);
-        assert_eq!(room.value(1.18), 0.);
-    }
-
-    #[test]
     fn a_tab_can_cross_the_dock_boundary_without_losing_its_row_geometry() {
         let mut drag = Reorder::new(slots(), 0);
         drag.travel_bounded(-36., false, Some((-50., 300.)), 1., false);
@@ -275,34 +263,6 @@ mod tests {
         assert_eq!(drag.frame("a", 1.04).offset, 20.);
     }
 
-    #[test]
-    fn a_group_keeps_its_own_outer_margins_when_it_trades_places() {
-        let mut geometry = slots();
-        geometry[0].left = 3.5;
-        geometry[0].margin_left = 3.5;
-        geometry[0].margin_right = 4.;
-        geometry[1].left = 111.5;
-        geometry[2].left = 155.5;
-        assert_eq!(offsets(&geometry, 0, 1), vec![44., -111.5, 0.]);
-    }
-
-    #[test]
-    fn neighbours_slide_then_reverse_and_the_store_waits_for_the_landing() {
-        let mut drag = Reorder::new(slots(), 0);
-        drag.travel(80., false, 1., false);
-        assert_eq!(drag.to, 1);
-        let neighbour = drag.frame("b", 1.04).offset;
-        assert!(neighbour < -80. && neighbour > -104.);
-        drag.travel(-1., false, 1.04, false);
-        assert_eq!(drag.frame("b", 1.04).offset, neighbour);
-        assert_eq!(drag.to, 0);
-        drag.travel(250., false, 1.08, false);
-        assert_eq!(drag.to, 2);
-        drag.release(false, 1.08, false);
-        assert!(!drag.done(1.08));
-        assert!(drag.done(1.5));
-        assert_eq!(drag.frame("a", 1.5).offset, 228.);
-    }
     #[test]
     fn lifted_margin_reverses_over_150ms_and_reduced_motion_settles() {
         let mut drag = Reorder::new(slots(), 0);

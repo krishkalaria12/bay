@@ -833,4 +833,33 @@ mod tests {
             assert!(!valid_path(bad), "{bad}");
         }
     }
+
+    #[test]
+    fn seeded_plugin_names_and_paths_cannot_escape_their_folder() {
+        const SEED: u64 = 0x91a6_2026_1208;
+        let mut state = SEED;
+        for case in 0..64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let name = format!("plugin-{state:x}");
+            assert!(valid_id(&name), "seed={SEED:#x} case={case} name={name}");
+            assert!(
+                valid_path(&format!("assets/{name}/main.js")),
+                "seed={SEED:#x} case={case}"
+            );
+            for bad in [
+                format!(".{name}"),
+                format!("../{name}"),
+                format!("{name}/../entry.js"),
+                format!("/{name}"),
+                format!("{name}\\entry.js"),
+                format!("{name}:entry.js"),
+                format!("{name}\0.js"),
+            ] {
+                assert!(!valid_id(&bad), "seed={SEED:#x} case={case} id={bad:?}");
+                assert!(!valid_path(&bad), "seed={SEED:#x} case={case} path={bad:?}");
+            }
+        }
+    }
 }

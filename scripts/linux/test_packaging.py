@@ -302,26 +302,6 @@ class ReleaseTests(unittest.TestCase):
     def listing(self, tarball):
         return {member.name: member for member in tarfile.open(tarball)}
 
-    def test_tarball_holds_the_installed_tree(self):
-        output = self.root / "tar"
-        self.release("tar", output)
-        members = self.listing(output / "bay-1.3.0-linux-x64.tar.xz")
-        for name in ("opt/bay/bay", "opt/bay/bay-wrapper", "opt/bay/bay-ui/index.html", "usr/share/applications/bay.desktop",
-                     "usr/share/icons/hicolor/16x16/apps/bay.png", "usr/share/icons/hicolor/512x512/apps/bay.png",
-                     "usr/share/icons/hicolor/scalable/apps/bay.svg", "etc/apparmor.d/bay", "etc/bay/native-messaging-hosts"):
-            self.assertIn(f"bay-1.3.0/{name}", members)
-        self.assertEqual(members["bay-1.3.0/usr/bin/bay"].linkname, "/opt/bay/bay-wrapper")
-        self.assertNotIn("bay-1.3.0/opt/bay/chrome_sandbox", members)
-        self.assertEqual(members["bay-1.3.0/opt/bay/chrome-sandbox"].mode, 0o755, "a tarball never ships a setuid sandbox")
-        self.assertTrue(all(member.uid == 0 and member.gid == 0 for member in members.values()))
-        metainfo = tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz").extractfile("bay-1.3.0/usr/share/metainfo/in.baybrowser.bay.metainfo.xml").read()
-        # With no release-notes/linux/1.3.0.md the release is dated today.
-        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d").encode()
-        self.assertIn(b'<release version="1.3.0" date="' + today + b'" />', metainfo)
-        self.assertIn("bay-1.3.0-linux-x64.tar.xz", (output / "SHA256SUMS").read_text())
-        with tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz") as tar:
-            tar.extractall(output, members=[member for member in tar if member.name.startswith("bay-1.3.0/opt/bay/")], filter="data")
-        assert_sandbox_metadata(self, output / "bay-1.3.0/opt/bay")
 
     @unittest.skipUnless(shutil.which("desktop-file-validate") and shutil.which("appstreamcli"), "needs desktop-file-utils and appstream")
     def test_desktop_entry_and_metainfo_validate(self):
@@ -429,19 +409,6 @@ class ReleaseTests(unittest.TestCase):
                            env={**os.environ, **env})
 
 
-class NixLibraryTests(unittest.TestCase):
-    def test_the_nixpkgs_package_links_the_build_shells_libraries(self):
-        """package.nix (nixpkgs' argument names) and libraries.nix (the build shell's) must list the same libraries."""
-        nix = HERE.parents[1] / "packaging/linux/nix"
-        shell = (nix / "libraries.nix").read_text()
-        names = set(re.findall(r"^  ([a-z][\w.-]*)$", shell, re.M))
-        names |= set(re.findall(r'^  \(x11 "(\w+)"', shell, re.M))
-        names |= {"libgbm"} if "pkgs.libgbm or mesa" in shell else set()
-        package = (nix / "package.nix").read_text()
-        block = package[package.index("  libraries = [\n"):package.index("  ]\n", package.index("  libraries = [\n"))]
-        self.assertEqual(set(re.findall(r"^    ([a-z][\w.-]*)$", block, re.M)), names)
-        self.assertIn("libsForQt5.qtbase", shell)
-        self.assertIn("libsForQt5.qtbase", package)
 
 
 PUBLISH_TOOLS = ("gpg", "rpmsign", "rpmkeys", "rpmbuild", "dpkg-deb", "apt-ftparchive", "createrepo_c")

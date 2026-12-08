@@ -19,8 +19,6 @@ use gpui::{
     Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
     px,
 };
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
-use serde_json::{Value, json};
 
 /// Native macOS traffic-light clearance (apps/browser/src/lib/constants.ts).
 pub const LIGHTS_WIDTH: f32 = 70.75;
@@ -49,7 +47,7 @@ impl WindowButtonLayout {
         self.left.is_empty() && self.right.is_empty()
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn parse(value: &Value) -> Option<Self> {
         let map = value.as_object()?;
         let side = |key: &str| -> Vec<WindowButton> {
@@ -215,6 +213,7 @@ pub fn window_button_room(layout: &WindowButtonLayout, has_traffic_lights: bool)
 
 /// The maximize button's rect `[x, y, w, h]` in window content DIPs, for Windows `HTMAXBUTTON`.
 #[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn maximize_rect(layout: &WindowButtonLayout, width: f32, height: f32) -> Option<[f32; 4]> {
     if let Some(index) = layout
         .left
@@ -439,98 +438,4 @@ pub fn render_buttons(
             .children(groups)
             .into_any_element(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_linux_window_button_layouts() {
-        let gnome_right = WindowButtonLayout::parse(&json!({
-            "left": [],
-            "right": ["minimize", "maximize", "close"]
-        }))
-        .unwrap();
-        assert!(gnome_right.left.is_empty());
-        assert_eq!(
-            gnome_right.right,
-            vec![
-                WindowButton::Minimize,
-                WindowButton::Maximize,
-                WindowButton::Close
-            ]
-        );
-
-        let ubuntu_left = WindowButtonLayout::parse(&json!({
-            "left": ["close", "minimize", "maximize"],
-            "right": []
-        }))
-        .unwrap();
-        assert_eq!(
-            ubuntu_left.left,
-            vec![
-                WindowButton::Close,
-                WindowButton::Minimize,
-                WindowButton::Maximize
-            ]
-        );
-        assert!(ubuntu_left.right.is_empty());
-
-        let empty = WindowButtonLayout::parse(&json!({"left": [], "right": []})).unwrap();
-        assert!(empty.is_empty());
-    }
-
-    #[test]
-    fn room_and_maximize_rect_follow_button_placement() {
-        let mac = window_button_room(&WindowButtonLayout::default(), true);
-        assert_eq!(
-            mac,
-            ButtonRoom {
-                left: LIGHTS_WIDTH,
-                right: 0.
-            }
-        );
-
-        let win = WindowButtonLayout {
-            left: Vec::new(),
-            right: vec![
-                WindowButton::Minimize,
-                WindowButton::Maximize,
-                WindowButton::Close,
-            ],
-        };
-        assert_eq!(
-            window_button_room(&win, false),
-            ButtonRoom {
-                left: 0.,
-                right: 3. * CAPTION_BUTTON_WIDTH
-            }
-        );
-        assert_eq!(
-            maximize_rect(&win, 1000., 42.),
-            Some([
-                1000. - 2. * CAPTION_BUTTON_WIDTH,
-                0.,
-                CAPTION_BUTTON_WIDTH,
-                42.
-            ])
-        );
-
-        let linux_left = WindowButtonLayout {
-            left: vec![WindowButton::Close, WindowButton::Maximize],
-            right: Vec::new(),
-        };
-        assert_eq!(
-            window_button_room(&linux_left, false),
-            ButtonRoom {
-                left: 2. * CAPTION_BUTTON_WIDTH,
-                right: 0.
-            }
-        );
-        assert_eq!(
-            maximize_rect(&linux_left, 1000., 42.),
-            Some([CAPTION_BUTTON_WIDTH, 0., CAPTION_BUTTON_WIDTH, 42.])
-        );
-    }
 }

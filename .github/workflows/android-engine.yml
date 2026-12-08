@@ -105,10 +105,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - name: Install the NDK and cargo-ndk
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" >/dev/null
-          cargo install cargo-ndk --locked
+      - name: Install prebuilt cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/mobile-core -> target
+          shared-key: mobile-core-android-release
+          cache-on-failure: true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install the NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" >/dev/null
       - name: Install the engine
         run: node apps/android/scripts/fetch-engine.mjs --from dist/android-engine
       # Each run's APK has a higher versionCode than the last, so it installs over an earlier one as an update.

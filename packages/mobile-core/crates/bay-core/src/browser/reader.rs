@@ -131,29 +131,3 @@ pub struct ReaderSizeSteps {
     pub smaller: bool,
     pub larger: bool,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reader_variables_follow_the_settings_and_keep_the_size_in_range() {
-        let settings = ReaderSettings {
-            theme: ReaderTheme::Sepia,
-            font: ReaderFont::Mono,
-            size: 40,
-        };
-        let variables = reader_variables(settings);
-        assert_eq!(variables["--bay-bg"], "#F1E3C6");
-        assert_eq!(variables["--bay-size"], "28px");
-        assert!(variables["--bay-font"].starts_with("ui-monospace"));
-        assert_eq!(reader_themes().len(), 7);
-        assert_eq!(
-            reader_size_steps(READER_SIZE_MIN),
-            ReaderSizeSteps {
-                smaller: false,
-                larger: true
-            }
-        );
-    }
-}

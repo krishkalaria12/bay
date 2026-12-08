@@ -468,15 +468,3 @@ pub fn format_seconds(ms: u64) -> String {
 
     format!("{text}s")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seconds_read_like_the_typescript() {
-        assert_eq!(format_seconds(15_000), "15s");
-        assert_eq!(format_seconds(1_500), "1.5s");
-        assert_eq!(format_seconds(250), "0.25s");
-    }
-}

@@ -186,3 +186,72 @@ fn a_failed_folder_removal_keeps_mirror_state_until_it_can_be_retried() {
         );
     });
 }
+
+#[test]
+fn seeded_mirror_deletions_propagate_and_unseen_files_copy_in_both_directions() {
+    const SEED: u64 = 0xa122_2026_1208;
+    let mut state = SEED;
+    for case in 0..8 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let keys = Arc::new(SyncKeys::new(std::array::from_fn(|i| {
+                state.rotate_left(i as u32) as u8
+            })));
+            let transport = mirror(root.path(), keys, Arc::new(CountingRelay::default()));
+            let payload = format!("payload-{state:x}");
+            let removed = transport.write("app", &payload).await.unwrap();
+            if case % 2 == 0 {
+                transport
+                    .folder
+                    .remove("app", std::slice::from_ref(&removed))
+                    .await
+                    .unwrap();
+            } else {
+                transport
+                    .relay
+                    .remove("app", std::slice::from_ref(&removed))
+                    .await
+                    .unwrap();
+            }
+            let local = transport
+                .folder
+                .write("app", &format!("local-{payload}"))
+                .await
+                .unwrap();
+            let remote = transport
+                .relay
+                .write("app", &format!("remote-{payload}"))
+                .await
+                .unwrap();
+            for sweep in 0..2 {
+                // Known one-sided files must still be copied when their first listing omits payloads.
+                let known = if sweep == 0 {
+                    vec![local.clone(), remote.clone()]
+                } else {
+                    Vec::new()
+                };
+                let listing = transport.read("app", &known).await.unwrap();
+                let actual: HashSet<_> = listing.present.iter().cloned().collect();
+                let expected: HashSet<_> = [local.clone(), remote.clone()].into_iter().collect();
+                assert_eq!(actual, expected, "seed={SEED:#x} case={case} sweep={sweep}");
+                assert!(
+                    !listing.files.iter().any(|(id, _)| id == &removed),
+                    "seed={SEED:#x} case={case} sweep={sweep}"
+                );
+                for side in [
+                    transport.folder.read("app", &[]).await.unwrap(),
+                    transport.relay.read("app", &[]).await.unwrap(),
+                ] {
+                    assert_eq!(
+                        side.present.into_iter().collect::<HashSet<_>>(),
+                        expected,
+                        "seed={SEED:#x} case={case} sweep={sweep}"
+                    );
+                }
+            }
+        });
+    }
+}

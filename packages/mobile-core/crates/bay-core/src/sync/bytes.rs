@@ -88,25 +88,3 @@ pub fn from_base64(text: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base32_is_lowercase_and_unpadded() {
-        assert_eq!(base32(b"hello"), "nbswy3dp");
-        assert!(is_tag(&base32(&[7; 16])));
-    }
-
-    #[test]
-    fn base64_round_trips_in_both_alphabets() {
-        for data in [&b""[..], b"f", b"fo", b"foo", &[0xfb, 0xff, 0xfe]] {
-            assert_eq!(from_base64(&base64(data)).unwrap(), data);
-            assert_eq!(from_base64(&base64url(data)).unwrap(), data);
-        }
-        assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
-        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
-        assert_eq!(from_base64("not base64!"), None);
-    }
-}

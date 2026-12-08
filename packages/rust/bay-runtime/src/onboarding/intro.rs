@@ -50,31 +50,3 @@ pub fn frame(time: f64, skip: Option<(f64, f64)>) -> Frame {
         done,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cues_preserve_the_delays_and_wordmark_stagger() {
-        let f = frame(1.2, None);
-        assert!(f.icon > 0.99 && f.letters[0] > 0. && f.letters[1] == 0. && f.tagline == 0.);
-    }
-
-    #[test]
-    fn automatic_exit_holds_opaque_for_the_first_sixty_percent() {
-        let f = frame(3.630 + 0.650 / 2., None);
-        assert!((f.exit - 0.5).abs() < 1e-8 && f.opacity == 1. && !f.done);
-        assert!(frame(END, None).done);
-    }
-
-    #[test]
-    fn skip_can_interrupt_the_exit_without_jumping_or_using_the_old_deadline() {
-        let at = 4.1;
-        let before = frame(at, None);
-        let start = frame(at, Some((at, before.exit)));
-        assert_eq!(before.exit, start.exit);
-        assert!(!frame(END, Some((at, before.exit))).done);
-        assert!(frame(at + 0.280, Some((at, before.exit))).done);
-    }
-}

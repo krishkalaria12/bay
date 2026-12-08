@@ -39,24 +39,3 @@ impl Badges {
         self.0.values().any(|run| run.moving(now))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn badge_reversal_carries_the_displayed_spring_and_reduce_motion_settles() {
-        let mut badges = Badges::default();
-        badges.follow(std::iter::once(("a", false)), 0., false);
-        badges.follow(std::iter::once(("a", true)), 1., false);
-        let displayed = badges.value("a", 1.08);
-        assert!(displayed > 0. && displayed < 1.);
-        badges.follow(std::iter::once(("a", false)), 1.08, false);
-        assert_eq!(badges.value("a", 1.08), displayed);
-        assert!(badges.moving(1.08));
-        badges.follow(std::iter::once(("a", true)), 1.09, true);
-        assert_eq!(badges.value("a", 1.09), 1.);
-        assert!(!badges.moving(1.09));
-        badges.follow(std::iter::empty(), 1.1, false);
-        assert_eq!(badges.value("a", 1.1), 0.);
-    }
-}

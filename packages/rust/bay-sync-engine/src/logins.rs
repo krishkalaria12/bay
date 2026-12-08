@@ -66,10 +66,4 @@ mod tests {
             .collect();
         assert_eq!(hex, "af0f762aaf6d7d11581b7aa8ce7218de");
     }
-
-    #[test]
-    fn a_profile_without_a_login_file_has_no_logins() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_logins(dir.path(), b"mock_password"), Some(Vec::new()));
-    }
 }

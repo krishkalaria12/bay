@@ -9,7 +9,18 @@ on:
       - "packages/import/**"
       - "packages/sync/**"
       - "packages/shaders/**"
-      - "packages/rust/**"
+      - "packages/adblock/**"
+      - "packages/rust/Cargo.*"
+      - "packages/rust/bay-desktop/**"
+      - "packages/rust/bay-import/**"
+      - "packages/rust/bay-sync/**"
+      - "packages/rust/bay-lists/**"
+      - "packages/rust/bay-plugins/**"
+      - "packages/rust/bay-switches/**"
+      - "packages/rust/bay-engine/swift/**"
+      - "packages/rust/bay-engine/include/**"
+      - "packages/rust/bay-engine/src/macos/capture.mm"
+      - "packages/rust/bay-engine/tests/**"
       - "scripts/swift-test.sh"
       - "scripts/test-native.mjs"
       - ".github/workflows/swift.yml"
@@ -18,7 +29,18 @@ on:
       - "packages/import/**"
       - "packages/sync/**"
       - "packages/shaders/**"
-      - "packages/rust/**"
+      - "packages/adblock/**"
+      - "packages/rust/Cargo.*"
+      - "packages/rust/bay-desktop/**"
+      - "packages/rust/bay-import/**"
+      - "packages/rust/bay-sync/**"
+      - "packages/rust/bay-lists/**"
+      - "packages/rust/bay-plugins/**"
+      - "packages/rust/bay-switches/**"
+      - "packages/rust/bay-engine/swift/**"
+      - "packages/rust/bay-engine/include/**"
+      - "packages/rust/bay-engine/src/macos/capture.mm"
+      - "packages/rust/bay-engine/tests/**"
       - "scripts/swift-test.sh"
       - "scripts/test-native.mjs"
       - ".github/workflows/swift.yml"
@@ -36,12 +58,20 @@ jobs:
     name: Swift tests and shaders
     runs-on: macos-26
     timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: swift-bay-desktop-macos
+          cache-on-failure: true
       - name: Import tests
         run: node scripts/test-native.mjs import
       - name: Sync tests

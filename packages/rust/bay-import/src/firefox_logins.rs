@@ -429,6 +429,42 @@ mod tests {
 
     static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
 
+    #[test]
+    fn seeded_der_lengths_and_pkcs7_padding_roundtrip() {
+        const SEED: u64 = 0xde22_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let bytes: Vec<_> = (0..case % 64)
+                .map(|i| (state >> (i % 8 * 8)) as u8)
+                .collect();
+            let mut encoded = vec![4, bytes.len() as u8];
+            encoded.extend_from_slice(&bytes);
+            assert_eq!(
+                Der::parse(&encoded).unwrap().content,
+                bytes,
+                "seed={SEED:#x} case={case}"
+            );
+            for length in 0..encoded.len() {
+                assert!(
+                    Der::parse(&encoded[..length]).is_err(),
+                    "seed={SEED:#x} case={case} length={length}"
+                );
+            }
+            let _ = Der::parse(&bytes);
+            let padding = 16 - bytes.len() % 16;
+            let mut padded = bytes.clone();
+            padded.extend(std::iter::repeat_n(padding as u8, padding));
+            assert_eq!(
+                unpad(padded.clone(), 16),
+                Some(bytes),
+                "seed={SEED:#x} case={case}"
+            );
+            *padded.last_mut().unwrap() = 0;
+            assert!(unpad(padded, 16).is_none(), "seed={SEED:#x} case={case}");
+        }
+    }
+
     fn read(profile: &Path, password: &str) -> Result<Value> {
         firefox_logins(profile, password, Cancel(&NOT_CANCELLED))
     }

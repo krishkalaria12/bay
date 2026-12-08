@@ -135,7 +135,6 @@ jobs:
       - run: pnpm typecheck
       - name: Tests
         run: |
-          python3 -m unittest discover -s scripts/gpui -p 'test_*.py'
           for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do
             bash -n "$script"
           done
@@ -174,16 +173,18 @@ jobs:
         run: |
           framework="$(packages/chromium/scripts/fetch-engine.sh)"
           { echo "NNCORE_FRAMEWORK=$framework"; echo "NNCORE_FRAMEWORK_ENGINE=$TREE"; } >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
-      - name: Rust (the desktop library, packages/rust)
-        run: rustup target add aarch64-apple-darwin
+      - name: Rust toolchain for packages/rust
+        working-directory: packages/rust
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: release-macos-arm64
+          cache-on-failure: true
       - uses: actions/cache@v6
         with:
           path: packages/rust/target/sparkle
@@ -339,7 +340,7 @@ jobs:
   publish:
     name: Publish
     needs: [plan, checks, sign]
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write

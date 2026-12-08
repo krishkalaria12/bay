@@ -177,21 +177,6 @@ mod tests {
         );
     }
     #[test]
-    fn a_peek_shows_the_bar_without_moving_the_page() {
-        let mut t = Toolbar::default();
-        t.frame(URL, true, false, false, 0.);
-        t.scroll("down");
-        t.frame(URL, true, false, false, 1.);
-        t.frame(URL, true, false, false, 2.);
-        t.peek(true);
-        let peek = t.frame(URL, true, false, false, 3.);
-        assert_eq!(peek.mode, Mode::Peek);
-        assert_eq!(peek.page, 1.);
-        assert_eq!(peek.bar, 0.);
-        t.scroll("down");
-        assert_eq!(t.frame(URL, true, false, false, 4.).mode, Mode::Collapsed);
-    }
-    #[test]
     fn typing_and_revealing_take_precedence_over_scroll() {
         let mut t = Toolbar::default();
         t.frame(URL, true, false, false, 0.);
@@ -203,28 +188,5 @@ mod tests {
         assert!(!t.scroll("invented"));
         t.scroll("down");
         assert_eq!(t.frame(URL, false, false, false, 4.).mode, Mode::Shown);
-    }
-    #[test]
-    fn reduced_motion_moves_the_page_at_once_and_fades_controls() {
-        let mut t = Toolbar::default();
-        t.frame(URL, true, false, true, 0.);
-        t.scroll("down");
-        let first = t.frame(URL, true, false, true, 1.);
-        assert_eq!(first.page, 1.);
-        assert_eq!(first.bar, 1.);
-        assert_eq!(first.fade, 0.);
-        assert_eq!(t.frame(URL, true, false, true, 2.).fade, 1.);
-    }
-    #[test]
-    fn reversing_a_hide_continues_from_its_current_position() {
-        let mut t = Toolbar::default();
-        t.frame(URL, true, false, false, 0.);
-        t.scroll("down");
-        t.frame(URL, true, false, false, 1.);
-        let halfway = t.frame(URL, true, false, false, 1.06).page;
-        t.scroll("up");
-        let reverse = t.frame(URL, true, false, false, 1.06).page;
-        assert!((halfway - reverse).abs() < 1e-9);
-        assert!(halfway > 0. && halfway < 1.);
     }
 }

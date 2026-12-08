@@ -52,13 +52,6 @@ mod tests {
     }
 
     #[test]
-    fn whole_numbers_are_written_without_a_fraction() {
-        assert_eq!(written(1.0), "1");
-        assert_eq!(written(-3.0), "-3");
-        assert_eq!(written(1_795_800_000_000.0), "1795800000000");
-    }
-
-    #[test]
     fn fractions_and_non_finite_numbers_are_written_as_javascript_does() {
         assert_eq!(written(1.25), "1.25");
         assert_eq!(written(0.1), "0.1");

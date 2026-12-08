@@ -222,14 +222,28 @@ def source_digest(platform="win", runtime="webui"):
                       "packages/mobile-core/crates/bay-core",
                       "packages/import/portable", "packages/import/linux",
                       "packages/sync/portable", "packages/sync/linux", *gpui_inputs):
-        for path in sorted((REPO / directory).rglob("*")):
-            parts = path.relative_to(REPO / directory).parts
-            package_test = directory.startswith("packages/") and "tests" in parts
-            # Cargo's build output, not source.
-            built = directory == "packages/rust" and parts[:1] == ("target",)
-            if path.is_file() and not package_test and not built and "__pycache__" not in path.parts and path.suffix != ".pyc":
-                digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
-                digest.update(bytes.fromhex(sha256(path)))
+        base = REPO / directory
+        if not base.is_dir():
+            continue
+        is_package = directory.startswith("packages/")
+        paths = []
+        for current, dirs, files in os.walk(base):
+            rel_current = pathlib.Path(current).relative_to(base)
+            # Prune Cargo's build output, package tests, and pycache before walking tens of thousands of files.
+            dirs[:] = [
+                d for d in dirs
+                if d != "__pycache__"
+                and not (is_package and d == "tests")
+                and not (directory == "packages/rust" and rel_current == pathlib.Path(".") and d == "target")
+            ]
+            for name in files:
+                if not name.endswith(".pyc"):
+                    paths.append(pathlib.Path(current) / name)
+        for path in sorted(paths):
+            if not path.is_file():
+                continue
+            digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
+            digest.update(bytes.fromhex(sha256(path)))
     for manifest in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock", "packages/mobile-core/Cargo.toml"):
         if (REPO / manifest).is_file():
             digest.update(manifest.encode() + b"\0")

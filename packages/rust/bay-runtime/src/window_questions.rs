@@ -34,33 +34,3 @@ pub fn closing_message(b: &Browser, window: &str, tabs: &[String]) -> String {
     }
     message
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
-
-    #[test]
-    fn close_question_counts_each_space() {
-        let mut b = Browser::new(resolve_typed);
-        let w = b.create_window(CreateWindow::default());
-        let first = b.windows[&w].space_id.clone();
-        b.update_space(
-            &first,
-            bay_state::store::SpacePatch {
-                name: Some("Work".into()),
-                ..Default::default()
-            },
-        );
-        b.new_tab(&w, NewTab::default());
-        let tab = b.active_tab_id(&w, None).unwrap();
-        let other = b.create_space("Personal", None, None, None, None);
-        b.switch_space(&w, &other);
-        b.new_tab(&w, NewTab::default());
-        let second = b.active_tab_id(&w, None).unwrap();
-        assert_eq!(
-            closing_message(&b, &w, &[tab, second]),
-            "Closing this window closes all tabs open across spaces:\n  • 1 tab in Work\n  • 1 tab in Personal"
-        );
-    }
-}

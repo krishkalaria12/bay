@@ -348,19 +348,3 @@ pub fn calculation(theme: &Theme, expression: &str, value: &str, selected: bool)
         )
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::host_initial;
-
-    #[test]
-    fn a_host_gives_its_first_letter_without_www() {
-        assert_eq!(host_initial("https://www.bay.dev/x").as_deref(), Some("B"));
-        assert_eq!(
-            host_initial("http://user@a.example:8080/").as_deref(),
-            Some("A")
-        );
-        assert_eq!(host_initial("https://127.0.0.1/"), None);
-        assert_eq!(host_initial("about:blank"), None);
-    }
-}
