@@ -2,8 +2,7 @@
 //! - connected accounts, one item per account;
 //! - the sync key, one item per device id.
 //!
-//! macOS keeps them in the login Keychain as the Mac app does (packages/desktop/ios/Keychain.swift,
-//! packages/sync/ios/Core/SyncKeyStore.swift); Windows in Credential Manager and Linux in the Secret Service as the
+//! macOS keeps them in the login Keychain as the Mac app does; Windows in Credential Manager and Linux in the Secret Service as the
 //! Chromium engine's WebUI and sync service do. [`names`] has each platform's names and encodings.
 //!
 //! A test instance (`BAY_DATA_DIR` set) keeps them in its data folder instead, never in its owner's store:

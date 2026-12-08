@@ -44,8 +44,6 @@ jobs:
           package-manager-cache: false
       - name: Import tests
         run: node scripts/test-native.mjs import
-      - name: Sync tests
-        run: node scripts/test-native.mjs sync
       - name: Shared folder watcher recovery
         run: |
           swiftc -parse-as-library packages/rust/bay-engine/swift/SharedFolderWatch.swift packages/rust/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Settings › Sync's Recovery Kit (packages/sync/ios/Core/RecoveryKit.swift): the page as a PDF and its preview, drawn
+/// Settings › Sync's Recovery Kit: the page as a PDF and its preview, drawn
 /// from the words and the QR code's modules Rust gives (bay-sync's, the ones every Bay draws).
 enum SyncKit {
   /// The QR code, `scale` points a module, with a one-module margin. `modules` is "0" and "1", row by row.

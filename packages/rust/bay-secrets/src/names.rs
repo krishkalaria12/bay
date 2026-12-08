@@ -2,7 +2,7 @@
 //! write them do. Pure functions, so every platform's identities are checked on any machine against
 //! `packages/sync/fixtures/secret-stores.json`.
 //!
-//! - macOS: generic passwords (packages/desktop/ios/Keychain.swift, packages/sync/ios/Core/SyncKeyStore.swift), the
+//! - macOS: generic passwords, the
 //!   raw bytes under service [`CONNECTED_ACCOUNTS`] or [`SYNC_KEY`] and the account name.
 //! - Windows: generic credentials (webui/keychain_win.cc, packages/sync/portable/SyncCryptoWindows.cpp), the raw bytes,
 //!   persisted on the local machine.

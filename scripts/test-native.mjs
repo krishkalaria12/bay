@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 const suite = process.argv[2];
 
-if (suite !== "sync" && suite !== "import") throw new Error("Expected sync or import suite");
+if (suite !== "import" && !(suite === "sync" && process.platform === "win32")) throw new Error("Expected the import suite (sync runs on Windows)");
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 

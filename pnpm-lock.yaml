@@ -48,8 +48,6 @@ importers:
 
   packages/shaders: {}
 
-  packages/sync: {}
-
 packages:
 
   '@asamuzakjp/css-color@7.2.0':

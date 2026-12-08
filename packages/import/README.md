@@ -52,14 +52,3 @@ and failed hydration plus recovery across a process restart. Its optional
 permissions remain disabled across restart. The harness has been checked for
 syntax; these new-engine runtime assertions await the framework rebuild.
 
-The Firefox adapter can also be exercised on an existing compatible engine in an
-isolated Debug app instance. Start Metro in one terminal, then run the script in
-another:
-
-```sh
-pnpm --filter @bay/browser dev --port 8091
-METRO_PORT=8091 node packages/import/scripts/firefox-runtime.mjs /absolute/path/to/Debug/Bay.app
-```
-
-This Firefox check verifies the converted adapter runtime with temporary profiles.
-It does not require the new import export or verify engine storage hydration.
