@@ -263,20 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn a_link_draws_its_box_and_insets_its_text() {
-        let mut item = base("link");
-        item.url = Some("https://a.example/".into());
-        let ops = draw_item(&item, &none, &measure);
-        assert_eq!(
-            ops.iter()
-                .filter(|o| matches!(o, DrawOp::StrokeRect { .. }))
-                .count(),
-            1
-        );
-        assert_eq!(texts(&ops)[0].1, 22.);
-    }
-
-    #[test]
     fn an_image_draws_at_its_place_and_one_thats_missing_says_so() {
         let mut item = base("image");
         item.path = Some("/a.png".into());

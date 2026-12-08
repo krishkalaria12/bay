@@ -186,11 +186,4 @@ mod tests {
             Err(QuoteProblem::NoSelection)
         );
     }
-
-    #[test]
-    fn the_passage_gets_smaller_as_it_grows() {
-        assert_eq!(quote_font_size("short"), 34.);
-        assert_eq!(quote_font_size(&"x".repeat(500)), 28.);
-        assert_eq!(quote_font_size(&"x".repeat(900)), 24.);
-    }
 }

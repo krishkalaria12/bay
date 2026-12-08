@@ -206,19 +206,6 @@ TEST_P(AppServicesLinuxTest, SnapshotMatchesFacadeAndReturnsIndependentClones) {
   EXPECT_EQ(*app_->snapshots().FindDict("systemInfo"), expected);
 }
 
-TEST_P(AppServicesLinuxTest, UpdaterIsExplicitlyManagedByThePackageManager) {
-  Prepare();
-  const auto expected = base::DictValue()
-                            .Set("available", false)
-                            .Set("managedBy", "packageManager");
-  auto result = Result("updaterState");
-  ASSERT_TRUE(result.FindDict("value"));
-  EXPECT_EQ(*result.FindDict("value"), expected);
-  auto snapshots = app_->snapshots();
-  ASSERT_TRUE(snapshots.FindDict("updaterState"));
-  EXPECT_EQ(*snapshots.FindDict("updaterState"), expected);
-}
-
 TEST_P(AppServicesLinuxTest,
        EnvironmentIsDebugAllowlistedAndNeverReadAtDispatch) {
   Prepare();

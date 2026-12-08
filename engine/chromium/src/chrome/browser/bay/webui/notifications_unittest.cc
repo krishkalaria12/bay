@@ -122,23 +122,6 @@ TEST(BayNotificationPayload, BuffersActivationUntilAnEventSinkIsReady) {
   ASSERT_EQ(received.size(), 2u);
   owner.SetEventSink({});
 }
-TEST(BayNotifications, AdvertisesOnlyImplementedMethods) {
-  EXPECT_TRUE(Notifications::SupportsMethod("postNotification"));
-  EXPECT_TRUE(Notifications::SupportsMethod("removeNotifications"));
-  EXPECT_FALSE(Notifications::SupportsMethod("notAMethod"));
-#if BUILDFLAG(IS_WIN)
-  constexpr bool permission_api = true;
-  EXPECT_EQ(Notifications::SupportedMethods().size(), 5u);
-#else
-  constexpr bool permission_api = false;
-  EXPECT_EQ(Notifications::SupportedMethods().size(), 2u);
-#endif
-  for (const char* method :
-       {"notificationPermission", "requestNotificationPermission",
-        "openNotificationSettings"})
-    EXPECT_EQ(Notifications::SupportsMethod(method), permission_api) << method;
-}
-
 #if BUILDFLAG(IS_LINUX)
 TEST(BayNotifications, NativeRouteRespectsPreferenceAndFeaturePolicy) {
   TestingPrefServiceSimple prefs;

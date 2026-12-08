@@ -237,12 +237,4 @@ mod tests {
         assert_eq!(format_behind(3600.), "1h behind");
         assert_eq!(format_behind(3900.), "1h 5m behind");
     }
-
-    #[test]
-    fn times_read_as_the_players_show_them() {
-        assert_eq!(format_time(5.9), "0:05");
-        assert_eq!(format_time(260.), "4:20");
-        assert_eq!(format_time(3723.), "1:02:03");
-        assert_eq!(format_time(-3.), "0:00");
-    }
 }

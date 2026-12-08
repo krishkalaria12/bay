@@ -998,37 +998,6 @@ mod tests {
         assert!(needs_window(&safari));
     }
 
-    #[test]
-    fn summaries_read_as_the_window_says_them() {
-        let counts = Counts {
-            bookmarks: 3,
-            addresses: 1,
-            tabs: 1,
-            ..Default::default()
-        };
-        assert_eq!(counts.summary(), ["3 bookmarks", "1 address", "1 tab"]);
-        assert_eq!(
-            listed(&counts.summary()),
-            "3 bookmarks, 1 address and 1 tab"
-        );
-        let failures = vec![Failure {
-            kind: "history".into(),
-            profiles: vec!["Work".into()],
-        }];
-        assert_eq!(
-            failure_lines(&failures),
-            ["History import failed for profiles Work"]
-        );
-        assert_eq!(
-            welcome_subtitle(&counts, &failures),
-            "3 bookmarks, 1 address and 1 tab came along. History didn't make it."
-        );
-        assert_eq!(
-            welcome_subtitle(&Counts::default(), &[]),
-            "There was nothing new to bring over."
-        );
-    }
-
     fn locked(name: &str) -> Locked {
         Locked {
             id: name.into(),

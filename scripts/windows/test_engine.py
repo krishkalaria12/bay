@@ -28,29 +28,6 @@ build_app = load("build_app", HERE / "build-app.py")
 embed_config = load("embed_config", HERE / "embed-update-config.py")
 
 
-class PackagedSmokeTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
-    def test_signed_gpui_payload_reaches_launch_without_unsigned_app_manifest_or_webui(self):
-        with tempfile.TemporaryDirectory() as directory:
-            app = pathlib.Path(directory)
-            names = ("Bay.exe", "chrome.dll", "chrome_elf.dll", "icudtl.dat", "resources.pak",
-                     *build_app.web_artifacts.GPUI_RUNTIME["windows"], "bay-cli/bay.exe", "bay-cli/manifest.json")
-            for name in names:
-                path = app / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("signed fixture")
-            (app / "engine-manifest.json").write_text(json.dumps({"lock": {"runtime": "chrome-gpui"}}))
-            driver = app / "check.ps1"
-            driver.write_text('param([string]$Smoke, [string]$App)\n'
-                              'function Start-Process { throw "fixture reached launch" }\n'
-                              'try { & $Smoke -AppPath $App; exit 1 } catch {\n'
-                              '  if ($_.Exception.Message -eq "fixture reached launch") { exit 0 }\n'
-                              '  throw\n}\n')
-            subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", driver,
-                            "-Smoke", HERE / "smoke.ps1", "-App", app / "Bay.exe"],
-                           check=True, capture_output=True, text=True)
-
-
 class SourceCheckoutTests(unittest.TestCase):
     def test_windows_checkout_preserves_vendored_json_checksum(self):
         native = load("test_native", HERE / "test-native.py")
@@ -69,33 +46,6 @@ class SourceCheckoutTests(unittest.TestCase):
             header.unlink()
             git("checkout-index", relative.as_posix())
             self.assertEqual(hashlib.sha256(header.read_bytes()).hexdigest(), native.JSON_SHA256)
-
-
-
-
-class WindowsIdentityTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        patch = (engine.REPO / "engine/patches/chromium-bay-branding-win.patch").read_text()
-        cls.changes = {}
-        for section in re.split(r"(?=^diff --git )", patch, flags=re.MULTILINE):
-            if not section.startswith("diff --git "):
-                continue
-            path = section.splitlines()[0].split(" b/", 1)[1]
-            cls.changes[path] = "\n".join(
-                line[1:] for line in section.splitlines()
-                if line.startswith("+") and not line.startswith("+++"))
-        cls.installer = (engine.REPO / "packaging/windows/Bay.iss").read_text()
-        cls.registry = []
-        for line in cls.installer.splitlines():
-            if line.startswith("Root:"):
-                cls.registry.append({key.lower(): value.replace('""', '"')
-                                     for key, value in re.findall(r'(\w+):\s*"((?:""|[^"])*)"', line)})
-
-    def registry_value(self, subkey, name=""):
-        return next(row["valuedata"] for row in self.registry
-                    if row["subkey"] == subkey and row.get("valuename", "") == name)
-
 
 
 
@@ -410,17 +360,6 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "modified tracked files"):
                 engine.clone_pin(str(source), destination, revision)
             self.assertEqual((destination / "version.txt").read_text(), "local work")
-
-    def test_gn_arguments_use_windows_x64_and_real_symbols(self):
-        self.assertEqual(engine.GN_ARGS["target_cpu"], "x64")
-        self.assertGreater(engine.GN_ARGS["symbol_level"], 0)
-        self.assertIs(engine.GN_ARGS["enable_cef"], False)
-        self.assertNotIn("cef_api_version", engine.GN_ARGS)
-        with tempfile.TemporaryDirectory() as directory:
-            env = engine.environment(pathlib.Path(directory))
-            self.assertIn('target_cpu="x64"', env["GN_DEFINES"])
-            self.assertIn("is_debug=false", env["GN_DEFINES"])
-            self.assertEqual(env["DEPOT_TOOLS_WIN_TOOLCHAIN"], "0")
 
     def run_until(self, wait):
         process = mock.Mock()

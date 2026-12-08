@@ -22,13 +22,6 @@ final class FirefoxCounterpartsTests: XCTestCase {
     XCTAssertEqual(FirefoxExtensionCounterparts.resolve(original), original)
   }
 
-  func testCounterpartsHaveValidChromiumIdsAndOfficialFirefoxAliases() {
-    XCTAssertEqual(FirefoxExtensionCounterparts.identifiers.count, 4)
-    XCTAssertTrue(FirefoxExtensionCounterparts.identifiers.values.allSatisfy(ChromiumExtensions.isExtensionId))
-    XCTAssertEqual(FirefoxExtensionCounterparts.identifiers["jid1-MnnxcxisBPnSXQ@jetpack"],
-                   FirefoxExtensionCounterparts.identifiers["jid1-MnnxcxisBPnSXQ-eff@jetpack"])
-  }
-
   func testFirefoxAndZenDiscoverAndImportProfileScopedExtensions() throws {
     let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: support) }

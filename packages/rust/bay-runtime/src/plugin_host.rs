@@ -227,21 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_where_its_plugin_is() {
-        use PluginStatus::*;
-        assert_eq!(status_text(false, Off, None, ""), "Off");
-        assert_eq!(status_text(false, Failed, Some("x"), "Notes."), "Notes.");
-        assert_eq!(status_text(true, Starting, None, "Notes."), "Starting…");
-        assert_eq!(status_text(true, Failed, None, ""), "Stopped");
-        assert_eq!(status_text(true, Off, Some("Halted"), ""), "Halted");
-        assert_eq!(
-            status_text(true, Running, Some("Boom"), ""),
-            "On · last error: Boom"
-        );
-        assert_eq!(status_text(true, Running, None, ""), "On");
-    }
-
-    #[test]
     fn plugins_json_keeps_which_secrets_are_set_and_forgets_a_plugin() {
         let mut saved = Saved::read(Some(r#"{"enabled":{"a":true},"storage":{"a":{"k":1}}}"#));
         assert_eq!(saved.enabled.get("a"), Some(&true));

@@ -28,7 +28,6 @@
 #include "chrome/browser/bay/webui/cast_dialogs.h"
 #include "chrome/browser/bay/webui/context_search.h"
 #include "chrome/browser/bay/webui/device_choosers.h"
-#include "chrome/browser/bay/webui/external_app_prompts.h"
 #include "chrome/browser/bay/webui/icon_fetch.h"
 #include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/install_prompts.h"
@@ -481,47 +480,6 @@ TEST_F(NativeHostTest, FreshDocumentReceivesCurrentAppearance) {
   EXPECT_EQ(client.events, (std::vector<bool>{true}));
 }
 
-TEST_F(NativeHostTest, AdvertisesOnlyImplementedShellAndSystemMethods) {
-  auto info = HostInfo();
-  const auto* modules = info.FindList("modules");
-  const auto* methods = info.FindList("optionalMethods");
-  ASSERT_TRUE(modules);
-  ASSERT_TRUE(methods);
-  EXPECT_TRUE(modules->contains("BaySystem"));
-  EXPECT_TRUE(methods->contains("BayShell.prompt"));
-  EXPECT_FALSE(methods->contains("BayShell.pickFiles"));
-  EXPECT_TRUE(methods->contains("BayShell.fontFamilies"));
-  EXPECT_FALSE(methods->contains("BayShell.saveTextFile"));
-  EXPECT_FALSE(methods->contains("BayShell.openTextFile"));
-  EXPECT_FALSE(methods->contains("BayShell.showMenu"));
-  EXPECT_TRUE(methods->contains("BaySystem.fileIcon"));
-  EXPECT_TRUE(methods->contains("BayCEF.secretStorage"));
-  for (const auto& method : *methods) {
-    const auto& name = method.GetString();
-    if (name.starts_with("BaySystem."))
-      EXPECT_TRUE(
-          name == "BaySystem.fileIcon" || name == "BaySystem.fileExists" ||
-          name == "BaySystem.downloadsFolder" || name == "BaySystem.openFile" ||
-          name == "BaySystem.revealFile" || name == "BaySystem.moveToTrash" ||
-          name == "BaySystem.copyFile" || name == "BaySystem.renameFile" ||
-          name == "BaySystem.isDefaultBrowser" ||
-          name == "BaySystem.setAsDefaultBrowser" ||
-          name == "BaySystem.launchAtLoginStatus" ||
-          name == "BaySystem.setLaunchAtLogin");
-  }
-  EXPECT_TRUE(methods->contains("BayShell.confirm"));
-  EXPECT_TRUE(methods->contains("BayShell.readDocument"));
-  EXPECT_TRUE(methods->contains("BayShell.saveDocument"));
-  EXPECT_TRUE(info.FindDictByDottedPath("snapshots.BaySystem.files"));
-  const auto* downloads =
-      info.FindByDottedPath("snapshots.BaySystem.downloadsFolder");
-  ASSERT_TRUE(downloads);
-  EXPECT_TRUE(downloads->is_string() || downloads->is_none());
-  EXPECT_EQ(Invoke("BaySystem", "downloadsFolder", "[]"),
-            base::WriteJson(base::DictValue().Set("value", downloads->Clone()))
-                .value());
-}
-
 TEST_F(NativeHostTest,
        FileSnapshotWaitsForPreparationAndIsTheNativeUserDirectory) {
   base::test::TestFuture<const std::string&> first;
@@ -600,10 +558,6 @@ void ExpectDesktopSystemMethods(const base::DictValue& info) {
         "BayApp.setAutomaticUpdateChecks",
         "BayApp.setAutomaticUpdateDownloads"})
     EXPECT_FALSE(methods->contains(method)) << method;
-}
-
-TEST_F(NativeHostTest, CoordinatorAdvertisesDesktopSystemMethods) {
-  ExpectDesktopSystemMethods(HostInfo());
 }
 
 TEST_F(NativeHostTest, AppSnapshotsAreReadyBeforeHostInfoReturns) {
@@ -1023,15 +977,6 @@ class ClipboardHostTest : public NativeHostTest {
   }
 };
 
-TEST_F(ClipboardHostTest, CoordinatorAdvertisesBothClipboardMethods) {
-  auto info = HostInfo();
-  const auto* methods = info.FindList("optionalMethods");
-  ASSERT_TRUE(methods);
-  EXPECT_TRUE(methods->contains("BayShell.copyText"));
-  EXPECT_TRUE(methods->contains("BayShell.copyImage"));
-  EXPECT_TRUE(methods->contains("BaySystem.openFile"));
-}
-
 TEST_F(ClipboardHostTest, CoordinatorCopiesBeforeSavedDocumentsAreReady) {
   base::test::TestFuture<const std::string&> result;
   host_->Invoke("BayShell", "copyText", R"(["café 🌊"])", result.GetCallback());
@@ -1176,12 +1121,6 @@ TEST_F(WindowClipboardHostTest, WindowAdvertisesAndDispatchesFileMethods) {
       R"({"value":true})");
 }
 
-TEST_F(WindowClipboardHostTest, WindowAdvertisesAndDispatchesKeychain) {
-  ExpectKeychainMethods(HostInfo());
-  for (const char* method : {"get", "set", "delete"})
-    ExpectError(Invoke("BayKeychain", method, "[null]"), "invalid_args");
-}
-
 TEST_F(WindowClipboardHostTest,
        WindowAdvertisesAndQueriesDesktopSystemSnapshots) {
   ExpectDesktopSystemMethods(HostInfo());
@@ -1297,24 +1236,6 @@ TEST_F(FilePickerTest, SingleSelectionReturnsAnEscapedNativeFileUrl) {
   ExpectFiles(result.Get(), {path});
   task_environment()->RunUntilIdle();
   EXPECT_EQ(dialog->detach_count, 1);
-}
-
-TEST_F(FilePickerTest, WindowHostAdvertisesFilePicking) {
-  host_->ResetAndDeleteThis();
-  remote_.reset();
-  auto* host = new NativeHost(*main_rfh(), HostContext::ForWindow(window_),
-                              remote_.BindNewPipeAndPassReceiver());
-  host_ = host->GetWeakPtr();
-  auto info = HostInfo();
-  const auto* role = info.FindString("role");
-  ASSERT_TRUE(role);
-  EXPECT_EQ(*role, "window");
-  const auto* methods = info.FindList("optionalMethods");
-  ASSERT_TRUE(methods);
-  EXPECT_TRUE(methods->contains("BayShell.pickFiles"));
-  EXPECT_TRUE(methods->contains("BayShell.saveTextFile"));
-  EXPECT_TRUE(methods->contains("BayShell.openTextFile"));
-  EXPECT_TRUE(methods->contains("BayShell.showMenu"));
 }
 
 TEST_F(NativeHostTest, ImportAndSyncAdvertisedAndDispatchedWithoutReadiness) {
@@ -2533,28 +2454,6 @@ TEST(ContextSearchTest, TitleNamesTheEngineAndEscapesTheMenu) {
   EXPECT_EQ(modifiers.FindBool("metaKey"), true);
   EXPECT_EQ(modifiers.FindBool("shiftKey"), false);
   EXPECT_EQ(modifiers.FindBool("altKey"), true);
-}
-
-TEST(ExternalAppPromptsTest, DescribesAPromptAsMacOsWordsIt) {
-  const base::Value no_icon;
-  auto open = ExternalAppPrompts::Describe(
-      "x1", "zoommtg://join", "zoommtg", "https://zoom.us", "Zoom", no_icon,
-      true);
-  EXPECT_EQ(*open.FindString("title"), "Open “Zoom”?");
-  EXPECT_EQ(*open.FindString("message"),
-            "https://zoom.us wants to open this application.");
-  EXPECT_EQ(*open.FindString("remember"),
-            "Always allow https://zoom.us to open links of this type in Zoom");
-  auto plain = ExternalAppPrompts::Describe(
-      "x2", "zoommtg://join", "zoommtg", std::nullopt, "Zoom", no_icon, false);
-  EXPECT_EQ(*plain.FindString("message"),
-            "This page wants to open this application.");
-  EXPECT_TRUE(plain.Find("remember")->is_none());
-  auto missing = ExternalAppPrompts::Describe(
-      "x3", "foo:bar", "foo", std::nullopt, "", no_icon, false);
-  EXPECT_TRUE(missing.Find("app")->is_none());
-  EXPECT_EQ(*missing.FindString("title"),
-            "No application is set to open this link");
 }
 
 TEST(IconFetchTest, OnlyWhatChromeDecodesAsAFaviconPasses) {

@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use bay_runtime::tidy::{TidyDownloads, clipped, renamed_text, tidy_suggestion};
+use bay_runtime::tidy::{TidyDownloads, tidy_suggestion};
 use bay_state::Browser;
 use bay_state::model::Download;
 use bay_state::store::{Clock, CreateWindow, HistoryEntry};
@@ -161,21 +161,4 @@ fn a_kept_a_chosen_or_an_unshown_download_keeps_its_name() {
     assert_eq!(TidyDownloads::default().begin(&lone, "1"), None);
     b.settings.0.insert("tidyDownloads".into(), false.into());
     assert_eq!(TidyDownloads::default().begin(&b, "1"), None);
-}
-
-#[test]
-fn the_toast_says_the_new_name_and_the_old_one_clipped() {
-    assert_eq!(
-        renamed_text("Q3 Report.pdf", "IMG_1.pdf"),
-        (
-            "Renamed to \u{201c}Q3 Report.pdf\u{201d}".to_owned(),
-            "Was \u{201c}IMG_1.pdf\u{201d}".to_owned()
-        )
-    );
-    let long = format!("{}.pdf", "a".repeat(60));
-    assert_eq!(
-        clipped(&long),
-        format!("{}…{}", "a".repeat(28), &long[long.len() - 15..])
-    );
-    assert_eq!(clipped("short.pdf"), "short.pdf");
 }

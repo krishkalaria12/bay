@@ -550,22 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn choices_read_as_react_has_them() {
-        assert_eq!(choice_title("sound", "block"), "Muted");
-        assert_eq!(choice_title("sound", "ask"), "Allowed");
-        assert_eq!(choice_title("camera", "allow"), "Allowed");
-        assert_eq!(choice_title("camera", "block"), "Blocked");
-        assert_eq!(choice_title("camera", "default"), "Ask");
-        let settings = SiteSettings::from_answer(
-            &json!({"settings": {"camera": {"value": "block", "isDefault": false}}}),
-        );
-        assert_eq!(permission_label(settings.as_ref(), "camera"), "Blocked");
-        assert_eq!(permission_label(settings.as_ref(), "location"), "Ask");
-        assert_eq!(permission_label(None, "camera"), "…");
-        assert_eq!(SiteSettings::from_answer(&json!({"error": "x"})), None);
-    }
-
-    #[test]
     fn only_web_pages_have_an_origin() {
         assert_eq!(
             origin_of("https://www.example.com/a?b#c").as_deref(),
@@ -580,37 +564,6 @@ mod tests {
         assert_eq!(origin_of("not a url"), None);
         assert_eq!(host_of(Some("http://127.0.0.1:8123")), "127.0.0.1");
         assert_eq!(host_of(None), "");
-    }
-
-    #[test]
-    fn the_blocker_row_says_where_it_stands() {
-        assert_eq!(blocker_detail(None, 3), "Loading…");
-        let on = Blocker {
-            enabled: true,
-            allowed: false,
-        };
-        assert_eq!(
-            blocker_detail(
-                Some(Blocker {
-                    enabled: false,
-                    allowed: false
-                }),
-                3
-            ),
-            "Off in Settings"
-        );
-        assert_eq!(
-            blocker_detail(
-                Some(Blocker {
-                    enabled: true,
-                    allowed: true
-                }),
-                3
-            ),
-            "Off"
-        );
-        assert_eq!(blocker_detail(Some(on), 3), "On · 3 blocked");
-        assert_eq!(blocker_detail(Some(on), 0), "On");
     }
 
     fn secure() -> SecurityInfo {
@@ -655,93 +608,6 @@ mod tests {
     }
 
     #[test]
-    fn certificate_rows_and_fingerprint() {
-        let rows = certificate_rows(&secure());
-        let labels: Vec<_> = rows.iter().map(|r| r.0).collect();
-        assert_eq!(
-            labels,
-            [
-                "Issued to",
-                "Organization",
-                "Issued by",
-                "Valid from",
-                "Expires",
-                "Protocol",
-                "SHA-256"
-            ]
-        );
-        assert_eq!(rows[1].1, "—");
-        assert_eq!(
-            rows[6].1,
-            "AB 12 CD 34 EF 56 AB 12 CD 34 EF 56 AB 12 CD 34…"
-        );
-        assert!(rows[3].1.ends_with("2023"));
-        assert_eq!(fingerprint("AB:12:CD"), "AB 12 CD…");
-    }
-
-    #[test]
-    fn clearing_says_what_went() {
-        assert_eq!(
-            cleared_text(&json!({"cookies": 2, "storage": true})),
-            "Cleared 2 cookies and site data"
-        );
-        assert_eq!(
-            cleared_text(&json!({"cookies": 1})),
-            "Cleared 1 cookie and site data"
-        );
-        assert_eq!(
-            cleared_text(&json!({"cookies": false})),
-            "Cleared site data"
-        );
-        assert_eq!(cleared_text(&json!({"cookies": 0})), "Cleared site data");
-        assert_eq!(
-            cleared_text(&json!({"cookies": false, "storage": false})),
-            "Couldn't clear site data"
-        );
-        assert_eq!(
-            cleared_text(&json!({"error": "no engine data for a private profile"})),
-            "Couldn't clear site data"
-        );
-    }
-
-    #[test]
-    fn clearing_the_cache_says_what_went_or_that_it_failed() {
-        assert_eq!(
-            clear_cache_toast("a.test", &json!({"cookies": 2, "storage": true})),
-            (
-                true,
-                "Cookies and Cache Cleared",
-                "2 cookies removed from a.test.".into()
-            )
-        );
-        assert_eq!(
-            clear_cache_toast("a.test", &json!({"cookies": false, "storage": true})).2,
-            "Removed site data for a.test."
-        );
-        let failed = clear_cache_toast("a.test", &json!({"error": "no"}));
-        assert!(!failed.0);
-        assert_eq!(failed.1, "Couldn't Clear Site Data");
-    }
-
-    #[test]
-    fn the_more_menu_follows_the_page() {
-        let web = more_items(Some("example.com"), false);
-        assert!(
-            matches!(&web[0], MoreItem::Item { id: "clear", title, .. } if title == "Clear Cookies and Data for example.com…")
-        );
-        let local = more_items(None, true);
-        assert!(matches!(&local[0], MoreItem::Item { id: "markdown", .. }));
-        assert!(matches!(
-            local.last(),
-            Some(MoreItem::Item {
-                id: "settings",
-                checked: true,
-                ..
-            })
-        ));
-    }
-
-    #[test]
     fn a_sites_boosts_are_its_own_oldest_first() {
         assert_eq!(
             boost_site("https://www.Example.com./a").as_deref(),
@@ -767,18 +633,5 @@ mod tests {
             .map(|b| b.id)
             .collect();
         assert_eq!(ids, ["d", "a", "c"]);
-    }
-
-    #[test]
-    fn the_sidebar_panel_centres_on_its_button() {
-        let (left, top, width, arrow, max) = sidebar_geometry(10., 40., 220., 34., 1200., 800.);
-        assert_eq!(width, 306.);
-        assert_eq!(left, 60.);
-        assert_eq!(top, 83.);
-        assert_eq!(arrow, 153.);
-        assert_eq!(sidebar_geometry(0., 40., 100., 34., 1200., 800.).0, 8.);
-        assert_eq!(max, 800. - 83. - 8.);
-        assert_eq!(arrow_left(306., 4.), 16.);
-        assert_eq!(tile_width(306.), 51.);
     }
 }

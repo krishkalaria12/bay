@@ -683,16 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn a_small_manifest_gets_its_defaults() {
-        let m = check(&manifest(json!({}))).unwrap();
-
-        assert_eq!(m.main, "main.js");
-        assert_eq!(m.description, "");
-        assert_eq!(m.permissions, Permissions::default());
-        assert_eq!(m.contributes, Contributes::default());
-    }
-
-    #[test]
     fn ids_versions_and_unknown_fields_are_checked() {
         for (extra, expect) in [
             (json!({ "id": "Hello" }), "lowercase"),

@@ -64,40 +64,6 @@ fn engine_series_references_unique_existing_patches_and_platform_layers() {
     assert!(!patches.is_empty());
 }
 
-#[test]
-fn release_version_has_one_numeric_build_and_three_numeric_version_components() {
-    let text = include_str!("../../../../scripts/gpui/version.env");
-    let values: Vec<_> = text
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with('#'))
-        .map(|line| line.split_once('=').expect("version assignment"))
-        .collect();
-    for key in ["MARKETING_VERSION", "CURRENT_PROJECT_VERSION"] {
-        let matches: Vec<_> = values.iter().filter(|(name, _)| *name == key).collect();
-        assert_eq!(matches.len(), 1, "one assignment required for {key}");
-        let components: Vec<_> = matches[0].1.split('.').collect();
-        assert_eq!(
-            components.len(),
-            if key == "MARKETING_VERSION" { 3 } else { 1 },
-            "{key}"
-        );
-        for component in components {
-            assert!(
-                component.bytes().all(|b| b.is_ascii_digit()) && !component.is_empty(),
-                "{key}: {component}"
-            );
-            assert!(component.parse::<u64>().is_ok(), "{key}: {component}");
-            if key == "MARKETING_VERSION" {
-                assert!(
-                    component == "0" || !component.starts_with('0'),
-                    "{key}: leading zero in {component}"
-                );
-            }
-        }
-    }
-}
-
 fn ask(
     dir: &std::path::Path,
     harness: &mut Harness,

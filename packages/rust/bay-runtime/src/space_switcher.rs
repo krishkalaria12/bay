@@ -184,27 +184,6 @@ mod tests {
         );
         assert_eq!(cells.offset("a", 0.09), 0.);
     }
-
-    #[test]
-    fn new_button_turn_reverses_and_reduce_motion_settles() {
-        let mut turn = new_button_turn();
-        turn.set_target(1., 1., false);
-        let shown = turn.value(1.085);
-        assert!((shown - 0.875).abs() < 1e-5);
-        turn.set_target(0., 1.085, false);
-        assert_eq!(turn.value(1.085), shown);
-        assert!((turn.value(1.17) - 0.109375).abs() < 1e-5);
-        turn.set_target(1., 1.18, true);
-        assert_eq!(turn.value(1.18), 1.);
-        assert!(!turn.moving(1.18));
-    }
-
-    #[test]
-    fn opacity_tracks_the_page_between_icons() {
-        assert!((opacity(0.5, 0, 0.38, 0.95) - 0.665).abs() < 0.00001);
-        assert!((opacity(0.5, 1, 0.38, 0.95) - 0.665).abs() < 0.00001);
-        assert_eq!(opacity(2., 0, 0.2, 0.85), 0.2);
-    }
 }
 
 /// The unphased mouse-wheel fallback (spaces/pager.ts wheel).

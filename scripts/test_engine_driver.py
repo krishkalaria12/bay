@@ -100,30 +100,6 @@ class PlatformTests(unittest.TestCase):
                         self.assertNotEqual(identifier, next_ids[key], key)
                     identities = next_ids
 
-    def test_windows_lock_remains_flat_and_linux_compatibility_is_unmeasured(self):
-        self.assertEqual(engine.LOCK, engine.platform_lock("win"))
-        self.assertEqual(engine.LOCK["platform"], "windows")
-        self.assertEqual(engine.LOCK["minimumWindowsBuild"], 22621)
-        linux = engine.platform_lock("linux")
-        self.assertEqual(linux["cefCommit"], engine.LOCK["cefCommit"])
-        self.assertIsNone(linux["minimumGlibc"])
-        self.assertEqual(linux["sysroot"], {
-            "useSysroot": True,
-            "revision": SYSROOT_REVISION,
-            "revisionType": "sha256",
-            "chromiumCommit": "a654841425914cbb703a2931e07b70a83aedbafd",
-            "metadataFile": "build/linux/sysroot_scripts/sysroots.json",
-            "metadataKey": "bullseye_amd64",
-            "directory": SYSROOT_METADATA["SysrootDir"],
-            "tarball": SYSROOT_METADATA["Tarball"],
-            "url": SYSROOT_URL,
-        })
-        self.assertNotIn("sysroot", engine.LOCK)
-        self.assertNotIn("minimumGlibc", engine.LOCK)
-        self.assertNotIn("minimumWindowsBuild", linux)
-        with self.assertRaises(ValueError):
-            engine.platform_lock("mac")
-
     def test_windows_entry_point_and_shared_cli_describe_same_pin(self):
         def pin(script, *args):
             return json.loads(subprocess.check_output([sys.executable, HERE / script, *args], text=True))

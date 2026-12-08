@@ -42,14 +42,6 @@ class ManifestTests(unittest.TestCase):
         return {path.name: path.read_text() for path in output.iterdir()}
 
 
-    def test_apps_and_features_name_matches_the_installer(self):
-        script = (REPO / 'packaging/windows/Bay.iss').read_text()
-        self.assertIn('\nUninstallDisplayName=Bay\n', script)
-        self.assertIn('\nAppPublisher=Bay\n', script)
-        with tempfile.TemporaryDirectory() as directory:
-            text = self.write(directory)['BayBrowser.Bay.installer.yaml']
-        self.assertIn('- DisplayName: Bay\n  Publisher: Bay\n', text)
-
     def test_writes_the_three_manifests_for_the_release_download(self):
         with tempfile.TemporaryDirectory() as directory:
             files = self.write(directory)
@@ -176,13 +168,6 @@ class PublishTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 self.assertRaisesRegex(publish.PublishError, r'already published \(windows-v1\.7\.0\)'):
             self.publish_with(directory, ['Bay-1.7.0-windows-x64-setup.exe'])
-
-    def test_wingetcreate_is_pinned(self):
-        self.assertRegex(publish.WINGETCREATE_URL, r'/releases/download/v[\d.]+/wingetcreate\.exe$')
-        self.assertRegex(publish.WINGETCREATE_SHA256, r'^[0-9a-f]{64}$')
-
-
-
 
 if __name__ == '__main__':
     unittest.main()

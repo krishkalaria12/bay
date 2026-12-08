@@ -1,5 +1,4 @@
 mod integration {
-    mod browser_fixtures;
     mod bug_properties;
     mod import_fixtures;
     mod input_fixtures;

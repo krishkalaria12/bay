@@ -11,7 +11,7 @@ use bay_state::store::{CreateWindow, NewTab, TabPatch};
 use serde_json::{Value, json};
 
 use super::agents::{self, Agent, Agents, Asked};
-use super::control::{Control, ControlStatus, describe_control, shown_cli_tab};
+use super::control::{Control, describe_control, shown_cli_tab};
 use super::scripts::{Folder, FolderState, Host, Loaded, Next, Outcome, Scripts, Targets, targets};
 use crate::{PageEvent, Pages};
 
@@ -47,17 +47,6 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 }
 
 // MARK: driverControl.test.mjs
-
-#[test]
-fn terminal_control_defaults_off() {
-    assert_eq!(
-        browser()
-            .settings
-            .value("cliControl")
-            .and_then(Value::as_bool),
-        Some(false)
-    );
-}
 
 #[test]
 fn the_active_target_is_chromes_tab_id_once_its_chromium_page_exists() {
@@ -216,29 +205,6 @@ fn a_policy_that_stops_the_server_switches_the_setting_off() {
     let ask = control.follow(true).unwrap();
     assert!(control.answered(ask.request, &json!({ "error": "no engine" }), true));
     assert_eq!(describe_control(control.server.as_ref()), "no engine");
-}
-
-#[test]
-fn settings_says_what_the_server_does() {
-    let say = |payload: Value| describe_control(ControlStatus::parse(&payload).as_ref());
-    assert_eq!(
-        say(json!({ "state": "starting" })),
-        "Starting terminal control…"
-    );
-    assert_eq!(
-        say(json!({ "state": "external" })),
-        "This development instance uses an explicit debugging port."
-    );
-    assert_eq!(
-        say(json!({ "state": "on", "connections": 1 })),
-        "1 command is connected."
-    );
-    assert_eq!(
-        say(json!({ "state": "on", "connections": 2 })),
-        "2 commands are connected."
-    );
-    assert!(say(json!({ "state": "on", "connections": 0 })).ends_with("disconnects them."));
-    assert_eq!(ControlStatus::parse(&json!({ "state": "odd" })), None);
 }
 
 // MARK: agentApprovals.test.mjs

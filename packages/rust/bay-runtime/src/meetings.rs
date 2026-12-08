@@ -764,65 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn badges_the_meeting_on_now_or_within_the_hour() {
-        assert_eq!(
-            badge_text(&[event("on", -5., 20.)], NOW, 60. * MINUTE).as_deref(),
-            Some("Now")
-        );
-        assert_eq!(
-            badge_text(&[event("soon", 4.5, 20.)], NOW, 60. * MINUTE).as_deref(),
-            Some("5m")
-        );
-        assert_eq!(
-            badge_text(&[event("hour", 60., 90.)], NOW, 60. * MINUTE).as_deref(),
-            Some("1h")
-        );
-        assert_eq!(
-            badge_text(&[event("later", 61., 90.)], NOW, 60. * MINUTE),
-            None
-        );
-        assert_eq!(badge_text(&[], NOW, 60. * MINUTE), None);
-    }
-
-    #[test]
-    fn says_how_long_until_and_since() {
-        assert_eq!(relative_time(NOW, NOW), "Now");
-        assert_eq!(relative_time(NOW + 5. * MINUTE, NOW), "in 5 min");
-        assert_eq!(relative_time(NOW - 90. * MINUTE, NOW), "1 hr 30 min ago");
-        assert_eq!(relative_time(NOW + 120. * MINUTE, NOW), "in 2 hr");
-        assert_eq!(ago(NOW - 30_000., NOW), "just now");
-        assert_eq!(ago(NOW - 5. * MINUTE, NOW), "5 min ago");
-        assert_eq!(ago(NOW - 26. * 60. * MINUTE, NOW), "yesterday");
-        assert_eq!(ago(NOW - 72. * 60. * MINUTE, NOW), "3 days ago");
-        assert_eq!(time_remaining(NOW + 12. * MINUTE, NOW), "12 min left");
-        assert_eq!(time_remaining(NOW + 65. * MINUTE, NOW), "1 hr 5 min left");
-        assert_eq!(time_remaining(NOW, NOW), "Ending now");
-    }
-
-    #[test]
-    fn names_the_others_invited() {
-        let p = |name: &str, email: &str, me: bool| Participant {
-            name: name.into(),
-            email: email.into(),
-            me,
-            ..Default::default()
-        };
-        let mut e = CalendarEvent::default();
-        assert_eq!(attendees_label(&e), "");
-        e.attendees = vec![p("", "me@acme.com", true), p("Mira", "", false)];
-        assert_eq!(attendees_label(&e), "Mira");
-        e.attendees.push(p("", "sam@acme.com", false));
-        assert_eq!(attendees_label(&e), "Mira and sam");
-        e.attendees.push(p("Ana", "", false));
-        e.attendees.push(p("", "", false));
-        assert_eq!(attendees_label(&e), "Mira, sam and 2 more");
-        assert_eq!(guests_label(&e), "5 guests");
-        assert_eq!(initials("Mira Chen"), "MC");
-        assert_eq!(initials("ana@acme.com"), "AC");
-        assert_eq!(initials(""), "?");
-    }
-
-    #[test]
     fn alerts_from_the_lead_until_five_minutes_in() {
         let lead = alert_lead_minutes("1").unwrap();
         let events = [

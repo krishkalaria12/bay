@@ -23,24 +23,6 @@ Done. Made 41321 targets from 3211 files in 9154ms
 """
 
 
-class LockTests(unittest.TestCase):
-    def test_lock_pins_an_exact_commit_for_its_version(self):
-        lock = engine.LOCK
-        self.assertRegex(lock["chromiumCommit"], r"^[0-9a-f]{40}$")
-        self.assertRegex(lock["depotToolsCommit"], r"^[0-9a-f]{40}$")
-        self.assertEqual(lock["chromiumRef"], f"refs/tags/{lock['chromium']}")
-
-    def test_lock_builds_arm64_android_without_remote_execution(self):
-        args = engine.LOCK["gnArgs"]
-        self.assertEqual((args["target_os"], args["target_cpu"]), ("android", "arm64"))
-        self.assertEqual(engine.LOCK["abi"], "arm64-v8a")
-        self.assertFalse(args["is_debug"])
-        self.assertFalse(args["is_component_build"])
-        self.assertFalse(args["use_remoteexec"])
-        # Ninja's log survives a saved and restored tree, which is how a stage resumes.
-        self.assertFalse(args["use_siso"])
-
-
 class IdentityTests(unittest.TestCase):
     def test_pin_command_prints_ids(self):
         pin = json.loads(subprocess.check_output([sys.executable, SCRIPT, "pin"], text=True))

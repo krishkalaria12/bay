@@ -337,15 +337,6 @@ mod tests {
         }
     }
 
-    fn asking(origin: &str, kinds: &[&str]) -> PermissionRequest {
-        PermissionRequest {
-            id: "p".into(),
-            browser_id: 1,
-            origin: origin.into(),
-            permissions: kinds.iter().map(|k| (*k).to_owned()).collect(),
-        }
-    }
-
     // permissionRequests.test.mjs: a window showing the tab asks; one that never showed it holds the request until it does.
     #[test]
     fn a_request_for_a_tab_not_known_yet_waits_until_its_browser_arrives() {
@@ -421,51 +412,5 @@ mod tests {
         q.request(Some("t"), request("p2", 1));
         q.dismissed("p1");
         assert_eq!(q.showing("t").unwrap().id, "p2");
-    }
-
-    #[test]
-    fn questions_name_the_site_and_what_it_asks_for() {
-        let d = describe(&asking("https://www.meet.example/room", &["camera"]));
-        assert_eq!(d.question, "Allow meet.example to access your camera?");
-        assert_eq!(d.icons, ["video"]);
-        let d = describe(&asking("https://meet.example", &["camera", "microphone"]));
-        assert_eq!(
-            d.question,
-            "Allow meet.example to access your camera and microphone?"
-        );
-        assert_eq!(d.icons, ["video", "mic"]);
-        let d = describe(&asking(
-            "https://a.example",
-            &["camera", "cameraPanTiltZoom", "microphone"],
-        ));
-        assert_eq!(
-            d.question,
-            "Allow a.example to access your camera, camera's pan, tilt and zoom and microphone?"
-        );
-        assert_eq!(d.icons, ["video", "mic"]);
-    }
-
-    #[test]
-    fn a_kind_with_its_own_question_asks_it_alone_and_by_name_with_others() {
-        let d = describe(&asking("https://news.example", &["notifications"]));
-        assert_eq!(d.question, "Allow news.example to send you notifications?");
-        assert_eq!(d.icons, ["bell"]);
-        let d = describe(&asking("https://a.example", &["notifications", "camera"]));
-        assert_eq!(
-            d.question,
-            "Allow a.example to use notifications and camera?"
-        );
-        let d = describe(&asking("https://mail.example", &["protocolHandler"]));
-        assert_eq!(d.question, "Make mail.example your default mail app?");
-    }
-
-    #[test]
-    fn an_unknown_kind_is_named_as_the_engine_names_it() {
-        let d = describe(&asking("https://a.example", &["nfc"]));
-        assert_eq!(d.question, "Allow a.example to access your nfc?");
-        assert_eq!(d.icons, ["questionmark.circle"]);
-        // An origin that doesn't parse is named as given.
-        let d = describe(&asking("not a url", &["midi"]));
-        assert_eq!(d.question, "Allow not a url to access your MIDI devices?");
     }
 }

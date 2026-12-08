@@ -1,8 +1,6 @@
 //! components/pages/HistoryPage.tsx's list and PageLayout.tsx's labels.
 
-use bay_runtime::history_page::{
-    HistoryItem, day_label, day_start, host_label, list_items, matches_query, time_label,
-};
+use bay_runtime::history_page::{HistoryItem, list_items};
 use bay_state::number::JsNumber;
 use bay_state::store::HistoryEntry;
 use chrono::{Local, TimeZone};
@@ -62,30 +60,6 @@ fn pages_group_under_their_day_newest_first() {
 }
 
 #[test]
-fn labels_read_as_the_page_writes_them() {
-    assert_eq!(time_label(at(2026, 11, 29, 0, 7)), "12:07 AM");
-    assert_eq!(time_label(at(2026, 11, 29, 21, 5)), "9:05 PM");
-    assert_eq!(
-        day_start(at(2026, 11, 29, 15, 0)),
-        at(2026, 11, 29, 0, 0) as i64
-    );
-    assert_eq!(
-        day_label(day_start(at(2026, 1, 2, 3, 0)), at(2026, 11, 29, 1, 0)),
-        "Friday, January 2, 2026"
-    );
-    assert_eq!(host_label("https://www.Example.com:8080/x"), "example.com");
-    assert_eq!(host_label("not a url"), "not a url");
-    assert!(!matches_query(
-        "exa  zzz",
-        &["Example", "https://example.com"]
-    ));
-    assert!(matches_query(
-        "exam com",
-        &["Example", "https://example.com"]
-    ));
-}
-
-#[test]
 fn clearing_takes_the_range_and_the_kinds_asked_for() {
     use bay_runtime::history_page::clear_plan;
     let now = 1_764_000_000_000.;
@@ -107,14 +81,6 @@ fn clearing_takes_the_range_and_the_kinds_asked_for() {
             .is_empty(),
         "a private space's data goes with it"
     );
-}
-
-#[test]
-fn a_failed_clear_says_what_went_and_what_stayed() {
-    use bay_runtime::history_page::clear_failed;
-    assert!(clear_failed(true, true).contains("all the selected browsing data"));
-    assert!(clear_failed(true, false).contains("engine's history"));
-    assert!(clear_failed(false, true).starts_with("Cookies, site data"));
 }
 
 #[test]

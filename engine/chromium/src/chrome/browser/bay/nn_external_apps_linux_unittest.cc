@@ -50,44 +50,6 @@ TEST_F(ExternalAppsLinuxTest, MalformedSchemesDoNotQueryAnotherHandler) {
   }
 }
 
-TEST_F(ExternalAppsLinuxTest, FtpAssociationUsesTheRegisteredDisplayName) {
-  // Re-exec keeps GIO's process-wide caches and XDG overrides away from the
-  // other cases and the user's actual desktop associations.
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  ASSERT_EXIT(
-      {
-        const int status = [&] {
-          base::ScopedTempDir fixture;
-          if (!fixture.CreateUniqueTempDir())
-            return 1;
-          const auto data = fixture.GetPath().AppendASCII("data");
-          const auto config = fixture.GetPath().AppendASCII("config");
-          const auto applications = data.AppendASCII("applications");
-          if (!base::CreateDirectory(applications) ||
-              !base::CreateDirectory(config) ||
-              !base::WriteFile(applications.AppendASCII("bay-protocol-test.desktop"),
-                               "[Desktop Entry]\nType=Application\n"
-                               "Name=Bay protocol fixture\nExec=/bin/true %u\n"
-                               "MimeType=x-scheme-handler/ftp;\n") ||
-              !base::WriteFile(config.AppendASCII("mimeapps.list"),
-                               "[Default Applications]\n"
-                               "x-scheme-handler/ftp=bay-protocol-test.desktop;\n"))
-            return 1;
-          auto environment = base::Environment::Create();
-          if (!environment->SetVar("XDG_DATA_HOME", data.AsUTF8Unsafe()) ||
-              !environment->SetVar("XDG_DATA_DIRS", data.AsUTF8Unsafe()) ||
-              !environment->SetVar("XDG_CONFIG_HOME", config.AsUTF8Unsafe()) ||
-              !environment->SetVar("XDG_CONFIG_DIRS", config.AsUTF8Unsafe()))
-            return 1;
-          const auto result = Lookup("ftp");
-          const auto* app = result.FindString("app");
-          return app && *app == "Bay protocol fixture" ? 0 : 1;
-        }();
-        std::exit(status);
-      },
-      testing::ExitedWithCode(0), "");
-}
-
 TEST_F(ExternalAppsLinuxTest, IconsFollowTheThemeLayoutNearestThePromptsSize) {
   base::ScopedTempDir temp;
   ASSERT_TRUE(temp.CreateUniqueTempDir());

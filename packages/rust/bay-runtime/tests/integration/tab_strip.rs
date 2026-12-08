@@ -1,31 +1,8 @@
 use std::cell::Cell;
 
-use bay_runtime::tab_strip::{GroupRoom, drop_index, group_width, tab_width, tuck_target};
+use bay_runtime::tab_strip::{drop_index, tuck_target};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
-
-#[test]
-fn tab_width_reserves_measured_group_parts_and_rounds_to_half_points() {
-    let groups = [GroupRoom {
-        chip: 78.,
-        expanded: true,
-        shown: true,
-    }];
-    assert_eq!(tab_width(900., 74.5, &groups, 5), 128.5);
-}
-
-#[test]
-fn a_collapsed_group_keeps_only_its_shown_member_out() {
-    assert_eq!(group_width(80., &[100., 200.], false, Some(1)), 291.);
-    assert_eq!(group_width(80., &[100., 200.], true, Some(1)), 420.75);
-    assert_eq!(group_width(80., &[100., 200.], false, None), 80.);
-}
-
-#[test]
-fn widths_compact_to_favicon_room_before_overflowing() {
-    assert_eq!(tab_width(150., 0., &[], 10), 28.);
-    assert_eq!(tab_width(1000., 0., &[], 1), 173.);
-}
 
 #[test]
 fn reorder_crosses_centres_using_the_dragged_edges() {

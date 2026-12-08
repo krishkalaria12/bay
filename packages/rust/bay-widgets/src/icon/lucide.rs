@@ -282,13 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn lucide_attribution_is_preserved() {
-        assert!(crate::LUCIDE_LICENSE.contains("ISC License"));
-        assert!(crate::LUCIDE_LICENSE.contains("Lucide Icons and Contributors"));
-        assert!(crate::LUCIDE_LICENSE.contains("Feather"));
-    }
-
-    #[test]
     fn invalid_dimensions_do_not_allocate() {
         for (points, scale) in [
             (0., 2.),

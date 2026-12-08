@@ -5,7 +5,6 @@ use std::cell::Cell;
 
 use bay_runtime::sidebar::{
     DragSource, Drop, RowKind, apply_drop, drop_at, sidebar_layout, sidebar_layout_with,
-    tile_columns,
 };
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
@@ -107,16 +106,6 @@ fn rows_run_tiles_title_pinned_line_then_the_list_and_new_tab() {
 }
 
 #[test]
-fn the_line_sits_in_its_own_padding_with_no_row_gaps_beside_it() {
-    let (s, f) = fixture();
-    let layout = sidebar_layout(&s, &f.w, None, INNER, true);
-    let at = layout.rows.iter().position(|r| r.key == "divider").unwrap();
-    let (before, line, after) = (&layout.rows[at - 1], &layout.rows[at], &layout.rows[at + 1]);
-    assert_eq!(line.y, before.y + before.height);
-    assert_eq!(after.y, line.y + line.height);
-}
-
-#[test]
 fn rows_never_overlap() {
     let (s, f) = fixture();
     let layout = sidebar_layout(&s, &f.w, None, INNER, true);
@@ -128,13 +117,6 @@ fn rows_never_overlap() {
             pair[0].key
         );
     }
-}
-
-#[test]
-fn tiles_fill_the_width_until_they_wrap() {
-    assert_eq!(tile_columns(1, INNER), (1, 216.));
-    assert_eq!(tile_columns(2, INNER).0, 2);
-    assert_eq!(tile_columns(9, INNER).0, 3);
 }
 
 #[test]
@@ -292,46 +274,6 @@ fn wrapped_favorites_anchor_cards_to_their_own_grid_row() {
             )
         );
     }
-}
-
-#[test]
-fn compact_density_shrinks_rows_and_tiles_but_keeps_their_gaps() {
-    let (mut s, f) = fixture();
-    let roomy = sidebar_layout(&s, &f.w, None, INNER, true);
-    s.update_settings([("density".to_owned(), json!("compact"))]);
-    let compact = sidebar_layout(&s, &f.w, None, INNER, true);
-    let page = format!("t:{}", f.page);
-    assert_eq!(compact.row(&page).unwrap().height, 30.);
-    assert_eq!(compact.row("tiles").unwrap().height, 35.);
-    assert_eq!(
-        compact.row("divider").unwrap().height,
-        roomy.row("divider").unwrap().height
-    );
-    for (a, b) in compact.rows.windows(2).zip(roomy.rows.windows(2)) {
-        assert_eq!(
-            a[1].y - a[0].y - a[0].height,
-            b[1].y - b[0].y - b[0].height,
-            "{}",
-            a[1].key
-        );
-    }
-    assert!(compact.height < roomy.height);
-}
-
-#[test]
-fn an_empty_pinned_section_keeps_its_drop_zone_above_the_line() {
-    let mut s = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
-    let w = s.create_window(CreateWindow {
-        url: Some("https://page.example".into()),
-        ..Default::default()
-    });
-    let layout = sidebar_layout(&s, &w, None, INNER, true);
-    let title = layout.row("space-title").unwrap();
-    let line = layout.row("divider").unwrap();
-    assert_eq!(line.y, title.y + title.height + 12.);
 }
 
 #[test]

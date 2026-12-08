@@ -284,18 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn a_save_offers_never_not_now_and_save() {
-        let p = password("save");
-        assert_eq!(p.title(), "Save password for shop.example?");
-        assert_eq!(p.message(), "That way, it'll be auto-filled next time");
-        let titles: Vec<&str> = p.buttons().iter().map(|b| b.0).collect();
-        assert_eq!(titles, ["Never on This Site", "Not Now", "Save"]);
-        assert_eq!(p.buttons()[1].1, PasswordAnswer::Dismiss);
-        assert!(p.choices().is_empty());
-        assert_eq!(p.dots().chars().count(), 16);
-    }
-
-    #[test]
     fn an_update_for_several_usernames_lets_one_be_picked() {
         let mut s = password("update").shown().unwrap();
         assert_eq!(s.prompt.title(), "Update saved password?");

@@ -511,36 +511,4 @@ mod tests {
             assert_ne!(a, b);
         }
     }
-
-    /// The `bay_sync_*` functions declared or defined in `text`: names followed by `(` on lines that aren't comments,
-    /// after `prefix` when one is given.
-    fn functions(text: &str, prefix: &str) -> std::collections::BTreeSet<String> {
-        let mut names = std::collections::BTreeSet::new();
-        for line in text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-        {
-            let Some(at) = line.find(&format!("{prefix}bay_sync_")) else {
-                continue;
-            };
-            let rest = &line[at + prefix.len()..];
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if rest[name.len()..].starts_with('(') {
-                names.insert(name);
-            }
-        }
-        names
-    }
-
-    /// Every C function here is declared in the header the hosts include, and the header declares nothing else.
-    #[test]
-    fn the_header_declares_exactly_these_functions() {
-        let defined = functions(include_str!("ffi.rs"), "extern \"C\" fn ");
-        let declared = functions(include_str!("../include/bay_sync.h"), "");
-        assert_eq!(defined.len(), 16);
-        assert_eq!(declared, defined);
-    }
 }

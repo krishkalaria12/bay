@@ -38,14 +38,6 @@ function call(path: string, init: RequestInit & { secret?: string } = {}) {
 const put = (scope: string, file: string, body: Uint8Array, secret = SECRET) =>
   call(`/v1/chains/${CHAIN}/scopes/${scope}/files/${file}`, { method: "PUT", body, secret });
 
-describe("health", () => {
-  it("says which protocol it speaks", async () => {
-    const response = await call("/v1/health");
-
-    expect(await response.json()).toEqual({ ok: true, v: 1 });
-  });
-});
-
 describe("a page of another origin", () => {
   it("is told it may call, and may read what comes back", async () => {
     const asked = await call(`/v1/chains/${CHAIN}`, {

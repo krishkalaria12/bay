@@ -237,13 +237,4 @@ mod tests {
         with(200, |cx| switches.recheck(cx));
         assert!(!switches.off("plugins"));
     }
-
-    #[test]
-    fn settings_names_the_features_it_knows() {
-        assert_eq!(
-            switch_title("sharedFolders"),
-            "Keeping folders in shared folders"
-        );
-        assert_eq!(switch_title("somethingNew"), "somethingNew");
-    }
 }

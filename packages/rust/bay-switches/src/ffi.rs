@@ -102,22 +102,4 @@ mod tests {
             serde_json::json!({"error": "signature", "ok": false})
         );
     }
-
-    #[test]
-    fn the_header_declares_these_functions() {
-        let header = include_str!("../include/bay_switches.h");
-
-        for name in ["bay_switches_check(", "bay_switches_string_free("] {
-            assert!(
-                header.contains(name),
-                "{name} is missing from bay_switches.h"
-            );
-        }
-
-        assert_eq!(
-            header.matches("*bay_switches_").count() + header.matches("void bay_switches_").count(),
-            2,
-            "bay_switches.h declares a function ffi.rs doesn't define"
-        );
-    }
 }

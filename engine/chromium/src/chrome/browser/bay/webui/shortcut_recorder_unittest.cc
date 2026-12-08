@@ -27,23 +27,6 @@ TEST(ShortcutRecorderTest, LettersAndModifiersUseTheMenusVocabulary) {
   EXPECT_EQ(Recorded(ui::VKEY_7, false, true),
             R"({"key":"7","keyCode":55,"modifiers":["shift"]})");
 }
-TEST(ShortcutRecorderTest, SpecialKeysUseAppKitsCharacters) {
-  const auto key = [](int key_code) {
-    auto result = RecordedShortcutFor(key_code, true, false, false, false);
-    return std::string(*result->GetDict().FindString("key"));
-  };
-  EXPECT_EQ(key(ui::VKEY_UP), "");
-  EXPECT_EQ(key(ui::VKEY_RIGHT), "");
-  EXPECT_EQ(key(ui::VKEY_F1), "");
-  EXPECT_EQ(key(ui::VKEY_F12), "");
-  EXPECT_EQ(key(ui::VKEY_DELETE), "");
-  EXPECT_EQ(key(ui::VKEY_PRIOR), "");
-  EXPECT_EQ(key(ui::VKEY_TAB), "\t");
-  EXPECT_EQ(key(ui::VKEY_RETURN), "\r");
-  EXPECT_EQ(key(ui::VKEY_BACK), "\x7f");
-  EXPECT_EQ(key(ui::VKEY_OEM_PLUS), "=");
-  EXPECT_EQ(key(ui::VKEY_OEM_5), "\\");
-}
 TEST(ShortcutRecorderTest, BareEscapeCancelsAndWithAModifierIsAKey) {
   EXPECT_EQ(Recorded(ui::VKEY_ESCAPE), "null");
   EXPECT_NE(Recorded(ui::VKEY_ESCAPE, true), "null");

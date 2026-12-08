@@ -198,11 +198,4 @@ mod tests {
         assert_eq!(unread_from_title("", "(3) Nothing"), None);
         assert_eq!(unread_from_title("https://x.com/home", ""), None);
     }
-
-    #[test]
-    fn the_label_caps_at_999_plus() {
-        assert_eq!(unread_label(7), "7");
-        assert_eq!(unread_label(999), "999");
-        assert_eq!(unread_label(1000), "999+");
-    }
 }

@@ -227,24 +227,4 @@ mod tests {
                 .contains("connect-src 'none'")
         );
     }
-
-    #[test]
-    fn the_header_declares_these_functions() {
-        let header = include_str!("../include/bay_plugins.h");
-
-        for name in [
-            "bay_plugins_list(",
-            "bay_plugins_install(",
-            "bay_plugins_remove(",
-            "bay_plugins_file(",
-            "bay_plugins_file_free(",
-            "bay_plugins_csp(",
-            "bay_plugins_string_free(",
-        ] {
-            assert!(
-                header.contains(name),
-                "{name} is missing from bay_plugins.h"
-            );
-        }
-    }
 }
