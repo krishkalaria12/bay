@@ -6,7 +6,6 @@ name: Windows build from source
 # it touches rather than a full build.
 #
 # Start a run: git tag windows-build-N && git push origin windows-build-N
-# GPUI uses windows-build-gpui-N tags or workflow_dispatch runtime=gpui; WebUI stays the default.
 #
 # A release is the same run with a version and publish: the installer's launch check must pass, then publish
 # (scripts/windows/publish.py) adds the installer to the release windows-v<version> and submits it to winget.
@@ -34,7 +33,6 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  BAY_DESKTOP_RUNTIME: gpui
   STATE_ARTIFACT: windows-engine-state-4-gpui
   ENGINE_ARTIFACT: windows-engine-gpui
 defaults:
@@ -274,7 +272,7 @@ jobs:
         run: |
           $checksum = Get-Item dist/engine/*.zip.sha256
           $archive = $checksum.FullName -replace '\.sha256$', ''
-          python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine --runtime $env:BAY_DESKTOP_RUNTIME
+          python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine
       - name: Rust toolchain for bay-cli
         working-directory: packages/rust
         run: rustup toolchain install

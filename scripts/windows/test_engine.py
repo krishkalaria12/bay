@@ -30,7 +30,7 @@ embed_config = load("embed_config", HERE / "embed-update-config.py")
 
 class PackagedSmokeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
-    def test_signed_gpui_payload_reaches_launch_without_unsigned_app_manifest_or_webui(self):
+    def test_signed_payload_reaches_launch_without_unsigned_app_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             app = pathlib.Path(directory)
             names = ("Bay.exe", "chrome.dll", "chrome_elf.dll", "icudtl.dat", "resources.pak",
@@ -267,31 +267,46 @@ class ArtifactTests(unittest.TestCase):
                 self.assertTrue((root / ".bay-build.lock").exists())
             self.assertFalse((root / ".bay-build.lock").exists())
 
-    def test_chrome_app_staging_preserves_matching_mojo_and_renames_browser(self):
+    def make_runtime(self, root):
+        artifact = root / "engine"
+        manifest = self.make_artifact(artifact)
+        for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome_elf.dll", "notification_helper.exe", "resources.pak",
+                     "icudtl.dat", *build_app.web_artifacts.GPUI_RUNTIME["windows"]):
+            path = artifact / "runtime" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+            manifest["files"][f"runtime/{name}"] = engine.sha256(path)
+        (artifact / "manifest.json").write_text(json.dumps(manifest))
+        cli = root / "cli"
+        cli.mkdir()
+        (cli / "bay.exe").write_bytes(b"fixture cli")
+        (cli / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "windows-x64",
+                                                     "sha256": engine.sha256(cli / "bay.exe")}))
+        return artifact, manifest, cli
+
+    def test_app_staging_renames_the_browser_and_verifies_its_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            artifact, web, destination = root / "engine", root / "web", root / "app"
-            manifest = self.make_artifact(artifact)
-            for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome_elf.dll", "notification_helper.exe", "resources.pak",
-                         "icudtl.dat", "bay-ui/native_host.mojom-webui.js"):
-                path = artifact / "runtime" / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(name.encode())
-                manifest["files"][f"runtime/{name}"] = engine.sha256(path)
-            (artifact / "manifest.json").write_text(json.dumps(manifest))
-            web.mkdir()
-            self.make_web_entry(web)
-            (web / "native_host.mojom-webui.js").write_text("stale binding")
+            artifact, manifest, cli = self.make_runtime(root)
+            destination = root / "app"
             with mock.patch.object(build_app.fetch.engine, "artifact_id", return_value="fixture"):
-                build_app.stage(artifact, web, destination)
+                build_app.stage(artifact, destination, cli)
+            staged = build_app.web_artifacts.verify_manifest(destination)
+            self.assertEqual(staged["runtime"], "gpui")
+            self.assertEqual(staged["engineId"], "fixture")
             self.assertEqual((destination / "Bay.exe").read_bytes(), b"chrome.exe")
             self.assertFalse((destination / "chrome.exe").exists())
             self.assertEqual((destination / "notification_helper.exe").read_bytes(), b"notification_helper.exe")
             # Without it beside Bay.exe, Windows refuses to start the app (side-by-side configuration).
             self.assertTrue((destination / engine.VERSION_ASSEMBLY).is_file())
-            self.assertEqual((destination / "bay-ui/native_host.mojom-webui.js").read_text(), "bay-ui/native_host.mojom-webui.js")
-            self.assertTrue((destination / "bay-ui/index.html").is_file())
-            self.assertEqual(build_app.web_artifacts.verify_manifest(destination)["engineId"], "fixture")
+            self.assertTrue((destination / "vk_swiftshader_icd.json").is_file())
+            (destination / "chrome.dll").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                build_app.web_artifacts.verify_manifest(destination)
+            (destination / "chrome.dll").write_bytes(b"test engine")
+            (destination / "stale.js").write_text("stale")
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                build_app.web_artifacts.verify_manifest(destination)
 
             # A valid artifact manifest can still describe an incomplete
             # runtime. Refuse it before creating an unusable app directory.
@@ -301,140 +316,14 @@ class ArtifactTests(unittest.TestCase):
             incomplete = root / "missing-helper"
             with mock.patch.object(build_app.fetch.engine, "artifact_id", return_value="fixture"):
                 with self.assertRaisesRegex(ValueError, "missing notification_helper.exe"):
-                    build_app.stage(artifact, web, incomplete)
+                    build_app.stage(artifact, incomplete, cli)
             self.assertFalse(incomplete.exists())
 
-    def test_gpui_app_stages_the_runtime_without_a_web_bundle(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            artifact, destination = root / "engine", root / "app"
-            manifest = self.make_artifact(artifact)
-            manifest["lock"] = engine.platform_lock("win", "gpui")
-            for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome_elf.dll", "notification_helper.exe", "resources.pak",
-                         "icudtl.dat", *build_app.web_artifacts.GPUI_RUNTIME["windows"]):
-                path = artifact / "runtime" / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(name.encode())
-                manifest["files"][f"runtime/{name}"] = engine.sha256(path)
-            (artifact / "manifest.json").write_text(json.dumps(manifest))
-            cli = root / "cli"
-            cli.mkdir()
-            (cli / "bay.exe").write_bytes(b"fixture cli")
-            (cli / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "windows-x64",
-                                                         "sha256": engine.sha256(cli / "bay.exe")}))
-            with mock.patch.object(build_app.fetch.engine, "artifact_id", return_value="fixture"):
-                with self.assertRaisesRegex(ValueError, "requires a verified CLI"):
-                    build_app.stage(artifact, None, destination, ui="gpui")
-                self.assertFalse(destination.exists())
-                build_app.stage(artifact, None, destination, cli, ui="gpui")
-            staged = build_app.web_artifacts.verify_manifest(destination)
-            self.assertEqual(staged["runtime"], "gpui")
-            self.assertTrue((destination / "Bay.exe").is_file())
-            self.assertTrue((destination / "vk_swiftshader_icd.json").is_file())
-            self.assertFalse((destination / "bay-ui").exists())
-            # A GPUI app with a WebUI bundle beside it is a mixed payload.
-            (destination / "bay-ui").mkdir()
-            (destination / "bay-ui/index.html").write_text("stale")
-            with self.assertRaisesRegex(ValueError, "do not match"):
-                build_app.web_artifacts.verify_manifest(destination)
-
-    @staticmethod
-    def make_web_entry(directory):
-        (directory / "index.html").write_text('<div id="root"></div><script type="module" src="/bay-native-host.js"></script><script defer src="/app.js"></script>')
-        (directory / "bay-native-host.js").write_text('import("/native_host.mojom-webui.js");')
-        (directory / "app.js").write_text("// app fixture")
-
-    def test_generated_mojo_graph_collects_local_modules_and_shared_runtime(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            (root / "native_host.mojom-webui.js").write_text('import {mojo} from "//resources/mojo/mojo/public/js/bindings.js";\nexport {Kind} from "./types/value.js";')
-            (root / "types").mkdir()
-            (root / "types/value.js").write_text('import "../native_host.mojom-webui.js";\nexport const Kind = 0;')
-            files, shared = build_app.web_artifacts.mojo_files(root)
-            self.assertEqual(set(files), {"native_host.mojom-webui.js", "types/value.js"})
-            self.assertEqual(shared, ["//resources/mojo/mojo/public/js/bindings.js"])
-            (root / "types/value.js").unlink()
-            with self.assertRaisesRegex(ValueError, "dependency is missing"):
-                build_app.web_artifacts.mojo_files(root)
-
-    def test_generated_mojo_rejects_remote_and_escaping_imports(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            for reference in ("https://example.test/module.js", "../../outside.js", "file:///tmp/module.js", "/%2e%2e/outside.js"):
-                with self.subTest(reference=reference):
-                    (root / "native_host.mojom-webui.js").write_text(f'import "{reference}";')
-                    with self.assertRaises(ValueError):
-                        build_app.web_artifacts.mojo_files(root)
-
-    def test_web_entry_requires_local_bundle_and_mojo_bootstrap(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            self.make_web_entry(root)
-            build_app.web_artifacts.validate_entrypoint(root)
-            for html in ('<script src="/app.js"></script>',
-                         '<div id="root"></div><script>window.boot()</script>',
-                         '<div id="root"></div><script type="module" src="https://example.test/app.js"></script>',
-                         '<div id="root"></div><script type="module" src="/bay-native-host.js"></script><script src="/missing.js"></script>'):
-                with self.subTest(html=html):
-                    (root / "index.html").write_text(html)
-                    with self.assertRaises(ValueError):
-                        build_app.web_artifacts.validate_entrypoint(root)
-
-    def test_app_manifest_rejects_changed_or_unlisted_ui_files(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            ui = root / "bay-ui"
-            ui.mkdir()
-            self.make_web_entry(ui)
-            (ui / "native_host.mojom-webui.js").write_text('// Mojo fixture')
-            build_app.web_artifacts.write_manifest(root, "fixture")
-            build_app.web_artifacts.verify_manifest(root)
-            (ui / "app.js").write_text("// changed")
-            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                build_app.web_artifacts.verify_manifest(root)
-            build_app.web_artifacts.write_manifest(root, "fixture")
-            (ui / "stale.js").write_text("// stale")
-            with self.assertRaisesRegex(ValueError, "do not match"):
-                build_app.web_artifacts.verify_manifest(root)
-
-    def test_archive_packages_transpiled_mojo_dependency_graph(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
-                mock.patch.object(engine, "source_digest", return_value="digest"), \
-                mock.patch.object(engine, "artifact_id", return_value="fixture"):
-            root = pathlib.Path(directory)
-            (root / "bay-engine-build.json").write_text(json.dumps({"lock": engine.LOCK, "sourceDigest": "digest"}))
-            binaries = root / "chromium_git/chromium/src" / engine.LOCK["outputDirectory"]
-            binaries.mkdir(parents=True)
-            for name in ("chrome.exe", engine.VERSION_ASSEMBLY, "chrome.dll", "chrome_elf.dll", "notification_helper.exe",
-                         "icudtl.dat", "resources.pak", "chrome.pdb"):
-                (binaries / name).write_bytes(name.encode())
-            (binaries / "locales").mkdir()
-            generated = binaries / "gen/chrome/browser/bay/webui/resources/tsc"
-            generated.mkdir(parents=True)
-            (generated / "native_host.mojom-webui.js").write_text('import "./helper.js";\nimport "//resources/mojo/mojo/public/js/bindings.js";')
-            (generated / "helper.js").write_text("// dependency fixture")
-            output = root / "archive"
-            engine.archive(root, output)
-            with zipfile.ZipFile(output / "fixture.zip") as archive:
-                self.assertIn("runtime/bay-ui/helper.js", archive.namelist())
-                self.assertIn("runtime/bay-ui/native_host.mojom-webui.js", archive.namelist())
-                self.assertIn("runtime/notification_helper.exe", archive.namelist())
-                self.assertIn(f"runtime/{engine.VERSION_ASSEMBLY}", archive.namelist())
-                self.assertNotIn("runtime/chrome.pdb", archive.namelist())
-                self.assertNotIn("runtime/xdg-settings", archive.namelist())
-                self.assertNotIn("runtime/xdg-mime", archive.namelist())
-                manifest = json.loads(archive.read("manifest.json"))
-                self.assertEqual(manifest["mojo"]["sharedImports"], ["//resources/mojo/mojo/public/js/bindings.js"])
-            (generated / "helper.js").unlink()
-            with self.assertRaisesRegex(ValueError, "dependency is missing"):
-                engine.archive(root, root / "missing-output")
-            self.assertFalse((root / "missing-output").exists())
-
-    def test_gpui_archive_is_its_own_artifact_without_webui_bindings(self):
+    def test_archive_keeps_the_runtime_without_symbols(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
                 mock.patch.object(engine, "source_digest", return_value="digest"):
             root = pathlib.Path(directory)
-            lock = engine.platform_lock("win", "gpui")
+            lock = engine.platform_lock("win")
             (root / "bay-engine-build.json").write_text(json.dumps({"lock": lock, "sourceDigest": "digest"}))
             binaries = root / "chromium_git/chromium/src" / engine.LOCK["outputDirectory"]
             binaries.mkdir(parents=True)
@@ -444,29 +333,25 @@ class ArtifactTests(unittest.TestCase):
             (binaries / "locales").mkdir()
             (binaries / "locales/en-US.pak").write_bytes(b"en")
             output = root / "archive"
-            # A WebUI stamp doesn't archive as GPUI, nor the reverse.
-            with self.assertRaisesRegex(RuntimeError, "sources changed"):
-                engine.archive(root, output)
-            engine.archive(root, output, runtime="gpui")
-            identifier = engine.artifact_id("win", "gpui")
+            engine.archive(root, output)
+            identifier = engine.artifact_id("win")
             with zipfile.ZipFile(output / f"{identifier}.zip") as archive:
                 names = archive.namelist()
                 manifest = json.loads(archive.read("manifest.json"))
-            self.assertFalse(any(name.startswith("runtime/bay-ui/") for name in names))
-            self.assertIn("runtime/locales/en-US.pak", names)
-            self.assertNotIn("mojo", manifest)
+            for name in ("notification_helper.exe", engine.VERSION_ASSEMBLY, "locales/en-US.pak"):
+                self.assertIn(f"runtime/{name}", names)
+            for name in ("chrome.pdb", "xdg-settings", "xdg-mime"):
+                self.assertNotIn(f"runtime/{name}", names)
             self.assertEqual(manifest["lock"], lock)
             self.assertEqual(manifest["id"], identifier)
 
-    def test_verify_refuses_an_artifact_of_the_other_runtime(self):
+    def test_verify_refuses_an_artifact_of_another_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = self.make_artifact(directory)
-            with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):
-                fetch.verify(directory, "fixture", runtime="gpui")
-            manifest["lock"] = engine.platform_lock("win", "gpui")
+            self.assertEqual(fetch.verify(directory, "fixture")["id"], "fixture")
+            manifest["lock"] = {**manifest["lock"], "runtime": "chrome-webui"}
             (pathlib.Path(directory) / "manifest.json").write_text(json.dumps(manifest))
-            self.assertEqual(fetch.verify(directory, "fixture", runtime="gpui")["id"], "fixture")
-            with self.assertRaisesRegex(ValueError, "chrome-gpui build, not chrome-webui"):
+            with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):
                 fetch.verify(directory, "fixture")
 
     def test_signed_updater_policy_rejects_unsafe_or_incomplete_configuration(self):

@@ -8,7 +8,6 @@ name: Linux build from source
 # runner's Ubuntu doesn't limit which distributions the packages run on.
 #
 # Start a run: git tag linux-build-N && git push origin linux-build-N
-# GPUI uses linux-build-gpui-N tags or workflow_dispatch runtime=gpui; WebUI stays the default.
 #
 # A release is the same run with a version and publish: the packages job's AppImage check must pass, then publish
 # (scripts/linux/publish.sh) signs them, adds them to the release linux-v<version> and refreshes the APT and RPM
@@ -36,7 +35,6 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  BAY_DESKTOP_RUNTIME: gpui
   STATE_ARTIFACT: linux-engine-state-3-gpui
   ENGINE_ARTIFACT: linux-engine-gpui
   # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.

@@ -10,7 +10,6 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 import pathlib
 import re
 import shutil
@@ -32,10 +31,10 @@ def validate_member(name):
     return path
 
 
-def verify(directory, expected_id=None, platform="win", runtime="webui"):
+def verify(directory, expected_id=None, platform="win"):
     directory = pathlib.Path(directory)
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    lock = engine.platform_lock(platform, runtime)
+    lock = engine.platform_lock(platform)
     if manifest.get("schemaVersion") == 1 and isinstance(manifest.get("lock"), dict) and \
             manifest["lock"].get("runtime") != lock["runtime"]:
         raise ValueError(f"engine artifact is a {manifest['lock'].get('runtime')} build, not {lock['runtime']}")
@@ -58,7 +57,7 @@ def verify(directory, expected_id=None, platform="win", runtime="webui"):
     return manifest
 
 
-def extract(archive, destination, expected_id, runtime="webui"):
+def extract(archive, destination, expected_id):
     destination = pathlib.Path(destination)
     if destination.exists():
         raise ValueError(f"{destination} already exists; use a new destination to avoid mixing engine versions")
@@ -78,7 +77,7 @@ def extract(archive, destination, expected_id, runtime="webui"):
             if sum(info.file_size for info in zip_file.infolist()) > 16 * 1024**3:
                 raise ValueError("engine artifact exceeds 16 GiB expanded size")
             zip_file.extractall(temporary)
-        verify(temporary, expected_id, runtime=runtime)
+        verify(temporary, expected_id)
         temporary.rename(destination)
     finally:
         if temporary.exists():
@@ -93,12 +92,11 @@ def main():
     group.add_argument("--verify", type=pathlib.Path)
     parser.add_argument("--sha256")
     parser.add_argument("--destination", type=pathlib.Path, default=engine.REPO / "dist/windows-engine")
-    parser.add_argument("--runtime", choices=engine.RUNTIMES, default=os.environ.get("BAY_DESKTOP_RUNTIME") or "webui")
-    parser.add_argument("--expected-id", help="default: this checkout's engine for --runtime")
+    parser.add_argument("--expected-id", help="default: this checkout's engine")
     args = parser.parse_args()
-    expected_id = args.expected_id or engine.artifact_id("win", args.runtime)
+    expected_id = args.expected_id or engine.artifact_id("win")
     if args.verify:
-        print(json.dumps(verify(args.verify, expected_id, runtime=args.runtime), indent=2))
+        print(json.dumps(verify(args.verify, expected_id), indent=2))
         return
     if not args.sha256 or not re.fullmatch(r"[a-fA-F0-9]{64}", args.sha256):
         parser.error("--sha256 must be a trusted SHA-256 checksum for the archive")
@@ -114,7 +112,7 @@ def main():
                 shutil.copyfileobj(response, stream)
         if engine.sha256(archive) != args.sha256.lower():
             raise ValueError("engine archive SHA-256 does not match the configured checksum")
-        extract(archive, args.destination, expected_id, args.runtime)
+        extract(archive, args.destination, expected_id)
     print(args.destination)
 
 

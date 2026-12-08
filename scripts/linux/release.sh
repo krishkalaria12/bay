@@ -52,17 +52,13 @@ want nix && need nix-build nix && need nix-store nix && need zstd nix
 [[ -n "${BAY_GPG_KEY:-}" ]] && need gpg signing
 
 python3 "$repo/scripts/linux/build-app.py" --verify "$app" >/dev/null
-# A GPUI build (build-app.py --runtime gpui) keeps every package's identity, wrapper, sandbox and update policy, and adds
+# The GPUI app keeps every package's identity, wrapper, sandbox and update policy, and adds
 # the libraries its renderer and windows need that Chrome's own list doesn't: xkbcommon-x11, fontconfig and FreeType,
 # which it links, and Wayland's client, cursor and EGL libraries and the system EGL, which it opens at run time, as it
 # does a Vulkan driver. The Vulkan loader ships beside the executable.
-runtime=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("runtime", "webui"))' "$app/app-manifest.json")
-deb_gpui="" rpm_gpui=() aur_gpui=""
-if [[ "$runtime" == gpui ]]; then
-  deb_gpui=", libegl1, libfontconfig1, libfreetype6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon-x11-0"
-  rpm_gpui=(--define "bay_gpui 1")
-  aur_gpui=" fontconfig freetype2 libglvnd libxkbcommon-x11 wayland"
-fi
+deb_gpui=", libegl1, libfontconfig1, libfreetype6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon-x11-0"
+rpm_gpui=(--define "bay_gpui 1")
+aur_gpui=" fontconfig freetype2 libglvnd libxkbcommon-x11 wayland"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
@@ -74,9 +70,7 @@ root="$work/root"
 mkdir -p "$root/opt/bay" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/metainfo" \
   "$root/etc/apparmor.d" "$root/etc/bay/native-messaging-hosts" "$root/etc/bay/policies/managed" "$root/etc/bay/policies/recommended"
 cp -a "$app/." "$root/opt/bay/"
-if [[ "$runtime" == gpui ]]; then
-  install -Dm 0644 "$packaging/gpui-runtime.txt" "$root/usr/share/doc/bay-browser/gpui-runtime.txt"
-fi
+install -Dm 0644 "$packaging/gpui-runtime.txt" "$root/usr/share/doc/bay-browser/gpui-runtime.txt"
 chmod 0755 "$root/opt/bay/bay-wrapper" "$root/opt/bay/chrome-sandbox"
 ln -s /opt/bay/bay-wrapper "$root/usr/bin/bay"
 install -m 0644 "$packaging/bay.desktop" "$root/usr/share/applications/bay.desktop"

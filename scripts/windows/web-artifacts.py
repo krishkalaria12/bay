@@ -1,7 +1,6 @@
-"""Validate the staged app: the WebUI export and its generated Mojo module graph, or a GPUI build's runtime files."""
+"""Validate the staged app: a GPUI build's runtime files and its release manifest."""
 from __future__ import annotations
 
-from html.parser import HTMLParser
 import importlib.util
 import hashlib
 import json
@@ -10,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import posixpath
-import re
 import urllib.parse
 
 _cli_spec = importlib.util.spec_from_file_location("build_cli", pathlib.Path(__file__).resolve().parents[1] / "build-cli.py")
@@ -18,7 +16,7 @@ _cli_bundle = importlib.util.module_from_spec(_cli_spec)
 _cli_spec.loader.exec_module(_cli_bundle)
 
 APP_MANIFEST = "app-manifest.json"
-# What a GPUI build of the browser (scripts/engine.py --runtime gpui) needs beside its executable, on top of what each
+# What the GPUI browser build (scripts/engine.py) needs beside its executable, on top of what each
 # platform's staging already requires: the scale and locale resources, V8's snapshot, and the GPU fallbacks (ANGLE and
 # SwiftShader) that pages, and GPUI's own renderer, start on when the hardware path fails. Linux's bundled Vulkan loader
 # is the one GPUI's renderer opens through bay-wrapper's library path. Codecs are compiled into the browser binary.
@@ -34,10 +32,6 @@ GPUI_APP = {"windows": ("Bay.exe", "chrome.dll", "chrome_elf.dll", "notification
                         "icudtl.dat", "bay-cli/bay.exe", "bay-cli/manifest.json"),
             "linux": ("bay", "bay-wrapper", "chrome-sandbox", "chrome_crashpad_handler", "resources.pak",
                       "icudtl.dat", "xdg-settings", "bay-cli/bay", "bay-cli/manifest.json")}
-MOJO_ENTRY = "native_host.mojom-webui.js"
-SHARED_PREFIXES = ("chrome://resources/", "//resources/")
-IMPORT = re.compile(r'''^\s*(?:import|export)\s+(?:[^;]*?\sfrom\s*)?["']([^"']+)["']''', re.MULTILINE)
-DYNAMIC_IMPORT = re.compile(r'''\bimport\s*\(\s*["']([^"']+)["']\s*\)''')
 
 
 def digest(path):
@@ -51,82 +45,15 @@ def digest(path):
 def local_reference(reference, parent=""):
     parsed = urllib.parse.urlsplit(reference)
     if parsed.scheme or parsed.netloc:
-        raise ValueError(f"WebUI resource must be local: {reference}")
+        raise ValueError(f"application file must be local: {reference}")
     path = urllib.parse.unquote(parsed.path)
     if not path or "\\" in path or ":" in path or "\0" in path:
-        raise ValueError(f"invalid WebUI resource path: {reference}")
+        raise ValueError(f"invalid application file path: {reference}")
     # URL resolution permits parent traversal within the bundle, but never out.
     path = posixpath.normpath(path.lstrip("/") if path.startswith("/") else posixpath.join(parent, path))
     if path in (".", "..") or path.startswith("../"):
-        raise ValueError(f"WebUI resource escapes its bundle: {reference}")
+        raise ValueError(f"application file escapes its directory: {reference}")
     return path
-
-
-def mojo_files(directory):
-    """All local ES imports reachable from NativeHost; shared Mojo stays in PAKs.
-
-    M154 mojom_ts_generator._GetBindingsLibraryPath emits
-    //resources/mojo/mojo/public/js/bindings.js. That module concatenates control
-    messages and interface support; Chromium's SharedResourcesDataSource serves
-    it from resources.pak. It must not be copied from the legacy JS generator.
-    """
-    directory = pathlib.Path(directory)
-    pending, found, shared = [MOJO_ENTRY], {}, set()
-    while pending:
-        name = pending.pop()
-        if name in found:
-            continue
-        path = directory / name
-        if not path.is_file():
-            raise ValueError(f"generated Mojo module dependency is missing: {path}")
-        found[name] = path
-        source = path.read_text(encoding="utf-8")
-        for reference in [*IMPORT.findall(source), *DYNAMIC_IMPORT.findall(source)]:
-            if reference.startswith(SHARED_PREFIXES):
-                shared.add(reference)
-                continue
-            pending.append(local_reference(reference, posixpath.dirname(name)))
-    return found, sorted(shared)
-
-
-class EntryParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.has_root = False
-        self.scripts = []
-        self.resources = []
-
-    def handle_starttag(self, tag, attributes):
-        attributes = dict(attributes)
-        self.has_root |= attributes.get("id") == "root"
-        if tag == "script":
-            if not attributes.get("src"):
-                raise ValueError("the WebUI entrypoint must not contain inline executable scripts")
-            self.scripts.append((attributes["src"], attributes.get("type", "")))
-        if tag == "link" and attributes.get("rel") in ("stylesheet", "modulepreload", "preload"):
-            if attributes.get("href"):
-                self.resources.append(attributes["href"])
-
-
-def validate_entrypoint(directory):
-    directory = pathlib.Path(directory)
-    entrypoint = directory / "index.html"
-    if not entrypoint.is_file():
-        raise ValueError(f"the web export has no index.html: {directory}")
-    parser = EntryParser()
-    parser.feed(entrypoint.read_text(encoding="utf-8"))
-    if not parser.has_root:
-        raise ValueError("the WebUI entrypoint has no root element")
-    scripts = [(local_reference(name), kind) for name, kind in parser.scripts]
-    if ("bay-native-host.js", "module") not in scripts:
-        raise ValueError("the WebUI entrypoint does not load the native Mojo bootstrap module")
-    if not any(name != "bay-native-host.js" for name, _ in scripts):
-        raise ValueError("the WebUI entrypoint does not load an application script")
-    for name in [*(name for name, _ in scripts), *(local_reference(name) for name in parser.resources)]:
-        if not (directory / name).is_file():
-            raise ValueError(f"the WebUI entrypoint references a missing resource: {name}")
-    return {"entrypoint": "bay-ui/index.html", "bootstrap": "bay-ui/bay-native-host.js",
-            "scripts": ["bay-ui/" + name for name, _ in scripts]}
 
 
 def git_bash():
@@ -162,28 +89,18 @@ def stage_content_blocker(repository, destination):
 
 
 def check_gpui_files(directory, names):
-    """Every file a GPUI payload needs is present, and no WebUI bundle came with it."""
+    """Every file a GPUI payload needs is present."""
     directory = pathlib.Path(directory)
     missing = [name for name in names if not (directory / name).is_file()]
     if missing:
         raise ValueError("the GPUI runtime is missing " + ", ".join(missing))
-    if (directory / "bay-ui").exists():
-        raise ValueError("a GPUI runtime must not carry the WebUI bundle (bay-ui)")
 
 
-def write_manifest(directory, engine_id, platform="windows", runtime="webui"):
+def write_manifest(directory, engine_id, platform="windows"):
     directory = pathlib.Path(directory)
-    manifest = {"schemaVersion": 1, "engineId": engine_id, "platform": platform, "architecture": "x64"}
-    if runtime == "gpui":
-        check_gpui_files(directory, (*GPUI_APP[platform], *GPUI_RUNTIME[platform]))
-        _cli_bundle.validate(directory / "bay-cli", "win" if platform == "windows" else "linux")
-        # Absent in WebUI manifests, which predate runtimes.
-        manifest["runtime"] = runtime
-    else:
-        ui = validate_entrypoint(directory / "bay-ui")
-        modules, shared = mojo_files(directory / "bay-ui")
-        ui.update(nativeHostModule="bay-ui/" + MOJO_ENTRY, sharedMojoImports=shared)
-        manifest["ui"] = ui
+    check_gpui_files(directory, (*GPUI_APP[platform], *GPUI_RUNTIME[platform]))
+    _cli_bundle.validate(directory / "bay-cli", "win" if platform == "windows" else "linux")
+    manifest = {"schemaVersion": 1, "engineId": engine_id, "platform": platform, "architecture": "x64", "runtime": "gpui"}
     manifest["files"] = {path.relative_to(directory).as_posix(): digest(path) for path in sorted(directory.rglob("*"))
                          if path.is_file() and path.relative_to(directory).as_posix() != APP_MANIFEST}
     (directory / APP_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -201,18 +118,11 @@ def verify_manifest(directory):
     for name, checksum in manifest["files"].items():
         if local_reference(name) != name or digest(directory / name) != checksum:
             raise ValueError(f"application checksum mismatch: {name}")
-    if manifest.get("runtime", "webui") == "gpui":
-        platform = manifest.get("platform")
-        if platform not in GPUI_APP:
-            raise ValueError(f"unsupported application platform: {platform}")
-        check_gpui_files(directory, (*GPUI_APP[platform], *GPUI_RUNTIME[platform]))
-        _cli_bundle.validate(directory / "bay-cli", "win" if platform == "windows" else "linux")
-        return manifest
-    if "runtime" in manifest:
-        raise ValueError(f"unsupported application runtime: {manifest['runtime']}")
-    if validate_entrypoint(directory / "bay-ui") != {key: manifest["ui"][key] for key in ("entrypoint", "bootstrap", "scripts")}:
-        raise ValueError("application UI entrypoint does not match the release manifest")
-    modules, shared = mojo_files(directory / "bay-ui")
-    if manifest["ui"].get("nativeHostModule") != "bay-ui/" + MOJO_ENTRY or manifest["ui"].get("sharedMojoImports") != shared:
-        raise ValueError("application Mojo dependencies do not match the release manifest")
+    if manifest.get("runtime") != "gpui":
+        raise ValueError(f"unsupported application runtime: {manifest.get('runtime')}")
+    platform = manifest.get("platform")
+    if platform not in GPUI_APP:
+        raise ValueError(f"unsupported application platform: {platform}")
+    check_gpui_files(directory, (*GPUI_APP[platform], *GPUI_RUNTIME[platform]))
+    _cli_bundle.validate(directory / "bay-cli", "win" if platform == "windows" else "linux")
     return manifest

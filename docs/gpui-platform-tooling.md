@@ -1,45 +1,35 @@
 # GPUI Windows/Linux build and test tooling
 
-WebUI remains the default. Select GPUI with `--runtime gpui` or `BAY_DESKTOP_RUNTIME=gpui` in the native engine and
-app staging commands. Use separate staged directories for the two runtimes. The engine IDs, source digests and
-manifests distinguish them, including the assets and page scripts embedded by the GPUI library.
+The Windows and Linux browser runs the GPUI app linked into its process. The engine ID, source digest and manifest
+cover the assets and page scripts embedded by the GPUI library.
 
 ## Native builds
 
 On Windows, use the existing Visual Studio developer environment and pinned SDK described in `docs/engine-cli.md`:
 
 ```powershell
-python scripts/windows/engine.py all --runtime gpui --root D:\bay-engine --output dist/engine
-python scripts/windows/fetch-engine.py --archive <engine.zip> --sha256 <trusted-sha256> --runtime gpui --destination dist/windows-engine
-python scripts/windows/build-app.py --engine dist/windows-engine --runtime gpui --output dist/windows-app
+python scripts/windows/engine.py all --root D:\bay-engine --output dist/engine
+python scripts/windows/fetch-engine.py --archive <engine.zip> --sha256 <trusted-sha256> --destination dist/windows-engine
+python scripts/windows/build-app.py --engine dist/windows-engine --output dist/windows-app
 pwsh -File scripts/windows/package.ps1 -Version 0.1.0 -Unsigned
 ```
 
 On Linux, use the existing native build prerequisites and pinned Chromium sysroot:
 
 ```sh
-python3 scripts/engine.py --platform linux all --runtime gpui --root /path/to/bay-engine --output dist/engine
-python3 scripts/linux/build-app.py --engine-archive <engine.tar.zst> --sha256 <trusted-sha256> --runtime gpui --output dist/linux-app
+python3 scripts/engine.py --platform linux all --root /path/to/bay-engine --output dist/engine
+python3 scripts/linux/build-app.py --engine-archive <engine.tar.zst> --sha256 <trusted-sha256> --output dist/linux-app
 scripts/linux/release.sh --app dist/linux-app --version 0.1.0 --output dist/linux-release
 ```
 
-Supply checksums from trusted build configuration. Staging still checks the exact engine pin, the runtime choice
-and every payload hash, requires a fresh output directory, and builds or verifies the bundled CLI. GPUI needs no
-React bundle. It retains the Chromium resources, locales, compiled codecs, helpers, ANGLE and SwiftShader files.
+Supply checksums from trusted build configuration. Staging checks the exact engine pin and every payload hash,
+requires a fresh output directory, and builds or verifies the bundled CLI. It retains the Chromium resources, locales,
+compiled codecs, helpers, ANGLE and SwiftShader files.
 Linux dependencies and the tarball/AppImage requirements are described in `packaging/linux/gpui-runtime.txt`.
-The installer/MSIX and Linux desktop identities, signing paths and update policies are shared with WebUI.
-
-Both existing native build workflows accept a `runtime` dispatch input. Their existing tag triggers also accept
-`windows-build-gpui-N` and `linux-build-gpui-N`. GPUI has its own saved-state artifacts, engine artifacts and concurrency
-groups. Defining these jobs does not run them. Native builds and package execution belong to Phase 5.
 
 ## GN linkage
 
-`//chrome/browser/bay/gpui/app:buildflags` always generates
-`chrome/browser/bay/gpui/app/buildflags.h` with `BAY_GPUI_RUNTIME`. The default is false.
-`//chrome/browser/bay/gpui/app:rust_app` also always exists, as an empty group when disabled.
-
-With GPUI enabled, `scripts/engine.py` builds `bay-desktop-app` with Cargo's `--profile app --locked`, for the pinned
+`scripts/engine.py` builds `bay-desktop-app` with Cargo's `--profile app --locked`, for the pinned
 platform target, then places the archive under `out/Release_GN_x64/bay_desktop_app/`. GN links that archive and the
 platform libraries. The crate contains `bay-app` plus the `bay-desktop` rlib so the final link has one Bay Rust archive.
 `bay-desktop` itself has no GPUI dependency. The existing Rust/Chromium personality-symbol handling applies to the copy
