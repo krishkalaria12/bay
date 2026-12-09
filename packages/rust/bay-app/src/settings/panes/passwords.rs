@@ -36,22 +36,15 @@ fn unlocked(view: &SettingsWindow, profile: &str) -> bool {
 }
 
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
-    if view.data.password_autofill.want(profile) {
-        let key = profile.to_owned();
-        ask(
-            view,
-            "nn_prefs_get",
-            profile,
-            json!({ "name": "credentials_enable_service" }),
-            cx,
-            move |this, a, _| {
-                this.data.password_autofill.answer(
-                    &key,
-                    a.get("value").and_then(Value::as_bool).unwrap_or(true),
-                );
-            },
-        );
-    }
+    super::data::fetch(
+        view,
+        |d| &mut d.password_autofill,
+        "nn_prefs_get",
+        profile,
+        json!({ "name": "credentials_enable_service" }),
+        |a| a.get("value").and_then(Value::as_bool).unwrap_or(true),
+        cx,
+    );
     // The list is behind Touch ID: a profile that isn't unlocked shows nothing.
     if unlocked(view, profile) && view.data.logins.want(profile) {
         let key = profile.to_owned();
@@ -249,39 +242,36 @@ pub(super) fn pane(
     };
     let import = {
         let p = profile.clone();
-        kit::button(
+        kit::action(
             "import-passwords",
             "Import CSV…",
             Kind::Default,
             true,
             theme,
+            cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)),
         )
-        .on_click(cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)))
-        .into_any_element()
     };
     let export = {
         let p = profile.clone();
-        kit::button(
+        kit::action(
             "export-passwords",
             "Export CSV…",
             Kind::Default,
             true,
             theme,
+            cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)),
         )
-        .on_click(cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)))
-        .into_any_element()
     };
     let export_to_passwords = {
         let profile = profile.clone();
-        kit::button(
+        kit::action(
             "export-to-passwords",
             "Export to Passwords…",
             Kind::Default,
             true,
             theme,
+            cx.listener(move |_, _, _, cx| export_csv(&profile, true, cx)),
         )
-        .on_click(cx.listener(move |_, _, _, cx| export_csv(&profile, true, cx)))
-        .into_any_element()
     };
     let import_line = if view.data.import_status.is_empty() {
         "From a CSV exported by Chrome, Safari, Firefox, 1Password, Bitwarden…".to_owned()
@@ -433,24 +423,23 @@ pub(super) fn pane(
                 .iter()
                 .map(|origin| {
                     let (o, p) = (origin.clone(), profile.clone());
-                    let remove = kit::button(
+                    let remove = kit::action(
                         SharedString::from(format!("never-{origin}")),
                         "Remove",
                         Kind::Default,
                         true,
                         theme,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        ask(
-                            this,
-                            "nn_passwords_allow",
-                            &p,
-                            json!({ "origin": o }),
-                            cx,
-                            |this, _, _| this.data.logins.reset(),
-                        );
-                    }))
-                    .into_any_element();
+                        cx.listener(move |this, _, _, cx| {
+                            ask(
+                                this,
+                                "nn_passwords_allow",
+                                &p,
+                                json!({ "origin": o }),
+                                cx,
+                                |this, _, _| this.data.logins.reset(),
+                            );
+                        }),
+                    );
                     icon_row(
                         theme,
                         site_icon(&view.shell, origin, theme, cx),
@@ -656,12 +645,17 @@ pub(super) fn sheet(
     };
     let right = if editing.is_some() {
         vec![
-            kit::button("password-cancel", "Cancel", Kind::Default, true, theme)
-                .on_click(cx.listener(|this, _, _, cx| {
+            kit::action(
+                "password-cancel",
+                "Cancel",
+                Kind::Default,
+                true,
+                theme,
+                cx.listener(|this, _, _, cx| {
                     with_sheet(this, |s| s.editing = None);
                     cx.notify();
-                }))
-                .into_any_element(),
+                }),
+            ),
             kit::button(
                 "password-save",
                 "Save",
@@ -676,8 +670,13 @@ pub(super) fn sheet(
         ]
     } else {
         vec![
-            kit::button("password-edit", "Edit", Kind::Default, true, theme)
-                .on_click(cx.listener(|this, _, _, cx| {
+            kit::action(
+                "password-edit",
+                "Edit",
+                Kind::Default,
+                true,
+                theme,
+                cx.listener(|this, _, _, cx| {
                     let Some(Sheet::Password(s)) = this.data.sheet.as_ref() else {
                         return;
                     };
@@ -691,8 +690,8 @@ pub(super) fn sheet(
                     );
                     with_sheet(this, |s| s.editing = Some(fields));
                     cx.notify();
-                }))
-                .into_any_element(),
+                }),
+            ),
             kit::close_button("password-done", "Done", Kind::Primary, theme, cx),
         ]
     };
@@ -720,11 +719,14 @@ pub(super) fn sheet(
             ))
             .into_any_element(),
         kit::buttons(
-            vec![
-                kit::button("password-delete", "Delete", Kind::Destructive, true, theme)
-                    .on_click(cx.listener(|this, _, _, cx| remove(this, cx)))
-                    .into_any_element(),
-            ],
+            vec![kit::action(
+                "password-delete",
+                "Delete",
+                Kind::Destructive,
+                true,
+                theme,
+                cx.listener(|this, _, _, cx| remove(this, cx)),
+            )],
             right,
         ),
     ];

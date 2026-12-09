@@ -111,6 +111,20 @@ pub fn button(
     crate::settings::controls::button(id, title, kind, None, enabled, theme)
 }
 
+/// A push button whose clicks are heard while it's on.
+pub fn action(
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    kind: Kind,
+    enabled: bool,
+    theme: &Theme,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    button(id, title, kind, enabled, theme)
+        .when(enabled, |b| b.on_click(click))
+        .into_any_element()
+}
+
 /// A push button that may be off: dimmed, and its clicks not heard.
 pub fn push_button(
     id: impl Into<gpui::ElementId>,

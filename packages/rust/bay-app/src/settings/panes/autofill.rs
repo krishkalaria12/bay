@@ -67,21 +67,16 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
             },
         );
     }
-    if view.data.cards.want(profile) {
-        let key = profile.to_owned();
-        ask(
-            view,
-            "nn_autofill_cards",
-            profile,
-            json!({}),
-            cx,
-            move |this, a, _| {
-                this.data
-                    .cards
-                    .answer(&key, Card::parse_list(&a).unwrap_or_default());
-            },
-        );
-    }
+    let cards = |a: &Value| Card::parse_list(a).unwrap_or_default();
+    super::data::fetch(
+        view,
+        |d| &mut d.cards,
+        "nn_autofill_cards",
+        profile,
+        json!({}),
+        cards,
+        cx,
+    );
 }
 
 fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -246,11 +241,14 @@ pub(super) fn pane(
     ];
     let add_address = {
         let p = profile.clone();
-        kit::button("add-address", "Add Address…", Kind::Default, true, theme)
-            .on_click(
-                cx.listener(move |this, _, window, cx| open_address(this, &p, None, window, cx)),
-            )
-            .into_any_element()
+        kit::action(
+            "add-address",
+            "Add Address…",
+            Kind::Default,
+            true,
+            theme,
+            cx.listener(move |this, _, window, cx| open_address(this, &p, None, window, cx)),
+        )
     };
     out.push(kit::header(theme, "Addresses", None, Some(add_address)));
     let addresses = view.data.addresses.value.clone();
@@ -296,9 +294,14 @@ pub(super) fn pane(
     ));
     let add_card = {
         let p = profile.clone();
-        kit::button("add-card", "Add Card…", Kind::Default, true, theme)
-            .on_click(cx.listener(move |this, _, window, cx| open_card(this, &p, None, window, cx)))
-            .into_any_element()
+        kit::action(
+            "add-card",
+            "Add Card…",
+            Kind::Default,
+            true,
+            theme,
+            cx.listener(move |this, _, window, cx| open_card(this, &p, None, window, cx)),
+        )
     };
     out.push(kit::header(theme, "Credit Cards", None, Some(add_card)));
     let cards = view.data.cards.value.clone();
@@ -541,11 +544,14 @@ fn sheet_buttons(
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let left = if can_delete {
-        vec![
-            kit::button("autofill-delete", "Delete", Kind::Destructive, true, theme)
-                .on_click(cx.listener(move |this, _, _, cx| on_delete(this, cx)))
-                .into_any_element(),
-        ]
+        vec![kit::action(
+            "autofill-delete",
+            "Delete",
+            Kind::Destructive,
+            true,
+            theme,
+            cx.listener(move |this, _, _, cx| on_delete(this, cx)),
+        )]
     } else {
         Vec::new()
     };

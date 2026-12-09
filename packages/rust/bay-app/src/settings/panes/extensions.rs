@@ -196,15 +196,14 @@ pub(super) fn pane(
     out.push(group(theme, rows));
     let store = {
         let shell = view.shell.clone();
-        kit::button(
+        kit::action(
             "open-web-store",
             "Open Web Store",
             Kind::Default,
             true,
             theme,
+            move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx),
         )
-        .on_click(move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx))
-        .into_any_element()
     };
     let field = match &view.data.extension_link {
         Some(field) => field.clone(),
@@ -240,15 +239,14 @@ pub(super) fn pane(
         )
         .into_any_element();
     let to = profile.clone();
-    let unpacked = kit::button(
+    let unpacked = kit::action(
         "load-unpacked",
         "Choose Folder…",
         Kind::Default,
         true,
         theme,
-    )
-    .on_click(move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx))
-    .into_any_element();
+        move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx),
+    );
     out.push(section_header(theme, "Add extensions", None));
     out.push(group(
         theme,
@@ -447,17 +445,14 @@ fn details(
                 theme,
                 title,
                 None,
-                Some(
-                    kit::button(
-                        SharedString::from(format!("open-{title}")),
-                        "Open",
-                        Kind::Default,
-                        true,
-                        theme,
-                    )
-                    .on_click(move |_, _, cx| open_tab(&shell, &url, cx))
-                    .into_any_element(),
-                ),
+                Some(kit::action(
+                    SharedString::from(format!("open-{title}")),
+                    "Open",
+                    Kind::Default,
+                    true,
+                    theme,
+                    move |_, _, cx| open_tab(&shell, &url, cx),
+                )),
             ));
         }
     }
@@ -467,13 +462,16 @@ fn details(
             theme,
             "Reload",
             ext.path.as_deref(),
-            Some(
-                kit::button("extension-reload", "Reload", Kind::Default, true, theme)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        change(this, "nn_extensions_reload", &p, json!({ "id": id }), cx)
-                    }))
-                    .into_any_element(),
-            ),
+            Some(kit::action(
+                "extension-reload",
+                "Reload",
+                Kind::Default,
+                true,
+                theme,
+                cx.listener(move |this, _, _, cx| {
+                    change(this, "nn_extensions_reload", &p, json!({ "id": id }), cx)
+                }),
+            )),
         ));
     }
     if let Some(errors) = ext.errors_text() {

@@ -16,7 +16,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::data::{self, Sheet, ask, blocker};
+use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
@@ -162,51 +162,41 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         .detach();
     }
     let sites = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
-    if view.data.origins.want(&sites) {
-        let key = sites.clone();
-        ask(
-            view,
-            "nn_site_settings_origins",
-            &sites,
-            json!({}),
-            cx,
-            move |this, a, _| {
-                this.data.origins.answer(&key, model::origins(&a));
-            },
-        );
-    }
+    let origins = "nn_site_settings_origins";
+    fetch(
+        view,
+        |d| &mut d.origins,
+        origins,
+        &sites,
+        json!({}),
+        model::origins,
+        cx,
+    );
     let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
-    if view.data.apps.want(&apps) {
-        let key = apps.clone();
-        ask(
-            view,
-            "nn_external_apps_allowances",
-            &apps,
-            json!({}),
-            cx,
-            move |this, a, _| {
-                this.data.apps.answer(&key, AppAllowance::parse_list(&a));
-            },
-        );
-    }
+    let allowances = "nn_external_apps_allowances";
+    fetch(
+        view,
+        |d| &mut d.apps,
+        allowances,
+        &apps,
+        json!({}),
+        AppAllowance::parse_list,
+        cx,
+    );
     let zoom = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
-    if view.data.zoom.want(&zoom) {
-        let key = zoom.clone();
-        // A private window's zoom levels go with it.
-        if key.starts_with("incognito") {
-            view.data.zoom.answer(&key, Vec::new());
-        } else {
-            ask(
-                view,
-                "nn_zoom_list",
-                &zoom,
-                json!({}),
-                cx,
-                move |this, a, _| {
-                    this.data.zoom.answer(&key, model::zoom_rows(&a));
-                },
-            );
-        }
+    // A private window's zoom levels go with it.
+    if !zoom.starts_with("incognito") {
+        fetch(
+            view,
+            |d| &mut d.zoom,
+            "nn_zoom_list",
+            &zoom,
+            json!({}),
+            model::zoom_rows,
+            cx,
+        );
+    } else if view.data.zoom.want(&zoom) {
+        view.data.zoom.answer(&zoom, Vec::new());
     }
 }
 
@@ -486,18 +476,17 @@ fn host_section(
         .iter()
         .map(|host| {
             let h = host.clone();
-            let again = kit::button(
+            let again = kit::action(
                 SharedString::from(format!("{command}-{host}")),
                 "Block Again",
                 Kind::Default,
                 true,
                 theme,
-            )
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let args = json!({ "host": h, "allowed": false, "remember": false });
-                blocker_steps(vec![(command, args)], cx)
-            }))
-            .into_any_element();
+                cx.listener(move |_, _, _, cx| {
+                    let args = json!({ "host": h, "allowed": false, "remember": false });
+                    blocker_steps(vec![(command, args)], cx)
+                }),
+            );
             icon_row(
                 theme,
                 site_icon(&view.shell, &format!("https://{host}"), theme, cx),
@@ -722,25 +711,24 @@ fn app_links(
                     .map(|img| gpui::img(img).size(px(20.)).into_any_element())
                     .unwrap_or_else(|| site_icon(&view.shell, &a.origin, theme, cx));
                 let (p, origin, scheme) = (profile.clone(), a.origin.clone(), a.scheme.clone());
-                let remove = kit::button(
+                let remove = kit::action(
                     SharedString::from(format!("app-{}|{}", a.origin, a.scheme)),
                     "Remove",
                     Kind::Default,
                     true,
                     theme,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let args = json!({ "origin": origin, "scheme": scheme });
-                    ask(
-                        this,
-                        "nn_external_apps_remove",
-                        &p,
-                        args,
-                        cx,
-                        |this, _, _| this.data.apps.reset(),
-                    );
-                }))
-                .into_any_element();
+                    cx.listener(move |this, _, _, cx| {
+                        let args = json!({ "origin": origin, "scheme": scheme });
+                        ask(
+                            this,
+                            "nn_external_apps_remove",
+                            &p,
+                            args,
+                            cx,
+                            |this, _, _| this.data.apps.reset(),
+                        );
+                    }),
+                );
                 icon_row(theme, icon, a.title(), Some(&a.description()), Some(remove))
             })
             .collect(),
@@ -771,20 +759,19 @@ fn zoom_levels(
         .iter()
         .map(|(host, percent)| {
             let (p, h) = (profile.clone(), host.clone());
-            let reset = kit::button(
+            let reset = kit::action(
                 SharedString::from(format!("zoom-{host}")),
                 "Reset",
                 Kind::Default,
                 true,
                 theme,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let args = json!({ "host": h.to_lowercase(), "level": 0 });
-                ask(this, "nn_zoom_set", &p, args, cx, |this, _, _| {
-                    this.data.zoom.reset()
-                });
-            }))
-            .into_any_element();
+                cx.listener(move |this, _, _, cx| {
+                    let args = json!({ "host": h.to_lowercase(), "level": 0 });
+                    ask(this, "nn_zoom_set", &p, args, cx, |this, _, _| {
+                        this.data.zoom.reset()
+                    });
+                }),
+            );
             icon_row(
                 theme,
                 site_icon(&view.shell, &format!("https://{host}"), theme, cx),
@@ -1491,9 +1478,14 @@ fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWind
             Vec::new(),
             vec![
                 kit::close_button("dns-cancel", "Cancel", Kind::Default, theme, cx),
-                kit::button("dns-use", "Use", Kind::Primary, true, theme)
-                    .on_click(cx.listener(|this, _, _, cx| use_dns(this, cx)))
-                    .into_any_element(),
+                kit::action(
+                    "dns-use",
+                    "Use",
+                    Kind::Primary,
+                    true,
+                    theme,
+                    cx.listener(|this, _, _, cx| use_dns(this, cx)),
+                ),
             ],
         ),
     ];

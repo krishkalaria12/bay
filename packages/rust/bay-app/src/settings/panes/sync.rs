@@ -448,11 +448,14 @@ fn off(
         folder_row(
             info,
             theme,
-            Some(
-                kit::button("sync-folder", "Choose…", Kind::Default, true, theme)
-                    .on_click(cx.listener(|_, _, _, cx| choose_folder(cx)))
-                    .into_any_element(),
-            ),
+            Some(kit::action(
+                "sync-folder",
+                "Choose…",
+                Kind::Default,
+                true,
+                theme,
+                cx.listener(|_, _, _, cx| choose_folder(cx)),
+            )),
         ),
     ];
     if no_icloud {
@@ -463,7 +466,7 @@ fn off(
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
-            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Default, true, theme).on_click(|_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); }).into_any_element()),
+            Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Default, true, theme, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
         ));
     }
     let failure = view.pane_state.sync_failure.clone();
@@ -741,7 +744,7 @@ fn on(
             kit::space_badge(&p.name, &p.color, None, p.icon.as_deref(), 24.),
             &p.name,
             Some("On your other devices"),
-            kit::button(
+            kit::action(
                 SharedString::from(format!("sync-add-{}", p.sync_id)),
                 if cfg!(target_os = "macos") {
                     "Add to This Mac"
@@ -751,13 +754,12 @@ fn on(
                 Kind::Default,
                 true,
                 theme,
-            )
-            .on_click(move |_, _, _| {
-                if let Some(handle) = crate::sync::handle() {
-                    drop(handle.add_remote_profile(&sync_id));
-                }
-            })
-            .into_any_element(),
+                move |_, _, _| {
+                    if let Some(handle) = crate::sync::handle() {
+                        drop(handle.add_remote_profile(&sync_id));
+                    }
+                },
+            ),
         ));
     }
     out.push(group(theme, space_rows));
