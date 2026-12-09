@@ -21,7 +21,7 @@ use super::kit::{self, Kind};
 use super::site_icon;
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, icon_row, row, section_header, toggle};
+use crate::settings::controls::{group, icon_row, row, section_header, switch_row, toggle};
 use crate::settings::focus_ring::{Focus, toggled};
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
@@ -794,23 +794,14 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
         group(
             theme,
             vec![
-                row(
+                switch_row(
                     theme,
+                    "share-diagnostics",
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
-                    Some(
-                        toggle(
-                            "share-diagnostics",
-                            crate::telemetry::sharing(),
-                            false,
-                            theme,
-                        )
-                        .aria_label(SHARING_TOGGLE)
-                        .on_click(|_, _, cx| {
-                            crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx)
-                        })
-                        .into_any_element(),
-                    ),
+                    crate::telemetry::sharing(),
+                    true,
+                    |_, _, cx| crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx),
                 ),
                 kit::pressable_row(
                     "whats-sent",

@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::{
-    group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, toggle,
+    group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, switch_row,
 };
 
 fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
@@ -93,20 +93,18 @@ pub(super) fn general(
     let shell = &view.shell.clone();
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
-    let login_row = row(
+    let login_row = switch_row(
         theme,
+        "setting-launchAtLogin",
         "Open Bay at login",
         (login == LoginItem::NeedsApproval)
             .then_some("Allow it in System Settings › General › Login Items."),
-        Some(
-            toggle("setting-launchAtLogin", on, false, theme)
-                .aria_label("Open Bay at login")
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    set_login_item(!on);
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ),
+        on,
+        true,
+        cx.listener(move |_, _, _, cx| {
+            set_login_item(!on);
+            cx.notify();
+        }),
     );
     let mut out = vec![
         default_browser_banner(theme, cx),

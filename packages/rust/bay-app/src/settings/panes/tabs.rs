@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::controls::{
+    group, row, section_header, set_setting, setting_toggle, switch_row,
+};
 use crate::settings::focus_ring::toggled;
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
@@ -77,23 +79,13 @@ pub(super) fn tabs(
         group(
             theme,
             vec![
-                row(
-                    theme,
-                    new_tab_title,
-                    None,
-                    Some(
-                        toggle("setting-newTabPosition", new_tabs_on_top, false, theme)
-                            .aria_label(new_tab_title)
-                            .on_click({
-                                let shell = shell.clone();
-                                move |_, _, cx| {
-                                    let next = if new_tabs_on_top { "bottom" } else { "top" };
-                                    set_setting(&shell, "newTabPosition", json!(next), cx);
-                                }
-                            })
-                            .into_any_element(),
-                    ),
-                ),
+                switch_row(theme, "setting-newTabPosition", new_tab_title, None, new_tabs_on_top, true, {
+                    let shell = shell.clone();
+                    move |_, _, cx| {
+                        let next = if new_tabs_on_top { "bottom" } else { "top" };
+                        set_setting(&shell, "newTabPosition", json!(next), cx);
+                    }
+                }),
                 setting_toggle(&shell, theme, "warnBeforeClosingLastTab", "Warn before closing last tab in a Space", None, cx),
                 setting_toggle(&shell, theme, "tabReorderHaptics", "Haptic feedback when reordering tabs", None, cx),
                 setting_toggle(&shell, theme, "extendWebsiteColor", "Extend website color into tab bar", None, cx),

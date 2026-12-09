@@ -364,6 +364,23 @@ pub fn toggle(
         .child(body)
 }
 
+/// A row whose switch, labelled with the row's title, hears clicks while it's on.
+pub fn switch_row(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    description: Option<&str>,
+    on: bool,
+    enabled: bool,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    let switch = toggle(id, on, !enabled, theme)
+        .aria_label(SharedString::from(title.to_owned()))
+        .when(enabled, |d| d.on_click(click))
+        .into_any_element();
+    row(theme, title, description, Some(switch))
+}
+
 /// A setting's value as a switch reads it.
 pub fn setting_on(shell: &Entity<Shell>, key: &str, cx: &App) -> bool {
     shell

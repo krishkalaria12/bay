@@ -3,12 +3,12 @@
 //! Spelling is Chromium's checker in every space's engine profile.
 
 use bay_theme::Theme;
-use gpui::{AnyElement, Context, IntoElement, StatefulInteractiveElement, prelude::FluentBuilder};
+use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice, push_button};
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, toggle};
+use crate::settings::controls::{group, row, section_header, switch_row};
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 
@@ -44,49 +44,27 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
         group(
             theme,
             vec![
-                row(
+                switch_row(
                     theme,
+                    "setting-automaticUpdateChecks",
                     "Check for updates automatically",
                     Some(
                         "baybrowser.in counts update checks by version and day, and whether it's this copy's first. Nothing else.",
                     ),
-                    Some(
-                        toggle(
-                            "setting-automaticUpdateChecks",
-                            ready && checks,
-                            !ready,
-                            theme,
-                        )
-                        .aria_label("Check for updates automatically")
-                        .when(ready, |d| {
-                            d.on_click(move |_, _, cx| {
-                                updates::action(Action::AutomaticChecks(!checks), cx)
-                            })
-                        })
-                        .into_any_element(),
-                    ),
+                    ready && checks,
+                    ready,
+                    move |_, _, cx| updates::action(Action::AutomaticChecks(!checks), cx),
                 ),
-                row(
+                switch_row(
                     theme,
+                    "setting-automaticUpdateDownloads",
                     "Automatically update Bay",
                     Some(
                         "Downloads updates in the background and installs them the next time it restarts.",
                     ),
-                    Some(
-                        toggle(
-                            "setting-automaticUpdateDownloads",
-                            ready && checks && downloads,
-                            !state.downloads_enabled(),
-                            theme,
-                        )
-                        .aria_label("Automatically update Bay")
-                        .when(state.downloads_enabled(), |d| {
-                            d.on_click(move |_, _, cx| {
-                                updates::action(Action::AutomaticDownloads(!downloads), cx)
-                            })
-                        })
-                        .into_any_element(),
-                    ),
+                    ready && checks && downloads,
+                    state.downloads_enabled(),
+                    move |_, _, cx| updates::action(Action::AutomaticDownloads(!downloads), cx),
                 ),
                 row(
                     theme,
@@ -165,34 +143,34 @@ pub(super) fn spelling(
     let Some(on) = view.pane_state.spell_check else {
         return Vec::new();
     };
-    let switch = toggle("setting-spellCheck", on, false, theme)
-        .aria_label("Check spelling as you type")
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.pane_state.spell_check = Some(!on);
-            for profile in profiles(view, cx) {
-                view.shell.read(cx).engine.call(
-                    "nn_prefs_set",
-                    &profile,
-                    json!({ "name": SPELL_PREF, "value": !on }),
-                    |_| {},
-                );
-            }
-            cx.notify();
-        }))
-        .into_any_element();
+    let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
+        view.pane_state.spell_check = Some(!on);
+        for profile in profiles(view, cx) {
+            view.shell.read(cx).engine.call(
+                "nn_prefs_set",
+                &profile,
+                json!({ "name": SPELL_PREF, "value": !on }),
+                |_| {},
+            );
+        }
+        cx.notify();
+    });
     vec![
         section_header(theme, "Spelling", None),
         group(
             theme,
-            vec![row(
+            vec![switch_row(
                 theme,
+                "setting-spellCheck",
                 "Check spelling as you type",
                 Some(if cfg!(target_os = "macos") {
                     "Uses the languages in System Settings › Keyboard › Text Input."
                 } else {
                     "Uses the languages in your system settings."
                 }),
-                Some(switch),
+                on,
+                true,
+                click,
             )],
         ),
     ]

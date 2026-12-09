@@ -12,7 +12,9 @@ use serde_json::json;
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::controls::{
+    group, row, section_header, set_setting, setting_toggle, switch_row,
+};
 
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
 fn turned_off(theme: &Theme) -> Vec<AnyElement> {
@@ -76,26 +78,19 @@ pub(super) fn advanced(
                     Some("Some site data doesn't come along."),
                     cx,
                 ),
-                row(
+                switch_row(
                     theme,
+                    "setting-showBookmarksImport",
                     "Show the Import bookmarks button",
                     Some("On an empty bookmarks bar."),
-                    Some(
-                        toggle("setting-showBookmarksImport", show_import, false, theme)
-                            .aria_label("Show the Import bookmarks button")
-                            .on_click({
-                                let shell = shell.clone();
-                                move |_, _, cx| {
-                                    set_setting(
-                                        &shell,
-                                        "hideBookmarksBarImport",
-                                        json!(show_import),
-                                        cx,
-                                    )
-                                }
-                            })
-                            .into_any_element(),
-                    ),
+                    show_import,
+                    true,
+                    {
+                        let shell = shell.clone();
+                        move |_, _, cx| {
+                            set_setting(&shell, "hideBookmarksBarImport", json!(show_import), cx)
+                        }
+                    },
                 ),
             ],
         ),
