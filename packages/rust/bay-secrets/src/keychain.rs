@@ -138,3 +138,38 @@ pub fn delete(item: Kind, account: &str) -> bool {
     let status = unsafe { SecItemDelete(query(item, account).as_concrete_TypeRef()) };
     status == ERR_SEC_SUCCESS || status == ERR_SEC_ITEM_NOT_FOUND
 }
+
+/// A browser's "<Browser> Safe Storage" secret, the key its passwords, cookies and cards are sealed with: asked with its
+/// account, then without. Asked only on the person's say-so, as macOS may show its Keychain prompt. None when it's
+/// not there.
+pub fn browser_safe_storage(service: &str, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+    for account in [Some(account), None] {
+        let mut q = CFMutableDictionary::<CFType, CFType>::new();
+        // SAFETY: Security's constants, and a dictionary it reads during the call.
+        unsafe {
+            q.add(&key(kSecClass), &key(kSecClassGenericPassword));
+            q.add(&key(kSecAttrService), &CFString::new(service).as_CFType());
+            if let Some(account) = account {
+                q.add(&key(kSecAttrAccount), &CFString::new(account).as_CFType());
+            }
+            q.add(&key(kSecReturnData), &CFBoolean::true_value().as_CFType());
+            q.add(&key(kSecMatchLimit), &key(kSecMatchLimitOne));
+            let mut out: core_foundation::base::CFTypeRef = std::ptr::null();
+            match SecItemCopyMatching(q.as_concrete_TypeRef(), &mut out) {
+                ERR_SEC_SUCCESS if !out.is_null() => {
+                    let data = CFData::wrap_under_create_rule(out.cast());
+                    return match data.bytes() {
+                        [] => Err(SecretError::Locked),
+                        bytes => Ok(Some(bytes.to_vec())),
+                    };
+                }
+                ERR_SEC_SUCCESS | ERR_SEC_ITEM_NOT_FOUND => {}
+                ERR_SEC_INTERACTION_NOT_ALLOWED | ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => {
+                    return Err(SecretError::Locked);
+                }
+                _ => return Err(SecretError::Unavailable),
+            }
+        }
+    }
+    Ok(None)
+}

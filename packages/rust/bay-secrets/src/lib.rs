@@ -17,6 +17,8 @@ use std::sync::{Mutex, PoisonError};
 mod credentials;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(target_os = "macos")]
+pub use keychain::browser_safe_storage as keychain_safe_storage;
 pub mod names;
 #[cfg(target_os = "linux")]
 mod secret_service;

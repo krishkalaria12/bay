@@ -1,7 +1,7 @@
 //! The readers that need no secret: exported files (passwords CSV, bookmarks HTML), Chromium and Firefox bookmarks,
-//! history, and Chromium's extension list.
+//! and history.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -518,52 +518,6 @@ pub fn chromium_bookmarks(profile: &Path) -> Result<Value> {
         return Err(Failure::new("notFound", "No bookmarks in this profile"));
     }
     Ok(Value::Object(out))
-}
-
-/// The extensions a Chromium profile installed from the Chrome Web Store and has on.
-pub fn extensions(profile: &Path) -> Result<Value> {
-    let mut output = Vec::new();
-    let mut seen = HashSet::new();
-    for name in ["Preferences", "Secure Preferences"] {
-        let path = profile.join(name);
-        if !path.exists() {
-            continue;
-        }
-        let data = read_json(&path)?;
-        let Some(settings) = data
-            .get("extensions")
-            .and_then(|e| e.get("settings"))
-            .and_then(Value::as_object)
-        else {
-            continue;
-        };
-        for (id, entry) in settings {
-            if id.len() != 32
-                || !id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
-                || seen.contains(id)
-            {
-                continue;
-            }
-            let manifest_name = entry
-                .get("manifest")
-                .and_then(|m| m.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if entry.get("state").and_then(Value::as_i64) != Some(1)
-                || entry.get("from_webstore").and_then(Value::as_bool) != Some(true)
-                || manifest_name.is_empty()
-            {
-                continue;
-            }
-            seen.insert(id.clone());
-            output.push(json!({
-                "id": id,
-                "name": manifest_name,
-                "webStoreUrl": format!("https://chromewebstore.google.com/detail/{id}"),
-            }));
-        }
-    }
-    Ok(Value::Array(output))
 }
 
 // MARK: Firefox

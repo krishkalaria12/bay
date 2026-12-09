@@ -114,19 +114,7 @@ fn chromium_profiles_read_as_before() {
             assert_eq!(count as usize, rows.as_array().unwrap().len());
             same(&format!("history-{name}"), &rows);
         }
-        same(
-            &format!("extensions-{name}"),
-            &bay_import::extensions(&profile).unwrap(),
-        );
     }
-    let extensions = profiles.copied(
-        &fixtures().join("extensions/Default"),
-        "chromium-extensions",
-    );
-    same(
-        "extensions-chromium-extensions",
-        &bay_import::extensions(&extensions).unwrap(),
-    );
 }
 
 #[test]
@@ -151,10 +139,6 @@ fn firefox_profiles_read_as_before() {
     )
     .unwrap();
     same("history-firefox-default", &rows);
-    same(
-        "extensions-firefox-default",
-        &bay_import::extensions(&firefox).unwrap(),
-    );
     // The profile is left as it was: no checkpointed WAL, no -shm beside it.
     assert_eq!(
         std::fs::read(firefox.join("places.sqlite-wal")).unwrap(),

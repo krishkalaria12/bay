@@ -1,5 +1,5 @@
-//! Windows and Linux: where their browsers keep their data, how a profile's secrets open there, and one profile read
-//! whole for the import window. macOS keeps its own table (browsers.rs) and the Keychain.
+//! Where Windows's and Linux's browsers keep their data, how a profile's secrets open on each desktop, and one profile
+//! read whole for the import window. macOS finds its browsers with browsers.rs and opens them with the Keychain's key.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -367,8 +367,7 @@ pub fn list(sources: &[Source]) -> Vec<Value> {
             if !source.firefox() {
                 for profile in &mut profiles {
                     let path = PathBuf::from(profile["path"].as_str().unwrap_or_default());
-                    let has = crate::extensions(&path)
-                        .is_ok_and(|list| list.as_array().is_some_and(|l| !l.is_empty()));
+                    let has = !extensions(&path, false).is_empty();
                     if has && let Some(available) = profile["available"].as_array_mut() {
                         available.push(json!("extensions"));
                     }
@@ -406,7 +405,7 @@ pub fn resolve<'a>(sources: &'a [Source], id: &str, profile: &str) -> Result<(&'
 }
 
 /// What unlocking a browser gave: a Firefox primary password, or the Chromium key (Windows: Local State's AES-GCM
-/// key; Linux: the `v11` key from the browser's Safe Storage password).
+/// key; Linux: the `v11` key from the browser's Safe Storage password; macOS: the `v10` key from its Keychain item).
 pub enum Unlocked {
     Firefox(Zeroizing<String>),
     Chromium(Plain),
@@ -517,6 +516,23 @@ pub fn linux_key(password: &[u8]) -> Plain {
     Zeroizing::new(mac.finalize().into_bytes()[..16].to_vec())
 }
 
+/// macOS: the key from a browser's Keychain Safe Storage secret: PBKDF2-SHA1(secret, "saltysalt", 1003), 128 bits.
+pub fn mac_key(secret: &[u8]) -> Plain {
+    let mac = <Hmac<Sha1> as KeyInit>::new_from_slice(secret).expect("HMAC takes any key");
+    let mut block = mac.clone();
+    block.update(b"saltysalt\0\0\0\x01");
+    let mut u = block.finalize().into_bytes();
+    let mut key = Zeroizing::new(u.to_vec());
+    for _ in 1..1003 {
+        let mut round = mac.clone();
+        round.update(&u);
+        u = round.finalize().into_bytes();
+        key.iter_mut().zip(u.iter()).for_each(|(k, b)| *k ^= b);
+    }
+    key.truncate(16);
+    key
+}
+
 /// A sealed value as Linux Chromium keeps it: `v10` under the fixed key, `v11` under the unlocked one; AES-128-CBC.
 pub fn open_linux(value: &[u8], v11: Option<&[u8]>) -> Option<Plain> {
     let (body, key) = match value.split_at_checked(3)? {
@@ -549,7 +565,7 @@ pub fn linux_safe_storage(product: &str) -> Result<(&'static str, &'static str, 
 /// null when one is sealed past opening, so sync never reads a locked store as deleted.
 pub fn engine_passwords(
     profile: &Path,
-    open: crate::Opener<'_>,
+    unlock: &mut Unlock<'_>,
     cancel: Cancel<'_>,
 ) -> Result<Value> {
     if !["Login Data", "Login Data For Account"]
@@ -558,12 +574,7 @@ pub fn engine_passwords(
     {
         return Ok(json!([]));
     }
-    let mut unlock = Unlock {
-        key: None,
-        unsealed_is_plain: false,
-        opener: Some(open),
-    };
-    let mut answer = crate::chromium_logins(profile, &mut unlock, cancel)?;
+    let mut answer = crate::chromium_logins(profile, unlock, cancel)?;
     if answer["blocked"].as_i64().unwrap_or(0) > 0 {
         crate::wipe(&mut answer);
         return Ok(Value::Null);
@@ -601,6 +612,8 @@ pub struct Sensitive {
     pub cookies: Vec<Value>,
     pub addresses: Vec<Value>,
     pub cards: Vec<Value>,
+    /// Cookies whose value isn't text, which JSON can't carry to the engine: counted as rejected.
+    pub dropped_cookies: usize,
 }
 
 impl Sensitive {
@@ -632,8 +645,80 @@ fn tabs_of(spaces: &[Value]) -> Value {
         .collect()
 }
 
+/// The extensions a profile can import here: on Windows and Linux, only what the Chrome Web Store installs again.
+pub fn extensions(path: &Path, firefox: bool) -> Vec<Value> {
+    let mut list = crate::extensions::list(path, firefox);
+    if !cfg!(target_os = "macos") {
+        list.retain(|e| {
+            e["source"] == "chromium" && e["webStoreUrl"].is_string() && e["enabled"] == true
+        });
+    }
+    list
+}
+
+/// "1 password", "3 passwords".
+fn count(n: i64, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+/// How a Chromium reader opens sealed values here: macOS's Keychain key (a password saved before Chromium sealed
+/// anything is its plain text), Windows's and Linux's opener.
+fn unlock<'a>(key: Option<&[u8]>, open: crate::Opener<'a>) -> Unlock<'a> {
+    if cfg!(target_os = "macos") {
+        Unlock {
+            key: key.map(|k| Zeroizing::new(k.to_vec())),
+            unsealed_is_plain: true,
+            opener: None,
+        }
+    } else {
+        Unlock {
+            key: None,
+            unsealed_is_plain: false,
+            opener: Some(open),
+        }
+    }
+}
+
+/// A cookie reader's answer with each value handed out as it's read, so one that isn't text is dropped and counted,
+/// never mangled: the answer, its cookies, and how many were dropped.
+fn with_values(
+    read: impl FnOnce(&mut Secrets<'_>) -> Result<Value>,
+) -> Result<(Value, Vec<Value>, usize)> {
+    let mut values: Vec<Plain> = Vec::new();
+    let mut sink = |plain: &[u8]| {
+        values.push(Zeroizing::new(plain.to_vec()));
+        values.len() - 1
+    };
+    let mut answer = read(&mut Secrets(Some(&mut sink)))?;
+    let mut dropped = 0;
+    let cookies = array(&mut answer, "cookies")
+        .into_iter()
+        .filter_map(|mut cookie| {
+            let value = values.get(cookie["value"]["secret"].as_u64()? as usize)?;
+            match std::str::from_utf8(value) {
+                Ok(text) => {
+                    cookie["value"] = json!(text);
+                    Some(cookie)
+                }
+                Err(_) => {
+                    dropped += 1;
+                    None
+                }
+            }
+        })
+        .collect();
+    Ok((answer, cookies, dropped))
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
 /// One profile's `kinds` read for the import window, with what goes straight to the engine kept apart. A kind that
-/// fails is listed in `failed` with a warning; only cancelling fails the read.
+/// fails is listed in `failed` with a warning, and one with nothing to read warns it's empty; only cancelling fails
+/// the read.
 pub fn read(
     source: &Source,
     profile: &Value,
@@ -642,10 +727,17 @@ pub fn read(
     unlocked: Option<&Unlocked>,
     cancel: Cancel<'_>,
 ) -> Result<(Value, Sensitive)> {
+    let mac = cfg!(target_os = "macos");
     let profile_id = profile["id"].as_str().unwrap_or_default();
     let path = &PathBuf::from(profile["path"].as_str().unwrap_or_default());
+    let mut suggestion = json!({"name": profile["name"]});
+    for key in ["color", "avatarPath"] {
+        if let Some(value) = profile.get(key).filter(|v| v.is_string()) {
+            suggestion[key] = value.clone();
+        }
+    }
     let mut result = json!({
-        "browserId": source.id, "profileId": profile_id, "profile": {"name": profile["name"]},
+        "browserId": source.id, "profileId": profile_id, "profile": suggestion,
         "history": [], "historyCount": 0, "tabs": [], "tabGroups": [], "credentials": [], "spaces": [],
         "favorites": [], "failed": [], "warnings": [], "cookieCount": 0, "addressCount": 0, "cardCount": 0,
     });
@@ -661,6 +753,8 @@ pub fn read(
             open_linux(value, key)
         }
     };
+    let locked =
+        |what: &str| Failure::new("locked", format!("Unlock {} to import {what}", source.name));
     let wants = |kind: &str| kinds.iter().any(|k| k == kind);
     for kind in kinds {
         cancel.check()?;
@@ -688,7 +782,11 @@ pub fn read(
                     result["historyCount"] = json!(count);
                 }
                 "spaces" | "pinnedTabs" | "tabs" | "favorites" if source.family == Family::Arc => {
-                    let sidebar = crate::arc_sidebar(&source.arc_sidebar().unwrap_or_default())?;
+                    let sidebar = source.arc_sidebar().unwrap_or_default();
+                    if !sidebar.exists() {
+                        return Err(Failure::new("notFound", "No Arc sidebar data"));
+                    }
+                    let sidebar = crate::arc_sidebar(&sidebar)?;
                     if kind == "favorites" {
                         result["favorites"] = sidebar["favorites"]
                             .get(profile_id)
@@ -733,7 +831,7 @@ pub fn read(
                             let mut tabs = if source.firefox() {
                                 crate::firefox_tabs(path, cancel)?
                             } else {
-                                crate::chromium_tabs(path, cancel, None, false)?
+                                crate::chromium_tabs(path, cancel, key, mac)?
                             };
                             result["tabs"] = tabs["tabs"].take();
                             result["tabGroups"] = tabs["groups"].take();
@@ -754,16 +852,27 @@ pub fn read(
                     };
                 }
                 "passwords" => {
-                    let mut unlock = Unlock {
-                        key: None,
-                        unsealed_is_plain: false,
-                        opener: Some(&mut open),
-                    };
-                    let mut answer = crate::chromium_logins(path, &mut unlock, cancel)?;
+                    if mac && key.is_none() {
+                        return Err(locked("passwords"));
+                    }
+                    let mut answer =
+                        crate::chromium_logins(path, &mut unlock(key, &mut open), cancel)?;
                     let blocked = answer["blocked"].as_i64().unwrap_or(0);
                     result["credentials"] = answer["credentials"].take();
-                    if blocked > 0 {
-                        failed = result["credentials"].as_array().is_none_or(Vec::is_empty);
+                    let none = result["credentials"].as_array().is_none_or(Vec::is_empty);
+                    if blocked > 0 && mac {
+                        notes.push((
+                            "undecryptable",
+                            format!("{} couldn't be decrypted", count(blocked, "password")),
+                        ));
+                        if none {
+                            return Err(Failure::new(
+                                "locked",
+                                format!("The {} key didn't decrypt any passwords", source.name),
+                            ));
+                        }
+                    } else if blocked > 0 {
+                        failed = none;
                         notes.push((
                             "passwordExportRequired",
                             format!(
@@ -772,20 +881,31 @@ pub fn read(
                         ));
                     }
                 }
-                "extensions" if !source.firefox() => {
-                    result["extensions"] = crate::extensions(path)?
-                }
+                "extensions" => result["extensions"] = json!(extensions(path, source.firefox())),
                 "autofill" if !source.firefox() => {
-                    let mut unlock = Unlock {
-                        key: None,
-                        unsealed_is_plain: false,
-                        opener: Some(&mut open),
-                    };
-                    let mut answer =
-                        crate::chromium_autofill(path, &mut unlock, &mut Secrets(None), cancel)?;
+                    let mut answer = crate::chromium_autofill(
+                        path,
+                        &mut unlock(key, &mut open),
+                        &mut Secrets(None),
+                        cancel,
+                    )?;
                     sensitive.addresses = array(&mut answer, "addresses");
                     sensitive.cards = array(&mut answer, "cards");
-                    if answer["blocked"].as_i64().unwrap_or(0) > 0 {
+                    let blocked = answer["blocked"].as_i64().unwrap_or(0);
+                    let held = answer["locked"].as_i64().unwrap_or(0);
+                    if mac && held > 0 {
+                        let cards = count(held, "saved card");
+                        notes.push((
+                            "locked",
+                            format!("Unlock {} to import {cards}", source.name),
+                        ));
+                    }
+                    if mac && blocked > 0 {
+                        notes.push((
+                            "undecryptable",
+                            format!("{} couldn't be decrypted", count(blocked, "card")),
+                        ));
+                    } else if blocked > 0 {
                         notes.push((
                             "appBound",
                             "Protected payment cards were skipped. Their source browser must export them".into(),
@@ -798,12 +918,49 @@ pub fn read(
                     if !database.exists() {
                         return Err(Failure::new("notFound", "No cookies in this profile"));
                     }
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0.0, |since| since.as_secs_f64() * 1000.0);
-                    let mut answer =
-                        crate::firefox_cookies(&database, &mut Secrets(None), now, cancel)?;
-                    sensitive.cookies = array(&mut answer, "cookies");
+                    let (answer, cookies, dropped) = with_values(|secrets| {
+                        crate::firefox_cookies(&database, secrets, now_ms(), cancel)
+                    })?;
+                    sensitive.cookies = cookies;
+                    sensitive.dropped_cookies += dropped;
+                    let skipped = answer["skipped"].as_i64().unwrap_or(0);
+                    if skipped > 0 {
+                        notes.push((
+                            "skipped",
+                            format!(
+                                "{} from containers or private windows weren't imported",
+                                count(skipped, "cookie")
+                            ),
+                        ));
+                    }
+                }
+                "cookies" if mac => {
+                    if key.is_none() {
+                        return Err(locked("cookies"));
+                    }
+                    let database = ["Network/Cookies", "Cookies"]
+                        .iter()
+                        .map(|name| path.join(name))
+                        .find(|file| file.exists())
+                        .ok_or_else(|| Failure::new("notFound", "No cookies in this profile"))?;
+                    let (answer, cookies, dropped) = with_values(|secrets| {
+                        crate::chromium_cookies(
+                            &database,
+                            &mut unlock(key, &mut open),
+                            secrets,
+                            now_ms(),
+                            cancel,
+                        )
+                    })?;
+                    sensitive.cookies = cookies;
+                    sensitive.dropped_cookies += dropped;
+                    let blocked = answer["blocked"].as_i64().unwrap_or(0);
+                    if blocked > 0 {
+                        notes.push((
+                            "undecryptable",
+                            format!("{} couldn't be decrypted", count(blocked, "cookie")),
+                        ));
+                    }
                 }
                 "cookies" => {
                     return Err(Failure::new(
@@ -820,12 +977,15 @@ pub fn read(
             }
             Ok(())
         })();
-        if let Err(e) = read {
-            if e.code == "cancelled" {
-                return Err(e);
+        match read {
+            Err(e) if e.code == "cancelled" => return Err(e),
+            // Nothing of the kind here: it's empty, not failed.
+            Err(e) if e.code == "notFound" => notes.push(("empty", e.message)),
+            Err(e) => {
+                failed = true;
+                notes.push((e.code, e.message));
             }
-            failed = true;
-            notes.push((e.code, e.message));
+            Ok(()) => {}
         }
         if failed {
             result["failed"]
@@ -846,24 +1006,6 @@ pub fn read(
     result["addressCount"] = json!(sensitive.addresses.len());
     result["cardCount"] = json!(sensitive.cards.len());
     Ok((result, sensitive))
-}
-
-/// The source profile's folder for importing extension `id`, which must still be installed from the Chrome Web Store.
-pub fn extension_source(source: &Source, path: &Path, id: &str) -> Result<()> {
-    if source.firefox() {
-        return Err(Failure::new(
-            "unsupported",
-            "Firefox extension import is unavailable on this desktop",
-        ));
-    }
-    let store = format!("https://chromewebstore.google.com/detail/{id}");
-    crate::extensions(path)?
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|e| e["id"].as_str() == Some(id) && e["webStoreUrl"].as_str() == Some(&store))
-        .then_some(())
-        .ok_or_else(|| Failure::new("notFound", "The source extension is no longer installed"))
 }
 
 #[cfg(test)]
@@ -966,6 +1108,14 @@ mod tests {
 
         // Chromium's v10 key is PBKDF2 of "peanuts", as the v11 one is of the Safe Storage password.
         assert_eq!(linux_key(b"peanuts").as_slice(), LINUX_V10_KEY);
+        let mac = mac_key(b"mock_password");
+        assert_eq!(
+            mac.as_slice(),
+            [
+                0xaf, 0x0f, 0x76, 0x2a, 0xaf, 0x6d, 0x7d, 0x11, 0x58, 0x1b, 0x7a, 0xa8, 0xce, 0x72,
+                0x18, 0xde
+            ]
+        );
         assert!(open_linux(b"v11\x00", None).is_none());
         assert!(open_linux(b"v20whatever", Some(&[0; 16])).is_none());
         assert_eq!(linux_safe_storage("vivaldi").unwrap().0, "chrome");
@@ -994,7 +1144,7 @@ mod tests {
             product: "chrome",
         };
         let stop = AtomicBool::new(false);
-        let kinds = ["bookmarks", "cookies"].map(String::from);
+        let kinds = ["bookmarks", "cookies", "history"].map(String::from);
         let (_, profile) = resolve(std::slice::from_ref(&source), "chrome", "Default").unwrap();
         assert_eq!(profile["name"], "Person 1");
         let (result, sensitive) =
@@ -1003,7 +1153,16 @@ mod tests {
         assert_eq!(result["profile"]["name"], "Person 1");
         assert!(result["bookmarks"].is_object());
         assert_eq!(result["failed"], json!(["cookies"]));
-        assert_eq!(result["warnings"][0]["code"], "unsupported");
+        // macOS reads Chromium's cookies once the browser is unlocked; elsewhere they stay with the browser.
+        let refused = if cfg!(target_os = "macos") {
+            "locked"
+        } else {
+            "unsupported"
+        };
+        assert_eq!(result["warnings"][0]["code"], refused);
+        // Nothing of a kind is empty, not failed.
+        assert_eq!(result["warnings"][1]["kind"], "history");
+        assert_eq!(result["warnings"][1]["code"], "empty");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let cancelled = read(&source, &profile, &kinds, None, None, Cancel(&stop));
         assert_eq!(cancelled.err().map(|e| e.code), Some("cancelled"));
@@ -1018,8 +1177,13 @@ mod tests {
                 .strip_prefix(b"ok:")
                 .map(|p| Zeroizing::new(p.to_vec()))
         };
+        let mut unlock = Unlock {
+            key: None,
+            unsealed_is_plain: false,
+            opener: Some(&mut open),
+        };
         assert_eq!(
-            engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap(),
+            engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
             json!([])
         );
         let db = rusqlite::Connection::open(dir.path().join("Login Data")).unwrap();
@@ -1030,14 +1194,14 @@ mod tests {
                0, 0, 0);",
         )
         .unwrap();
-        let passwords = engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap();
+        let passwords = engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap();
         assert_eq!(passwords[0]["origin"], "https://a.example/");
         assert_eq!(passwords[0]["url"], "https://a.example/login");
         assert_eq!(passwords[0]["password"], "pw");
         db.execute("INSERT INTO logins VALUES ('https://b.example/', '', 'me', CAST('v20' AS BLOB), 0, 0, 0)", [])
             .unwrap();
         assert_eq!(
-            engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap(),
+            engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
             Value::Null
         );
     }

@@ -1,13 +1,14 @@
 //! The browsers the GPUI app imports from on macOS (packages/import/ios/Core/Discovery.swift and Importer.swift, and
-//! the onboarding's app list in apps/browser/src/components/onboarding/browsers.ts): where each keeps its data, the
-//! profiles found there, and one profile's data read for the kinds asked. Finding an app is a look in the
-//! Applications folders, not LaunchServices; Safari's data and the Keychain stay with the host.
+//! the onboarding's app list in apps/browser/src/components/onboarding/browsers.ts): where each keeps its data and
+//! Keychain item, and the profiles found there. Finding an app is a look in the Applications folders, not
+//! LaunchServices.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::DiscoveryOptions;
+use crate::desktop::{self, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -32,7 +33,7 @@ impl Family {
     }
 }
 
-/// A browser: its app's names, where its and where its profiles live under Application Support.
+/// A browser: its app's names, where its profiles live under Application Support, and its Keychain item.
 #[derive(Clone, Copy, Debug)]
 pub struct Browser {
     pub id: &'static str,
@@ -41,15 +42,19 @@ pub struct Browser {
     /// Its app's bundle names in an Applications folder, or absolute paths.
     pub apps: &'static [&'static str],
     pub data_path: Option<&'static str>,
+    /// The Keychain item (service, account) whose secret seals its passwords, cookies and cards.
+    pub keychain: Option<(&'static str, &'static str)>,
     /// Opera keeps its main profile in the data folder itself.
     pub root_is_profile: bool,
 }
 
+/// A Chromium browser whose Keychain item is "<keychain> Safe Storage", account `keychain`.
 const fn chromium(
     id: &'static str,
     name: &'static str,
     apps: &'static [&'static str],
     data_path: &'static str,
+    keychain: (&'static str, &'static str),
 ) -> Browser {
     Browser {
         id,
@@ -57,6 +62,7 @@ const fn chromium(
         family: Family::Chromium,
         apps,
         data_path: Some(data_path),
+        keychain: Some(keychain),
         root_is_profile: false,
     }
 }
@@ -73,18 +79,32 @@ pub const BROWSERS: &[Browser] = &[
         "Google Chrome",
         &["Google Chrome.app"],
         "Google/Chrome",
+        ("Chrome Safe Storage", "Chrome"),
     ),
     Browser {
         family: Family::Arc,
-        ..chromium("arc", "Arc", &["Arc.app"], "Arc/User Data")
+        ..chromium(
+            "arc",
+            "Arc",
+            &["Arc.app"],
+            "Arc/User Data",
+            ("Arc Safe Storage", "Arc"),
+        )
     },
-    chromium("dia", "Dia", &["Dia.app"], "Dia/User Data"),
+    chromium(
+        "dia",
+        "Dia",
+        &["Dia.app"],
+        "Dia/User Data",
+        ("Dia Safe Storage", "Dia"),
+    ),
     Browser {
         id: "safari",
         name: "Safari",
         family: Family::Safari,
         apps: SAFARI_APPS,
         data_path: None,
+        keychain: None,
         root_is_profile: false,
     },
     Browser {
@@ -93,6 +113,7 @@ pub const BROWSERS: &[Browser] = &[
         family: Family::Firefox,
         apps: &["Firefox.app"],
         data_path: Some("Firefox"),
+        keychain: None,
         root_is_profile: false,
     },
     Browser {
@@ -101,6 +122,7 @@ pub const BROWSERS: &[Browser] = &[
         family: Family::Firefox,
         apps: &["Zen.app", "Zen Browser.app"],
         data_path: Some("zen"),
+        keychain: None,
         root_is_profile: false,
     },
     chromium(
@@ -108,17 +130,31 @@ pub const BROWSERS: &[Browser] = &[
         "Microsoft Edge",
         &["Microsoft Edge.app"],
         "Microsoft Edge",
+        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
     ),
     chromium(
         "brave",
         "Brave",
         &["Brave Browser.app"],
         "BraveSoftware/Brave-Browser",
+        ("Brave Safe Storage", "Brave"),
     ),
-    chromium("helium", "Helium", &["Helium.app"], "net.imput.helium"),
+    chromium(
+        "helium",
+        "Helium",
+        &["Helium.app"],
+        "net.imput.helium",
+        ("Helium Storage Key", "Helium"),
+    ),
     Browser {
         root_is_profile: true,
-        ..chromium("opera", "Opera", &["Opera.app"], "com.operasoftware.Opera")
+        ..chromium(
+            "opera",
+            "Opera",
+            &["Opera.app"],
+            "com.operasoftware.Opera",
+            ("Opera Safe Storage", "Opera"),
+        )
     },
     Browser {
         root_is_profile: true,
@@ -127,29 +163,51 @@ pub const BROWSERS: &[Browser] = &[
             "Opera GX",
             &["Opera GX.app"],
             "com.operasoftware.OperaGX",
+            ("Opera Safe Storage", "Opera"),
         )
     },
-    chromium("vivaldi", "Vivaldi", &["Vivaldi.app"], "Vivaldi"),
-    chromium("island", "Island", &["Island.app"], "Island"),
+    chromium(
+        "vivaldi",
+        "Vivaldi",
+        &["Vivaldi.app"],
+        "Vivaldi",
+        ("Vivaldi Safe Storage", "Vivaldi"),
+    ),
+    chromium(
+        "island",
+        "Island",
+        &["Island.app"],
+        "Island",
+        ("Island Safe Storage", "Island"),
+    ),
     chromium(
         "chromeBeta",
         "Google Chrome Beta",
         &["Google Chrome Beta.app"],
         "Google/Chrome Beta",
+        ("Chrome Safe Storage", "Chrome"),
     ),
     chromium(
         "chromeDev",
         "Google Chrome Dev",
         &["Google Chrome Dev.app"],
         "Google/Chrome Dev",
+        ("Chrome Safe Storage", "Chrome"),
     ),
     chromium(
         "chromeCanary",
         "Google Chrome Canary",
         &["Google Chrome Canary.app"],
         "Google/Chrome Canary",
+        ("Chrome Safe Storage", "Chrome"),
     ),
-    chromium("chromium", "Chromium", &["Chromium.app"], "Chromium"),
+    chromium(
+        "chromium",
+        "Chromium",
+        &["Chromium.app"],
+        "Chromium",
+        ("Chromium Safe Storage", "Chromium"),
+    ),
 ];
 
 /// The browsers onboarding offers to leave, in its order (browsers.ts CANDIDATES).
@@ -282,6 +340,46 @@ impl Places {
         Some(source)
     }
 
+    /// A browser's profile by id, as the import reads it (desktop::read).
+    pub fn resolve(&self, id: &str, profile: &str) -> crate::failure::Result<(Source, Value)> {
+        let gone = || crate::Failure::new("notFound", "The browser profile is no longer available");
+        let browser = find(id)
+            .filter(|b| b.family != Family::Safari)
+            .ok_or_else(gone)?;
+        let root = self.data_directory(browser).ok_or_else(gone)?;
+        let profiles = match browser.family {
+            Family::Firefox => self.firefox_profiles(browser),
+            _ => self.chromium_profiles(browser),
+        };
+        let found = profiles
+            .into_iter()
+            .find(|p| p["id"].as_str() == Some(profile) && p["path"].is_string())
+            .ok_or_else(gone)?;
+        Ok((Self::desktop_source(browser, root), found))
+    }
+
+    /// Browser `id`'s data folder, as the import unlocks it.
+    pub fn import_source(&self, id: &str) -> Option<Source> {
+        let browser = find(id).filter(|b| b.family != Family::Safari)?;
+        Some(Self::desktop_source(browser, self.data_directory(browser)?))
+    }
+
+    fn desktop_source(browser: &Browser, root: PathBuf) -> Source {
+        Source {
+            id: browser.id.into(),
+            name: browser.name.into(),
+            root,
+            family: match browser.family {
+                Family::Firefox => desktop::Family::Firefox,
+                Family::Arc => desktop::Family::Arc,
+                Family::Chromium | Family::Safari => desktop::Family::Chromium,
+            },
+            root_is_profile: browser.root_is_profile,
+            root_id: ".",
+            product: browser.id,
+        }
+    }
+
     fn shared_profiles(&self, browser: &Browser, root: &Path) -> Vec<Value> {
         let sidebar = self.arc_sidebar();
         let options = DiscoveryOptions {
@@ -308,10 +406,7 @@ impl Places {
             if picture.is_file() {
                 profile["avatarPath"] = json!(picture.to_string_lossy());
             }
-            let has_extensions = crate::extensions(&path)
-                .ok()
-                .and_then(|list| list.as_array().map(|l| !l.is_empty()))
-                .unwrap_or(false);
+            let has_extensions = !crate::extensions::list(&path, false).is_empty();
             if has_extensions && let Some(available) = profile["available"].as_array_mut() {
                 available.push(json!("extensions"));
             }
@@ -328,7 +423,7 @@ impl Places {
         self.shared_profiles(browser, &root)
             .into_iter()
             .filter_map(|mut profile| {
-                let path = Path::new(profile["path"].as_str()?);
+                let path = PathBuf::from(profile["path"].as_str()?);
                 let relative = path.strip_prefix(&base).ok()?;
                 if relative.as_os_str().is_empty() {
                     return None;
@@ -339,6 +434,11 @@ impl Places {
                     .collect::<Vec<_>>()
                     .join("/");
                 profile["id"] = json!(id);
+                if crate::extensions::has_addons(&path)
+                    && let Some(available) = profile["available"].as_array_mut()
+                {
+                    available.push(json!("extensions"));
+                }
                 Some(profile)
             })
             .collect()
@@ -409,6 +509,32 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|p| p["id"].as_str().unwrap().starts_with("Profiles/"))
+        );
+    }
+
+    #[test]
+    fn a_profile_resolves_by_its_listed_id_with_its_keychain_item() {
+        let (_dir, places) = places(&[]);
+        let (source, profile) = places
+            .resolve("firefox", "Profiles/abcd1234.default-release")
+            .unwrap();
+        assert_eq!(source.family, desktop::Family::Firefox);
+        assert!(
+            profile["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("abcd1234.default-release")
+        );
+        let (chrome, _) = places.resolve("chrome", "Default").unwrap();
+        assert_eq!(
+            find(chrome.product).unwrap().keychain,
+            Some(("Chrome Safe Storage", "Chrome"))
+        );
+        assert!(places.resolve("chrome", "Nope").is_err());
+        assert!(places.resolve("safari", "").is_err());
+        assert_eq!(
+            places.import_source("arc").unwrap().family,
+            desktop::Family::Arc
         );
     }
 

@@ -160,7 +160,6 @@ fn read(
             Some(text) => crate::arc_sidebar_from_json(text),
             None => crate::arc_sidebar(&path(request, "file")?),
         },
-        "extensions" => crate::extensions(&path(request, "profile")?),
         "chromiumLogins" | "chromiumAutofill" | "chromiumCookies" => {
             let key = request
                 .get("key")
@@ -229,16 +228,20 @@ fn read(
             let profile = path(request, "profile")?;
             // Windows: Bay's own Local State key ("root"); Linux: the engine's OSCrypt, through the opener.
             #[cfg(windows)]
-            {
-                let key = crate::desktop::windows_key(&path(request, "root")?)?;
-                let mut open = |value: &[u8]| crate::desktop::open_windows(value, Some(&key));
-                crate::desktop::engine_passwords(&profile, &mut open, cancel)
+            let key = crate::desktop::windows_key(&path(request, "root")?)?;
+            #[cfg(windows)]
+            let mut open = |value: &[u8]| crate::desktop::open_windows(value, Some(&key));
+            #[cfg(windows)]
+            let opener = Some(&mut open as Opener<'_>);
+            if opener.is_none() {
+                return Ok(Value::Null);
             }
-            #[cfg(not(windows))]
-            match opener {
-                Some(open) => crate::desktop::engine_passwords(&profile, open, cancel),
-                None => Ok(Value::Null),
-            }
+            let mut unlock = Unlock {
+                key: None,
+                unsealed_is_plain: false,
+                opener,
+            };
+            crate::desktop::engine_passwords(&profile, &mut unlock, cancel)
         }
         "firefoxLogins" => {
             let password = request
