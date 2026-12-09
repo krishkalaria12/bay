@@ -24,9 +24,13 @@ pub(super) fn menu_items(lines: &[MenuLine]) -> Vec<MenuItem> {
         .collect()
 }
 
-/// An extension's menu (showExtensionMenu), shown at the pointer; the choice runs.
-pub fn extension_menu(window_id: &str, ext: &Extension, cx: &mut App) {
-    let open = state(cx).is_some_and(|s| s.panels.wanted_in(window_id) == Some(ext.id.as_str()));
+/// Shows `lines` at the pointer in the window; the choice runs while the window shows the same profile.
+fn show_menu(
+    window_id: &str,
+    lines: &[MenuLine],
+    cx: &mut App,
+    chosen: impl FnOnce(&Entity<Shell>, &str, &str, &mut App) + 'static,
+) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
@@ -35,23 +39,35 @@ pub fn extension_menu(window_id: &str, ext: &Extension, cx: &mut App) {
     else {
         return;
     };
-    let items = menu_items(&model::extension_menu(ext, open));
-    let (weak, window_id, extension_id) = (shell.downgrade(), window_id.to_owned(), ext.id.clone());
-    origin.show(items, cx, move |answer, cx| {
+    let (weak, window_id) = (shell.downgrade(), window_id.to_owned());
+    origin.show(menu_items(lines), cx, move |answer, cx| {
         let Ok(Some(choice)) = answer else { return };
         let Some(shell) = weak.upgrade() else { return };
-        if !shell.read(cx).store.windows.contains_key(&window_id)
-            || model::extension_profile(&shell.read(cx).store, Some(&window_id)) != profile
+        if shell.read(cx).store.windows.contains_key(&window_id)
+            && model::extension_profile(&shell.read(cx).store, Some(&window_id)) == profile
         {
-            return;
-        };
-        let ext = window_extensions(cx, &shell.read(cx).store, &window_id)
-            .into_iter()
-            .find(|e| e.id == extension_id);
-        if let Some(ext) = ext {
-            extension_menu_choice(&window_id, &ext, &choice, false, cx);
+            chosen(&shell, &window_id, &choice, cx);
         }
     });
+}
+
+/// An extension's menu (showExtensionMenu), shown at the pointer; the choice runs.
+pub fn extension_menu(window_id: &str, ext: &Extension, cx: &mut App) {
+    let open = state(cx).is_some_and(|s| s.panels.wanted_in(window_id) == Some(ext.id.as_str()));
+    let extension_id = ext.id.clone();
+    show_menu(
+        window_id,
+        &model::extension_menu(ext, open),
+        cx,
+        move |shell, window_id, choice, cx| {
+            let ext = window_extensions(cx, &shell.read(cx).store, window_id)
+                .into_iter()
+                .find(|e| e.id == extension_id);
+            if let Some(ext) = ext {
+                extension_menu_choice(window_id, &ext, choice, false, cx);
+            }
+        },
+    );
 }
 
 pub(super) fn extension_menu_choice(
@@ -82,40 +98,26 @@ pub(super) fn extension_menu_choice(
 
 /// The puzzle button's menu (OverflowButton), shown at the pointer; the choice runs.
 pub fn overflow_menu(window_id: &str, cx: &mut App) {
-    let shown = {
-        let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
-            return;
-        };
-        window_extensions(cx, &shell.read(cx).store, window_id)
-    };
-    let refs: Vec<&Extension> = shown.iter().collect();
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    let profile = model::extension_profile(&shell.read(cx).store, Some(window_id));
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
-        return;
-    };
-    let items = menu_items(&model::overflow_menu(&refs));
-    let (weak, window_id) = (shell.downgrade(), window_id.to_owned());
-    origin.show(items, cx, move |answer, cx| {
-        let Ok(Some(choice)) = answer else { return };
-        let Some(shell) = weak.upgrade() else { return };
-        if !shell.read(cx).store.windows.contains_key(&window_id)
-            || model::extension_profile(&shell.read(cx).store, Some(&window_id)) != profile
-        {
-            return;
-        };
-        if let Some(id) = choice.strip_prefix("open:")
-            && !window_extensions(cx, &shell.read(cx).store, &window_id)
-                .iter()
-                .any(|e| e.id == id)
-        {
-            return;
-        };
-        overflow_choice(&window_id, &choice, cx);
-    });
+    let shown = window_extensions(cx, &shell.read(cx).store, window_id);
+    let refs: Vec<&Extension> = shown.iter().collect();
+    show_menu(
+        window_id,
+        &model::overflow_menu(&refs),
+        cx,
+        |shell, window_id, choice, cx| {
+            if let Some(id) = choice.strip_prefix("open:")
+                && !window_extensions(cx, &shell.read(cx).store, window_id)
+                    .iter()
+                    .any(|e| e.id == id)
+            {
+                return;
+            };
+            overflow_choice(window_id, choice, cx);
+        },
+    );
 }
 
 pub(super) fn overflow_choice(window_id: &str, choice: &str, cx: &mut App) {
