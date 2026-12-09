@@ -20,7 +20,6 @@ autolib = false
 autobins = false
 autoexamples = false
 autotests = false
-autobenches = false
 description = "Native Rust module for Adblock Plus syntax (e.g. EasyList, EasyPrivacy) filter parsing and matching."
 readme = "README.md"
 license = "MPL-2.0"
@@ -40,46 +39,6 @@ single-thread = []
 name = "adblock"
 path = "src/lib.rs"
 bench = false
-
-[[bench]]
-name = "bench_cosmetic_matching"
-path = "benches/bench_cosmetic_matching.rs"
-harness = false
-
-[[bench]]
-name = "bench_matching"
-path = "benches/bench_matching.rs"
-harness = false
-
-[[bench]]
-name = "bench_memory"
-path = "benches/bench_memory.rs"
-harness = false
-
-[[bench]]
-name = "bench_redirect_performance"
-path = "benches/bench_redirect_performance.rs"
-harness = false
-
-[[bench]]
-name = "bench_regex"
-path = "benches/bench_regex.rs"
-harness = false
-
-[[bench]]
-name = "bench_rules"
-path = "benches/bench_rules.rs"
-harness = false
-
-[[bench]]
-name = "bench_serialization"
-path = "benches/bench_serialization.rs"
-harness = false
-
-[[bench]]
-name = "bench_url"
-path = "benches/bench_url.rs"
-harness = false
 
 [dependencies.addr]
 version = "0.15"
@@ -143,21 +102,6 @@ version = "1.0.149"
 
 [dependencies.thiserror]
 version = "1.0"
-
-[dev-dependencies.criterion]
-version = "=0.8.2"
-
-[dev-dependencies.csv]
-version = "=1.3.0"
-
-[dev-dependencies.mock_instant]
-version = "=0.5.1"
-
-[dev-dependencies.sha2]
-version = "=0.9.9"
-
-[dev-dependencies.url]
-version = "^2.5"
 
 [lints.clippy]
 len_zero = "allow"
