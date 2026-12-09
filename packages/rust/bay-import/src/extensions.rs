@@ -1333,15 +1333,20 @@ fn background_dependencies(
                     ));
                     continue;
                 }
-                let resolved = if imported.starts_with('/') {
-                    lexical(Path::new(&imported))
-                } else {
-                    lexical(&Path::new("/").join(base).join(&imported))
-                };
-                let name = resolved
-                    .to_string_lossy()
-                    .trim_start_matches('/')
-                    .to_owned();
+                // Package paths use `/` on every system, so they're resolved as text, not as a `Path`
+                // (which would join them with `\` on Windows).
+                let from = if imported.starts_with('/') { "" } else { base };
+                let mut parts: Vec<&str> = Vec::new();
+                for part in from.split('/').chain(imported.split('/')) {
+                    match part {
+                        "" | "." => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        part => parts.push(part),
+                    }
+                }
+                let name = parts.join("/");
                 if !safe_path(&name) || !files.contains_key(&name) {
                     reasons.insert(format!(
                         "Background dependency {imported} in {path} is missing or unsafe."
