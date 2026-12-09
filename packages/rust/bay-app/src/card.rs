@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::app::update_store;
+use crate::sidebar::KeyboardControl;
 use crate::window::{BrowserWindow, layout};
 
 /// The toolbar's height and buttons (lib/constants.ts layout, window/constants.ts).
@@ -282,7 +283,7 @@ pub fn render(
     if let (Some(split_id), false) = (split_id, dividers.is_empty() || fullscreen.is_some()) {
         let split = view.shell.read(cx).store.splits.get(&split_id).cloned();
         for (i, d) in dividers.iter().enumerate() {
-            root = root.child(divider(view, split.as_ref(), &split_id, i, *d, card, cx));
+            root = root.child(divider(split.as_ref(), &split_id, i, *d, card, cx));
         }
     }
     if let Some(peek) = peek
@@ -299,7 +300,6 @@ pub fn render(
 }
 
 fn divider(
-    _view: &BrowserWindow,
     split: Option<&bay_state::model::SplitView>,
     split_id: &str,
     i: usize,
@@ -480,9 +480,7 @@ fn pane(
         if let Some(blocked) = facts.blocked_page.clone() {
             body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
         }
-    }
-    // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
-    if !elsewhere && !blank && internal.is_none() {
+        // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
             right: toolbar.then_some(
                 8. + if geometry.sidebar_button_end {
@@ -504,9 +502,7 @@ fn pane(
         ));
         // The Boost editor over its page (TabPageCard's BoostEditor).
         body = body.children(crate::boosts::overlay(view, tab_id, cx));
-    }
-    // What the page asks, and what Chrome offers for it (prompts/view.rs).
-    if !elsewhere && !blank && internal.is_none() {
+        // What the page asks, and what Chrome offers for it (prompts/view.rs).
         body = body.children(crate::prompts::overlays(
             theme,
             tab_id,
@@ -522,25 +518,20 @@ fn pane(
             rect.width as f32,
             cx,
         ));
-    }
-    // A capture over the page (capture/layer.rs), under the toolbar.
-    if !elsewhere && !blank && internal.is_none() {
+        // A capture over the page (capture/layer.rs), under the toolbar.
         body = body.children(crate::capture::layer(
             view,
             tab_id,
             (rect.width, page_height),
             cx,
         ));
-    }
-    // Media over the page: the share and cast pickers.
-    if !elsewhere && !blank && internal.is_none() {
+        // Media over the page: the share and cast pickers.
         let area = (rect.width as f32, rect.height as f32);
         body = body
             .children(crate::media::share_picker(view, theme, tab_id, area, cx))
             .children(crate::media::cast_picker(view, theme, tab_id, area, cx));
     }
-    let activate = view.shell.clone();
-    let activate_id = tab_id.to_owned();
+    let (activate, activate_id) = (view.shell.clone(), tab_id.to_owned());
     div()
         .id(SharedString::from(format!("pane:{tab_id}")))
         .absolute()
@@ -559,8 +550,7 @@ fn pane(
         // A click on a split's other pane (outside its page, which reports its own) shows it.
         .when(in_split && !focused, |p| {
             p.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                let id = activate_id.clone();
-                update_store(&activate, cx, |b| b.activate(&id, None));
+                update_store(&activate, cx, |b| b.activate(&activate_id, None));
             })
         })
         .when(toolbar && !auto_layout, |p| {
@@ -639,10 +629,7 @@ fn toolbar_button(
         })
         .aria_disabled(!enabled)
         .when(enabled, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+            b.keyboard_control(theme.dark)
                 .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
@@ -651,6 +638,75 @@ fn toolbar_button(
         } else {
             &theme.icon_disabled
         })))
+}
+
+/// The toolbar's sidebar button: it hides and shows the sidebar.
+fn sidebar_toggle(
+    view: &BrowserWindow,
+    theme: &Theme,
+    id: &'static str,
+    symbol: &str,
+    center: f32,
+) -> Stateful<Div> {
+    let (shell, w) = (view.shell.clone(), view.id.clone());
+    toolbar_button(id, symbol, theme, true, center)
+        .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+            "Auto-Hide Tabs (⌘S)",
+            "Auto-Hide Tabs (Ctrl+B)",
+        )))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            update_store(&shell, cx, |b| b.toggle_sidebar(&w));
+        })
+}
+
+/// Back or Forward: a click goes; held or right-clicked, it lists the history; a middle click opens it in a new tab.
+fn history_button(
+    view: &BrowserWindow,
+    theme: &Theme,
+    tab_id: &str,
+    back: bool,
+    enabled: bool,
+    center: f32,
+) -> Stateful<Div> {
+    let (id, symbol, tooltip) = if back {
+        let hint = crate::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
+        ("toolbar-back", "chevron.left", hint)
+    } else {
+        let hint = crate::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
+        ("toolbar-forward", "chevron.right", hint)
+    };
+    let menu = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
+    let (middle, click) = (menu.clone(), menu.clone());
+    toolbar_button(id, symbol, theme, enabled, center)
+        .map(|d| {
+            crate::toolbar_actions::hold_button(d, &view.shell, &view.id, tab_id, back, enabled)
+        })
+        .tooltip(bay_widgets::tooltip(tooltip))
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &menu;
+            if enabled {
+                shell.read(cx).history_menu(window, tab, back);
+            }
+        })
+        .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &middle;
+            shell.update(cx, |shell, cx| {
+                shell.toolbar_history(tab, back, window, event.modifiers, true, cx)
+            });
+        })
+        .on_click(move |event, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &click;
+            if crate::toolbar_actions::held(window, tab, back, cx) {
+                return;
+            }
+            shell.update(cx, |shell, cx| {
+                shell.toolbar_history(tab, back, window, event.modifiers(), false, cx)
+            });
+        })
 }
 
 fn toolbar_bar(
@@ -682,28 +738,13 @@ fn toolbar_bar(
     let shell = view.shell.read(cx);
     let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
     let history = shell.history_state(&tab.id);
-    let window_id = view.id.clone();
-    let (back_window, forward_window, reload_window) =
-        (view.id.clone(), view.id.clone(), view.id.clone());
     let has_page = !tab.url.is_empty();
     let progress = live.progress.clamp(0.08, 1.) as f32;
-    let (s1, s2, s3, s4, s5, s6) = (
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-        view.shell.clone(),
-    );
-    let (w1, w2, w3) = (window_id.clone(), window_id.clone(), window_id);
-    let (t1, t2, t3, t4, t5) = (
-        tab.id.clone(),
-        tab.id.clone(),
-        tab.id.clone(),
-        tab.id.clone(),
-        tab.id.clone(),
-    );
+    let (reload_shell, reload_window, reload_tab) =
+        (view.shell.clone(), view.id.clone(), tab.id.clone());
+    let (url_shell, url_window, url_tab) = (view.shell.clone(), view.id.clone(), tab.id.clone());
     let url_for_bar = tab.url.clone();
+    let (close_shell, close_tab) = (view.shell.clone(), tab.id.clone());
     let end = g.caption_room
         + if g.sidebar_button_end {
             TOOLBAR_BUTTON + 2.
@@ -743,145 +784,20 @@ fn toolbar_bar(
                 .relative()
                 .opacity(if focused || !in_split { 1. } else { 0.5 })
                 .when_some(g.sidebar_button, |d, center| {
-                    d.child(
-                        toolbar_button("toolbar-sidebar", "sidebar.left", theme, true, center)
-                            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
-                                "Auto-Hide Tabs (⌘S)",
-                                "Auto-Hide Tabs (Ctrl+B)",
-                            )))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let w = w1.clone();
-                                update_store(&s1, cx, |b| b.toggle_sidebar(&w));
-                            }),
-                    )
-                })
-                .child(
-                    toolbar_button("toolbar-back", "chevron.left", theme, history.0, g.back)
-                        .map(|d| {
-                            crate::toolbar_actions::hold_button(
-                                d,
-                                &view.shell,
-                                &view.id,
-                                &tab.id,
-                                true,
-                                history.0,
-                            )
-                        })
-                        .tooltip(bay_widgets::tooltip(crate::tokens::hint(
-                            "Go Back (⌘[)",
-                            "Go Back (Alt+Left)",
-                        )))
-                        .on_mouse_down(MouseButton::Right, {
-                            let (shell, tab) = (view.shell.clone(), tab.id.clone());
-                            let window = view.id.clone();
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                if history.0 {
-                                    shell.read(cx).history_menu(&window, &tab, true);
-                                }
-                            }
-                        })
-                        .on_mouse_down(MouseButton::Middle, {
-                            let (shell, tab, window_id) =
-                                (view.shell.clone(), tab.id.clone(), view.id.clone());
-                            move |event, _, cx| {
-                                cx.stop_propagation();
-                                shell.update(cx, |shell, cx| {
-                                    shell.toolbar_history(
-                                        &tab,
-                                        true,
-                                        &window_id,
-                                        event.modifiers,
-                                        true,
-                                        cx,
-                                    )
-                                });
-                            }
-                        })
-                        .on_click(move |event, _, cx| {
-                            cx.stop_propagation();
-                            if crate::toolbar_actions::held(&back_window, &t1, true, cx) {
-                                return;
-                            }
-                            s2.update(cx, |shell, cx| {
-                                shell.toolbar_history(
-                                    &t1,
-                                    true,
-                                    &back_window,
-                                    event.modifiers(),
-                                    false,
-                                    cx,
-                                )
-                            });
-                        }),
-                )
-                .child(
-                    toolbar_button(
-                        "toolbar-forward",
-                        "chevron.right",
+                    d.child(sidebar_toggle(
+                        view,
                         theme,
-                        history.1,
-                        g.forward,
-                    )
-                    .map(|d| {
-                        crate::toolbar_actions::hold_button(
-                            d,
-                            &view.shell,
-                            &view.id,
-                            &tab.id,
-                            false,
-                            history.1,
-                        )
-                    })
-                    .tooltip(bay_widgets::tooltip(crate::tokens::hint(
-                        "Go Forward (⌘])",
-                        "Go Forward (Alt+Right)",
-                    )))
-                    .on_mouse_down(MouseButton::Right, {
-                        let (shell, tab) = (view.shell.clone(), tab.id.clone());
-                        let window = view.id.clone();
-                        move |_, _, cx| {
-                            cx.stop_propagation();
-                            if history.1 {
-                                shell.read(cx).history_menu(&window, &tab, false);
-                            }
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Middle, {
-                        let (shell, tab, window_id) =
-                            (view.shell.clone(), tab.id.clone(), view.id.clone());
-                        move |event, _, cx| {
-                            cx.stop_propagation();
-                            shell.update(cx, |shell, cx| {
-                                shell.toolbar_history(
-                                    &tab,
-                                    false,
-                                    &window_id,
-                                    event.modifiers,
-                                    true,
-                                    cx,
-                                )
-                            });
-                        }
-                    })
-                    .on_click(move |event, _, cx| {
-                        cx.stop_propagation();
-                        if crate::toolbar_actions::held(&forward_window, &t2, false, cx) {
-                            return;
-                        }
-                        s3.update(cx, |shell, cx| {
-                            shell.toolbar_history(
-                                &t2,
-                                false,
-                                &forward_window,
-                                event.modifiers(),
-                                false,
-                                cx,
-                            )
-                        });
-                    }),
-                )
+                        "toolbar-sidebar",
+                        "sidebar.left",
+                        center,
+                    ))
+                })
+                .child(history_button(
+                    view, theme, &tab.id, true, history.0, g.back,
+                ))
+                .child(history_button(
+                    view, theme, &tab.id, false, history.1, g.forward,
+                ))
                 .child(
                     toolbar_button(
                         "toolbar-reload",
@@ -902,8 +818,8 @@ fn toolbar_bar(
                     }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        s4.update(cx, |shell, cx| {
-                            shell.toolbar_reload(&t3, &reload_window, event.modifiers(), cx)
+                        reload_shell.update(cx, |shell, cx| {
+                            shell.toolbar_reload(&reload_tab, &reload_window, event.modifiers(), cx)
                         });
                     }),
                 )
@@ -940,10 +856,9 @@ fn toolbar_bar(
                         .children(marks)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            let (w, t, u) = (w2.clone(), t4.clone(), url_for_bar.clone());
-                            update_store(&s5, cx, |b| {
-                                b.activate(&t, Some(&w));
-                                b.open_panel(&w, &u);
+                            update_store(&url_shell, cx, |b| {
+                                b.activate(&url_tab, Some(&url_window));
+                                b.open_panel(&url_window, &url_for_bar);
                             });
                         }),
                 )
@@ -989,27 +904,16 @@ fn toolbar_bar(
                                     .tooltip(bay_widgets::tooltip("Close Pane"))
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
-                                        let t = t5.clone();
-                                        update_store(&s6, cx, |b| b.close_tab(&t));
+                                        update_store(&close_shell, cx, |b| b.close_tab(&close_tab));
                                     }),
                             ),
                     )
                 })
                 .when(g.sidebar_button_end, |d| {
-                    let shell = view.shell.clone();
                     d.child(
-                        toolbar_button("toolbar-sidebar-end", "sidebar.right", theme, true, 0.)
-                            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
-                                "Auto-Hide Tabs (⌘S)",
-                                "Auto-Hide Tabs (Ctrl+B)",
-                            )))
+                        sidebar_toggle(view, theme, "toolbar-sidebar-end", "sidebar.right", 0.)
                             .left_auto()
-                            .right(px(8. + g.caption_room))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let w = w3.clone();
-                                update_store(&shell, cx, |b| b.toggle_sidebar(&w));
-                            }),
+                            .right(px(8. + g.caption_room)),
                     )
                 }),
         );
@@ -1073,10 +977,7 @@ fn prompt_button(
         .text_size(px(13.))
         .role(Role::Button)
         .aria_label(SharedString::from(title.to_owned()))
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .keyboard_control(theme.dark)
         .when(primary, |b| {
             b.bg(color(&theme.go_button))
                 .text_color(color(&theme.go_button_text))
@@ -1138,8 +1039,19 @@ fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
 }
 
 fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
-    let (exit, wait) = (view.shell.clone(), view.shell.clone());
-    let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
+    // Exit Page ends the page, Wait keeps it.
+    let resolve = |id: &'static str, title: &str, exit: bool| {
+        let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
+        prompt_button(id, title, !exit, theme).on_click(move |_, _, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.page_facts_mut(&tab).unresponsive = false;
+                if let Some(live) = shell.live(&tab) {
+                    live.page().resolve_unresponsive(exit);
+                }
+                cx.notify();
+            })
+        })
+    };
     div()
         .absolute()
         .inset_0()
@@ -1177,31 +1089,8 @@ fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement
                             .flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(
-                                prompt_button("unresponsive-exit", "Exit Page", false, theme)
-                                    .on_click(move |_, _, cx| {
-                                        exit.update(cx, |shell, cx| {
-                                            shell.page_facts_mut(&t1).unresponsive = false;
-                                            if let Some(live) = shell.live(&t1) {
-                                                live.page().resolve_unresponsive(true);
-                                            }
-                                            cx.notify();
-                                        })
-                                    }),
-                            )
-                            .child(
-                                prompt_button("unresponsive-wait", "Wait", true, theme).on_click(
-                                    move |_, _, cx| {
-                                        wait.update(cx, |shell, cx| {
-                                            shell.page_facts_mut(&t2).unresponsive = false;
-                                            if let Some(live) = shell.live(&t2) {
-                                                live.page().resolve_unresponsive(false);
-                                            }
-                                            cx.notify();
-                                        })
-                                    },
-                                ),
-                            ),
+                            .child(resolve("unresponsive-exit", "Exit Page", true))
+                            .child(resolve("unresponsive-wait", "Wait", false)),
                     ),
             ),
         )
@@ -1230,12 +1119,11 @@ fn blocked_page(
                 .flex()
                 .gap(px(8.))
                 .child(prompt_button("blocked-back", if can_go_back { "Go Back" } else { "Close Tab" }, true, theme).on_click(move |_, _, cx| {
-                    let t = t1.clone();
                     back.update(cx, |shell, cx| {
                         if can_go_back {
-                            shell.tab_command(&t, "back");
+                            shell.tab_command(&t1, "back");
                         } else {
-                            shell.store.close_tab(&t);
+                            shell.store.close_tab(&t1);
                             shell.changed(cx);
                         }
                     })
@@ -1262,8 +1150,7 @@ fn open_elsewhere(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyEleme
         ))
         .child(
             prompt_button("show-here", "Show Here", true, theme).on_click(move |_, _, cx| {
-                let (t, w) = (tab.clone(), window_id.clone());
-                update_store(&shell, cx, |b| b.activate(&t, Some(&w)));
+                update_store(&shell, cx, |b| b.activate(&tab, Some(&window_id)));
             }),
         )
         .into_any_element()
@@ -1290,10 +1177,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .gap(px(20.))
                 .role(Role::Button)
                 .aria_label("Open search")
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .keyboard_control(theme.dark)
                 .child(
                     div()
                         .size(px(48.))
@@ -1362,8 +1246,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         ),
                 )
                 .on_click(move |_, _, cx| {
-                    let w = window_id.clone();
-                    update_store(&shell, cx, |b| b.open_panel(&w, ""));
+                    update_store(&shell, cx, |b| b.open_panel(&window_id, ""))
                 }),
         )
         .into_any_element()
@@ -1383,10 +1266,9 @@ fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement 
         ))
         .child(
             prompt_button("split-search", "Open search", true, theme).on_click(move |_, _, cx| {
-                let (w, t) = (window_id.clone(), tab.clone());
                 update_store(&shell, cx, |b| {
-                    b.activate(&t, Some(&w));
-                    b.open_panel(&w, "");
+                    b.activate(&tab, Some(&window_id));
+                    b.open_panel(&window_id, "");
                 });
             }),
         )
@@ -1722,10 +1604,7 @@ fn text_button(
             &theme.icon_disabled
         }))
         .when(enabled, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+            b.keyboard_control(theme.dark)
                 .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
