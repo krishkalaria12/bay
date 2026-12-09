@@ -89,18 +89,11 @@ impl ImportFlow {
         cx.spawn(async move |this, cx| {
             let list = super::list_browsers(cx).await;
             let _ = this.update(cx, |flow, cx| {
-                let list = match list {
-                    Ok(list) => list,
-                    Err(error) => {
-                        flow.error = Some(error);
-                        flow.step = Step::Choose;
-                        cx.notify();
-                        return;
-                    }
+                let Some(list) = flow.listed(list, cx) else {
+                    return;
                 };
                 flow.browsers = list
                     .into_iter()
-                    .filter_map(|v| serde_json::from_value::<BrowserSource>(v).ok())
                     .filter(|source| {
                         crate::platform::capabilities::CURRENT.safari_and_dia_import
                             || !(source.is_safari() || source.is_dia_tabs())
@@ -117,6 +110,27 @@ impl ImportFlow {
         })
         .detach();
         flow
+    }
+
+    /// The importer's list as browsers; an error shows on the choose step.
+    fn listed(
+        &mut self,
+        list: Result<Vec<Value>, String>,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<BrowserSource>> {
+        match list {
+            Ok(list) => Some(
+                list.into_iter()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect(),
+            ),
+            Err(error) => {
+                self.error = Some(error);
+                self.step = Step::Choose;
+                cx.notify();
+                None
+            }
+        }
     }
 
     pub fn is_arc(&self) -> bool {
@@ -137,9 +151,7 @@ impl ImportFlow {
         self.spaces = b.all_spaces().into_iter().map(|(s, _)| s.id).collect();
         self.kinds = logic::available_kinds(&b);
         if b.is_safari() {
-            self.full_disk_access =
-                crate::platform::services::ask("import.safariAccess", &serde_json::json!({}))
-                    == true;
+            self.full_disk_access = safari_access();
         }
         self.source = Some(b);
         self.notes.clear();
@@ -259,9 +271,7 @@ impl ImportFlow {
 
     pub fn recheck_access(&mut self, cx: &mut Context<Self>) {
         if self.step == Step::Safari {
-            self.full_disk_access =
-                crate::platform::services::ask("import.safariAccess", &serde_json::json!({}))
-                    == true;
+            self.full_disk_access = safari_access();
             cx.notify();
             return;
         }
@@ -272,19 +282,10 @@ impl ImportFlow {
                 if flow.choice != choice || flow.step != Step::Access {
                     return;
                 }
-                let list = match list {
-                    Ok(list) => list,
-                    Err(error) => {
-                        flow.error = Some(error);
-                        flow.step = Step::Choose;
-                        cx.notify();
-                        return;
-                    }
+                let Some(list) = flow.listed(list, cx) else {
+                    return;
                 };
-                flow.browsers = list
-                    .into_iter()
-                    .filter_map(|v| serde_json::from_value(v).ok())
-                    .collect();
+                flow.browsers = list;
                 if let Some(id) = flow.source.as_ref().map(|s| s.id.clone())
                     && flow
                         .browsers
@@ -512,16 +513,7 @@ impl ImportFlow {
                     self.status = status
                         .iter()
                         .filter_map(|(kind, state)| {
-                            Some((
-                                kind.clone(),
-                                match state.as_str()? {
-                                    "pending" => Status::Pending,
-                                    "active" => Status::Active,
-                                    "done" => Status::Done,
-                                    "failed" => Status::Failed,
-                                    _ => return None,
-                                },
-                            ))
+                            Some((kind.clone(), serde_json::from_value(state.clone()).ok()?))
                         })
                         .collect();
                 }
@@ -533,19 +525,8 @@ impl ImportFlow {
             }
             "cancel" => self.cancel(),
             "step" => {
-                let step = match arg("step") {
-                    "choose" => Step::Choose,
-                    "profiles" => Step::Profiles,
-                    "unlock" => Step::Unlock,
-                    "safari" => Step::Safari,
-                    "access" => Step::Access,
-                    "dia" => Step::Dia,
-                    "primaryPassword" => Step::PrimaryPassword,
-                    "done" => Step::Done,
-                    "progress" => Step::Progress,
-                    "loading" => Step::Loading,
-                    other => return Err(format!("no step called {other}")),
-                };
+                let step = serde_json::from_value(command["step"].clone())
+                    .map_err(|_| format!("no step called {}", arg("step")))?;
                 self.set_step(step, cx);
             }
             "html" => self.import_html(std::path::Path::new(arg("path")), cx),
@@ -578,7 +559,13 @@ impl ImportFlow {
     }
 }
 
-fn toggle(list: &mut Vec<String>, id: &str) {
+/// Whether Bay can read Safari's data (Full Disk Access).
+fn safari_access() -> bool {
+    crate::platform::services::ask("import.safariAccess", &serde_json::json!({})) == true
+}
+
+/// Adds `id` to the list, or takes it out.
+pub(crate) fn toggle(list: &mut Vec<String>, id: &str) {
     if let Some(at) = list.iter().position(|x| x == id) {
         list.remove(at);
     } else {

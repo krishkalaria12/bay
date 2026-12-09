@@ -507,22 +507,12 @@ pub fn import_dia_profile(
             .map(|t| TabDraft { pinned, ..t })
             .collect()
     };
-    let pins = if pinned {
-        fresh(&profile.pinned, true)
-    } else {
-        Vec::new()
-    };
-    let tabs = if open {
-        fresh(&profile.tabs, false)
-    } else {
-        Vec::new()
-    };
     let mut count = 0;
     if pinned {
-        count += import_tabs(b, space_id, &pins, None);
+        count += import_tabs(b, space_id, &fresh(&profile.pinned, true), None);
     }
     if open {
-        count += import_tabs(b, space_id, &tabs, Some("Imported"));
+        count += import_tabs(b, space_id, &fresh(&profile.tabs, false), Some("Imported"));
     }
     count
 }

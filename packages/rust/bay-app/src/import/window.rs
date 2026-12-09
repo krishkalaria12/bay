@@ -107,6 +107,29 @@ impl ImportWindow {
     fn close() -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
         |_, window, _| window.remove_window()
     }
+
+    /// The footer's Back, to `step`.
+    fn back(&self, step: Step, theme: &Theme) -> AnyElement {
+        button("back", "Back", false, theme)
+            .on_click(self.act(move |f, cx| f.set_step(step, cx)))
+            .into_any_element()
+    }
+
+    /// The steps to Full Disk Access, for Safari's data or a protected browser's.
+    fn disk_access_steps(&self, theme: &Theme) -> AnyElement {
+        settings_steps(
+            theme,
+            &[
+                "Click “Open Full Disk Access Settings” below",
+                "Turn on Bay in the list",
+                "Come back here: we'll continue automatically",
+            ],
+            "Open Full Disk Access Settings",
+            "disk",
+            button("safari-check", "Check Again", false, theme)
+                .on_click(self.act(|f, cx| f.recheck_access(cx))),
+        )
+    }
 }
 
 impl Render for ImportWindow {
@@ -371,9 +394,7 @@ impl ImportWindow {
                 .into_any_element(),
             spacer(),
             self.target_picker(theme, cx),
-            button("cancel", "Cancel", false, theme)
-                .on_click(Self::close())
-                .into_any_element(),
+            cancel(theme),
             primary(theme, "continue", "Continue", disabled)
                 .when(!disabled, |d| d.on_click(self.act(|f, cx| f.next(cx))))
                 .into_any_element(),
@@ -471,9 +492,7 @@ impl ImportWindow {
             flow.source_profiles.is_empty()
         };
         let footer = vec![
-            button("back", "Back", false, theme)
-                .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
-                .into_any_element(),
+            self.back(Step::Choose, theme),
             spacer(),
             self.target_picker(theme, cx),
             primary(theme, "continue", "Continue", disabled)
@@ -512,9 +531,7 @@ impl ImportWindow {
                 .into_any_element(),
         ];
         let footer = vec![
-            button("back", "Back", false, theme)
-                .on_click(self.act(move |f, cx| f.set_step(back, cx)))
-                .into_any_element(),
+            self.back(back, theme),
             spacer(),
             button("skip", "Skip Encrypted Data", false, theme)
                 .on_click(self.act(|f, cx| f.skip_encrypted(cx)))
@@ -539,18 +556,7 @@ impl ImportWindow {
                     ),
                     false,
                 ),
-                settings_steps(
-                    theme,
-                    &[
-                        "Click “Open Full Disk Access Settings” below",
-                        "Turn on Bay in the list",
-                        "Come back here: we'll continue automatically",
-                    ],
-                    "Open Full Disk Access Settings",
-                    "disk",
-                    button("safari-check", "Check Again", false, theme)
-                        .on_click(self.act(|f, cx| f.recheck_access(cx))),
-                ),
+                self.disk_access_steps(theme),
                 div()
                     .mb(px(8.))
                     .text_size(px(12.))
@@ -578,14 +584,10 @@ impl ImportWindow {
             ]
         };
         let footer = vec![
-            button("back", "Back", false, theme)
-                .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
-                .into_any_element(),
+            self.back(Step::Choose, theme),
             spacer(),
             self.target_picker(theme, cx),
-            button("cancel", "Cancel", false, theme)
-                .on_click(Self::close())
-                .into_any_element(),
+            cancel(theme),
         ];
         (content, Some(footer))
     }
@@ -625,28 +627,9 @@ impl ImportWindow {
                 )),
                 false,
             ),
-            settings_steps(
-                theme,
-                &[
-                    "Click “Open Full Disk Access Settings” below",
-                    "Turn on Bay in the list",
-                    "Come back here: we'll continue automatically",
-                ],
-                "Open Full Disk Access Settings",
-                "disk",
-                button("safari-check", "Check Again", false, theme)
-                    .on_click(self.act(|f, cx| f.recheck_access(cx))),
-            ),
+            self.disk_access_steps(theme),
         ];
-        let footer = vec![
-            button("back", "Back", false, theme)
-                .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
-                .into_any_element(),
-            spacer(),
-            button("cancel", "Cancel", false, theme)
-                .on_click(Self::close())
-                .into_any_element(),
-        ];
+        let footer = vec![self.back(Step::Choose, theme), spacer(), cancel(theme)];
         (content, Some(footer))
     }
 
@@ -685,14 +668,10 @@ impl ImportWindow {
             ],
         };
         let mut footer = vec![
-            button("back", "Back", false, theme)
-                .on_click(self.act(|f, cx| f.set_step(Step::Choose, cx)))
-                .into_any_element(),
+            self.back(Step::Choose, theme),
             spacer(),
             self.target_picker(theme, cx),
-            button("cancel", "Cancel", false, theme)
-                .on_click(Self::close())
-                .into_any_element(),
+            cancel(theme),
         ];
         if status == DiaStatus::NotDetermined {
             footer.push(
@@ -752,12 +731,7 @@ impl ImportWindow {
                 .children(rows)
                 .into_any_element(),
         ];
-        let footer = vec![
-            spacer(),
-            button("cancel", "Cancel", false, theme)
-                .on_click(Self::close())
-                .into_any_element(),
-        ];
+        let footer = vec![spacer(), cancel(theme)];
         (content, Some(footer))
     }
 
@@ -968,6 +942,13 @@ impl ImportWindow {
 
 fn spacer() -> AnyElement {
     div().flex_1().into_any_element()
+}
+
+/// The footer's Cancel: it closes the window.
+fn cancel(theme: &Theme) -> AnyElement {
+    button("cancel", "Cancel", false, theme)
+        .on_click(ImportWindow::close())
+        .into_any_element()
 }
 
 fn button(
@@ -1246,11 +1227,19 @@ fn labelled_checkbox(
     label: &str,
     on: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    checkbox(theme, id, label, on).gap(px(6.)).child(
+        div()
+            .text_size(px(13.))
+            .child(SharedString::from(label.to_owned())),
+    )
+}
+
+/// A row that checks on and off, its box first.
+fn checkbox(theme: &Theme, id: String, label: &str, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id.clone()))
         .flex()
         .items_center()
-        .gap(px(6.))
         .role(gpui::Role::CheckBox)
         .aria_toggled(if on {
             gpui::Toggled::True
@@ -1267,11 +1256,6 @@ fn labelled_checkbox(
             on,
             theme,
         ))
-        .child(
-            div()
-                .text_size(px(13.))
-                .child(SharedString::from(label.to_owned())),
-        )
 }
 
 fn select_row(
@@ -1283,33 +1267,14 @@ fn select_row(
     subtitle: Option<&str>,
 ) -> gpui::Stateful<gpui::Div> {
     let form = form_colors(theme.dark);
-    div()
-        .id(SharedString::from(id.clone()))
+    checkbox(theme, id, title, on)
         .min_h(px(48.))
         .rounded(px(10.))
         .px(px(12.))
-        .flex()
-        .items_center()
         .gap(px(12.))
         .bg(color(form.group))
         .border(px(1.))
         .border_color(color(form.group_border))
-        .role(gpui::Role::CheckBox)
-        .aria_toggled(if on {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
-        .aria_label(SharedString::from(title.to_owned()))
-        .child(crate::pages::checkbox_mark(
-            SharedString::from(format!("{id}-box")),
-            on,
-            theme,
-        ))
         .child(icon)
         .child(
             div()

@@ -140,7 +140,8 @@ pub fn plural(n: usize, word: &str) -> String {
 }
 
 /// The window's steps (useImportFlow Step).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Step {
     Loading,
     Choose,
@@ -155,7 +156,8 @@ pub enum Step {
 }
 
 /// A kind's place in the progress list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Status {
     Pending,
     Active,
@@ -192,36 +194,24 @@ impl Counts {
 
     /// A phrase for each kind with any: "3 bookmarks", "1 address" (importedSummary).
     pub fn summary(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut add = |n: usize, phrase: String| {
-            if n > 0 {
-                out.push(phrase);
-            }
-        };
-        add(self.bookmarks, plural(self.bookmarks, "bookmark"));
-        add(self.history, plural(self.history, "history item"));
-        add(self.passwords, plural(self.passwords, "password"));
-        add(self.cookies, plural(self.cookies, "cookie"));
-        add(
-            self.addresses,
-            format!(
-                "{} {}",
-                self.addresses,
-                if self.addresses == 1 {
-                    "address"
-                } else {
-                    "addresses"
-                }
-            ),
-        );
-        add(self.cards, plural(self.cards, "card"));
-        add(self.tabs, plural(self.tabs, "tab"));
-        add(self.extensions, plural(self.extensions, "extension"));
-        add(
-            self.extension_settings,
-            plural(self.extension_settings, "extension setting"),
-        );
-        out
+        [
+            (self.bookmarks, "bookmark"),
+            (self.history, "history item"),
+            (self.passwords, "password"),
+            (self.cookies, "cookie"),
+            (self.addresses, "address"),
+            (self.cards, "card"),
+            (self.tabs, "tab"),
+            (self.extensions, "extension"),
+            (self.extension_settings, "extension setting"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, word)| match (n, word) {
+            (2.., "address") => format!("{n} addresses"),
+            _ => plural(n, word),
+        })
+        .collect()
     }
 }
 
@@ -384,22 +374,6 @@ pub fn kinds_without_unlock(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         .iter()
         .filter(|k| *k != "passwords" && *k != "cookies")
         .cloned()
-        .collect()
-}
-
-/// The kinds the importer reads for a request, in order: Arc's tabs bring its spaces and pins.
-pub fn requested_kinds(source: &BrowserSource, kinds: &BTreeSet<String>) -> Vec<&'static str> {
-    let mut wanted: BTreeSet<&str> = kinds.iter().map(String::as_str).collect();
-    if source.is_arc() && wanted.contains("tabs") {
-        wanted.extend(["spaces", "pinnedTabs"]);
-    }
-    if source.is_arc() && wanted.contains("extensions") {
-        wanted.insert("spaces");
-    }
-    KINDS
-        .iter()
-        .map(|(k, ..)| *k)
-        .filter(|k| wanted.contains(k))
         .collect()
 }
 
@@ -938,10 +912,6 @@ mod tests {
         ]);
         let labels: Vec<String> = offered_kinds(&arc).into_iter().map(|(_, l)| l).collect();
         assert!(labels.contains(&"Spaces and tabs".to_owned()));
-        assert_eq!(
-            requested_kinds(&arc, &set(&["tabs", "bookmarks"])),
-            ["bookmarks", "tabs", "spaces", "pinnedTabs"]
-        );
         assert_eq!(row_detail(&arc), "2 spaces");
         assert_eq!(cargo_of(&arc, &[], &["a".into()]), "1 space");
         assert_eq!(chips_hint(Some(&arc)), "Click a space to leave it behind.");

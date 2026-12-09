@@ -4,13 +4,7 @@ use super::*;
 use gpui::{AsyncApp, WeakEntity};
 use serde_json::json;
 
-pub(super) async fn service(name: &str, args: Value) -> Value {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    crate::platform::services::call(name, &args, move |v| {
-        let _ = tx.send(v);
-    });
-    rx.await.unwrap_or(Value::Null)
-}
+pub(super) use crate::platform::services::answer as service;
 
 fn active(
     this: &WeakEntity<ImportFlow>,
@@ -134,7 +128,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if cancel.load(Ordering::Relaxed) || f.choice != choice || f.job != job { return }
-            for (kind, status) in &mut f.status { *status = if f.failures.iter().any(|e| e.kind == *kind) { Status::Failed } else { Status::Done }; }
+            f.settle();
             if f.locked.is_empty() || !f.ask_primary_password {
                 if !f.locked.is_empty() { f.notes.push(logic::locked_note(&source.name, &f.locked)); }
                 f.finish(cx);
@@ -142,6 +136,19 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
             cx.notify();
         });
     }).detach();
+}
+
+impl ImportFlow {
+    /// Each kind's place once the import ends: failed where any profile failed it.
+    fn settle(&mut self) {
+        for (kind, state) in &mut self.status {
+            *state = if self.failures.iter().any(|e| e.kind == *kind) {
+                Status::Failed
+            } else {
+                Status::Done
+            };
+        }
+    }
 }
 
 fn number(v: &Value, key: &str) -> usize {
@@ -334,9 +341,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
             f.failures = outcome.failures;
             f.error = outcome.error;
             f.locked = outcome.remaining;
-            for (kind, state) in &mut f.status {
-                *state = if f.failures.iter().any(|e| e.kind == *kind) { Status::Failed } else { Status::Done };
-            }
+            f.settle();
             if f.locked.is_empty() {
                 f.step = Step::Done;
             }
@@ -347,7 +352,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
 }
 
 pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Context<ImportFlow>) {
-    if path.is_none() && crate::platform::services::ask("import.safariAccess", &json!({})) != true {
+    if path.is_none() && !safari_access() {
         return flow.set_step(Step::Safari, cx);
     }
     let kinds = if path.is_some() {
@@ -420,13 +425,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 failure(f, "passwords", "Safari");
             }
             f.notes.extend(logic::warning_notes(&data));
-            for (kind, state) in &mut f.status {
-                *state = if f.failures.iter().any(|e| e.kind == *kind) {
-                    Status::Failed
-                } else {
-                    Status::Done
-                };
-            }
+            f.settle();
             f.finish(cx);
         });
     })
