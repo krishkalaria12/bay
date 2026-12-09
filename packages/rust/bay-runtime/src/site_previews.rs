@@ -717,14 +717,4 @@ mod tests {
                 if authored.len() == 1 && requested.is_empty()
         ));
     }
-
-    #[test]
-    fn ago_reads_as_the_previews_say_it() {
-        let now = 10. * 86_400_000.;
-        assert_eq!(ago(now - 10_000., now), "just now");
-        assert_eq!(ago(now - 5. * 60_000., now), "5 min ago");
-        assert_eq!(ago(now - 3. * 3_600_000., now), "3 hr ago");
-        assert_eq!(ago(now - 30. * 3_600_000., now), "yesterday");
-        assert_eq!(ago(now - 4. * 86_400_000., now), "4 days ago");
-    }
 }

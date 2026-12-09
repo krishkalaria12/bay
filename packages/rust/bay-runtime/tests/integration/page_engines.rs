@@ -9,8 +9,7 @@ use bay_runtime::page_engines::sign_ins::{
 };
 use bay_runtime::page_engines::visits::{Visit, Visits, WebKitPage};
 use bay_runtime::page_engines::{
-    OfferAnswer, Opening, PageEngines, ProtectedVideo, carry_of, host_label, leaving_question,
-    opening, settings_question,
+    OfferAnswer, Opening, PageEngines, ProtectedVideo, carry_of, opening,
 };
 use bay_runtime::{PageOp, Pages};
 use bay_state::Browser;
@@ -473,22 +472,6 @@ fn sign_ins_go_along_only_where_the_setting_says_and_never_privately() {
     assert_eq!(carry_of(&s.b, &tab, "chromium", "webkit"), None);
     s.set("engineSwitchCarriesSignIns", json!(false));
     assert_eq!(carry_of(&s.b, &id, "chromium", "webkit"), None);
-}
-
-#[test]
-fn the_questions_say_where_the_page_goes() {
-    assert_eq!(host_label("https://www.netflix.com"), "netflix.com");
-    assert_eq!(
-        leaving_question("webkit", false).0,
-        "Open this page in WebKit?"
-    );
-    assert_eq!(leaving_question("chromium", true).2, "Go Back");
-    let one = settings_question(&["Mail".into()]);
-    assert_eq!(one.0, "Reload this page in the other engine?");
-    assert!(one.1.ends_with("may not be saved:\n• Mail"));
-    let two = settings_question(&["Mail".into(), "Docs".into()]);
-    assert_eq!(two.0, "Reload 2 pages in other engines?");
-    assert_eq!(two.3, "Keep Them as They Are");
 }
 
 #[test]

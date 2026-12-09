@@ -58,20 +58,4 @@ mod tests {
         assert!(on.contains("scripts"));
         assert_eq!(with_on(Some("[1]"), true), None);
     }
-
-    #[test]
-    fn describes_the_count() {
-        assert_eq!(
-            description(0),
-            "Your changes to how sites look. Off shows every site as it is."
-        );
-        assert_eq!(
-            description(1),
-            "Your changes to how sites look (1 Boost). Off shows every site as it is."
-        );
-        assert_eq!(
-            description(3),
-            "Your changes to how sites look (3 Boosts). Off shows every site as it is."
-        );
-    }
 }

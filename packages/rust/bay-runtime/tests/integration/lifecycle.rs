@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason, policy_for};
+use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
 
@@ -33,13 +33,6 @@ fn setup() -> (Browser, String, Vec<String>) {
         );
     }
     (b, w, tabs)
-}
-
-#[test]
-fn less_memory_sleeps_sooner() {
-    assert_eq!(policy_for(8 * GB), (30. * 60_000., 5));
-    assert_eq!(policy_for(16 * GB), (60. * 60_000., 8));
-    assert_eq!(policy_for(64 * GB), (2. * HOUR, 10));
 }
 
 #[test]

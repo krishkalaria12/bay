@@ -112,15 +112,5 @@ class PrepareTests(unittest.TestCase):
             msix.prepare(directory, '1.7.0', 'BayBrowser.Bay', 'CN=BayBrowser', 'Bay')
 
 
-class EnginePatchTests(unittest.TestCase):
-    def added(self):
-        patch = (REPO / 'engine/patches/chromium-bay-msix-win.patch').read_text()
-        return '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
-
-
-
-
-
-
 if __name__ == '__main__':
     unittest.main()

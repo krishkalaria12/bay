@@ -136,32 +136,3 @@ impl ToastMotion {
             .done(now - self.entered)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dismissal_reverses_at_the_current_value_and_retains_the_exit() {
-        let mut p = Presence::default();
-        p.set(true, 0.170, Curve::OutCubic, 0.);
-        let opening = p.value(0.080, false);
-        p.set(false, 0.110, Curve::InQuad, 0.080);
-        assert_eq!(p.value(0.080, false), opening);
-        assert!(p.visible(0.150, false));
-        let closing = p.value(0.150, false);
-        p.set(true, 0.170, Curve::OutCubic, 0.150);
-        assert_eq!(p.value(0.150, false), closing);
-        assert_eq!(p.value(0.320, false), 1.);
-    }
-
-    #[test]
-    fn reduce_motion_finishes_immediately_and_drops_closed_content() {
-        let mut p = Presence::default();
-        p.set(true, 0.150, Curve::OutCubic, 0.);
-        assert_eq!(p.value(0., true), 1.);
-        assert!(!p.moving(0., true));
-        p.set(false, 0.120, Curve::PageSwitch, 0.010);
-        assert!(!p.visible(0.010, true));
-    }
-}

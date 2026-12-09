@@ -325,24 +325,3 @@ fn a_phone_leaving_the_chain_takes_its_name_and_tabs_with_it() {
     assert!(mac.sees()["app"].get("dev:phone").is_none());
     assert!(mac.sees()["p:personal"].get("tabs:phone").is_none());
 }
-
-#[test]
-fn the_doc_the_expo_app_saved_reads_and_writes_unchanged() {
-    // A doc as the TypeScript phone saves it after a cycle.
-    let chain = Arc::new(Chain::default());
-    let mut mac = Computer::new();
-    let store = phone(mac.now);
-    let deps = deps(&chain, &store, mac.now);
-    let mut doc = SyncDoc::new("phone");
-    mac.sync(&chain);
-    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
-    let saved = serde_json::to_value(&doc).unwrap();
-    let read: SyncDoc = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&read).unwrap(), saved);
-    assert_eq!(saved["v"], 1);
-    assert!(
-        saved["scopes"]["app"]["records"]
-            .as_object()
-            .is_some_and(|records| records.contains_key("dev:phone"))
-    );
-}

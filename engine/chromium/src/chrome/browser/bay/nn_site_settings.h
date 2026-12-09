@@ -16,8 +16,10 @@
 //   nn_site_settings_origins {} -> {origins: [origin…]}: the sites with an
 //       exception of their own, sorted.
 //   nn_site_data_clear       {origin} -> {cookies: <count> | false,
-//       storage: bool}: deletes the host's cookies, then the origin's storage
-//       (local and session storage, IndexedDB, caches, service workers…).
+//       storage: bool}: deletes the cookies the host receives (its own and its
+//       parent domains') and those kept under it, then the origin's storage
+//       (local and session storage, IndexedDB, caches, service workers,
+//       device-bound sessions…); other sites' data stays.
 //
 // Types: popups camera microphone location notifications sound autoplay
 // javascript images clipboard automaticDownloads cookies midi sensors

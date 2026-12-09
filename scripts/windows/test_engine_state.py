@@ -215,6 +215,40 @@ class EngineStateTests(unittest.TestCase):
                 state.restore(root, archive)
             self.assertEqual(original.read_text(), "preserve me\n")
 
+    def test_a_download_cut_short_is_refused_before_restoring(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "engine"
+            root.mkdir()
+            (root / "source.cc").write_text("source\n" * 1000)
+            archive = base / "state.tar.gz"
+            state.create(root, archive)
+            self.assertEqual(int((base / "state.tar.gz.size").read_text()), archive.stat().st_size)
+            archive.write_bytes(archive.read_bytes()[:-10])
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                state.restore(base / "restored", archive)
+            self.assertFalse((base / "restored").exists())
+
+    def test_a_failed_restore_leaves_the_destination_empty_for_a_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "engine"
+            make_tree(root)
+            archive = base / "state.tar.gz"
+            state.create(root, archive)
+            restored = base / "restored"
+            extract = state.extract
+
+            def fail_midway(destination, source):
+                extract(destination, source)
+                raise EOFError("compressed file ended before the end-of-stream marker was reached")
+
+            with mock.patch.object(state, "extract", fail_midway), self.assertRaises(EOFError):
+                state.restore(restored, archive)
+            self.assertFalse(restored.exists())
+            state.restore(restored, archive)
+            self.assertEqual((restored / ".build-state").read_text(), "saved\n")
+
 
 if __name__ == "__main__":
     unittest.main()

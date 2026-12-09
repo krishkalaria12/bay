@@ -4,6 +4,8 @@
 # enables exceptions in Chromium callers.
 assert(is_win || is_linux)
 
+import("//chrome/browser/bay/gpui/app/runtime.gni")
+
 if (is_linux) {
   import("//build/config/features.gni")
   import("//build/config/linux/pkg_config.gni")
@@ -99,22 +101,32 @@ static_library("sync_services") {
   configs -= [ "//build/config/compiler:no_exceptions" ]
   configs += [ "//build/config/compiler:exceptions" ]
   configs -= chromium_style_checks
-  # vendor/: nlohmann JSON. rust/: bay_sync.h, the sync format's C ABI, from Bay's
-  # desktop Rust library (packages/rust), which scripts/engine.py builds.
+
+  # vendor/: nlohmann JSON. rust/: bay_sync.h, the sync format's C ABI, from
+  # Bay's desktop Rust library (packages/rust), which scripts/engine.py builds.
   include_dirs = [
     "vendor",
     "rust",
   ]
+
+  # A GPUI build links bay-desktop-app, which carries bay_sync's functions too:
+  # a binary holds only one Rust std (webui/BUILD.gn does the same).
+  deps = []
+  libs = []
   if (is_win) {
-    # With what Rust's standard library needs on Windows, as webui/BUILD.gn.
-    libs = [
-      "$root_out_dir/bay_desktop/bay_desktop.lib",
+    # What Rust's standard library needs on Windows, as webui/BUILD.gn.
+    libs += [
       "ntdll.lib",
       "userenv.lib",
       "ws2_32.lib",
     ]
+  }
+  if (bay_gpui_runtime) {
+    deps += [ "//chrome/browser/bay/gpui/app:rust_app" ]
+  } else if (is_win) {
+    libs += [ "$root_out_dir/bay_desktop/bay_desktop.lib" ]
   } else {
-    libs = [ "$root_out_dir/bay_desktop/libbay_desktop.a" ]
+    libs += [ "$root_out_dir/bay_desktop/libbay_desktop.a" ]
   }
   if (is_win) {
     sources += [
@@ -144,7 +156,7 @@ static_library("sync_services") {
       "packages/sync/linux/SyncPlatformLinux.cpp",
     ]
     configs += [ ":sync_libsecret" ]
-    deps = [
+    deps += [
       "//base",
       "//skia",
       "//third_party/boringssl",

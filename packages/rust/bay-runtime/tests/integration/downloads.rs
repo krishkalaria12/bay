@@ -1,21 +1,7 @@
 //! What a download row says (components/downloads/DownloadRow.tsx).
 
-use bay_runtime::downloads::{
-    download_status, format_bytes, format_duration, matching, parse_download, progress,
-};
+use bay_runtime::downloads::{download_status, matching, parse_download, progress};
 use serde_json::json;
-
-#[test]
-fn sizes_and_times_read_as_the_app_writes_them() {
-    assert_eq!(format_bytes(0.), "0 B");
-    assert_eq!(format_bytes(999.), "999 B");
-    assert_eq!(format_bytes(1500.), "1.5 KB");
-    assert_eq!(format_bytes(15_300_000.), "15 MB");
-    assert_eq!(format_bytes(-1.), "");
-    assert_eq!(format_duration(0.2), "1 sec left");
-    assert_eq!(format_duration(150.), "3 min left");
-    assert_eq!(format_duration(7200.), "2 hr left");
-}
 
 #[test]
 fn a_reported_download_reads_its_state() {

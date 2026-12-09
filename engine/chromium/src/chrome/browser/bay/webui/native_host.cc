@@ -1592,14 +1592,9 @@ WindowShortcut RunWindowShortcut(BrowserWindowInterface* browser,
         return WindowShortcut::kRan;
       // A command that opens a field in the document (the command bar, a new
       // tab's, find, a tab search or rename) takes the keyboard from the page
-      // holding it. Focusing the document alone leaves the keys with its
-      // embedded page, whose WebContents stays the focused one.
-      if (TypesInDocument(shortcut.command)) {
-        auto* page = content::WebContents::FromRenderFrameHost(focused);
-        if (auto* connector = page ? page->GetSurfaceEmbedConnector() : nullptr)
-          connector->ClearFocusOnInnerWebContents();
+      // holding it.
+      if (TypesInDocument(shortcut.command))
         document->Focus();
-      }
       host->Emit("BayShell", "onCommand",
                  base::Value(base::DictValue()
                                  .Set("command", shortcut.command)

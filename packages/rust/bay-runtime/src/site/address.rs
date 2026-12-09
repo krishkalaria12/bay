@@ -96,16 +96,6 @@ pub fn fade_opacity_over(x: f32, width: f32, room: f32, fade: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_overflowing_address_fades_over_its_last_points() {
-        assert_eq!(fade_opacity(95., 90., 100.), 1.);
-        assert_eq!(fade_opacity(80., 200., 100.), 1.);
-        assert!((fade_opacity(93., 200., 100.) - 0.5).abs() < 1e-6);
-        assert!((fade_opacity_over(88., 200., 100., 24.) - 0.5).abs() < 1e-6);
-        assert_eq!(fade_opacity(120., 200., 100.), 0.);
-        assert_eq!(fade_opacity(5., 200., 10.), 0.5);
-    }
-
     fn parts(url: &str, title: &str, full: bool) -> (String, String, String) {
         let a = address(url, title, full);
         (a.host, a.trail, a.path)

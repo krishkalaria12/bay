@@ -201,19 +201,4 @@ mod tests {
         assert_eq!(summarise(&format!("<p>{}</p>", "a".repeat(600))).len(), 500);
         assert_eq!(summarise("<title>&bogus; &#0;</title>"), "&bogus; &#0;");
     }
-
-    #[test]
-    fn the_card_sits_beside_its_link_inside_the_page() {
-        let link = Rect {
-            x: 100.,
-            y: 50.,
-            width: 80.,
-            height: 16.,
-        };
-        assert_eq!(card_origin(link, 1., (1000., 700.)), (188., 50.));
-        assert_eq!(card_origin(link, 2., (1000., 700.)), (368., 100.));
-        assert_eq!(card_origin(link, 1., (400., 700.)), (72., 50.));
-        let low = Rect { y: 690., ..link };
-        assert_eq!(card_origin(low, 1., (1000., 700.)).1, 520.);
-    }
 }

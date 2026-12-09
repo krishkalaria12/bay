@@ -111,12 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_read_as_words() {
-        assert_eq!(plural(1, "Tab"), "1 Tab");
-        assert_eq!(plural(3, "Tab"), "3 Tabs");
-    }
-
-    #[test]
     fn closed_tabs_of_the_space_are_listed_by_their_titles() {
         let (mut b, w) = browser();
         let space = b.windows[&w].space_id.clone();

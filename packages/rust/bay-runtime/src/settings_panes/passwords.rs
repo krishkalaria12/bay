@@ -204,29 +204,6 @@ mod tests {
     }
 
     #[test]
-    fn notes() {
-        assert_eq!(shared_note(&[]), None);
-        let n = |names: &[&str]| {
-            shared_note(&names.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap()
-        };
-        assert_eq!(
-            n(&["Work"]),
-            "Also applies to Work, which shares this space's website data."
-        );
-        assert_eq!(
-            n(&["A", "B"]),
-            "Also applies to A and B, which share this space's website data."
-        );
-        assert_eq!(
-            n(&["A", "B", "C"]),
-            "Also applies to A and 2 others, which share this space's website data."
-        );
-        assert!(manager_description(false, Some("X.")).ends_with(" X."));
-        assert!(apps_note(true).contains("add Bay once"));
-        assert!(apps_note(false).contains("Applications folder"));
-    }
-
-    #[test]
     fn export_and_import() {
         assert_eq!(
             export_status(

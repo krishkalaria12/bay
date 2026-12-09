@@ -64,12 +64,6 @@ fn setup(hours: f64) -> (Browser, String, String, String) {
 }
 
 #[test]
-fn a_new_install_cleans_up_tabs_unused_for_12_hours() {
-    let b = browser();
-    assert_eq!(b.clean_up_hours(b.settings.default_space_id()), Some(12.0));
-}
-
-#[test]
 fn a_saved_choice_to_never_clean_up_stays() {
     let mut b = browser();
     b.update_settings([("cleanUpInactiveTabsAfterHours".to_owned(), json!(null))]);

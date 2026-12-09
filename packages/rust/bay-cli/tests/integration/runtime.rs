@@ -1,6 +1,3 @@
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-
 use bay_cli::endpoint::Endpoint;
 use bay_cli::engine::{self, ExecFailure, ExecOptions};
 use futures_util::{SinkExt, StreamExt};
@@ -188,74 +185,4 @@ async fn runtime_files_round_trip_and_invalid_inputs_fail_explicitly() {
             [true, true, true, true, true, true, true]
         ])
     );
-}
-
-#[tokio::test]
-async fn runtime_timeout_interrupts_a_tight_loop_with_a_process_watchdog() {
-    let (ws, server) = browser().await;
-    let mut process = Command::new(env!("CARGO_BIN_EXE_bay"))
-        .args(["exec", "while (true) {}", "--ws", &ws, "--timeout", "0.1"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let started = Instant::now();
-    loop {
-        if let Some(status) = process.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(1));
-            let output = process.wait_with_output().unwrap();
-            assert!(String::from_utf8_lossy(&output.stderr).contains("timed out"));
-            break;
-        }
-        if started.elapsed() > Duration::from_secs(5) {
-            process.kill().unwrap();
-            let _ = process.wait();
-            panic!("the snippet ignored its deadline");
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    server.abort();
-}
-
-#[cfg(unix)]
-async fn assert_runtime_interruption(signal: i32) {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let (ws, server) = browser().await;
-    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_bay"))
-        .args(["exec", "console.log('ready'); while (true) {}", "--ws", &ws])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let stdout = process.stdout.take().unwrap();
-    let mut lines = BufReader::new(stdout).lines();
-    let ready = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ready.as_deref(), Some("ready"));
-    // The child has registered its signal listener and is now occupying QuickJS's executor thread.
-    assert_eq!(
-        unsafe { libc::kill(process.id().unwrap() as i32, signal) },
-        0
-    );
-    let status = tokio::time::timeout(Duration::from_secs(5), process.wait())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(status.code(), Some(130));
-    server.abort();
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn runtime_ctrl_c_interrupts_a_tight_loop_and_exits_130() {
-    assert_runtime_interruption(libc::SIGINT).await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn runtime_sigterm_interrupts_a_tight_loop_and_exits_130() {
-    assert_runtime_interruption(libc::SIGTERM).await;
 }

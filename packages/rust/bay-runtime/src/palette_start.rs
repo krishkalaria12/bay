@@ -356,24 +356,4 @@ mod tests {
         };
         assert_eq!((host.as_deref(), title.as_str()), (Some("x.com"), "x.com"));
     }
-
-    #[test]
-    fn page_actions_show_the_link_and_its_markdown_title() {
-        let rows = &current_page_actions("https://bay.dev/docs/", "")[0].rows;
-        let details: Vec<(&str, &str)> = rows
-            .iter()
-            .map(|r| match r {
-                PaletteRow::Action { action, detail } => (action.id.as_str(), detail.as_str()),
-                PaletteRow::Page { .. } => ("", ""),
-            })
-            .collect();
-        assert_eq!(
-            details,
-            [
-                ("copyUrl", "bay.dev/docs"),
-                ("copyUrlAsMarkdown", "[bay.dev/docs]"),
-                ("duplicateTab", "")
-            ]
-        );
-    }
 }

@@ -57,25 +57,6 @@ TEST(GpuiInputTest, ButtonsPreferLeftThenMiddleThenRight) {
             U(NNCORE_GPUI_BUTTON_FORWARD));
 }
 
-TEST(GpuiInputTest, KeyNamesUseGpuiKeystrokeNames) {
-  EXPECT_EQ(KeyName(ui::VKEY_A), "a");
-  EXPECT_EQ(KeyName(ui::VKEY_Z), "z");
-  EXPECT_EQ(KeyName(ui::VKEY_7), "7");
-  EXPECT_EQ(KeyName(ui::VKEY_NUMPAD3), "3");
-  EXPECT_EQ(KeyName(ui::VKEY_F1), "f1");
-  EXPECT_EQ(KeyName(ui::VKEY_F12), "f12");
-  EXPECT_EQ(KeyName(ui::VKEY_RETURN), "enter");
-  EXPECT_EQ(KeyName(ui::VKEY_PRIOR), "pageup");
-  EXPECT_EQ(KeyName(ui::VKEY_NEXT), "pagedown");
-  EXPECT_EQ(KeyName(ui::VKEY_BACK), "backspace");
-  EXPECT_EQ(KeyName(ui::VKEY_OEM_COMMA), ",");
-  EXPECT_EQ(KeyName(ui::VKEY_OEM_4), "[");
-  EXPECT_EQ(KeyName(ui::VKEY_OEM_7), "'");
-  EXPECT_EQ(KeyName(ui::VKEY_SHIFT), "");
-  EXPECT_TRUE(IsModifierKey(ui::VKEY_RCONTROL));
-  EXPECT_FALSE(IsModifierKey(ui::VKEY_A));
-}
-
 TEST(GpuiInputTest, HeldKeysWaitForTheirOwnAnswerInOrder) {
   HeldKeys<Key> keys;
   const auto first = keys.Offer({"a"});

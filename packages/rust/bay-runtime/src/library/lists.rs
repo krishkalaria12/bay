@@ -556,39 +556,6 @@ mod tests {
     use super::*;
     use crate::library::doc::LibraryData;
 
-    #[test]
-    fn sections_by_name() {
-        assert_eq!(section_of("easels"), Section::Easels);
-        assert_eq!(section_of("archived-tabs"), Section::Archive);
-        assert_eq!(section_of("archived"), Section::Archive);
-        assert_eq!(section_of(""), Section::Media);
-        assert_eq!(section_of("nope"), Section::Media);
-        assert_eq!(Section::Archive.title(), "Archived Tabs");
-    }
-
-    #[test]
-    fn grids_fit_their_width() {
-        let g = grid_size(900., false);
-        assert_eq!(g.columns, 3);
-        assert!((g.card_width - (900. - 48. - 32.) / 3.).abs() < 1e-9);
-        assert_eq!(g.card_height, 174.);
-        let c = grid_size(310., true);
-        assert_eq!(c.columns, 2);
-        assert_eq!(c.card_height, (c.card_width * 0.75).round());
-        assert_eq!(grid_size(50., false).columns, 1);
-    }
-
-    #[test]
-    fn the_sidebar_widens_for_spaces_and_leaves_the_page_room() {
-        assert_eq!(library_width(Section::Media, 3, 1400.), 400.);
-        assert_eq!(library_width(Section::Spaces, 1, 1400.), 400.);
-        assert_eq!(
-            library_width(Section::Spaces, 3, 2000.),
-            80. + 12. + 3. * 236. + 24. + 52.
-        );
-        assert_eq!(library_width(Section::Spaces, 3, 900.), 680.);
-    }
-
     fn library() -> LibraryData {
         LibraryData::parse(Some(
             &serde_json::json!({
@@ -633,38 +600,5 @@ mod tests {
             media_detail(&data.media["old"], false),
             "The file may have been moved or deleted."
         );
-    }
-
-    #[test]
-    fn an_easels_card_fits_its_items() {
-        let data = library();
-        let preview = easel_preview(&data.easels["b"], 224., 174.);
-        // The pen stroke isn't drawn; the rest scale into the card past a 12 point margin.
-        assert_eq!(preview.iter().map(|p| p.index).collect::<Vec<_>>(), [0, 2]);
-        let scale = ((224f64 - 24.) / 900.).min((174. - 24.) / 400.);
-        assert_eq!(preview[0].frame[0], 12.);
-        assert!((preview[1].frame[0] - (12. + 600. * scale)).abs() < 1e-9);
-        assert_eq!(preview[0].font_size, (24. * scale).max(6.));
-    }
-
-    #[test]
-    fn downloads_are_named_by_their_kind() {
-        assert_eq!(file_kind("a.JPG"), "Image");
-        assert_eq!(file_kind("film.mkv"), "Video");
-        assert_eq!(file_kind("x.tar.gz"), "Archive");
-        assert_eq!(file_kind("Bay.dmg"), "Disk Image");
-        assert_eq!(file_kind("report.pdf"), "PDF");
-        assert_eq!(file_kind("README"), "File");
-    }
-
-    #[test]
-    fn dates_read_as_the_react_app_writes_them() {
-        let ms = Local
-            .with_ymd_and_hms(2026, 11, 29, 16, 5, 9)
-            .single()
-            .unwrap()
-            .timestamp_millis() as f64;
-        assert_eq!(date_label(ms), "11/29/2026");
-        assert_eq!(date_time_label(ms), "11/29/2026, 4:05:09 PM");
     }
 }

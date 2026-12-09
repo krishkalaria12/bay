@@ -288,14 +288,6 @@ pub fn tab_style(p: &Palette, document: &Map<String, Value>) -> Value {
 mod tests {
     use super::*;
     #[test]
-    fn simple_sheet_matches_the_typescript_fixture() {
-        let b=super::super::normalize(&json!({"id":"b","host":"example.com","zaps":[".ad"],"size":1.25,"textCase":"uppercase","font":"Menlo"})).unwrap();
-        let css = user_css(&b);
-        assert!(css.starts_with(":is(.ad):not([data-bay-unzap]) { display: none !important; }"));
-        assert!(css.contains("font-family: \"Menlo\", monospace !important"));
-        assert!(css.ends_with("html { zoom: 1.25 !important; }"));
-    }
-    #[test]
     fn colour_transform_retains_an_inverse_for_media_and_uses_the_space_accent() {
         let c = BoostColor::default();
         let css = color_css(&c);

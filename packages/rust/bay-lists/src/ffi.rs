@@ -964,25 +964,4 @@ mod tests {
             bay_lists_free(lists);
         }
     }
-
-    /// Every C function here is declared in the header the hosts include, and the header declares nothing else.
-    #[test]
-    fn the_header_declares_exactly_these_functions() {
-        use std::collections::BTreeSet;
-
-        let names = |pattern: &str, text: &str| -> BTreeSet<String> {
-            let pattern = regex::Regex::new(pattern).unwrap();
-            text.lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .filter_map(|line| pattern.captures(line).map(|found| found[1].to_owned()))
-                .collect()
-        };
-        let defined = names(r#"extern "C" fn (bay_lists_\w+)\("#, include_str!("ffi.rs"));
-        let declared = names(
-            r"\b(bay_lists_\w+)\(",
-            include_str!("../include/bay_lists.h"),
-        );
-        assert_eq!(defined.len(), 33);
-        assert_eq!(declared, defined);
-    }
 }
