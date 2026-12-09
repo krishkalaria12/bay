@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::platform::files::FileAction;
 use crate::platform::files::file_action;
-use bay_runtime::downloads::{download_status, is_finished, matching, progress};
+use bay_runtime::downloads::{download_status, is_finished, matching};
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::lists::{
     LIBRARY_RAIL, SPACE_COLUMN, SPACE_COLUMN_GAP, SPACES_PAD, file_kind, library_width,
@@ -20,10 +20,10 @@ use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, AnyView, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    canvas, div, prelude::FluentBuilder, px, relative,
+    div, prelude::FluentBuilder, px, relative,
 };
 
-use super::sections::{Action, Body, body, empty, favicon, icon_button};
+use super::sections::{Action, Body, body, empty, favicon, icon_button, track_width};
 use super::{LibraryState, start, state};
 use crate::app::{Shell, update_store};
 use crate::pages::page_theme;
@@ -206,15 +206,7 @@ fn rail_button(theme: &Theme, section: Section, selected: bool) -> gpui::Statefu
 impl Render for LibrarySidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        crate::pages::style_search(&self.search, &theme, cx);
         if let Some(section) = sidebar_section(&self.window_id, cx) {
             self.follow(section, cx);
         }
@@ -421,7 +413,6 @@ impl Render for LibrarySidebar {
             }
         };
         let error = state(cx).and_then(|s| s.error.clone());
-        let me = cx.entity();
         let list = div()
             .relative()
             .flex_1()
@@ -451,22 +442,7 @@ impl Render for LibrarySidebar {
                     .mx(px(-4.))
                     .flex()
                     .flex_col()
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                let width = f32::from(bounds.size.width);
-                                me.update(cx, |v, cx| {
-                                    if (v.width - width).abs() > 0.5 {
-                                        v.width = width;
-                                        cx.notify();
-                                    }
-                                });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
+                    .child(track_width(cx.entity(), |v: &mut Self| &mut v.width))
                     .child(contents),
             );
         div()
@@ -569,7 +545,6 @@ fn downloads(
                 download_status(d, exists)
             };
             let running = d.state == "downloading";
-            let paused = d.paused == Some(true);
             let (s, w, item) = (shell.clone(), window_id.to_owned(), d.clone());
             let path = d.path.clone();
             div()
@@ -647,24 +622,7 @@ fn downloads(
                                 .child(SharedString::from(detail)),
                         )
                         .when(running, |el| {
-                            el.child(
-                                div()
-                                    .h(px(3.))
-                                    .mt(px(2.))
-                                    .rounded(px(1.5))
-                                    .bg(color(&theme.row_hover))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(progress(d).max(0.03) as f32))
-                                            .rounded(px(1.5))
-                                            .bg(color(if paused {
-                                                &theme.text_tertiary
-                                            } else {
-                                                &theme.accent
-                                            })),
-                                    ),
-                            )
+                            el.child(crate::pages::downloads::progress_bar(theme, d, 2.))
                         }),
                 )
                 .into_any_element()
@@ -871,7 +829,8 @@ fn spaces(
                                 theme,
                             )
                             .on_click(move |_, _, cx| {
-                                crate::library::sidebar::space_menu(&shell2, &w2, &space2, cx);
+                                // SpaceSwitcher openSpaceMenu: show it, or its name and look.
+                                crate::sidebar::menus::space_menu(&shell2, &w2, &space2, cx);
                             }),
                         ),
                 )
@@ -930,9 +889,4 @@ fn spaces(
             ),
         )
         .into_any_element()
-}
-
-/// A space's actions from its column (SpaceSwitcher openSpaceMenu): show it, or its name and look.
-pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
-    crate::sidebar::menus::space_menu(shell, window_id, space_id, cx);
 }

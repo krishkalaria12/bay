@@ -52,6 +52,24 @@ fn over(tab_id: &str, card: impl gpui::IntoElement) -> AnyElement {
         .into_any_element()
 }
 
+/// The popover's card over the page, growing in from its top corner (the right one when `right`) over 170 ms.
+fn appear(tab_id: &str, key: String, card: gpui::Div, right: bool) -> AnyElement {
+    over(
+        tab_id,
+        card.with_animation(
+            SharedString::from(key),
+            gpui::Animation::new(std::time::Duration::from_millis(170))
+                .with_easing(|t| 1. - (1. - t).powi(3)),
+            move |d, t| {
+                d.opacity(t)
+                    .scale(0.94 + 0.06 * t)
+                    .transform_origin(gpui::point(if right { 1. } else { 0. }, 0.))
+                    .mt(px(-4. * (1. - t)))
+            },
+        ),
+    )
+}
+
 /// A popover in the pane, under the toolbar: at its end, or at the address's start without one.
 pub fn placed(tab_id: &str, side: PopoverSide, body: AnyElement) -> AnyElement {
     let card = div()
@@ -62,19 +80,11 @@ pub fn placed(tab_id: &str, side: PopoverSide, body: AnyElement) -> AnyElement {
             None => d.left(px(side.left)),
         })
         .child(body);
-    over(
+    appear(
         tab_id,
-        card.with_animation(
-            SharedString::from(format!("site-popover:{tab_id}")),
-            gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(|t| 1. - (1. - t).powi(3)),
-            move |d, t| {
-                d.opacity(t)
-                    .scale(0.94 + 0.06 * t)
-                    .transform_origin(gpui::point(if side.right.is_some() { 1. } else { 0. }, 0.))
-                    .mt(px(-4. * (1. - t)))
-            },
-        ),
+        format!("site-popover:{tab_id}"),
+        card,
+        side.right.is_some(),
     )
 }
 
@@ -135,19 +145,11 @@ pub fn sidebar_controls(
         cx,
     )?;
     let card = div().absolute().left(px(left)).top(px(top)).child(body);
-    Some(over(
+    Some(appear(
         &tab_id,
-        card.with_animation(
-            SharedString::from(format!("sidebar-site-popover:{tab_id}")),
-            gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(|t| 1. - (1. - t).powi(3)),
-            |d, t| {
-                d.opacity(t)
-                    .scale(0.94 + 0.06 * t)
-                    .transform_origin(gpui::point(0., 0.))
-                    .mt(px(-4. * (1. - t)))
-            },
-        ),
+        format!("sidebar-site-popover:{tab_id}"),
+        card,
+        false,
     ))
 }
 
@@ -867,13 +869,10 @@ fn details(
     ));
     if origin.is_some() {
         col = col.children(crate::translate::view::rows(&shell, theme, tab_id, cx));
-    }
-    if origin.is_some() {
         let settings = origin.and_then(|o| site.settings_of(o));
+        let webkit = shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT;
         for p in PERMISSIONS {
-            if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT
-                && !matches!(p.kind, "camera" | "microphone")
-            {
+            if webkit && !matches!(p.kind, "camera" | "microphone") {
                 continue;
             }
             let (shell, tab) = (shell.clone(), tab_id.to_owned());

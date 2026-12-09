@@ -94,6 +94,12 @@ fn downloads_folder() -> Option<String> {
         })
 }
 
+fn open_downloads_folder() {
+    if let Some(folder) = downloads_folder() {
+        file_action(FileAction::Open, &folder);
+    }
+}
+
 pub struct DownloadsPanel {
     shell: Entity<Shell>,
     window_id: String,
@@ -248,11 +254,7 @@ impl DownloadsPanel {
             .as_ref()
             .is_some_and(|d| !is_finished(d) || file_action(FileAction::Exists, &d.path));
         match (primary_of(d.as_ref(), exists), d) {
-            (Primary::Folder, _) => {
-                if let Some(folder) = downloads_folder() {
-                    file_action(FileAction::Open, &folder);
-                }
-            }
+            (Primary::Folder, _) => open_downloads_folder(),
             (Primary::Open, Some(d)) => {
                 file_action(FileAction::Open, &d.path);
             }
@@ -270,11 +272,7 @@ impl DownloadsPanel {
             Some(d) if is_finished(&d) => {
                 file_action(FileAction::Reveal, &d.path);
             }
-            _ => {
-                if let Some(folder) = downloads_folder() {
-                    file_action(FileAction::Open, &folder);
-                }
-            }
+            _ => open_downloads_folder(),
         }
     }
 
@@ -522,7 +520,7 @@ impl DownloadsPanel {
         let Some(menu) = self.menu.as_mut().filter(|menu| !menu.closing) else {
             return false;
         };
-        let field = menu.field.clone();
+        let field = menu.list.field.clone();
         menu.busy = true;
         menu.error = None;
         let (tx, rx) = futures::channel::oneshot::channel();
@@ -542,7 +540,7 @@ impl DownloadsPanel {
                     let current = this
                         .menu
                         .as_ref()
-                        .is_some_and(|menu| menu.field == field && !menu.closing);
+                        .is_some_and(|menu| menu.list.field == field && !menu.closing);
                     if let Err(message) = answer {
                         if current && let Some(menu) = this.menu.as_mut() {
                             menu.busy = false;
@@ -793,15 +791,7 @@ impl Render for DownloadsPanel {
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .p(px(2.))
-                    .rounded(px(18.))
-                    .bg(color(if theme.dark { "#FFFFFF09" } else { "#00000006" }))
-                    .border(px(0.5))
-                    .border_color(color(if theme.dark { "#FFFFFF13" } else { "#0000000C" }))
+                crate::command_bar::footer_group(&theme)
                     .child(
                         footer_button("downloads-primary", primary_title(primary), "↩").on_click(
                             cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
@@ -1085,11 +1075,7 @@ fn open_folder_button(theme: &bay_theme::Theme) -> impl IntoElement {
         .rounded(px(8.))
         .bg(color(fill))
         .hover(move |s| s.bg(color(hover)))
-        .on_click(|_, _, _| {
-            if let Some(folder) = downloads_folder() {
-                file_action(FileAction::Open, &folder);
-            }
-        })
+        .on_click(|_, _, _| open_downloads_folder())
         .child(
             div()
                 .text_size(px(13.))

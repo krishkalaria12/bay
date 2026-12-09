@@ -141,22 +141,12 @@ fn preferences(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             ],
         ),
     ];
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
-        return;
-    };
-    let weak = shell.downgrade();
-    let (window_id,) = (window_id.to_owned(),);
-    origin.show(items.into(), cx, move |answer, cx| {
-        let Ok(choice) = answer else { return };
-        let Some(shell) = weak.upgrade() else { return };
-        let shell = &shell;
-        let window_id = window_id.as_str();
-        if !shell.read(cx).store.windows.contains_key(window_id) {
-            return;
-        };
-
-        match choice.as_deref() {
+    crate::pages::window_menu(
+        shell,
+        window_id,
+        items.into(),
+        cx,
+        move |shell, window_id, choice, cx| match choice {
             Some("media") => recent::set_types(
                 window_id,
                 recent::Types {
@@ -186,6 +176,6 @@ fn preferences(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                 });
             }
             _ => {}
-        }
-    });
+        },
+    );
 }

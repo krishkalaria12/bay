@@ -62,14 +62,150 @@ pub enum Side {
     Right,
 }
 
+/// A palette menu's actions, the one picked, and the search field that narrows them (the command bar's and the
+/// downloads palette's).
+pub struct MenuList {
+    pub actions: Vec<PaletteAction>,
+    pub selected: usize,
+    pub field: Entity<TextInput>,
+}
+
+impl MenuList {
+    pub fn new(actions: Vec<PaletteAction>, field: Entity<TextInput>) -> Self {
+        Self {
+            actions,
+            selected: 0,
+            field,
+        }
+    }
+
+    /// The actions the search leaves.
+    pub fn shown(&self, cx: &App) -> Vec<PaletteAction> {
+        matching(&self.actions, self.field.read(cx).text())
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    pub fn step(&mut self, delta: isize, cx: &App) {
+        self.selected = step(self.selected, self.shown(cx).len(), delta);
+    }
+
+    /// The action ↩ runs.
+    pub fn current(&self, cx: &App) -> Option<PaletteAction> {
+        let shown = self.shown(cx);
+        shown
+            .get(self.selected.min(shown.len().saturating_sub(1)))
+            .cloned()
+    }
+
+    /// The action a key's hint names, and the search it was pressed with.
+    pub fn hinted(&self, hint: &str, cx: &App) -> (Option<PaletteAction>, bool) {
+        let query = self.field.read(cx).text();
+        (
+            by_hint(&self.actions, hint, query).cloned(),
+            query.is_empty(),
+        )
+    }
+}
+
+/// A menu's rows (PaletteActionMenu's): a hairline before a separated one, then its icon, title, keycaps and check.
+/// Hovering picks a row; a click runs it. `accessible` names each row as a menu item.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_rows<T: 'static>(
+    theme: &bay_theme::Theme,
+    shown: &[PaletteAction],
+    selected: usize,
+    id_prefix: &str,
+    accessible: bool,
+    keycaps: fn(&bay_theme::Theme, &str) -> AnyElement,
+    list: fn(&mut T) -> Option<&mut MenuList>,
+    choose: fn(&mut T, PaletteAction, &mut Window, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> Vec<gpui::Div> {
+    shown
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let chosen = action.clone();
+            div()
+                .when(action.separator && index > 0, |d| {
+                    d.child(
+                        div()
+                            .h(px(1.))
+                            .mx(px(9.))
+                            .my(px(5.))
+                            .bg(color(&theme.divider)),
+                    )
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{id_prefix}-{}", action.id)))
+                        .min_h(px(34.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .rounded(px(9.))
+                        .when(index == selected, |d| d.bg(color(&theme.row_selected)))
+                        .when(accessible, |d| {
+                            d.role(gpui::Role::MenuItem)
+                                .aria_label(SharedString::from(action.title.clone()))
+                        })
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if let Some(menu) =
+                                list(this).filter(|m| *hovered && m.selected != index)
+                            {
+                                menu.selected = index;
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            choose(this, chosen.clone(), window, cx);
+                        }))
+                        .child(
+                            div()
+                                .size(px(17.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new(action.icon.clone())
+                                        .size(14.)
+                                        .color(color(&theme.text_primary)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .py(px(8.))
+                                .text_size(px(13.))
+                                .text_color(color(&theme.text_primary))
+                                .child(SharedString::from(action.title.clone())),
+                        )
+                        .children(action.hint.as_ref().map(|hint| keycaps(theme, hint)))
+                        .when(action.checked, |d| {
+                            d.child(
+                                Icon::new("checkmark")
+                                    .size(12.)
+                                    .weight(600)
+                                    .color(color(&theme.text_primary)),
+                            )
+                        }),
+                )
+        })
+        .collect()
+}
+
 /// A menu open over the palette, and the row its actions are for.
 pub struct BarMenu {
     pub side: Side,
     title: SharedString,
-    pub actions: Vec<PaletteAction>,
+    list: MenuList,
     pub target: Option<Suggestion>,
-    selected: usize,
-    pub field: Entity<TextInput>,
     pub error: Option<String>,
     scroll: gpui::ScrollHandle,
 }
@@ -80,7 +216,7 @@ impl CommandBar {
         self.menu.as_ref().map_or(serde_json::Value::Null, |menu| {
             serde_json::json!({
                 "side": format!("{:?}", menu.side), "title": menu.title,
-                "selected": menu.selected, "query": menu.field.read(cx).text(),
+                "selected": menu.list.selected, "query": menu.list.field.read(cx).text(),
                 "error": menu.error, "open": self.menu_presence.target(),
                 "progress": self.menu_presence.value(now, cx.reduce_motion()),
                 "moving": self.menu_presence.moving(now, cx.reduce_motion()),
@@ -102,7 +238,7 @@ impl CommandBar {
         field.update(cx, |f, cx| f.style(placeholder.into(), 13., cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             if let Some(menu) = this.menu.as_mut() {
-                menu.selected = 0;
+                menu.list.selected = 0;
                 menu.error = None;
             }
             cx.notify();
@@ -112,10 +248,8 @@ impl CommandBar {
         self.menu = Some(BarMenu {
             side,
             title: title.into(),
-            actions,
+            list: MenuList::new(actions, field),
             target,
-            selected: 0,
-            field,
             error: None,
             scroll: gpui::ScrollHandle::new(),
         });
@@ -140,47 +274,31 @@ impl CommandBar {
         cx.notify();
     }
 
-    fn shown_actions(&self, cx: &App) -> Vec<PaletteAction> {
-        self.menu
-            .as_ref()
-            .map(|m| {
-                matching(&m.actions, m.field.read(cx).text())
-                    .into_iter()
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     fn menu_step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.shown_actions(cx).len();
         if let Some(menu) = self.menu.as_mut() {
-            menu.selected = step(menu.selected, count, delta);
-            menu.scroll.scroll_to_item(menu.selected);
+            menu.list.step(delta, cx);
+            menu.scroll.scroll_to_item(menu.list.selected);
             cx.notify();
         }
     }
 
     fn menu_run(&mut self, _: &MenuRun, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.shown_actions(cx);
-        let at = self.menu.as_ref().map_or(0, |m| m.selected);
-        if let Some(action) = shown.get(at.min(shown.len().saturating_sub(1))).cloned() {
+        if let Some(action) = self.menu.as_ref().and_then(|m| m.list.current(cx)) {
             self.choose_in_menu(&action.id, window, cx);
         }
     }
 
     /// A key runs the action its keycap names (⇧⌫ only with the search empty).
     fn menu_hint(&mut self, hint: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu.as_ref() else {
+        let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(hint, cx)) else {
             return;
         };
-        let query = menu.field.read(cx).text().to_owned();
-        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !query.is_empty() {
+        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
             window.dispatch_action(Box::new(bay_widgets::text_input::Backspace), cx);
             return;
         }
-        if let Some(id) = by_hint(&menu.actions, hint, &query).map(|a| a.id.clone()) {
-            self.choose_in_menu(&id, window, cx);
+        if let Some(action) = action {
+            self.choose_in_menu(&action.id, window, cx);
         }
     }
 
@@ -226,7 +344,7 @@ impl CommandBar {
             self.menu = None;
             return None;
         }
-        if let Some(field) = self.menu.as_ref().map(|m| m.field.clone()) {
+        if let Some(field) = self.menu.as_ref().map(|m| m.list.field.clone()) {
             let ink = (color(&theme.text_primary), color(&theme.selection));
             field.update(cx, |f, cx| f.set_ink(ink.0.into(), ink.1.into(), cx));
         }
@@ -239,79 +357,19 @@ impl CommandBar {
         let width = 320f32.min(palette_width - 16.);
         let list_height =
             (palette_height - 16. - 84. - if menu.error.is_some() { 32. } else { 0. }).max(36.);
-        let shown = self.shown_actions(cx);
-        let selected = menu.selected.min(shown.len().saturating_sub(1));
-        let rows = shown.iter().enumerate().map(|(index, action)| {
-            let id = action.id.clone();
-            div()
-                .when(action.separator && index > 0, |d| {
-                    d.child(
-                        div()
-                            .h(px(1.))
-                            .mx(px(9.))
-                            .my(px(5.))
-                            .bg(color(&theme.divider)),
-                    )
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("bar-menu-{}", action.id)))
-                        .min_h(px(34.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded(px(9.))
-                        .when(index == selected, |d| d.bg(color(&theme.row_selected)))
-                        .role(gpui::Role::MenuItem)
-                        .aria_label(SharedString::from(action.title.clone()))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if let Some(menu) = this
-                                .menu
-                                .as_mut()
-                                .filter(|m| *hovered && m.selected != index)
-                            {
-                                menu.selected = index;
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.choose_in_menu(&id, window, cx);
-                        }))
-                        .child(
-                            div()
-                                .size(px(17.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(action.icon.clone())
-                                        .size(14.)
-                                        .color(color(&theme.text_primary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .py(px(8.))
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
-                                .child(SharedString::from(action.title.clone())),
-                        )
-                        .children(action.hint.as_ref().map(|hint| keycaps(theme, hint, None)))
-                        .when(action.checked, |d| {
-                            d.child(
-                                Icon::new("checkmark")
-                                    .size(12.)
-                                    .weight(600)
-                                    .color(color(&theme.text_primary)),
-                            )
-                        }),
-                )
-        });
+        let shown = menu.list.shown(cx);
+        let selected = menu.list.selected.min(shown.len().saturating_sub(1));
+        let rows = menu_rows(
+            theme,
+            &shown,
+            selected,
+            "bar-menu",
+            true,
+            |theme, hint| keycaps(theme, hint, None),
+            |this: &mut Self| this.menu.as_mut().map(|m| &mut m.list),
+            |this, action, window, cx| this.choose_in_menu(&action.id, window, cx),
+            cx,
+        );
         let empty = shown.is_empty().then(|| {
             div()
                 .px(px(9.))
@@ -366,7 +424,7 @@ impl CommandBar {
                         .border_color(color(&theme.divider))
                         .text_size(px(13.))
                         .text_color(color(&theme.text_primary))
-                        .child(div().flex_1().child(menu.field.clone())),
+                        .child(div().flex_1().child(menu.list.field.clone())),
                 ),
         );
         let placed = div()

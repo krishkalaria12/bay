@@ -22,14 +22,6 @@ use gpui::{
 use super::{LibraryState, state};
 use crate::app::{Shell, update_store};
 
-fn date_label(now: f64) -> String {
-    localized_date(now, false)
-}
-
-fn date_time_label(now: f64) -> String {
-    localized_date(now, true)
-}
-
 fn localized_date(now: f64, time: bool) -> String {
     crate::platform::services::ask(
         "pages.dateText",
@@ -44,6 +36,25 @@ fn localized_date(now: f64, time: bool) -> String {
             bay_runtime::library::lists::date_label(now)
         }
     })
+}
+
+/// A canvas over the element that keeps the view's `width` at the element's, for its grid.
+pub fn track_width<T: 'static>(view: Entity<T>, width: fn(&mut T) -> &mut f32) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, _, cx| {
+            let now = f32::from(bounds.size.width);
+            view.update(cx, |view, cx| {
+                let width = width(view);
+                if (*width - now).abs() > 0.5 {
+                    *width = now;
+                    cx.notify();
+                }
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 /// Something a click does.
@@ -74,34 +85,22 @@ impl Body {
 
 /// Nothing to list (PageLayout.tsx EmptyState, without an icon).
 pub fn empty(theme: &Theme, title: &str, subtitle: Option<&str>) -> AnyElement {
-    div()
-        .flex_1()
-        .min_h(px(160.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .pb(px(80.))
-        .px(px(16.))
-        .gap(px(8.))
-        .child(
-            div()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(title.to_owned())),
-        )
-        .when_some(subtitle, |d, subtitle| {
-            d.child(
-                div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .text_color(color(&theme.text_tertiary))
-                    .child(SharedString::from(subtitle.to_owned())),
-            )
-        })
-        .into_any_element()
+    crate::pages::empty_lines(
+        div()
+            .flex_1()
+            .min_h(px(160.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(80.))
+            .px(px(16.))
+            .gap(px(8.)),
+        theme,
+        title,
+        subtitle,
+    )
+    .into_any_element()
 }
 
 /// A small icon button (ui/primitives IconButton).
@@ -125,20 +124,16 @@ pub fn favicon(
     theme: &Theme,
     cx: &mut App,
 ) -> AnyElement {
-    let found = shell.update(cx, |shell, _| {
-        let profile = shell.store.engine_profile(space_id);
-        shell.engine.favicon(&profile, url, icon)
-    });
+    let profile = shell.read(cx).store.engine_profile(space_id);
     div()
         .flex_none()
         .size(px(16.))
         .flex()
         .items_center()
         .justify_center()
-        .child(match found {
-            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => crate::pages::favicon_fallback(url, theme),
-        })
+        .child(crate::pages::page_favicon(
+            shell, &profile, url, icon, theme, cx,
+        ))
         .into_any_element()
 }
 
@@ -308,19 +303,15 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
-        return if b.query.is_empty() {
-            empty(
-                theme,
+        let (title, subtitle) = if b.query.is_empty() {
+            (
                 "Your saved images appear here",
-                Some("Import images or save a capture to Library."),
+                "Import images or save a capture to Library.",
             )
         } else {
-            empty(
-                theme,
-                "No matching media",
-                Some("Try a different name or source."),
-            )
+            ("No matching media", "Try a different name or source.")
         };
+        return empty(theme, title, Some(subtitle));
     }
     let g = grid_size(f64::from(b.width), b.compact);
     let form = form_colors(theme.dark);
@@ -406,19 +397,15 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
-        return if b.query.is_empty() {
-            empty(
-                theme,
+        let (title, subtitle) = if b.query.is_empty() {
+            (
                 "Make room for your ideas",
-                Some("Create an Easel to arrange images, links, and notes."),
+                "Create an Easel to arrange images, links, and notes.",
             )
         } else {
-            empty(
-                theme,
-                "No matching Easels",
-                Some("Try a different Easel title."),
-            )
+            ("No matching Easels", "Try a different Easel title.")
         };
+        return empty(theme, title, Some(subtitle));
     }
     let g = grid_size(f64::from(b.width), b.compact);
     let form = form_colors(theme.dark);
@@ -517,7 +504,7 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                     } else {
                         &e.title
                     },
-                    &format!("Edited {}", date_label(e.updated_at.0)),
+                    &format!("Edited {}", localized_date(e.updated_at.0, false)),
                     "Easel actions",
                     menu,
                 ))
@@ -1010,7 +997,7 @@ fn archive_row(b: &Body, entry: &ArchiveEntry, cx: &mut App) -> AnyElement {
         SharedString::from(format!("archive-{}", entry.key())),
         theme,
         &entry.title,
-        &format!("{} · {}", date_time_label(entry.at), entry.detail),
+        &format!("{} · {}", localized_date(entry.at, true), entry.detail),
         icon,
         move |cx| restore(cx),
         None,

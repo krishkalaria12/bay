@@ -3,16 +3,17 @@
 //! checks, and a search field at its foot that keeps the keyboard.
 
 use bay_runtime::downloads::FILTERS;
-use bay_runtime::palette_menu::{PaletteAction, by_hint, matching, step};
+use bay_runtime::palette_menu::PaletteAction;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{GlassPanel, Icon, color};
+use bay_widgets::{GlassPanel, color};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, actions,
-    div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Focusable, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, actions, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::{DownloadsPanel, FIELD};
+use crate::command_bar::{MenuList, menu_rows};
 
 actions!(
     palette_menu,
@@ -65,14 +66,10 @@ pub struct PaletteMenu {
     kind: MenuKind,
     pub(super) closing: bool,
     title: SharedString,
-    actions: Vec<PaletteAction>,
-    selected: usize,
-    pub(super) field: Entity<TextInput>,
+    pub(super) list: MenuList,
     pub(super) error: Option<String>,
     pub(super) busy: bool,
 }
-
-const ROW: f32 = 34.;
 
 impl DownloadsPanel {
     pub(super) fn open_menu(
@@ -90,7 +87,7 @@ impl DownloadsPanel {
         let field = cx.new(|cx| TextInput::new(placeholder, cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             if let Some(menu) = this.menu.as_mut() {
-                menu.selected = 0;
+                menu.list.selected = 0;
             }
             cx.notify();
         })
@@ -100,9 +97,7 @@ impl DownloadsPanel {
             kind,
             closing: false,
             title: title.into(),
-            actions,
-            selected: 0,
-            field,
+            list: MenuList::new(actions, field),
             error: None,
             busy: false,
         });
@@ -118,22 +113,9 @@ impl DownloadsPanel {
         cx.notify();
     }
 
-    fn shown_actions(&self, cx: &App) -> Vec<PaletteAction> {
-        self.menu
-            .as_ref()
-            .map(|m| {
-                matching(&m.actions, m.field.read(cx).text())
-                    .into_iter()
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     fn menu_step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.shown_actions(cx).len();
         if let Some(menu) = self.menu.as_mut() {
-            menu.selected = step(menu.selected, count, delta);
+            menu.list.step(delta, cx);
             cx.notify();
         }
     }
@@ -164,23 +146,20 @@ impl DownloadsPanel {
     }
 
     fn menu_run(&mut self, _: &MenuRun, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.shown_actions(cx);
-        let at = self.menu.as_ref().map_or(0, |m| m.selected);
-        if let Some(action) = shown.get(at.min(shown.len().saturating_sub(1))).cloned() {
+        if let Some(action) = self.menu.as_ref().and_then(|m| m.list.current(cx)) {
             self.choose(action, window, cx);
         }
     }
 
     /// A ⌘ key (or ⇧⌫ with the search empty) runs the action its keycap names.
     fn menu_hint(&mut self, hint: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu.as_ref() else {
+        let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(hint, cx)) else {
             return;
         };
-        let query = menu.field.read(cx).text().to_owned();
-        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !query.is_empty() {
+        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
             return;
         }
-        if let Some(action) = by_hint(&menu.actions, hint, &query).cloned() {
+        if let Some(action) = action {
             self.choose(action, window, cx);
         }
     }
@@ -211,7 +190,7 @@ impl DownloadsPanel {
             return None;
         }
         let menu = self.menu.as_ref()?;
-        menu.field.update(cx, |field, cx| {
+        menu.list.field.update(cx, |field, cx| {
             field.style(color(&theme.text_tertiary).into(), 13., cx);
             field.set_ink(
                 color(&theme.text_primary).into(),
@@ -224,77 +203,19 @@ impl DownloadsPanel {
         let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);
         let max_height = palette_height - 16. - if filter { FIELD } else { 0. };
         let list_height = (max_height - 84. - if menu.error.is_some() { 48. } else { 0. }).max(36.);
-        let shown = self.shown_actions(cx);
-        let selected = menu.selected.min(shown.len().saturating_sub(1));
-        let rows = shown.iter().enumerate().map(|(index, action)| {
-            let chosen = action.clone();
-            div()
-                .when(action.separator && index > 0, |d| {
-                    d.child(
-                        div()
-                            .h(px(1.))
-                            .mx(px(9.))
-                            .my(px(5.))
-                            .bg(color(&theme.divider)),
-                    )
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("palette-menu-{}", action.id)))
-                        .min_h(px(ROW))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded(px(9.))
-                        .when(index == selected, |d| d.bg(color(&theme.row_selected)))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if let Some(menu) = this
-                                .menu
-                                .as_mut()
-                                .filter(|m| *hovered && m.selected != index)
-                            {
-                                menu.selected = index;
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.choose(chosen.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .size(px(17.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(action.icon.clone())
-                                        .size(14.)
-                                        .color(color(&theme.text_primary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .py(px(8.))
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
-                                .child(SharedString::from(action.title.clone())),
-                        )
-                        .children(action.hint.as_ref().map(|hint| keycaps(theme, hint)))
-                        .when(action.checked, |d| {
-                            d.child(
-                                Icon::new("checkmark")
-                                    .size(12.)
-                                    .weight(600)
-                                    .color(color(&theme.text_primary)),
-                            )
-                        }),
-                )
-        });
+        let shown = menu.list.shown(cx);
+        let selected = menu.list.selected.min(shown.len().saturating_sub(1));
+        let rows = menu_rows(
+            theme,
+            &shown,
+            selected,
+            "palette-menu",
+            false,
+            keycaps,
+            |this: &mut Self| this.menu.as_mut().map(|m| &mut m.list),
+            Self::choose,
+            cx,
+        );
         let empty = shown.is_empty().then(|| {
             div()
                 .px(px(9.))
@@ -347,7 +268,7 @@ impl DownloadsPanel {
                         .border_t(px(1.))
                         .border_color(color(&theme.divider))
                         .text_size(px(13.))
-                        .child(div().flex_1().child(menu.field.clone())),
+                        .child(div().flex_1().child(menu.list.field.clone())),
                 ),
         );
         let placed = div()

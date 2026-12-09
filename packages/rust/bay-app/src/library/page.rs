@@ -9,11 +9,11 @@ use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use gpui::{
     AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
-    prelude::FluentBuilder, px,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    px,
 };
 
-use super::sections::{Body, body, empty, section_button};
+use super::sections::{Body, body, empty, section_button, track_width};
 use crate::app::Shell;
 use crate::pages::{button, page_theme, search_box};
 
@@ -98,15 +98,7 @@ fn placeholder(section: Section) -> String {
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        crate::pages::style_search(&self.search, &theme, cx);
         let form = form_colors(theme.dark);
         let title = div()
             .flex_none()
@@ -274,36 +266,20 @@ impl Render for LibraryPage {
                 .child(body(&b, section, cx))
                 .into_any_element()
         };
-        let me = cx.entity();
-        page.child(
-            canvas(
-                move |bounds, _, cx| {
-                    let width = f32::from(bounds.size.width);
-                    me.update(cx, |page, cx| {
-                        if (page.width - width).abs() > 0.5 {
-                            page.width = width;
-                            cx.notify();
-                        }
-                    });
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
-        .child(header)
-        .child(bar)
-        .when_some(error, |d, error| {
-            d.child(
-                div()
-                    .px(px(24.))
-                    .py(px(12.))
-                    .text_size(px(13.))
-                    .text_color(color(form.destructive))
-                    .child(SharedString::from(error)),
-            )
-        })
-        .child(content)
-        .into_any_element()
+        page.child(track_width(cx.entity(), |page: &mut Self| &mut page.width))
+            .child(header)
+            .child(bar)
+            .when_some(error, |d, error| {
+                d.child(
+                    div()
+                        .px(px(24.))
+                        .py(px(12.))
+                        .text_size(px(13.))
+                        .text_color(color(form.destructive))
+                        .child(SharedString::from(error)),
+                )
+            })
+            .child(content)
+            .into_any_element()
     }
 }

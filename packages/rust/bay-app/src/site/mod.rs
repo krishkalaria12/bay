@@ -28,6 +28,7 @@ use crate::window::BrowserWindow;
 
 pub(crate) use address::{copy_page_url, url_menu};
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub use bay_widgets::copy_text;
 pub use controls::sidebar_controls;
 pub use fade::{fade_text, fade_text_over};
 pub use selection::{copy_link_to_selection, quoted};
@@ -159,9 +160,10 @@ pub struct PopoverSide {
 }
 
 /// The engine profile of the tab's space.
-fn profile(shell: &Shell, tab_id: &str) -> Option<String> {
+/// The tab's engine profile and its page's origin.
+fn site_of(shell: &Shell, tab_id: &str) -> Option<(String, String)> {
     let t = shell.store.tabs.get(tab_id)?;
-    Some(shell.store.engine_profile(&t.space_id))
+    Some((shell.store.engine_profile(&t.space_id), origin_of(&t.url)?))
 }
 
 /// Opens the popover, or closes it when it's the one open; Site Controls reads the site's settings as it opens.
@@ -232,8 +234,7 @@ fn blocker(command: &str, args: Value, cx: &mut App, then: impl FnOnce(Value, &m
 /// What Site Controls shows of the site: its settings, the ad blocker and the connection, read again.
 fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let s = shell.read(cx);
-    let url = s.store.tabs.get(tab_id).map(|t| t.url.clone());
-    let profile = profile(s, tab_id);
+    let site = site_of(s, tab_id);
     if let Some(live) = s.live(tab_id) {
         let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
         live.page().security_info(move |json| {
@@ -251,10 +252,7 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
             }
         });
     }
-    let (Some(url), Some(profile)) = (url, profile) else {
-        return;
-    };
-    let Some(origin) = origin_of(&url) else {
+    let Some((profile, origin)) = site else {
         return;
     };
     read_settings(shell, tab_id, &profile, &origin, cx);
@@ -298,13 +296,7 @@ fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &st
 /// A permission chosen (setPermission): written for the site, read back; Sound mutes or unmutes the tab too.
 pub fn set_permission(shell: &Entity<Shell>, tab_id: &str, kind: &str, value: &str, cx: &mut App) {
     let s = shell.read(cx);
-    let (Some(url), Some(profile)) = (
-        s.store.tabs.get(tab_id).map(|t| t.url.clone()),
-        profile(s, tab_id),
-    ) else {
-        return;
-    };
-    let Some(origin) = origin_of(&url) else {
+    let Some((profile, origin)) = site_of(s, tab_id) else {
         return;
     };
     if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT {
@@ -379,13 +371,7 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
 /// page loads again.
 pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut App) {
     let s = shell.read(cx);
-    let (Some(url), Some(profile)) = (
-        s.store.tabs.get(tab_id).map(|t| t.url.clone()),
-        profile(s, tab_id),
-    ) else {
-        return;
-    };
-    let Some(origin) = origin_of(&url) else {
+    let Some((profile, origin)) = site_of(s, tab_id) else {
         return;
     };
     let host = model::host_of(Some(&origin));
@@ -399,12 +385,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT || profile.starts_with("incognito") {
         let (to, answer) = futures::channel::oneshot::channel();
         if let Some(live) = s.live(tab_id) {
-            live.page().clear_site_data(move |a| {
-                let _ = to.send(
-                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
-                        .unwrap_or(Value::Null),
-                );
-            });
+            live.page().clear_site_data(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a.unwrap_or(Value::Null)));
@@ -434,7 +415,7 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
     let Some(tab) = s.store.tabs.get(tab_id) else {
         return;
     };
-    let (Some(origin), Some(profile)) = (origin_of(&tab.url), profile(s, tab_id)) else {
+    let Some((profile, origin)) = site_of(s, tab_id) else {
         return;
     };
     let window = tab.window_id.clone();
@@ -452,31 +433,10 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         let (to, answer) = futures::channel::oneshot::channel();
         let (shell, id) = (shell.clone(), tab_id.to_owned());
         if let Some(live) = s.live(tab_id) {
-            live.page().clear_site_data_and_cache(move |a| {
-                let _ = to.send(
-                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
-                        .unwrap_or(Value::Null),
-                );
-            });
+            live.page().clear_site_data_and_cache(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
-            let (done, title, message) = model::clear_cache_toast(&host, &a.unwrap_or(Value::Null));
-            show(
-                cx,
-                &window,
-                Toast::new(
-                    if done {
-                        "trash"
-                    } else {
-                        "exclamationmark.triangle"
-                    },
-                    title,
-                )
-                .message(message),
-            );
-            if done {
-                shell.read(cx).tab_command(&id, "reload");
-            }
+            cache_cleared(&shell, &id, &window, &host, &a.unwrap_or(Value::Null), cx);
         });
         return;
     }
@@ -498,33 +458,43 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
                 if let Some(fields) = answer.as_object_mut() {
                     fields.insert("cache".to_owned(), json!(cache_done == Some(true)));
                 }
-                let (done, title, message) = model::clear_cache_toast(&host, &answer);
-                let icon = if done {
-                    "trash"
-                } else {
-                    "exclamationmark.triangle"
-                };
-                show(cx, &window, Toast::new(icon, title).message(message));
-                if done {
-                    shell2.read(cx).tab_command(&id, "reload");
-                }
+                cache_cleared(&shell2, &id, &window, &host, &answer, cx);
             });
         },
     );
 }
 
-/// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs.
-pub fn copy_text(text: &str, cx: &mut App) {
-    if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
-        use std::io::Write;
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .and_then(|mut f| writeln!(f, "text\t{text}"));
-        return;
+/// The engine's JSON answer, sent on: null when there's none or it doesn't parse.
+fn json_reply(
+    to: futures::channel::oneshot::Sender<Value>,
+) -> impl FnOnce(Option<String>) + 'static {
+    move |a| {
+        let _ = to.send(
+            a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                .unwrap_or(Value::Null),
+        );
     }
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// Clear Cookies and Cache's toast for the answer, and the page loaded again when it worked.
+fn cache_cleared(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    window: &str,
+    host: &str,
+    answer: &Value,
+    cx: &mut App,
+) {
+    let (done, title, message) = model::clear_cache_toast(host, answer);
+    let icon = if done {
+        "trash"
+    } else {
+        "exclamationmark.triangle"
+    };
+    show(cx, window, Toast::new(icon, title).message(message));
+    if done {
+        shell.read(cx).tab_command(tab_id, "reload");
+    }
 }
 
 /// Redraws after `ms`, promoting what has waited (a selection) on the way.

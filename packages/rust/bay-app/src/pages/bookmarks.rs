@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
-    list_ids, path_label, select,
+    Drop, DropOver, FolderRow, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for,
+    folder_rows, list_ids, path_label, select,
 };
 use bay_runtime::history_page::host_label;
 use bay_runtime::open::{
@@ -20,7 +20,7 @@ use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use super::{
@@ -451,15 +451,7 @@ impl BookmarksPage {
 impl Render for BookmarksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        super::style_search(&self.search, &theme, cx);
         let form = form_colors(theme.dark);
         let query = self.search.read(cx).text().to_owned();
         let searching = !query.trim().is_empty();
@@ -589,14 +581,7 @@ impl Render for BookmarksPage {
             ]
         } else {
             vec![
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(format!(
-                        "{} selected",
-                        self.selected.len()
-                    )))
-                    .into_any_element(),
+                super::selected_count(&theme, self.selected.len()),
                 button("bookmarks-delete", "Delete", true, &theme)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let picked = this.selected.clone();
@@ -622,87 +607,22 @@ impl Render for BookmarksPage {
         let tree_rows = tree.into_iter().map(|row| {
             let selected = !searching && self.folder.as_deref() == Some(row.id.as_str());
             let open = expanded.contains(&row.id);
-            let (text, icon) = if selected {
-                (
-                    gpui::Rgba::from(gpui::white()),
-                    gpui::Rgba::from(gpui::white()),
-                )
-            } else {
-                (color(&theme.text_primary), color(&theme.icon))
-            };
-            let id = row.id.clone();
-            div()
-                .id(SharedString::from(format!("tree-{}", row.id)))
-                .h(px(TREE_ROW))
-                .flex()
-                .items_center()
-                .pl(px(4. + row.depth as f32 * 16.))
-                .pr(px(8.))
-                .rounded(px(6.))
-                .when(selected, |d| d.bg(color(form.accent)))
-                .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
-                .when(into.as_deref() == Some(row.id.as_str()), |d| {
-                    d.bg(color(&format!("{}40", form.accent)))
-                })
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| this.open_folder_view(&id, cx)
-                }))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("tree-chevron-{}", row.id)))
-                        .w(px(16.))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(row.has_children, |d| {
-                            d.child(
-                                Icon::new(if open {
-                                    "chevron.down"
-                                } else {
-                                    "chevron.right"
-                                })
-                                .size(9.)
-                                .weight(600)
-                                .color(if selected {
-                                    color("#FFFFFFCC")
-                                } else {
-                                    color(&theme.text_secondary)
-                                }),
-                            )
-                            .on_click(cx.listener({
-                                let id = id.clone();
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(expanded) = &mut this.expanded
-                                        && !expanded.remove(&id)
-                                    {
-                                        expanded.insert(id.clone());
-                                    }
-                                    cx.notify();
-                                }
-                            }))
-                        }),
-                )
-                .child(
-                    div()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new("folder").size(13.).color(icon)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ml(px(6.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(text)
-                        .child(SharedString::from(row.title)),
-                )
+            let drop_into = into.as_deref() == Some(row.id.as_str());
+            folder_tree_row(
+                &theme,
+                row,
+                ("tree", TREE_ROW),
+                (selected, open, drop_into),
+                |this: &mut Self, id, cx| this.open_folder_view(id, cx),
+                |this, id| {
+                    if let Some(expanded) = &mut this.expanded
+                        && !expanded.remove(id)
+                    {
+                        expanded.insert(id.to_owned());
+                    }
+                },
+                cx,
+            )
         });
         let tree_panel = div()
             .id("bookmarks-tree")
@@ -906,6 +826,91 @@ impl Render for BookmarksPage {
     }
 }
 
+/// A folder in a bookmarks tree (the page's and the dialog's): `choose` picks it, `toggle` opens or closes it.
+pub(super) fn folder_tree_row<T: 'static>(
+    theme: &Theme,
+    row: FolderRow,
+    (prefix, height): (&str, f32),
+    (selected, open, drop_into): (bool, bool, bool),
+    choose: fn(&mut T, &str, &mut Context<T>),
+    toggle: fn(&mut T, &str),
+    cx: &Context<T>,
+) -> gpui::Stateful<gpui::Div> {
+    let form = form_colors(theme.dark);
+    let (text, icon) = if selected {
+        (
+            gpui::Rgba::from(gpui::white()),
+            gpui::Rgba::from(gpui::white()),
+        )
+    } else {
+        (color(&theme.text_primary), color(&theme.icon))
+    };
+    let id = row.id.clone();
+    div()
+        .id(SharedString::from(format!("{prefix}-{}", row.id)))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .pl(px(4. + row.depth as f32 * 16.))
+        .pr(px(8.))
+        .rounded(px(6.))
+        .when(selected, |d| d.bg(color(form.accent)))
+        .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
+        .when(drop_into, |d| d.bg(color(&format!("{}40", form.accent))))
+        .on_click(cx.listener({
+            let id = id.clone();
+            move |this, _, _, cx| choose(this, &id, cx)
+        }))
+        .child(
+            div()
+                .id(SharedString::from(format!("{prefix}-chevron-{}", row.id)))
+                .w(px(16.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(row.has_children, |d| {
+                    d.child(
+                        Icon::new(if open {
+                            "chevron.down"
+                        } else {
+                            "chevron.right"
+                        })
+                        .size(9.)
+                        .weight(600)
+                        .color(if selected {
+                            color("#FFFFFFCC")
+                        } else {
+                            color(&theme.text_secondary)
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        toggle(this, &id);
+                        cx.notify();
+                    }))
+                }),
+        )
+        .child(
+            div()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new("folder").size(13.).color(icon)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .ml(px(6.))
+                .truncate()
+                .text_size(px(13.))
+                .text_color(text)
+                .child(SharedString::from(row.title)),
+        )
+}
+
 /// What every row draws with and acts on.
 struct RowContext {
     this: Entity<BookmarksPage>,
@@ -946,12 +951,7 @@ fn bookmark_row(
             .into_any_element()
     } else {
         let url = url.unwrap_or_default();
-        match ctx.shell.update(cx, |shell, _| {
-            shell.engine.favicon(&ctx.profile, url, favicon)
-        }) {
-            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => crate::pages::favicon_fallback(url, theme),
-        }
+        super::page_favicon(&ctx.shell, &ctx.profile, url, favicon, theme, cx)
     };
     let bg = if selected {
         Some(color(&format!(

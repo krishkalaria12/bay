@@ -31,10 +31,11 @@ use crate::app::{Shell, update_store};
 mod menu;
 mod view;
 
-pub use view::tab_icon;
+pub use menu::{MenuList, menu_rows};
+pub use view::{footer_group, tab_icon};
 
 use menu::Side;
-use view::{PaletteSurface, footer_button, footer_group, keycaps, section_title, site_icon};
+use view::{PaletteSurface, footer_button, keycaps, section_title, site_icon};
 
 actions!(
     command_bar,
@@ -88,12 +89,12 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", Previous, c),
         KeyBinding::new("backspace", LeaveScope, c),
         KeyBinding::new("shift-backspace", Forget, c),
+        KeyBinding::new("ctrl-enter", OpenDotCom, c),
     ];
     if macos {
         keys.extend([
             KeyBinding::new("cmd-enter", OpenNewTab, c),
             KeyBinding::new("cmd-shift-enter", ForceSearch, c),
-            KeyBinding::new("ctrl-enter", OpenDotCom, c),
             KeyBinding::new("ctrl-shift-enter", OpenDotComWindow, c),
             KeyBinding::new("cmd-k", RowMenu, c),
             KeyBinding::new("cmd-/", AppMenu, c),
@@ -102,7 +103,6 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         ]);
     } else {
         keys.extend([
-            KeyBinding::new("ctrl-enter", OpenDotCom, c),
             KeyBinding::new("ctrl-shift-enter", ForceSearch, c),
             KeyBinding::new("ctrl-k", RowMenu, c),
             KeyBinding::new("ctrl-/", AppMenu, c),
@@ -614,25 +614,15 @@ impl CommandBar {
         let Some(row) = self.current_row() else {
             return;
         };
-        let host = self
-            .selected
-            .and_then(|i| self.hosts.get(i).cloned().flatten());
-        let primary = match &row {
-            Suggestion::Page {
-                tab_id: Some(_), ..
-            } => "Switch to Tab".to_owned(),
-            Suggestion::Page {
-                cleaned_id: Some(_),
-                ..
-            } => "Restore Tab".to_owned(),
-            Suggestion::Calc { .. } => "Copy Answer".to_owned(),
-            Suggestion::Emoji { .. } => "Copy Emoji".to_owned(),
-            _ => match self.action_of(&row) {
-                Some(action) => action.title.clone(),
-                None if self.new_tab => "Open in New Tab".to_owned(),
-                None => "Open".to_owned(),
+        let host = self.selected_host();
+        let primary = self.submit_label(
+            Some(&row),
+            if self.new_tab {
+                "Open in New Tab"
+            } else {
+                "Open"
             },
-        };
+        );
         let icon = match (&row, self.action_of(&row)) {
             (_, Some(action)) => action.icon.clone(),
             (Suggestion::Emoji { .. }, _) => "doc.on.doc".to_owned(),
@@ -679,7 +669,7 @@ impl CommandBar {
         // An emoji's menu is titled with the emoji itself (CommandBar.tsx openRowMenu).
         let title = match &row {
             Suggestion::Emoji { value, .. } => value.clone(),
-            _ => labels(&row).0,
+            _ => title_of(&row),
         };
         self.open_menu(Side::Right, title, actions, Some(row), window, cx);
     }
@@ -727,8 +717,7 @@ impl CommandBar {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if side == Side::Left {
-            let w = self.window_id.clone();
-            update_store(&self.shell, cx, |b| b.close_panel(&w));
+            self.close_panel(cx);
             match id {
                 "changelog" => {
                     if let Some(url) = changelog_url() {
@@ -787,9 +776,7 @@ impl CommandBar {
     }
 
     fn on_forget(&mut self, _: &Forget, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self
-            .selected
-            .and_then(|i| self.hosts.get(i).cloned().flatten());
+        let host = self.selected_host();
         let can = !self.edited || self.selected.is_some_and(|i| i > 0);
         if let Some(row) = self
             .current_row()
@@ -850,19 +837,10 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// ⇧⌘C: the page's link from its own actions, else the selected row's (⌥ for Markdown on the page).
-    fn copy_link(&mut self, _: &CopyLink, _: &mut Window, cx: &mut Context<Self>) {
+    /// ⇧⌘C: the page's link from its own actions (`page_action`, ⌥ for Markdown), else the selected row's.
+    fn copy_link(&mut self, page_action: &str, cx: &mut Context<Self>) {
         if self.page_context {
-            return self.run_action("copyUrl", cx);
-        }
-        if let Some(url) = self.current_row().as_ref().and_then(row_url) {
-            crate::site::copy_text(&url, cx);
-        }
-    }
-
-    fn copy_markdown_link(&mut self, _: &CopyMarkdownLink, _: &mut Window, cx: &mut Context<Self>) {
-        if self.page_context {
-            self.run_action("copyUrlAsMarkdown", cx);
+            self.run_action(page_action, cx);
         } else if let Some(url) = self.current_row().as_ref().and_then(row_url) {
             crate::site::copy_text(&url, cx);
         }
@@ -874,8 +852,7 @@ impl CommandBar {
         if self.scope.is_some() {
             return self.leave_scope(false, cx);
         }
-        let w = self.window_id.clone();
-        update_store(&self.shell, cx, |b| b.close_panel(&w));
+        self.close_panel(cx);
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1011,11 +988,7 @@ impl CommandBar {
         if let Some(Suggestion::Search { query, .. }) = &current
             && self.scope.is_none()
         {
-            let url = format!(
-                "https://duckduckgo.com/?q={}",
-                urlencoding(&format!("\\{}", query.trim()))
-            );
-            return self.go(&url, Disposition::Current, false, cx);
+            return self.go(&top_result_url(query), Disposition::Current, false, cx);
         }
         self.choose(current, Disposition::NewWindow, false, window, cx);
     }
@@ -1121,8 +1094,7 @@ impl CommandBar {
             if text.trim().is_empty()
                 || (!self.edited && Some(&text) == self.current_url(cx).as_ref())
             {
-                let w = self.window_id.clone();
-                return update_store(&self.shell, cx, |b| b.close_panel(&w));
+                return self.close_panel(cx);
             }
             return self.go(
                 &resolve_input(&text, &engine.url),
@@ -1347,7 +1319,7 @@ impl CommandBar {
         let selected = self.selected == Some(i);
         let colors = self.scope_colors().filter(|_| selected);
         let tint = colors.map(|c| c.1);
-        let (title, _) = labels(s);
+        let title = title_of(s);
         let action = self.action_of(s);
         let switches = matches!(
             s,
@@ -1457,8 +1429,7 @@ impl CommandBar {
             _ => title.clone(),
         };
         let bar = cx.entity();
-        let hover = cx.entity();
-        let menu_bar = cx.entity();
+        let (hover, menu_bar) = (bar.clone(), bar.clone());
         let row = s.clone();
         let height = if matches!(s, Suggestion::Calc { .. }) {
             CALCULATION_ROW_HEIGHT
@@ -1626,9 +1597,9 @@ impl CommandBar {
             .into_any_element()
     }
 
-    /// What ↩ does to the selected row, on the footer's first button.
-    fn submit_label(&self) -> String {
-        match self.current_row() {
+    /// What ↩ does to a row, on the footer's first button and atop its menu; `open` for a plain one.
+    fn submit_label(&self, row: Option<&Suggestion>, open: &str) -> String {
+        match row {
             Some(Suggestion::Page {
                 tab_id: Some(_), ..
             }) => "Switch to Tab".to_owned(),
@@ -1639,9 +1610,9 @@ impl CommandBar {
             Some(Suggestion::Calc { .. }) => "Copy Answer".to_owned(),
             Some(Suggestion::Emoji { .. }) => "Copy Emoji".to_owned(),
             Some(row) => self
-                .action_of(&row)
-                .map_or_else(|| "Open".to_owned(), |a| a.title.clone()),
-            None => "Open".to_owned(),
+                .action_of(row)
+                .map_or_else(|| open.to_owned(), |a| a.title.clone()),
+            None => open.to_owned(),
         }
     }
 
@@ -1651,19 +1622,29 @@ impl CommandBar {
             Some(Suggestion::Search { query, .. })
                 if self.scope.is_none() && !query.trim().is_empty() =>
             {
-                Some(format!(
-                    "https://duckduckgo.com/?q={}",
-                    urlencoding(&format!("\\{}", query.trim()))
-                ))
+                Some(top_result_url(&query))
             }
             _ => None,
         }
     }
 
-    fn dismiss_click(&mut self, cx: &mut Context<Self>) {
+    fn close_panel(&self, cx: &mut Context<Self>) {
         let w = self.window_id.clone();
         update_store(&self.shell, cx, |b| b.close_panel(&w));
     }
+
+    /// The selected row's frequent site, when it's one.
+    fn selected_host(&self) -> Option<String> {
+        self.selected
+            .and_then(|i| self.hosts.get(i).cloned().flatten())
+    }
+}
+
+fn top_result_url(query: &str) -> String {
+    format!(
+        "https://duckduckgo.com/?q={}",
+        urlencoding(&format!("\\{}", query.trim()))
+    )
 }
 
 impl Focusable for CommandBar {
@@ -1674,24 +1655,7 @@ impl Focusable for CommandBar {
 
 impl Render for CommandBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = {
-            let shell = self.shell.read(cx);
-            let dark = matches!(
-                window.appearance(),
-                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-            );
-            let look = bay_theme::LookInputs {
-                contrast: crate::a11y::increase_contrast(),
-                app_dark: dark,
-                ..Default::default()
-            };
-            bay_theme::theme_for_rc(&bay_theme::theme_key(
-                &shell.store,
-                Some(&self.window_id),
-                None,
-                &look,
-            ))
-        };
+        let theme = crate::pages::page_theme(&self.shell, &self.window_id, window, cx);
         self.theme_placeholder.clone_from(&theme.placeholder);
         let placeholder = color(&theme.placeholder);
         let scope_name = self.scope.as_ref().map(|s| s.name.clone());
@@ -1778,7 +1742,7 @@ impl Render for CommandBar {
                     .child(self.field.clone()),
             );
 
-        let label = self.submit_label();
+        let label = self.submit_label(self.current_row().as_ref(), "Open");
         let top_result = self.top_result();
         let footer = div()
             .h(px(PALETTE_FOOTER_HEIGHT))
@@ -1871,8 +1835,10 @@ impl Render for CommandBar {
             .on_action(cx.listener(Self::row_menu))
             .on_action(cx.listener(Self::app_menu))
             .on_action(cx.listener(Self::on_forget))
-            .on_action(cx.listener(Self::copy_link))
-            .on_action(cx.listener(Self::copy_markdown_link))
+            .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link("copyUrl", cx)))
+            .on_action(cx.listener(|this, _: &CopyMarkdownLink, _, cx| {
+                this.copy_link("copyUrlAsMarkdown", cx)
+            }))
             .occlude()
             .on_click(|_, _, cx| cx.stop_propagation())
             .role(Role::Dialog)
@@ -1933,7 +1899,7 @@ impl Render for CommandBar {
                         .bottom_0()
                         .occlude()
                         .aria_label("Dismiss search")
-                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_click(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
                 )
                 .child(palette),
         )
@@ -1941,49 +1907,17 @@ impl Render for CommandBar {
     }
 }
 
-/// A row's title and what's beside it (SuggestionRow.tsx labels).
-fn labels(s: &Suggestion) -> (String, Option<String>) {
+/// A row's title (SuggestionRow.tsx labels).
+fn title_of(s: &Suggestion) -> String {
     match s {
-        Suggestion::Page {
-            url,
-            title,
-            tab_id,
-            cleaned_id,
-            ..
-        } => {
-            let name = if title.is_empty() {
-                display_url(url)
-            } else {
-                title.clone()
-            };
-            if tab_id.is_some() {
-                (name, Some("Switch to Tab".to_owned()))
-            } else if cleaned_id.is_some() {
-                (name, Some("Restore Tab".to_owned()))
-            } else if title.is_empty() {
-                (name, None)
-            } else {
-                (name, Some(display_url(url)))
-            }
-        }
-        Suggestion::Search {
-            query,
-            engine,
-            suggested,
-            ..
-        } => (
-            query.clone(),
-            (!suggested).then(|| format!("Search {engine}")),
-        ),
-        Suggestion::Calc {
-            value, expression, ..
-        } => (value.clone(), Some(expression.clone())),
-        Suggestion::Emoji { name, .. } => (name.clone(), None),
-        Suggestion::Create { title, .. } => (title.clone(), None),
-        Suggestion::Scope { scope } => (format!("Search {}", scope.name), Some("⇥".to_owned())),
-        Suggestion::Result { title, detail, .. } => {
-            (title.clone(), (!detail.is_empty()).then(|| detail.clone()))
-        }
+        Suggestion::Page { url, title, .. } if title.is_empty() => display_url(url),
+        Suggestion::Page { title, .. }
+        | Suggestion::Create { title, .. }
+        | Suggestion::Result { title, .. } => title.clone(),
+        Suggestion::Search { query, .. } => query.clone(),
+        Suggestion::Calc { value, .. } => value.clone(),
+        Suggestion::Emoji { name, .. } => name.clone(),
+        Suggestion::Scope { scope } => format!("Search {}", scope.name),
     }
 }
 
