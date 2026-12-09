@@ -13,6 +13,7 @@ use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
+use crate::settings::focus_ring::Focus;
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
@@ -77,7 +78,7 @@ pub(super) fn spaces(
         .to_owned();
     let picker = {
         let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
-        crate::settings::controls::pop_up("default-space", &default_name, 160., theme)
+        crate::settings::controls::pop_up("default-space", &default_name, 160., true, theme)
             .on_click(move |_, window, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
@@ -117,10 +118,7 @@ pub(super) fn spaces(
             );
             let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                .focus_ring(theme.dark)
                 .relative()
                 .top(px(offset))
                 .child(crate::settings::controls::probe(format!("space-row-{id}")))
@@ -275,7 +273,7 @@ pub(super) fn spaces(
             .into_any_element(),
         section_header(theme, "New windows open with", None),
         group(theme, vec![row(theme, "Default space", Some("Used for new windows."), Some(picker))]),
-        super::parts::header_with_action(
+        super::kit::header_with_action(
             theme,
             "Spaces",
             Some(crate::tokens::hint(
@@ -334,10 +332,7 @@ pub(super) fn space_details(
             let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());
             div()
                 .id(SharedString::from(format!("swatch-{id}")))
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                .focus_ring(theme.dark)
                 .size(px(20.))
                 .rounded(px(10.))
                 .p(px(2.))
@@ -412,10 +407,7 @@ pub(super) fn space_details(
             .child(
                 div()
                     .id("space-detail-icon")
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                    .focus_ring(theme.dark)
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();

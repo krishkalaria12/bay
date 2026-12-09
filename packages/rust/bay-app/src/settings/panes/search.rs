@@ -82,7 +82,7 @@ pub(super) fn search(
                 e.url.clone(),
             );
             controls = controls.child(
-                super::parts::icon_button(
+                super::kit::icon_button(
                     format!("engine-edit-{}", e.id),
                     "pencil",
                     "Edit",
@@ -293,7 +293,7 @@ pub(super) fn search(
             Some("Used by the command bar and the New Tab page."),
         ),
         group(theme, built_in),
-        super::parts::header_with_action(
+        super::kit::header_with_action(
             theme,
             "Other search engines",
             Some(if ddg {

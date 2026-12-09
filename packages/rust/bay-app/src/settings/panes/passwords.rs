@@ -249,22 +249,34 @@ pub(super) fn pane(
     };
     let import = {
         let p = profile.clone();
-        kit::button("import-passwords", "Import CSV…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)))
-            .into_any_element()
+        kit::button(
+            "import-passwords",
+            "Import CSV…",
+            Kind::Default,
+            true,
+            theme,
+        )
+        .on_click(cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)))
+        .into_any_element()
     };
     let export = {
         let p = profile.clone();
-        kit::button("export-passwords", "Export CSV…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)))
-            .into_any_element()
+        kit::button(
+            "export-passwords",
+            "Export CSV…",
+            Kind::Default,
+            true,
+            theme,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)))
+        .into_any_element()
     };
     let export_to_passwords = {
         let profile = profile.clone();
         kit::button(
             "export-to-passwords",
             "Export to Passwords…",
-            Kind::Plain,
+            Kind::Default,
             true,
             theme,
         )
@@ -364,7 +376,7 @@ pub(super) fn pane(
     let search = view
         .data
         .password_search
-        .get_or_insert_with(|| kit::new_field("Search", "", cx))
+        .get_or_insert_with(|| kit::text_field("Search", "", cx))
         .clone();
     let query = search.read(cx).text().to_owned();
     let loaded = view.data.logins.value.clone();
@@ -424,7 +436,7 @@ pub(super) fn pane(
                     let remove = kit::button(
                         SharedString::from(format!("never-{origin}")),
                         "Remove",
-                        Kind::Plain,
+                        Kind::Default,
                         true,
                         theme,
                     )
@@ -582,6 +594,7 @@ pub(super) fn sheet(
         "password-eye",
         if revealed { "eye.slash" } else { "eye" },
         if revealed { "Hide" } else { "Show" },
+        false,
         theme,
     )
     .on_click(cx.listener(|this, _, _, cx| {
@@ -589,7 +602,7 @@ pub(super) fn sheet(
         cx.notify();
     }));
     let username_control = match &editing {
-        Some((field, _)) => kit::field(field, Some(220.), theme),
+        Some((field, _)) => crate::settings::controls::field_box(theme, field, Some(220.)),
         None => {
             let u = login.username.clone();
             div()
@@ -598,7 +611,7 @@ pub(super) fn sheet(
                 .gap(px(4.))
                 .child(text(&login.username, false))
                 .child(
-                    kit::icon_button("copy-username", "doc.on.doc", "Copy Username", theme)
+                    kit::icon_button("copy-username", "doc.on.doc", "Copy Username", false, theme)
                         .on_click(move |_, _, cx| bay_widgets::copy_text(&u, cx)),
                 )
                 .into_any_element()
@@ -607,7 +620,7 @@ pub(super) fn sheet(
     let password_control = match &editing {
         Some((_, field)) => {
             field.update(cx, |field, cx| field.set_masked(!revealed, cx));
-            kit::field(field, Some(220.), theme)
+            crate::settings::controls::field_box(theme, field, Some(220.))
         }
         None => {
             let shown = match &password {
@@ -624,12 +637,18 @@ pub(super) fn sheet(
                 .child(eye)
                 .when(editing.is_none(), |d| {
                     d.child(
-                        kit::icon_button("copy-password", "doc.on.doc", "Copy Password", theme)
-                            .on_click(move |_, _, cx| {
-                                if !copy.is_empty() {
-                                    bay_widgets::copy_text(&copy, cx)
-                                }
-                            }),
+                        kit::icon_button(
+                            "copy-password",
+                            "doc.on.doc",
+                            "Copy Password",
+                            false,
+                            theme,
+                        )
+                        .on_click(move |_, _, cx| {
+                            if !copy.is_empty() {
+                                bay_widgets::copy_text(&copy, cx)
+                            }
+                        }),
                     )
                 })
                 .into_any_element()
@@ -637,7 +656,7 @@ pub(super) fn sheet(
     };
     let right = if editing.is_some() {
         vec![
-            kit::button("password-cancel", "Cancel", Kind::Plain, true, theme)
+            kit::button("password-cancel", "Cancel", Kind::Default, true, theme)
                 .on_click(cx.listener(|this, _, _, cx| {
                     with_sheet(this, |s| s.editing = None);
                     cx.notify();
@@ -657,7 +676,7 @@ pub(super) fn sheet(
         ]
     } else {
         vec![
-            kit::button("password-edit", "Edit", Kind::Plain, true, theme)
+            kit::button("password-edit", "Edit", Kind::Default, true, theme)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let Some(Sheet::Password(s)) = this.data.sheet.as_ref() else {
                         return;
@@ -666,7 +685,10 @@ pub(super) fn sheet(
                         s.login.username.clone(),
                         s.password.clone().unwrap_or_default(),
                     );
-                    let fields = (kit::new_field("", &user, cx), kit::new_field("", &pass, cx));
+                    let fields = (
+                        kit::text_field("", &user, cx),
+                        kit::text_field("", &pass, cx),
+                    );
                     with_sheet(this, |s| s.editing = Some(fields));
                     cx.notify();
                 }))
@@ -683,7 +705,7 @@ pub(super) fn sheet(
             .child(
                 div()
                     .flex_1()
-                    .child(kit::sheet_title(&host_label(&login.origin))),
+                    .child(kit::sheet_title(host_label(&login.origin))),
             )
             .into_any_element(),
         div()

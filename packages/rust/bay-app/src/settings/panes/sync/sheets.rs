@@ -1,6 +1,7 @@
 //! Sync's recovery, connection and stop sheets.
 
 use super::*;
+use crate::settings::focus_ring::toggled;
 use gpui::App;
 
 /// The sheet the pane has open, if any.
@@ -53,68 +54,16 @@ pub(in crate::settings::panes) fn sync_sheet(
             )
         }
     };
-    Some(sheet_frame(id, width, theme, body, cx))
-}
-
-/// The sheet's frame: the dimmed window behind (a click on which closes it) and the panel.
-fn sheet_frame(
-    id: &'static str,
-    width: f32,
-    theme: &Theme,
-    body: Vec<AnyElement>,
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
-    let panel = probe::track(
+    let panel = kit::sheet_panel(id, id, width, theme, body)
+        .line_height(gpui::relative(1.2))
+        .whitespace_normal();
+    Some(kit::sheet_over(
         id,
-        div()
-            .id(SharedString::from(format!("{id}-panel")))
-            .w(px(width))
-            .max_h(gpui::relative(0.9))
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                offset: gpui::point(px(0.), px(12.)),
-                blur_radius: px(30.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .line_height(gpui::relative(1.2))
-            .text_color(color(&theme.text_primary))
-            .whitespace_normal()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .children(body),
-    );
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-backdrop")))
-                .absolute()
-                .inset_0()
-                .bg(color(if theme.dark {
-                    "rgba(0,0,0,0.35)"
-                } else {
-                    "rgba(0,0,0,0.15)"
-                }))
-                .on_click(cx.listener(|view, _, _, cx| close(view, cx))),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(panel),
-        )
-        .into_any_element()
+        theme,
+        probe::track(id, panel),
+        close,
+        cx,
+    ))
 }
 
 fn kit_sheet(
@@ -203,7 +152,7 @@ fn kit_sheet(
         });
     let more = probe::track(
         "sync-kit-more",
-        kit::button("sync-kit-more", "Other Options", Kind::Plain, true, theme),
+        kit::button("sync-kit-more", "Other Options", Kind::Default, true, theme),
     )
     .on_click(cx.listener(|_, _, window, cx| {
         let items = [
@@ -250,7 +199,7 @@ fn kit_sheet(
                 sheet_button(
                     "sync-kit-close",
                     "Close",
-                    Kind::Plain,
+                    Kind::Default,
                     true,
                     theme,
                     cx,
@@ -418,7 +367,7 @@ fn phrase_sheet(
                 sheet_button(
                     "sync-phrase-cancel",
                     "Cancel",
-                    Kind::Plain,
+                    Kind::Default,
                     true,
                     theme,
                     cx,
@@ -508,7 +457,7 @@ fn connect_sheet(
             sheet_button(
                 "sync-connect-words",
                 if shown { "Hide Words" } else { "Show Words" },
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
                 cx,
@@ -536,7 +485,7 @@ fn connect_sheet(
             sheet_button(
                 "sync-connect-copy",
                 "Copy Words",
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
                 cx,
@@ -634,7 +583,7 @@ fn phone_sheet(
                 sheet_button(
                     "sync-phone-cancel",
                     "Cancel",
-                    Kind::Plain,
+                    Kind::Default,
                     true,
                     theme,
                     cx,
@@ -718,7 +667,7 @@ fn phone_sheet(
             sheet_button(
                 "sync-phone-cancel",
                 "Cancel",
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
                 cx,
@@ -796,7 +745,7 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
             vec![sheet_button(
                 "sync-stop-kit",
                 "Save Recovery Kit",
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
                 cx,
@@ -806,7 +755,7 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
                 sheet_button(
                     "sync-stop-cancel",
                     "Cancel",
-                    Kind::Plain,
+                    Kind::Default,
                     true,
                     theme,
                     cx,
@@ -856,11 +805,7 @@ fn delete_sheet(
         .items_center()
         .gap(px(7.))
         .role(gpui::Role::CheckBox)
-        .aria_toggled(if understood {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_toggled(toggled(understood))
         .on_click(cx.listener(|view, _, _, cx| {
             if let Some(SyncSheet::Delete { understood, .. }) = view.pane_state.sync_sheet.as_mut()
             {
@@ -907,7 +852,7 @@ fn delete_sheet(
                 sheet_button(
                     "sync-delete-keep",
                     "Keep Sync Data",
-                    Kind::Plain,
+                    Kind::Default,
                     !busy,
                     theme,
                     cx,

@@ -6,7 +6,7 @@ use bay_theme::Theme;
 use gpui::{AnyElement, Context, IntoElement, StatefulInteractiveElement, prelude::FluentBuilder};
 use serde_json::{Value, json};
 
-use super::parts::{self, Choice, push_button};
+use super::kit::{self, Choice, push_button};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, toggle};
 
@@ -21,7 +21,7 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
     }
     let ready = state.configured;
     let busy = state.session_in_progress || state.pending.as_ref().is_some_and(|p| p.ready);
-    let channel = parts::pop_up(
+    let channel = kit::pop_up(
         "update-channel",
         vec![
             Choice::Option("stable".into(), "Stable".into()),

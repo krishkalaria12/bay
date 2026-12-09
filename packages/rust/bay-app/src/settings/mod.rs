@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::app::Shell;
+use crate::settings::focus_ring::Focus;
 
 pub use panes::check_sync_sheet;
 pub use panes::open_sync_sheet;
@@ -675,110 +676,89 @@ impl SettingsWindow {
     }
 
     fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use panes::kit;
         let sheet = self.engine_sheet.as_ref()?;
         let title = match (&sheet.editing, sheet.preset) {
             (Some(_), _) => "Edit Search Engine",
             (None, true) => "Customize Search Shortcut",
             (None, false) => "Add Search Engine",
         };
-        let field = |label: &str, input: &Entity<TextInput>| {
+        let label = |text: &str| {
+            div()
+                .text_size(px(11.5))
+                .text_color(color(&theme.text_secondary))
+                .child(SharedString::from(text.to_owned()))
+        };
+        let field = |text: &str, input: &Entity<TextInput>| {
             div()
                 .mt(px(12.))
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .mb(px(5.))
-                        .text_size(px(11.5))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(label.to_owned())),
-                )
+                .child(label(text).mb(px(5.)))
                 .child(controls::field_box(theme, input, None))
+                .into_any_element()
         };
         let editing = sheet.editing.is_some();
-        let panel = div()
-            .id("engine-sheet")
-            .relative()
-            .child(controls::probe("sheet-search-engine"))
-            .w(px(440.))
-            .max_h(gpui::relative(0.9))
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow(controls::sheet_shadow(theme))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(field("Name", &sheet.name))
-            .child(field("Shortcut", &sheet.keyword))
-            .child(
+        let mut body = vec![
+            div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title).into_any_element(),
+            field("Name", &sheet.name),
+            field("Shortcut", &sheet.keyword),
+            label("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode.")
+                .mt(px(5.))
+                .into_any_element(),
+            field("URL with %s in place of the query", &sheet.url),
+        ];
+        if let Some(error) = sheet.error.clone() {
+            body.push(
                 div()
-                    .mt(px(5.))
-                    .text_size(px(11.5))
-                    .text_color(color(&theme.text_secondary))
-                    .child("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode."),
-            )
-            .child(field("URL with %s in place of the query", &sheet.url))
-            .when_some(sheet.error.clone(), |d, error| {
-                d.child(
-                    div()
-                        .mt(px(10.))
-                        .text_size(px(12.))
-                        .text_color(color("#FF453A"))
-                        .child(SharedString::from(error)),
-                )
-            })
-            .child(
-                div()
-                    .mt(px(18.))
-                    .flex()
-                    .gap(px(8.))
-                    .when(editing, |d| {
-                        d.child(
-                            controls::button("engine-delete", "Delete", controls::ButtonKind::Destructive, None, true, theme)
-                                .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        crate::settings::controls::push_button("engine-cancel", "Cancel", false, theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
-                    )
-                    .child(
-                        crate::settings::controls::push_button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
-                    ),
+                    .mt(px(10.))
+                    .text_size(px(12.))
+                    .text_color(color("#FF453A"))
+                    .child(SharedString::from(error))
+                    .into_any_element(),
             );
-        Some(
+        }
+        body.push(
             div()
-                .absolute()
-                .inset_0()
+                .mt(px(18.))
+                .flex()
+                .gap(px(8.))
+                .when(editing, |d| {
+                    d.child(
+                        kit::button(
+                            "engine-delete",
+                            "Delete",
+                            kit::Kind::Destructive,
+                            true,
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
+                    )
+                })
+                .child(div().flex_1())
                 .child(
-                    div()
-                        .id("engine-sheet-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(color(if theme.dark {
-                            "rgba(0,0,0,0.35)"
-                        } else {
-                            "rgba(0,0,0,0.15)"
-                        }))
+                    controls::push_button("engine-cancel", "Cancel", false, theme)
                         .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
                 )
                 .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(panel),
+                    controls::push_button(
+                        "engine-save",
+                        if editing { "Save" } else { "Add" },
+                        true,
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
                 )
                 .into_any_element(),
-        )
+        );
+        let panel = kit::sheet_panel("engine-sheet", "search-engine", 440., theme, body);
+        Some(kit::sheet_over(
+            "engine-sheet",
+            theme,
+            panel,
+            |this, _| this.engine_sheet = None,
+            cx,
+        ))
     }
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
@@ -1074,11 +1054,7 @@ impl SettingsWindow {
                 .justify_center()
                 .role(gpui::Role::Button)
                 .when(enabled, |d| {
-                    d.focusable()
-                        .tab_stop(true)
-                        .keyboard_click_on_key_down()
-                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-                        .active(|d| d.opacity(0.6))
+                    d.focus_ring(theme.dark).active(|d| d.opacity(0.6))
                 })
                 .child(
                     Icon::new(icon)

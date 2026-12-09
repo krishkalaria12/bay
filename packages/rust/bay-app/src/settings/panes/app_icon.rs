@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::settings::SettingsWindow;
 use crate::settings::controls::section_header;
+use crate::settings::focus_ring::{Focus, toggled};
 
 const DEFAULTS_KEY: &str = "NNAppIcon";
 /// The picture's side in a choice (APP_ICON_CHOICE_SIZE).
@@ -115,15 +116,8 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .gap(px(5.))
             .role(gpui::Role::RadioButton)
             .aria_label(*name)
-            .aria_toggled(if selected {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .focusable()
-            .tab_stop(true)
-            .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+            .aria_toggled(toggled(selected))
+            .focus_ring(theme.dark)
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
                 desktop::set_default_string(DEFAULTS_KEY, &id);

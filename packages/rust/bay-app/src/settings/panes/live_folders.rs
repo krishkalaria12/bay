@@ -11,7 +11,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::parts::{self, push_button, rich_row};
+use super::kit::{self, push_button, rich_row};
 use crate::live;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, section_header};
@@ -136,7 +136,7 @@ pub fn open_sheet(
     let fields: Vec<Entity<TextInput>> = field_specs(source)
         .into_iter()
         .map(|(label, placeholder, value)| {
-            let field = parts::text_field(placeholder, &value, cx);
+            let field = kit::text_field(placeholder, &value, cx);
             let secret = label.to_ascii_lowercase().contains("token")
                 || label.to_ascii_lowercase().contains("secret");
             field.update(cx, |field, cx| field.set_masked(secret, cx));
@@ -268,7 +268,7 @@ fn connect_field(theme: &Theme, label: &str, field: &Entity<TextInput>) -> AnyEl
                 .text_color(bay_widgets::color(&theme.text_primary))
                 .child(SharedString::from(label.to_owned())),
         )
-        .child(parts::field_box(theme, field))
+        .child(crate::settings::controls::field_box(theme, field, None))
         .into_any_element()
 }
 
@@ -297,7 +297,7 @@ pub(super) fn connect_sheet(
             .items_center()
             .gap(px(10.))
             .child(icon)
-            .child(parts::sheet_title(format!("Connect {}", info.name)))
+            .child(kit::sheet_title(format!("Connect {}", info.name)))
             .into_any_element(),
     ];
     let flow = live::with(|m| m.flow.clone())
@@ -446,7 +446,7 @@ pub(super) fn connect_sheet(
                 .into_any_element(),
         );
     }
-    Some(parts::sheet(
+    Some(kit::sheet(
         "live-connect-sheet",
         460.,
         theme,
@@ -542,7 +542,7 @@ pub(super) fn pane(
                 rich_row(
                     theme,
                     SharedString::from(f.name.clone()),
-                    Some(parts::description(theme, text, None)),
+                    Some(kit::description(theme, text, None)),
                     vec![
                         div()
                             .flex()
@@ -556,7 +556,7 @@ pub(super) fn pane(
                                     theme,
                                     move |_, cx| live::refresh_folder(&refresh_id, cx),
                                 ),
-                                parts::destructive_button(
+                                kit::destructive_button(
                                     SharedString::from(format!("live-delete-{}", f.id)),
                                     "Delete",
                                     theme,

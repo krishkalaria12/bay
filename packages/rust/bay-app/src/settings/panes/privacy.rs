@@ -22,6 +22,7 @@ use super::site_icon;
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, row, section_header, toggle};
+use crate::settings::focus_ring::{Focus, toggled};
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
 pub struct SiteSheet {
@@ -308,7 +309,7 @@ pub(super) fn pane(
         "Advanced Settings",
         Some("Block common components found across the web by using additional rules and filters."),
         Some(
-            kit::button("filter-lists", "Advanced…", Kind::Plain, ready, theme)
+            kit::button("filter-lists", "Advanced…", Kind::Default, ready, theme)
                 .when(ready, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| {
                         this.data.sheet = Some(Sheet::FilterLists);
@@ -374,8 +375,8 @@ fn own_filters(
     )
     .when(ready, |b| {
         b.on_click(cx.listener(|this, _, window, cx| {
-            let url = kit::new_field("https://example.com/filters.txt", "", cx);
-            let title = kit::new_field("My list", "", cx);
+            let url = kit::text_field("https://example.com/filters.txt", "", cx);
+            let title = kit::text_field("My list", "", cx);
             gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
             this.data.sheet = Some(Sheet::AddList(AddListSheet {
                 url,
@@ -402,6 +403,7 @@ fn own_filters(
                 SharedString::from(format!("own-remove-{id}")),
                 "trash",
                 "Remove",
+                false,
                 theme,
             )
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -443,7 +445,7 @@ fn own_filters(
                 .into_any_element(),
         );
     }
-    let edit = kit::button("my-filters", "Edit…", Kind::Plain, ready, theme)
+    let edit = kit::button("my-filters", "Edit…", Kind::Default, ready, theme)
         .when(ready, |b| {
             b.on_click(cx.listener(|this, _, window, cx| open_my_filters(this, window, cx)))
         })
@@ -487,7 +489,7 @@ fn host_section(
             let again = kit::button(
                 SharedString::from(format!("{command}-{host}")),
                 "Block Again",
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
             )
@@ -553,7 +555,7 @@ fn secure_dns(
         .map_or("", |(_, t, _)| t);
     let this = cx.entity().downgrade();
     let current = dns.templates.clone();
-    let mut control = crate::settings::controls::pop_up("secure-dns", shown, 190., theme);
+    let mut control = crate::settings::controls::pop_up("secure-dns", shown, 190., true, theme);
     if dns.managed {
         control = control.opacity(0.45);
     } else {
@@ -723,7 +725,7 @@ fn app_links(
                 let remove = kit::button(
                     SharedString::from(format!("app-{}|{}", a.origin, a.scheme)),
                     "Remove",
-                    Kind::Plain,
+                    Kind::Default,
                     true,
                     theme,
                 )
@@ -772,7 +774,7 @@ fn zoom_levels(
             let reset = kit::button(
                 SharedString::from(format!("zoom-{host}")),
                 "Reset",
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
             )
@@ -889,7 +891,7 @@ pub fn open_dns_sheet(
     } else {
         current
     };
-    let entry = kit::new_field(
+    let entry = kit::text_field(
         if nextdns {
             "abc123"
         } else {
@@ -913,7 +915,7 @@ fn open_my_filters(
     window: &mut gpui::Window,
     cx: &mut Context<SettingsWindow>,
 ) {
-    let input = kit::new_field("||ads.example.com^", "", cx);
+    let input = kit::text_field("||ads.example.com^", "", cx);
     input.update(cx, |field, cx| field.set_multiline(MY_FILTERS_ROWS, cx));
     cx.subscribe(&input, |view, _, _: &TextSubmitted, cx| {
         save_my_filters(view, cx)
@@ -1088,16 +1090,22 @@ fn my_filters_sheet(
             .items_center()
             .gap(px(8.))
             .child(
-                kit::button("my-filters-import", "Import…", Kind::Plain, loaded, theme)
+                kit::button("my-filters-import", "Import…", Kind::Default, loaded, theme)
                     .when(loaded, |b| {
                         b.on_click(cx.listener(|_, _, _, cx| import_my_filters(cx)))
                     }),
             )
             .child(
-                kit::button("my-filters-export", "Export…", Kind::Plain, has_text, theme)
-                    .when(has_text, |b| {
-                        b.on_click(cx.listener(|view, _, _, cx| export_my_filters(view, cx)))
-                    }),
+                kit::button(
+                    "my-filters-export",
+                    "Export…",
+                    Kind::Default,
+                    has_text,
+                    theme,
+                )
+                .when(has_text, |b| {
+                    b.on_click(cx.listener(|view, _, _, cx| export_my_filters(view, cx)))
+                }),
             )
             .child(
                 kit::note(&status, 11.5, &theme.text_tertiary)
@@ -1107,7 +1115,7 @@ fn my_filters_sheet(
             .child(kit::close_button(
                 "my-filters-cancel",
                 "Cancel",
-                Kind::Plain,
+                Kind::Default,
                 theme,
                 cx,
             ))
@@ -1160,15 +1168,8 @@ fn filter_lists_sheet(
                         .id(SharedString::from(format!("list-{id}")))
                         .role(gpui::Role::CheckBox)
                         .aria_label(SharedString::from(l.title.clone()))
-                        .aria_toggled(if on {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        })
-                        .focusable()
-                        .tab_stop(true)
-                        .keyboard_click_on_key_down()
-                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                        .aria_toggled(toggled(on))
+                        .focus_ring(theme.dark)
                         .flex()
                         .items_center()
                         .gap(px(7.))
@@ -1259,7 +1260,7 @@ fn site_sheet(
             let kind = r.kind;
             let options = model::SITE_VALUES
                 .iter()
-                .map(|(v, t)| ((*v).to_owned(), (*t).to_owned()))
+                .map(|(v, t)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
                 .collect();
             let this = cx.entity().downgrade();
             let control = kit::pop_up(
@@ -1267,6 +1268,7 @@ fn site_sheet(
                 options,
                 &r.chosen,
                 100.,
+                false,
                 theme,
                 move |value, cx| {
                     let args = json!({ "origin": o, "type": kind, "value": value });
@@ -1283,22 +1285,27 @@ fn site_sheet(
         .collect();
     let reset = {
         let (p, o) = (profile.clone(), origin.clone());
-        kit::button("site-reset", "Reset Permissions", Kind::Plain, true, theme).on_click(
-            cx.listener(move |this, _, _, cx| {
-                ask(
-                    this,
-                    "nn_site_settings_reset",
-                    &p,
-                    json!({ "origin": o }),
-                    cx,
-                    |this, _, cx| site_changed(this, cx),
-                );
-            }),
+        kit::button(
+            "site-reset",
+            "Reset Permissions",
+            Kind::Default,
+            true,
+            theme,
         )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            ask(
+                this,
+                "nn_site_settings_reset",
+                &p,
+                json!({ "origin": o }),
+                cx,
+                |this, _, cx| site_changed(this, cx),
+            );
+        }))
     };
     let clear = {
         let (p, o) = (profile.clone(), origin.clone());
-        kit::button("site-clear", "Clear Site Data", Kind::Plain, true, theme).on_click(
+        kit::button("site-clear", "Clear Site Data", Kind::Default, true, theme).on_click(
             cx.listener(move |this, _, _, cx| {
                 ask(
                     this,
@@ -1414,8 +1421,8 @@ fn add_list_sheet(
     let adding = sheet.adding;
     let body = vec![
         kit::sheet_title("Add Filter List"),
-        kit::labelled("Address", &sheet.url, theme),
-        kit::labelled("Name (optional)", &sheet.title, theme),
+        kit::labelled_field(theme, "Address", &sheet.url),
+        kit::labelled_field(theme, "Name (optional)", &sheet.title),
         kit::note(&line, 11.5, &ink)
             .mt(px(10.))
             .line_height(px(15.))
@@ -1423,7 +1430,7 @@ fn add_list_sheet(
         kit::buttons(
             Vec::new(),
             vec![
-                kit::close_button("add-list-cancel", "Cancel", Kind::Plain, theme, cx),
+                kit::close_button("add-list-cancel", "Cancel", Kind::Default, theme, cx),
                 kit::button(
                     "add-list-add",
                     if adding { "Adding…" } else { "Add" },
@@ -1466,14 +1473,14 @@ fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWind
         } else {
             "Custom DNS Provider"
         }),
-        kit::labelled(
+        kit::labelled_field(
+            theme,
             if sheet.nextdns {
                 "Configuration ID (from my.nextdns.io)"
             } else {
                 "DNS-over-HTTPS address"
             },
             &sheet.entry,
-            theme,
         ),
         div()
             .when_some(sheet.error.clone(), |d, e| {
@@ -1483,7 +1490,7 @@ fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWind
         kit::buttons(
             Vec::new(),
             vec![
-                kit::close_button("dns-cancel", "Cancel", Kind::Plain, theme, cx),
+                kit::close_button("dns-cancel", "Cancel", Kind::Default, theme, cx),
                 kit::button("dns-use", "Use", Kind::Primary, true, theme)
                     .on_click(cx.listener(|this, _, _, cx| use_dns(this, cx)))
                     .into_any_element(),

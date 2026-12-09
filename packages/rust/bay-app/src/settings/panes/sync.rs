@@ -100,7 +100,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         },
         "phrase" => SyncSheet::Phrase {
             input: {
-                let input = kit::new_field("Enter your 24-word recovery phrase", "", cx);
+                let input = kit::text_field("Enter your 24-word recovery phrase", "", cx);
                 input.update(cx, |field, cx| field.set_multiline(4, cx));
                 input
             },
@@ -112,7 +112,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
             words: None,
         },
         "addPhone" => SyncSheet::AddPhone {
-            input: kit::new_field("ABCD-EFGH", "", cx),
+            input: kit::text_field("ABCD-EFGH", "", cx),
             busy: false,
             error: None,
             digits: None,
@@ -384,7 +384,7 @@ fn off(
             .flex()
             .gap(px(12.))
             .child(
-                kit::button("sync-other", "Other Options", Kind::Plain, true, theme).on_click(
+                kit::button("sync-other", "Other Options", Kind::Default, true, theme).on_click(
                     cx.listener(move |_, _, window, cx| {
                         let items = [
                             MenuItem::action("new", "Set Up Without Another Device")
@@ -419,7 +419,7 @@ fn off(
         div()
             .flex()
             .gap(px(12.))
-            .child(phrase(Kind::Plain, !no_icloud))
+            .child(phrase(Kind::Default, !no_icloud))
             .child(
                 kit::button(
                     "sync-turn-on",
@@ -449,7 +449,7 @@ fn off(
             info,
             theme,
             Some(
-                kit::button("sync-folder", "Choose…", Kind::Plain, true, theme)
+                kit::button("sync-folder", "Choose…", Kind::Default, true, theme)
                     .on_click(cx.listener(|_, _, _, cx| choose_folder(cx)))
                     .into_any_element(),
             ),
@@ -463,7 +463,7 @@ fn off(
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
-            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Plain, true, theme).on_click(|_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); }).into_any_element()),
+            Some(kit::button("sync-icloud-settings", "Open iCloud Settings", Kind::Default, true, theme).on_click(|_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); }).into_any_element()),
         ));
     }
     let failure = view.pane_state.sync_failure.clone();
@@ -559,14 +559,14 @@ fn on(
         kit::button(
             "sync-connect",
             "Connect Another Device…",
-            Kind::Plain,
+            Kind::Default,
             true,
             theme,
         )
         .on_click(cx.listener(|view, _, _, cx| show(view, "connect", cx)))
     };
     let buttons = div().flex().gap(px(12.)).child(first).child(
-        kit::button("sync-advanced", "Advanced…", Kind::Plain, true, theme)
+        kit::button("sync-advanced", "Advanced…", Kind::Default, true, theme)
             .on_click(cx.listener(move |_, _, window, cx| advanced(exists, window, cx))),
     );
     let mut out = vec![
@@ -636,7 +636,7 @@ fn on(
                     kit::button(
                         "sync-add-phone",
                         "Add a Phone…",
-                        Kind::Plain,
+                        Kind::Default,
                         !relay_off,
                         theme,
                     )
@@ -748,7 +748,7 @@ fn on(
                 } else {
                     "Add to This Device"
                 },
-                Kind::Plain,
+                Kind::Default,
                 true,
                 theme,
             )

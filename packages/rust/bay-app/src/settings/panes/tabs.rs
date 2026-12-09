@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::focus_ring::toggled;
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
     ("12", "12 hours"),
@@ -280,7 +281,7 @@ pub(super) fn tabs(
                 })
                 .role(gpui::Role::CheckBox)
                 .aria_label("Clean up tabs I haven't used in:")
-                .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                .aria_toggled(toggled(on))
                 .focusable().tab_stop(true).keyboard_click_on_key_down()
                 .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
@@ -293,14 +294,14 @@ pub(super) fn tabs(
             let shell = shell.clone();
             let choices = CLEAN_UP_CHOICES
                 .iter()
-                .map(|(v, t)| super::parts::Choice::Option((*v).to_owned(), (*t).to_owned()))
+                .map(|(v, t)| super::kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
                 .collect();
-            let picker = super::parts::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
+            let picker = super::kit::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
                 if let Ok(n) = v.parse::<u32>() {
                     set_setting(&shell, "cleanUpInactiveTabsAfterHours", json!(n), cx);
                 }
             });
-            super::parts::rich_row(theme, check, None, vec![picker])
+            super::kit::rich_row(theme, check, None, vec![picker])
         }]),
     ]);
     out
@@ -373,11 +374,7 @@ fn layout_choice(
         .id(SharedString::from(format!("layout-{layout}")))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(title.to_owned()))
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_toggled(toggled(selected))
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()

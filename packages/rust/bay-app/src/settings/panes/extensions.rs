@@ -196,14 +196,20 @@ pub(super) fn pane(
     out.push(group(theme, rows));
     let store = {
         let shell = view.shell.clone();
-        kit::button("open-web-store", "Open Web Store", Kind::Plain, true, theme)
-            .on_click(move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx))
-            .into_any_element()
+        kit::button(
+            "open-web-store",
+            "Open Web Store",
+            Kind::Default,
+            true,
+            theme,
+        )
+        .on_click(move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx))
+        .into_any_element()
     };
     let field = match &view.data.extension_link {
         Some(field) => field.clone(),
         None => {
-            let field = kit::new_field("chromewebstore.google.com/detail/…", "", cx);
+            let field = kit::text_field("chromewebstore.google.com/detail/…", "", cx);
             cx.subscribe(&field, |view, field, _: &TextSubmitted, cx| {
                 let space = kit::shown_space(view, "extensions", cx);
                 let profile = data::profile_of(view, &space, cx);
@@ -224,19 +230,25 @@ pub(super) fn pane(
             div()
                 .w(px(210.))
                 .overflow_hidden()
-                .child(kit::field(&field, None, theme)),
+                .child(crate::settings::controls::field_box(theme, &field, None)),
         )
         .child(
-            kit::button("add-extension-link", "Add", Kind::Plain, can_add, theme)
+            kit::button("add-extension-link", "Add", Kind::Default, can_add, theme)
                 .when(can_add, |b| {
                     b.on_click(cx.listener(move |_, _, _, cx| add_link(&field, &to, cx)))
                 }),
         )
         .into_any_element();
     let to = profile.clone();
-    let unpacked = kit::button("load-unpacked", "Choose Folder…", Kind::Plain, true, theme)
-        .on_click(move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx))
-        .into_any_element();
+    let unpacked = kit::button(
+        "load-unpacked",
+        "Choose Folder…",
+        Kind::Default,
+        true,
+        theme,
+    )
+    .on_click(move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx))
+    .into_any_element();
     out.push(section_header(theme, "Add extensions", None));
     out.push(group(
         theme,
@@ -356,13 +368,14 @@ fn details(
         let this = cx.entity().downgrade();
         let options = model::SITE_ACCESS
             .iter()
-            .map(|(v, t, _)| ((*v).to_owned(), (*t).to_owned()))
+            .map(|(v, t, _)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
             .collect();
         let control = kit::pop_up(
             "site-access",
             options,
             ext.site_access_choice(),
             150.,
+            false,
             theme,
             move |choice, cx| {
                 let args = json!({ "id": id, "siteAccess": model::site_access_value(choice) });
@@ -438,7 +451,7 @@ fn details(
                     kit::button(
                         SharedString::from(format!("open-{title}")),
                         "Open",
-                        Kind::Plain,
+                        Kind::Default,
                         true,
                         theme,
                     )
@@ -455,7 +468,7 @@ fn details(
             "Reload",
             ext.path.as_deref(),
             Some(
-                kit::button("extension-reload", "Reload", Kind::Plain, true, theme)
+                kit::button("extension-reload", "Reload", Kind::Default, true, theme)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         change(this, "nn_extensions_reload", &p, json!({ "id": id }), cx)
                     }))

@@ -12,9 +12,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::parts::{self, Choice, push_button, rich_row};
+use super::kit::{self, Choice, push_button, rich_row};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, setting_toggle, toggle};
+use crate::settings::focus_ring::{Focus, toggled};
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
@@ -156,15 +157,8 @@ fn calendar_list(
             .id(SharedString::from(format!("calendar-{id}")))
             .role(gpui::Role::CheckBox)
             .aria_label(SharedString::from(name.clone()))
-            .aria_toggled(if shown {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .focusable()
-            .tab_stop(true)
-            .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+            .aria_toggled(toggled(shown))
+            .focus_ring(theme.dark)
             .flex()
             .items_center()
             .gap(px(7.))
@@ -193,7 +187,7 @@ fn calendar_list(
             .child(div().flex_1().child(rich_row(
                 theme,
                 check,
-                (!account.is_empty()).then(|| parts::description(theme, account, None)),
+                (!account.is_empty()).then(|| kit::description(theme, account, None)),
                 Vec::new(),
             )))
             .into_any_element()
@@ -248,7 +242,7 @@ pub(super) fn pane(
                     .chain([Choice::Option((*v).to_owned(), (*t).to_owned())])
             })
             .collect();
-        parts::pop_up(
+        kit::pop_up(
             "calendar-lead",
             options,
             &settings.alert_lead,
@@ -258,7 +252,7 @@ pub(super) fn pane(
             |v, cx| update(json!({ "alertLead": v }), cx),
         )
     };
-    let mode = parts::pop_up(
+    let mode = kit::pop_up(
         "calendar-mode",
         vec![
             Choice::Option("always".into(), "Always".into()),
