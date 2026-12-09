@@ -37,9 +37,6 @@ class ShellAppearanceTest : public ChromeRenderViewHostTestHarness {
     ChromeRenderViewHostTestHarness::TearDown();
   }
   HostContext Context() { return HostContext::ForCoordinator(*profile()); }
-  ui::NativeTheme* native() {
-    return ui::NativeTheme::GetInstanceForNativeUi();
-  }
   void SetSystemDark(bool dark) {
     os_->SetPreferredColorScheme(dark ? NativeScheme::kDark
                                       : NativeScheme::kLight);

@@ -45,7 +45,7 @@ pub fn checks_line(pr: &PullRequestInfo) -> Option<(&'static str, &'static str, 
     let (symbol, tone) = match summary.tone {
         Tone::Success => ("checkmark.circle.fill", "success"),
         Tone::Failure => ("xmark.circle.fill", "failure"),
-        _ => ("clock.fill", "pending"),
+        Tone::Pending => ("clock.fill", "pending"),
     };
     Some((symbol, tone, summary.text))
 }

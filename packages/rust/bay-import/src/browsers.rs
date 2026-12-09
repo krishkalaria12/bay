@@ -15,8 +15,6 @@ pub enum Family {
     Firefox,
     Safari,
     Arc,
-    /// Dia's tabs, asked of Dia over AppleScript.
-    Automation,
 }
 
 impl Family {
@@ -26,7 +24,6 @@ impl Family {
             Self::Firefox => "firefox",
             Self::Safari => "safari",
             Self::Arc => "arc",
-            Self::Automation => "automation",
         }
     }
 
@@ -35,7 +32,7 @@ impl Family {
     }
 }
 
-/// A browser: its app's names, where its profiles live under Application Support, and its keychain item.
+/// A browser: its app's names, where its and where its profiles live under Application Support.
 #[derive(Clone, Copy, Debug)]
 pub struct Browser {
     pub id: &'static str,
@@ -44,8 +41,6 @@ pub struct Browser {
     /// Its app's bundle names in an Applications folder, or absolute paths.
     pub apps: &'static [&'static str],
     pub data_path: Option<&'static str>,
-    /// "<Browser> Safe Storage", the key its passwords, cookies and cards are sealed with.
-    pub keychain: Option<&'static str>,
     /// Opera keeps its main profile in the data folder itself.
     pub root_is_profile: bool,
 }
@@ -55,7 +50,6 @@ const fn chromium(
     name: &'static str,
     apps: &'static [&'static str],
     data_path: &'static str,
-    keychain: &'static str,
 ) -> Browser {
     Browser {
         id,
@@ -63,7 +57,6 @@ const fn chromium(
         family: Family::Chromium,
         apps,
         data_path: Some(data_path),
-        keychain: Some(keychain),
         root_is_profile: false,
     }
 }
@@ -80,32 +73,18 @@ pub const BROWSERS: &[Browser] = &[
         "Google Chrome",
         &["Google Chrome.app"],
         "Google/Chrome",
-        "Chrome Safe Storage",
     ),
     Browser {
         family: Family::Arc,
-        ..chromium(
-            "arc",
-            "Arc",
-            &["Arc.app"],
-            "Arc/User Data",
-            "Arc Safe Storage",
-        )
+        ..chromium("arc", "Arc", &["Arc.app"], "Arc/User Data")
     },
-    chromium(
-        "dia",
-        "Dia",
-        &["Dia.app"],
-        "Dia/User Data",
-        "Dia Safe Storage",
-    ),
+    chromium("dia", "Dia", &["Dia.app"], "Dia/User Data"),
     Browser {
         id: "safari",
         name: "Safari",
         family: Family::Safari,
         apps: SAFARI_APPS,
         data_path: None,
-        keychain: None,
         root_is_profile: false,
     },
     Browser {
@@ -114,7 +93,6 @@ pub const BROWSERS: &[Browser] = &[
         family: Family::Firefox,
         apps: &["Firefox.app"],
         data_path: Some("Firefox"),
-        keychain: None,
         root_is_profile: false,
     },
     Browser {
@@ -123,7 +101,6 @@ pub const BROWSERS: &[Browser] = &[
         family: Family::Firefox,
         apps: &["Zen.app", "Zen Browser.app"],
         data_path: Some("zen"),
-        keychain: None,
         root_is_profile: false,
     },
     chromium(
@@ -131,31 +108,17 @@ pub const BROWSERS: &[Browser] = &[
         "Microsoft Edge",
         &["Microsoft Edge.app"],
         "Microsoft Edge",
-        "Microsoft Edge Safe Storage",
     ),
     chromium(
         "brave",
         "Brave",
         &["Brave Browser.app"],
         "BraveSoftware/Brave-Browser",
-        "Brave Safe Storage",
     ),
-    chromium(
-        "helium",
-        "Helium",
-        &["Helium.app"],
-        "net.imput.helium",
-        "Helium Storage Key",
-    ),
+    chromium("helium", "Helium", &["Helium.app"], "net.imput.helium"),
     Browser {
         root_is_profile: true,
-        ..chromium(
-            "opera",
-            "Opera",
-            &["Opera.app"],
-            "com.operasoftware.Opera",
-            "Opera Safe Storage",
-        )
+        ..chromium("opera", "Opera", &["Opera.app"], "com.operasoftware.Opera")
     },
     Browser {
         root_is_profile: true,
@@ -164,51 +127,29 @@ pub const BROWSERS: &[Browser] = &[
             "Opera GX",
             &["Opera GX.app"],
             "com.operasoftware.OperaGX",
-            "Opera Safe Storage",
         )
     },
-    chromium(
-        "vivaldi",
-        "Vivaldi",
-        &["Vivaldi.app"],
-        "Vivaldi",
-        "Vivaldi Safe Storage",
-    ),
-    chromium(
-        "island",
-        "Island",
-        &["Island.app"],
-        "Island",
-        "Island Safe Storage",
-    ),
+    chromium("vivaldi", "Vivaldi", &["Vivaldi.app"], "Vivaldi"),
+    chromium("island", "Island", &["Island.app"], "Island"),
     chromium(
         "chromeBeta",
         "Google Chrome Beta",
         &["Google Chrome Beta.app"],
         "Google/Chrome Beta",
-        "Chrome Safe Storage",
     ),
     chromium(
         "chromeDev",
         "Google Chrome Dev",
         &["Google Chrome Dev.app"],
         "Google/Chrome Dev",
-        "Chrome Safe Storage",
     ),
     chromium(
         "chromeCanary",
         "Google Chrome Canary",
         &["Google Chrome Canary.app"],
         "Google/Chrome Canary",
-        "Chrome Safe Storage",
     ),
-    chromium(
-        "chromium",
-        "Chromium",
-        &["Chromium.app"],
-        "Chromium",
-        "Chromium Safe Storage",
-    ),
+    chromium("chromium", "Chromium", &["Chromium.app"], "Chromium"),
 ];
 
 /// The browsers onboarding offers to leave, in its order (browsers.ts CANDIDATES).
@@ -314,7 +255,6 @@ impl Places {
             }
             Family::Firefox => self.firefox_profiles(browser),
             Family::Chromium | Family::Arc => self.chromium_profiles(browser),
-            Family::Automation => return None,
         };
         let denied = browser.family != Family::Safari
             && profiles.is_empty()

@@ -415,7 +415,6 @@ pub enum Tone {
     Success,
     Failure,
     Pending,
-    Neutral,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
