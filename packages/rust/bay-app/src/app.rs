@@ -1211,6 +1211,9 @@ impl Shell {
         }
         // Pages leaving a closing window are handed off before it goes.
         let ready = |id: &str| self.open.contains_key(id);
+        if !self.quitting {
+            self.store.wake_shown_panes();
+        }
         let ops = self.pages.plan(&self.store, self.quitting, &ready);
         for op in ops {
             self.page_op(op, cx);

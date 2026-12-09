@@ -3,7 +3,7 @@
 
 use crate::support;
 
-use bay_state::store::{CreateWindow, GroupPatch, NewTab};
+use bay_state::store::{CreateWindow, GroupPatch, NewTab, TabPatch};
 use bay_state::{Browser, Session};
 use serde_json::json;
 use support::{browser, ids};
@@ -241,4 +241,34 @@ fn hydrate_drops_broken_splits() {
     .unwrap();
     b.hydrate(session, false);
     assert_eq!(b.splits.keys().collect::<Vec<_>>(), ["ok"]);
+}
+
+#[test]
+fn a_shown_split_loads_every_pane() {
+    let mut b = reset(false);
+    let w = b.create_window(url_window("a"));
+    let a = b.view_tab_ids(&w, None)[0].clone();
+    let tb = b.new_tab(&w, url_tab("b")).unwrap();
+    let c = b.new_tab(&w, url_tab("c")).unwrap();
+    // Restored without a page: they load only when shown.
+    let lazy = TabPatch {
+        navigation: Some(None),
+        ..Default::default()
+    };
+    for id in [&tb, &c] {
+        b.update_tab(id, lazy.clone(), None);
+    }
+    b.create_split(&ids(&[&a, &tb]), "horizontal").unwrap();
+    b.activate(&a, None);
+    assert!(b.tabs[&tb].navigation.is_none());
+    b.wake_shown_panes();
+    assert_eq!(
+        b.tabs[&tb].navigation.as_ref().map(|n| n.url.as_str()),
+        Some("https://b.com"),
+        "the split's other pane loads with the shown one"
+    );
+    assert!(
+        b.tabs[&c].navigation.is_none(),
+        "a tab no window shows keeps waiting"
+    );
 }
