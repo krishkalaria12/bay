@@ -31,21 +31,17 @@ impl Node {
     }
 
     fn contains(&self, tab: &str) -> bool {
-        self.children.iter().any(|n| n.contains(tab))
-            || self.row.as_ref().is_some_and(|r| {
-                matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. })
-                    && r.tab_ids.iter().any(|t| t == tab)
-            })
+        self.leaf(tab).is_some()
     }
 
-    fn leaf(&self, tab: &str) -> Option<Row> {
+    /// The tab's (or its split's) row, this node's or a descendant's.
+    fn leaf(&self, tab: &str) -> Option<&Row> {
         self.row
             .as_ref()
             .filter(|r| {
                 matches!(r.kind, RowKind::Tab(_) | RowKind::Split { .. })
                     && r.tab_ids.iter().any(|id| id == tab)
             })
-            .cloned()
             .or_else(|| self.children.iter().find_map(|child| child.leaf(tab)))
     }
 }
@@ -182,6 +178,11 @@ fn nodes_grouped<'a>(
     out
 }
 
+/// A row of the Pinned section's fold: its own rows and the Finder files under them.
+fn pinned_row(r: &Row) -> bool {
+    r.section == Some(Section::Pinned) || matches!(r.kind, RowKind::File(_))
+}
+
 fn tree(rows: &[Row]) -> Vec<Node> {
     let mut by_parent: HashMap<Option<&str>, Vec<&Row>> = HashMap::new();
     let mut y_by_key: HashMap<&str, f64> = HashMap::with_capacity(rows.len());
@@ -197,9 +198,7 @@ fn tree(rows: &[Row]) -> Vec<Node> {
         .into_iter()
         .peekable();
     while let Some(mut node) = source.next() {
-        let pinned = node.row.as_ref().is_some_and(|r| {
-            r.section == Some(Section::Pinned) || matches!(r.kind, RowKind::File(_))
-        });
+        let pinned = node.row.as_ref().is_some_and(pinned_row);
         let groups = node
             .row
             .as_ref()
@@ -209,7 +208,7 @@ fn tree(rows: &[Row]) -> Vec<Node> {
             while source.peek().is_some_and(|n| {
                 n.row.as_ref().is_some_and(|r| {
                     if pinned {
-                        r.section == Some(Section::Pinned) || matches!(r.kind, RowKind::File(_))
+                        pinned_row(r)
                     } else {
                         r.section == Some(Section::PinnedGroups)
                     }
@@ -250,11 +249,9 @@ fn tree(rows: &[Row]) -> Vec<Node> {
             };
         }
         let empty_pinned = node.key == "space-title"
-            && !source.peek().is_some_and(|n| {
-                n.row.as_ref().is_some_and(|r| {
-                    r.section == Some(Section::Pinned) || matches!(r.kind, RowKind::File(_))
-                })
-            });
+            && !source
+                .peek()
+                .is_some_and(|n| n.row.as_ref().is_some_and(pinned_row));
         if empty_pinned {
             let pad = std::mem::take(&mut node.gap);
             out.push(node);
@@ -365,11 +362,7 @@ impl Rows {
                         .iter()
                         .position(|id| id == from)
                         .zip(order.iter().position(|id| id == to))
-                        .map_or(0., |(a, b)| match b.cmp(&a) {
-                            std::cmp::Ordering::Less => -1.,
-                            std::cmp::Ordering::Equal => 0.,
-                            std::cmp::Ordering::Greater => 1.,
-                        });
+                        .map_or(0., |(a, b)| f64::from(b.cmp(&a) as i8));
                     Switch {
                         from: from.clone(),
                         to: to.clone(),
@@ -570,7 +563,7 @@ impl Rows {
         {
             for child in &mut child_nodes {
                 if !child.children.is_empty()
-                    && let Some(mut row) = child.leaf(active)
+                    && let Some(mut row) = child.leaf(active).cloned()
                 {
                     row.indent =
                         node.row.as_ref().map_or(0., |r| r.indent) + crate::sidebar::FOLDER_INDENT;

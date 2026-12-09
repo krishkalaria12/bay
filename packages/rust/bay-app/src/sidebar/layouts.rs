@@ -87,7 +87,7 @@ fn outside(shell: &Shell, window_id: &str, space_id: Option<&str>) -> Outside {
 }
 
 /// The window's rows for its space (or `space_id`'s), as `super::sidebar_layout` lays them out; `expanded` gives the
-/// natural heights inside folds (`sidebar_layout_expanded`).
+/// natural heights inside folds (`sidebar_layout_files`'s `unfolded`).
 pub fn layout(
     shell: &Shell,
     window_id: &str,
@@ -109,12 +109,7 @@ pub fn layout(
     }) {
         return found;
     }
-    let build = if expanded {
-        bay_runtime::sidebar::sidebar_layout_expanded
-    } else {
-        bay_runtime::sidebar::sidebar_layout_files
-    };
-    let mut layout = build(
+    let mut layout = bay_runtime::sidebar::sidebar_layout_files(
         b,
         window_id,
         space_id,
@@ -122,6 +117,7 @@ pub fn layout(
         inputs.outside.field,
         &inputs.outside.live,
         &inputs.outside.files,
+        expanded,
     );
     if inputs.outside.buttons {
         layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);

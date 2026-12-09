@@ -86,6 +86,9 @@ fn space_theme(colors: Vec<String>, intensity: f64, grain: f64) -> SpaceTheme {
     }
 }
 
+/// How a colour-wheel button rearranges the harmony for the current colour count.
+type Rearrange = fn(Harmony, usize) -> Harmony;
+
 impl SpacePanel {
     /// For `space` (its name and look), or a new space (`None`), `at_look` opening on its look.
     pub fn new(
@@ -295,26 +298,14 @@ impl SpacePanel {
         let Some(space) = self.space.clone() else {
             return;
         };
-        let (name, icon, look, w) = (
-            self.typed_name(cx),
-            self.icon.clone(),
-            self.look.clone(),
-            self.window_id.clone(),
-        );
+        let patch = SpacePatch {
+            name: Some(self.typed_name(cx)),
+            icon: Some(self.icon.clone()),
+            ..self.look_patch()
+        };
+        let w = self.window_id.clone();
         update_store(&self.shell, cx, |b| {
-            b.record_sidebar_edit(Some(&w), |b| {
-                b.update_space(
-                    &space,
-                    SpacePatch {
-                        name: Some(name),
-                        icon: Some(icon),
-                        color: Some(look.color),
-                        theme: Some(look.theme),
-                        follow_site: look.follow_site,
-                        ..Default::default()
-                    },
-                )
-            })
+            b.record_sidebar_edit(Some(&w), |b| b.update_space(&space, patch))
         });
         self.close(cx);
     }
@@ -343,23 +334,24 @@ impl SpacePanel {
         }
     }
 
+    /// The look as a change to its space.
+    fn look_patch(&self) -> SpacePatch {
+        let look = self.look.clone();
+        SpacePatch {
+            color: Some(look.color),
+            theme: Some(look.theme),
+            follow_site: look.follow_site,
+            ..Default::default()
+        }
+    }
+
     fn changed_look(&self, cx: &mut Context<Self>) {
         if self.look_only
             && let Some(space) = &self.space
         {
-            let (space, look) = (space.clone(), self.look.clone());
+            let patch = self.look_patch();
             update_store(&self.shell, cx, |b| {
-                b.record_sidebar_edit(Some(&self.window_id), |b| {
-                    b.update_space(
-                        &space,
-                        SpacePatch {
-                            color: Some(look.color),
-                            theme: Some(look.theme),
-                            follow_site: look.follow_site,
-                            ..Default::default()
-                        },
-                    )
-                })
+                b.record_sidebar_edit(Some(&self.window_id), |b| b.update_space(space, patch))
             });
         } else {
             self.shell.update(cx, |_, cx| cx.notify());
@@ -367,15 +359,24 @@ impl SpacePanel {
         cx.notify();
     }
 
-    fn set_colors(&mut self, colors: Vec<String>, cx: &mut Context<Self>) {
-        let (intensity, grain) = self
-            .look
+    /// The look's intensity and grain (the defaults without a theme of its own).
+    fn dials(&self) -> (f64, f64) {
+        self.look
             .theme
             .as_ref()
             .map_or((DEFAULT_INTENSITY, DEFAULT_GRAIN), |t| {
                 (t.intensity.0, t.grain.0)
-            });
-        self.look.theme = Some(space_theme(colors, intensity, grain));
+            })
+    }
+
+    /// `colors` with the look's intensity and grain.
+    fn with_colors(&self, colors: Vec<String>) -> SpaceTheme {
+        let (intensity, grain) = self.dials();
+        space_theme(colors, intensity, grain)
+    }
+
+    fn set_colors(&mut self, colors: Vec<String>, cx: &mut Context<Self>) {
+        self.look.theme = Some(self.with_colors(colors));
         self.changed_look(cx);
     }
 
@@ -589,13 +590,8 @@ impl SpacePanel {
             .into_any_element()
     }
 
-    fn choice(
-        id: &'static str,
-        symbol: &'static str,
-        title: &str,
-        subtitle: &str,
-        theme: &Theme,
-    ) -> Stateful<Div> {
+    /// A choice's tile: its padding and fill, lighter under the pointer.
+    fn choice_tile(id: &'static str, role: Role, title: &str, theme: &Theme) -> Stateful<Div> {
         div()
             .id(id)
             .map(|d| crate::motion::probe::track(id.to_string(), d))
@@ -606,8 +602,18 @@ impl SpacePanel {
             .rounded(px(14.))
             .bg(Self::tile(theme))
             .hover(|d| d.bg(Self::tile_hover(theme)))
-            .role(Role::Button)
+            .role(role)
             .aria_label(SharedString::from(title.to_owned()))
+    }
+
+    fn choice(
+        id: &'static str,
+        symbol: &'static str,
+        title: &str,
+        subtitle: &str,
+        theme: &Theme,
+    ) -> Stateful<Div> {
+        Self::choice_tile(id, Role::Button, title, theme)
             .child(
                 div()
                     .size(px(36.))
@@ -667,23 +673,12 @@ impl SpacePanel {
         on: bool,
         theme: &Theme,
     ) -> Stateful<Div> {
-        div()
-            .id(id)
-            .map(|d| crate::motion::probe::track(id.to_string(), d))
-            .p(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(14.))
-            .bg(Self::tile(theme))
-            .hover(|d| d.bg(Self::tile_hover(theme)))
-            .role(Role::RadioButton)
+        Self::choice_tile(id, Role::RadioButton, title, theme)
             .aria_toggled(if on {
                 gpui::Toggled::True
             } else {
                 gpui::Toggled::False
             })
-            .aria_label(SharedString::from(title.to_owned()))
             .child(
                 div()
                     .flex_1()
@@ -737,6 +732,30 @@ impl SpacePanel {
             .unwrap_or("auto")
             .to_owned();
         let count = self.colors().len();
+        // Remove a colour, add one, or try the next harmony: each rearranges the colours from the first.
+        let arrangements: [(_, _, _, _, Rearrange); 3] = [
+            (
+                "theme-minus",
+                "minus",
+                "Remove Colour",
+                count > 1,
+                |h, n| harmony_after_removing(h, n - 1),
+            ),
+            (
+                "theme-plus",
+                "plus",
+                "Add Colour",
+                count < MAX_THEME_COLORS,
+                |_, n| default_harmony(n + 1),
+            ),
+            (
+                "theme-harmony",
+                "dice",
+                "Change Harmony",
+                count > 1,
+                next_harmony,
+            ),
+        ];
         let schemes = [
             ("auto", "sparkles", "Automatic"),
             ("light", "sun.max", "Light"),
@@ -785,69 +804,18 @@ impl SpacePanel {
                     .flex()
                     .justify_center()
                     .gap(px(4.))
-                    .child(
-                        Self::look_icon(
-                            "theme-minus".into(),
-                            "minus",
-                            "Remove Colour",
-                            false,
-                            false,
-                            count <= 1,
-                            theme,
-                        )
-                        .when(count > 1, |d| {
-                            d.on_click(cx.listener(|this, _, _, cx| {
-                                let colors = this.colors();
-                                this.arrange(
-                                    colors[0].clone(),
-                                    harmony_after_removing(this.harmony, colors.len() - 1),
-                                    cx,
-                                );
-                            }))
-                        }),
-                    )
-                    .child(
-                        Self::look_icon(
-                            "theme-plus".into(),
-                            "plus",
-                            "Add Colour",
-                            false,
-                            false,
-                            count >= MAX_THEME_COLORS,
-                            theme,
-                        )
-                        .when(count < MAX_THEME_COLORS, |d| {
-                            d.on_click(cx.listener(|this, _, _, cx| {
-                                let colors = this.colors();
-                                this.arrange(
-                                    colors[0].clone(),
-                                    default_harmony(colors.len() + 1),
-                                    cx,
-                                );
-                            }))
-                        }),
-                    )
-                    .child(
-                        Self::look_icon(
-                            "theme-harmony".into(),
-                            "dice",
-                            "Change Harmony",
-                            false,
-                            false,
-                            count < 2,
-                            theme,
-                        )
-                        .when(count > 1, |d| {
-                            d.on_click(cx.listener(|this, _, _, cx| {
-                                let colors = this.colors();
-                                this.arrange(
-                                    colors[0].clone(),
-                                    next_harmony(this.harmony, colors.len()),
-                                    cx,
-                                );
-                            }))
-                        }),
-                    ),
+                    .children(arrangements.into_iter().map(
+                        |(id, symbol, label, enabled, next)| {
+                            Self::look_icon(id.into(), symbol, label, false, false, !enabled, theme)
+                                .when(enabled, |d| {
+                                    d.on_click(cx.listener(move |this, _, _, cx| {
+                                        let colors = this.colors();
+                                        let h = next(this.harmony, colors.len());
+                                        this.arrange(colors[0].clone(), h, cx);
+                                    }))
+                                })
+                        },
+                    )),
             )
             .into_any_element()
     }
@@ -993,16 +961,7 @@ impl SpacePanel {
                                 this.look.color.clone_from(c);
                                 this.look.theme = None;
                             }
-                            None => {
-                                let (i, g) = this
-                                    .look
-                                    .theme
-                                    .as_ref()
-                                    .map_or((DEFAULT_INTENSITY, DEFAULT_GRAIN), |t| {
-                                        (t.intensity.0, t.grain.0)
-                                    });
-                                this.look.theme = Some(space_theme(colors.clone(), i, g));
-                            }
+                            None => this.look.theme = Some(this.with_colors(colors.clone())),
                         }
                         this.harmony = default_harmony(this.colors().len());
                         this.changed_look(cx);

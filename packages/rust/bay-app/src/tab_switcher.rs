@@ -23,26 +23,13 @@ pub(super) fn capture(enabled: bool) {
 }
 
 pub(crate) fn switcher_input(shell: &Entity<Shell>, input: &str, cx: &mut App) {
-    let windows: Vec<_> = shell
-        .read(cx)
-        .store
-        .windows
-        .keys()
-        .filter_map(|id| shell.read(cx).window_view(id, cx))
-        .collect();
-    for (handle, view) in windows {
-        let _ = cx.update_window(handle, |_, window, cx| {
-            if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| match input {
-                    "commit" => view.commit_switcher(window, cx),
-                    "cancel" => view.cancel_switcher(window, cx),
-                    "next" if view.switcher.is_some() => view.step_switcher(false, cx),
-                    "previous" if view.switcher.is_some() => view.step_switcher(true, cx),
-                    _ => {}
-                });
-            }
-        });
-    }
+    each_view(shell, cx, |view, window, cx| match input {
+        "commit" => view.commit_switcher(window, cx),
+        "cancel" => view.cancel_switcher(window, cx),
+        "next" if view.switcher.is_some() => view.step_switcher(false, cx),
+        "previous" if view.switcher.is_some() => view.step_switcher(true, cx),
+        _ => {}
+    });
 }
 
 /// Leaving the app commits the tab already chosen, as releasing Control does.
@@ -51,6 +38,21 @@ pub(crate) fn app_resigned(shell: &Entity<Shell>, cx: &mut App) {
 }
 
 fn end_switchers(shell: &Entity<Shell>, commit: bool, cx: &mut App) {
+    each_view(shell, cx, |view, window, cx| {
+        if commit {
+            view.commit_switcher(window, cx);
+        } else {
+            view.cancel_switcher(window, cx);
+        }
+    });
+}
+
+/// Runs `f` on every open window's view.
+fn each_view(
+    shell: &Entity<Shell>,
+    cx: &mut App,
+    f: impl Fn(&mut BrowserWindow, &mut Window, &mut Context<BrowserWindow>),
+) {
     let windows: Vec<_> = {
         let shell = shell.read(cx);
         shell
@@ -63,13 +65,7 @@ fn end_switchers(shell: &Entity<Shell>, commit: bool, cx: &mut App) {
     for (handle, view) in windows {
         let _ = cx.update_window(handle, |_, window, cx| {
             if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| {
-                    if commit {
-                        view.commit_switcher(window, cx);
-                    } else {
-                        view.cancel_switcher(window, cx);
-                    }
-                });
+                view.update(cx, |view, cx| f(view, window, cx));
             }
         });
     }

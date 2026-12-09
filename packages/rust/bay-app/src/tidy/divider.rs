@@ -205,10 +205,9 @@ pub fn divider(
 
 /// Clear (clearTabs.ts): every tab but the one shown is put away, as Clean Up does, and Recently Cleaned has them.
 fn clear_tabs(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
-    let w = window_id.to_owned();
     update_store(shell, cx, |b| {
-        b.record_sidebar_edit(Some(&w), |b| {
-            b.clean_up_tabs(&w, Some(0.), None);
+        b.record_sidebar_edit(Some(window_id), |b| {
+            b.clean_up_tabs(window_id, Some(0.), None);
         })
     });
 }

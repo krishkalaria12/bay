@@ -12,7 +12,7 @@ use crate::app::{Shell, update_store};
 use crate::tokens::GROUP_COLORS;
 
 /// Resolve only the captured browser and revalidate its current space before applying a stale choice.
-fn open_popup(
+pub(super) fn open_popup(
     shell: &Entity<Shell>,
     window_id: &str,
     items: Vec<MenuItem>,
@@ -60,6 +60,11 @@ fn tab_space(shell: &Entity<Shell>, tab_id: &str, cx: &App) -> Option<String> {
         .tabs
         .get(tab_id)
         .map(|tab| tab.space_id.clone())
+}
+
+/// Whether a group's or folder's space (None once it's gone) is still the window's.
+fn in_window_space(b: &Browser, window_id: &str, space: Option<&String>) -> bool {
+    space.is_some_and(|s| b.windows.get(window_id).is_some_and(|w| w.space_id == *s))
 }
 
 fn item(id: &str, title: &str, symbol: &str) -> MenuItem {
@@ -350,21 +355,18 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         items.push(item("closeBelow", "Close Tabs Below", "arrow.down").enabled(below));
         items
     };
-    let tab_id = tab_id.to_owned();
+    let tab = tab_id.to_owned();
     // A shared space lists the tab in windows its page isn't in; the stale check is its space, not its page's window.
-    let opened_space = tab_space(shell, &tab_id, cx);
+    let opened_space = tab_space(shell, &tab, cx);
     open_popup(
         shell,
         window_id,
         items,
         cx,
         move |shell, window_id, choice, cx| {
-            let tab_id = tab_id.as_str();
-            if opened_space.is_none() || tab_space(shell, tab_id, cx) != opened_space {
+            if opened_space.is_none() || tab_space(shell, &tab, cx) != opened_space {
                 return;
             }
-
-            let tab = tab_id.to_owned();
             let from_menu = crate::plugins::Source::TabMenu;
             if crate::plugins::run_choice(window_id, &choice, from_menu, Some(&tab), cx) {
                 return;
@@ -447,22 +449,15 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                             None,
                         );
                     }
-                    "resetName" => b.update_tab(
-                        &tab,
-                        bay_state::store::TabPatch {
-                            custom_title: Some(None),
-                            ..Default::default()
-                        },
-                        None,
-                    ),
-                    "resetIcon" => b.update_tab(
-                        &tab,
-                        bay_state::store::TabPatch {
-                            custom_icon: Some(None),
-                            ..Default::default()
-                        },
-                        None,
-                    ),
+                    "resetName" | "resetIcon" => {
+                        let mut patch = bay_state::store::TabPatch::default();
+                        if choice == "resetName" {
+                            patch.custom_title = Some(None);
+                        } else {
+                            patch.custom_icon = Some(None);
+                        }
+                        b.update_tab(&tab, patch, None);
+                    }
                     "mute" => {
                         let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
                         b.set_muted(&ids, !muted);
@@ -681,32 +676,17 @@ pub fn group_menu(shell: &Entity<Shell>, window_id: &str, group_id: &str, cx: &m
             item("delete", "Delete Group", "trash"),
         ]
     };
-    let group_id = group_id.to_owned();
+    let group = group_id.to_owned();
     open_popup(
         shell,
         window_id,
         items,
         cx,
         move |shell, window_id, choice, cx| {
-            let group_id = group_id.as_str();
-            if !(shell
-                .read(cx)
-                .store
-                .groups
-                .get(group_id)
-                .is_some_and(|group| {
-                    shell
-                        .read(cx)
-                        .store
-                        .windows
-                        .get(window_id)
-                        .is_some_and(|window| window.space_id == group.space_id)
-                }))
-            {
+            let b = &shell.read(cx).store;
+            if !in_window_space(b, window_id, b.groups.get(&group).map(|g| &g.space_id)) {
                 return;
             }
-
-            let group = group_id.to_owned();
             match choice.as_str() {
                 "rename" => return begin_rename_in(shell, window_id, &format!("g:{group}"), cx),
                 "copy" | "copyMd" => {
@@ -822,32 +802,21 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
         items.push(item("delete", "Remove Folder", "trash"));
         items
     };
-    let folder_id = folder_id.to_owned();
+    let folder = folder_id.to_owned();
     open_popup(
         shell,
         window_id,
         items,
         cx,
         move |shell, window_id, choice, cx| {
-            let folder_id = folder_id.as_str();
-            if !(shell
-                .read(cx)
-                .store
-                .pinned_folders
-                .get(folder_id)
-                .is_some_and(|folder| {
-                    shell
-                        .read(cx)
-                        .store
-                        .windows
-                        .get(window_id)
-                        .is_some_and(|window| window.space_id == folder.space_id)
-                }))
-            {
+            let b = &shell.read(cx).store;
+            if !in_window_space(
+                b,
+                window_id,
+                b.pinned_folders.get(&folder).map(|f| &f.space_id),
+            ) {
                 return;
             }
-
-            let folder = folder_id.to_owned();
             match choice.as_str() {
                 "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
                 "share" => {
@@ -929,19 +898,17 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
         item("settings", "Settings…", "gearshape"),
         item("delete", "Delete Space…", "trash").enabled(more_than_one),
     ];
-    let space_id = space_id.to_owned();
+    let space = space_id.to_owned();
     open_popup(
         shell,
         window_id,
         items,
         cx,
         move |shell, window_id, choice, cx| {
-            let space_id = space_id.as_str();
-            if !(shell.read(cx).store.spaces.contains_key(space_id)) {
+            let space_id = space.as_str();
+            if !shell.read(cx).store.spaces.contains_key(space_id) {
                 return;
             }
-
-            let space = space_id.to_owned();
             if choice.starts_with("export:") {
                 return crate::library::export_pinned(shell, window_id, space_id, &choice, cx);
             }
@@ -1053,11 +1020,6 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             });
         },
     );
-}
-
-/// The footer's + (sidebar/NewMenu.tsx): a space, a folder, a split, a tab.
-pub fn new_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
-    super::new_menu::toggle(shell, window_id, cx);
 }
 
 /// Renaming a row from a menu: the window's view starts it.

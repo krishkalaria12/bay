@@ -44,7 +44,11 @@ struct Panel {
 
 /// Records the footer button's actual window frame, including a peeking or right sidebar.
 pub fn anchor(window_id: &str) -> impl IntoElement {
-    let id = window_id.to_owned();
+    probe(window_id.to_owned(), |s| &mut s.anchors)
+}
+
+/// Records the element's window frame under `key` in one of the state's maps.
+fn probe(key: String, map: fn(&mut State) -> &mut HashMap<String, Frame>) -> impl IntoElement {
     gpui::canvas(
         move |bounds, _, cx| {
             let frame = (
@@ -53,26 +57,7 @@ pub fn anchor(window_id: &str) -> impl IntoElement {
                 f32::from(bounds.size.width),
                 f32::from(bounds.size.height),
             );
-            cx.default_global::<State>().anchors.insert(id, frame);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn frame_probe(key: String) -> impl IntoElement {
-    gpui::canvas(
-        move |bounds, _, cx| {
-            cx.default_global::<State>().frames.insert(
-                key,
-                (
-                    f32::from(bounds.origin.x),
-                    f32::from(bounds.origin.y),
-                    f32::from(bounds.size.width),
-                    f32::from(bounds.size.height),
-                ),
-            );
+            map(cx.default_global::<State>()).insert(key, frame);
         },
         |_, _, _, _| {},
     )
@@ -141,28 +126,22 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     match command["do"].as_str() {
         Some("toggle") => toggle(shell, id, cx),
         Some("close") | Some("choose") => {
-            let choice = match command["choice"].as_str() {
-                Some("update") => Some("update"),
-                Some("space") => Some("space"),
-                Some("easel") => Some("easel"),
-                Some("library") => Some("library"),
-                Some("folder") => Some("folder"),
-                Some("split") => Some("split"),
-                Some("tab") => Some("tab"),
-                _ => None,
-            };
+            const CHOICES: [&str; 7] = [
+                "update", "space", "easel", "library", "folder", "split", "tab",
+            ];
+            let asked = command["choice"].as_str();
+            let choice = CHOICES.into_iter().find(|c| Some(*c) == asked);
             if let Some(panel) = cx.default_global::<State>().menus.get(id).cloned() {
                 panel.update(cx, |panel, cx| panel.close(choice, cx));
             }
         }
         _ => {}
     }
-    let open = is_open(id, cx);
     let menu = cx.default_global::<State>().menus.get(id).cloned();
     let frames = cx.default_global::<State>().frames.clone();
     menu.map_or(Value::Null, |menu| {
         let p = menu.read(cx);
-        json!({"open": open, "progress": p.presence.value(crate::motion::now(), cx.reduce_motion()),
+        json!({"open": true, "progress": p.presence.value(crate::motion::now(), cx.reduce_motion()),
             "anchor": p.anchor, "choice": p.choice, "selected": p.selected, "frames": frames})
     })
 }
@@ -338,7 +317,7 @@ impl Render for Panel {
                 let row = div()
                     .id(SharedString::from(format!("new-menu-{id}")))
                     .relative()
-                    .child(frame_probe(format!("{}:{id}", self.window_id)))
+                    .child(probe(format!("{}:{id}", self.window_id), |s| &mut s.frames))
                     .h(px(30.))
                     .rounded(px(8.))
                     .flex()

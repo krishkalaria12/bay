@@ -63,14 +63,31 @@ pub fn tidy_tabs(window_id: &str, cx: &mut App) {
     });
 }
 
-fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
-    let run = STATE.with_borrow_mut(|s| {
-        s.tabs.begin(
-            &shell.read(cx).store,
-            window_id,
-            crate::calendar::is_meeting_group,
-        )
+/// Starts sorting the window's space; none when the window is gone or its space is being sorted.
+fn begin(shell: &Entity<Shell>, window_id: &str, cx: &App) -> Option<tidy_tabs::Run> {
+    let b = &shell.read(cx).store;
+    STATE.with_borrow_mut(|s| {
+        s.tabs
+            .begin(b, window_id, crate::calendar::is_meeting_group)
+    })
+}
+
+/// Applies the model's answer (or the by-site grouping without one) to the run's space.
+fn finish(
+    shell: &Entity<Shell>,
+    run: &tidy_tabs::Run,
+    answer: Option<&Value>,
+    cx: &mut App,
+) -> Outcome {
+    let mut outcome = Outcome::Gone;
+    update_store(shell, cx, |b| {
+        outcome = STATE.with_borrow_mut(|s| s.tabs.finish(b, run, answer));
     });
+    outcome
+}
+
+fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
+    let run = begin(&shell, window_id, cx);
     // The window is gone, or its space is being sorted: that run owns the wave.
     let Some(run) = run else {
         return;
@@ -88,10 +105,7 @@ fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
             cx.background_executor().timer(left).await;
         }
         cx.update(|cx| {
-            let mut outcome = Outcome::Gone;
-            update_store(&shell, cx, |b| {
-                outcome = STATE.with_borrow_mut(|s| s.tabs.finish(b, &run, answer.as_ref()));
-            });
+            let outcome = finish(&shell, &run, answer.as_ref(), cx);
             cx.refresh_windows();
             report(shell, &run.window_id, &run.space_id, &outcome, cx);
         });
@@ -129,24 +143,15 @@ pub fn dev(command: &Value, cx: &mut App) {
     match text("do") {
         "fixtureStart" if std::env::var_os("BAY_BACKGROUND").is_some() => {
             if let Some(shell) = shell() {
-                STATE.with_borrow_mut(|s| {
-                    s.fixture = s.tabs.begin(
-                        &shell.read(cx).store,
-                        window,
-                        crate::calendar::is_meeting_group,
-                    );
-                });
+                let run = begin(&shell, window, cx);
+                STATE.with_borrow_mut(|s| s.fixture = run);
                 cx.refresh_windows();
             }
         }
         "fixtureFinish" if std::env::var_os("BAY_BACKGROUND").is_some() => {
             let run = STATE.with_borrow_mut(|s| s.fixture.take());
             if let (Some(shell), Some(run)) = (shell(), run) {
-                let mut outcome = Outcome::Gone;
-                update_store(&shell, cx, |b| {
-                    outcome =
-                        STATE.with_borrow_mut(|s| s.tabs.finish(b, &run, command.get("answer")));
-                });
+                let outcome = finish(&shell, &run, command.get("answer"), cx);
                 report(shell, &run.window_id, &run.space_id, &outcome, cx);
             }
         }

@@ -77,6 +77,18 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// A control the keyboard reaches: a tab stop that clicks on Enter or Space, ringed while it has the focus.
+pub(crate) trait KeyboardControl: StatefulInteractiveElement {
+    fn keyboard_control(self, dark: bool) -> Self {
+        self.focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(crate::a11y::focus_ring(dark))
+    }
+}
+
+impl<E: StatefulInteractiveElement> KeyboardControl for E {}
+
 /// A tab's name in its row (components/sidebar/actions.ts tabTitle).
 pub fn tab_title(t: &bay_state::model::Tab) -> String {
     for name in [t.custom_title.as_deref(), Some(t.title.as_str())]
@@ -147,6 +159,7 @@ pub fn sidebar_layout(
         field_shown,
         &live,
         &files,
+        false,
     );
     if crate::tidy::divider::has_buttons(b, window_id, space_id) {
         layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
@@ -547,10 +560,7 @@ fn tool_button(
         .role(Role::Button)
         .aria_disabled(!enabled)
         .when(enabled, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+            b.keyboard_control(theme.dark)
                 .hover(|b| b.bg(color(&theme.toolbar_hover)))
                 .active(|b| b.bg(color(&theme.toolbar_pressed)))
         })
@@ -601,10 +611,7 @@ fn address_field(
         .text_ellipsis()
         .role(Role::Button)
         .aria_label("Address")
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .keyboard_control(theme.dark)
         .child(label)
         .children(site)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -799,10 +806,7 @@ fn footer(
             .justify_center()
             .role(Role::Button)
             .aria_label("New")
-            .focusable()
-            .tab_stop(true)
-            .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+            .keyboard_control(theme.dark)
             .when(!menu_present, |d| d.tooltip(bay_widgets::tooltip("New")))
             // Just the +: no hover or press fill behind it (SpaceSwitcher.tsx NewButton).
             .active(|b| b.opacity(0.6))
@@ -812,7 +816,7 @@ fn footer(
                     .rotated(angle)
                     .color(color(&theme.icon)),
             )
-            .on_click(move |_, _, cx| menus::new_menu(&shell, &w, cx))
+            .on_click(move |_, _, cx| new_menu::toggle(&shell, &w, cx))
     };
     div()
         .size_full()
@@ -1236,24 +1240,9 @@ impl BrowserWindow {
         {
             return;
         }
-        let (kind, id) = key
-            .split_once(':')
-            .map(|(k, i)| (k.to_owned(), i.to_owned()))
-            .unwrap_or_default();
-        let shell = self.shell.clone();
         let w = self.id.clone();
-        update_store(&shell, cx, |b| {
-            b.record_sidebar_edit(Some(&w), |b| match kind.as_str() {
-                "g" => b.update_group(
-                    &id,
-                    bay_state::store::GroupPatch {
-                        collapsed: Some(collapsed),
-                        ..Default::default()
-                    },
-                ),
-                "f" => b.update_pinned_folder(&id, None, None, Some(collapsed)),
-                _ => {}
-            })
+        update_store(&self.shell, cx, |b| {
+            b.record_sidebar_edit(Some(&w), |b| rows::set_folded(b, key, collapsed))
         });
     }
 

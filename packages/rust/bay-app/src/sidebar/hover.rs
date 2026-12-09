@@ -29,20 +29,23 @@ type Anchor = (f32, f32, f32, f32);
 struct TileAnchors(HashMap<(String, String), Anchor>);
 impl Global for TileAnchors {}
 
+fn anchor(bounds: gpui::Bounds<gpui::Pixels>) -> Anchor {
+    (
+        bounds.origin.x.into(),
+        bounds.origin.y.into(),
+        bounds.size.width.into(),
+        bounds.size.height.into(),
+    )
+}
+
 /// Records a tile's frame without adding pointer handlers to the renderer that owns it.
 pub fn tile_anchor(window_id: &str, tab_id: &str) -> impl IntoElement {
     let key = (window_id.to_owned(), tab_id.to_owned());
     gpui::canvas(
         move |bounds, _, cx| {
-            cx.default_global::<TileAnchors>().0.insert(
-                key,
-                (
-                    bounds.origin.x.into(),
-                    bounds.origin.y.into(),
-                    bounds.size.width.into(),
-                    bounds.size.height.into(),
-                ),
-            );
+            cx.default_global::<TileAnchors>()
+                .0
+                .insert(key, anchor(bounds));
         },
         |_, _, _, _| {},
     )
@@ -61,14 +64,7 @@ pub fn watch(
     let probe = frame.clone();
     row.child(
         gpui::canvas(
-            move |bounds, _, _| {
-                probe.set(Some((
-                    bounds.origin.x.into(),
-                    bounds.origin.y.into(),
-                    bounds.size.width.into(),
-                    bounds.size.height.into(),
-                )));
-            },
+            move |bounds, _, _| probe.set(Some(anchor(bounds))),
             |_, _, _, _| {},
         )
         .absolute()
@@ -101,12 +97,16 @@ pub struct HoverCard {
 impl BrowserWindow {
     /// The tile renderer retains its local hover state and gives this scheduler the same transition.
     pub fn tile_hover(&mut self, tab_id: &str, hovered: bool, cx: &mut Context<Self>) {
-        let anchor = cx
-            .try_global::<TileAnchors>()
-            .and_then(|a| a.0.get(&(self.id.clone(), tab_id.to_owned())))
-            .copied();
+        let anchor = self.tile_anchor(tab_id, cx);
         let y = self.list_row_y(&format!("t:{tab_id}"), cx).unwrap_or(0.);
         self.row_hover_at(HoverTarget::Tab(tab_id.to_owned()), y, hovered, anchor, cx);
+    }
+
+    /// Where the tab's tile was last drawn, if it's one.
+    fn tile_anchor(&self, tab_id: &str, cx: &Context<Self>) -> Option<Anchor> {
+        cx.try_global::<TileAnchors>()
+            .and_then(|a| a.0.get(&(self.id.clone(), tab_id.to_owned())))
+            .copied()
     }
 
     /// The pointer came onto a row (`row_y`: its top in the list) or left it.
@@ -118,10 +118,7 @@ impl BrowserWindow {
         cx: &mut Context<Self>,
     ) {
         let anchor = match &target {
-            HoverTarget::Tab(tab) => cx
-                .try_global::<TileAnchors>()
-                .and_then(|a| a.0.get(&(self.id.clone(), tab.clone())))
-                .copied(),
+            HoverTarget::Tab(tab) => self.tile_anchor(tab, cx),
             _ => None,
         };
         self.row_hover_at(target, row_y, hovered, anchor, cx);
@@ -201,18 +198,8 @@ impl BrowserWindow {
     /// A sidebar row's top in its list.
     fn list_row_y(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
         let b = &self.shell.read(cx).store;
-        let width = b
-            .settings
-            .value("sidebarWidth")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(f64::from(crate::window::layout::SIDEBAR_WIDTH));
-        let layout = super::layouts::layout(
-            self.shell.read(cx),
-            &self.id,
-            None,
-            f64::from(super::inner_width(width as f32)),
-            false,
-        );
+        let width = f64::from(super::inner_width(self.sidebar_width(cx)));
+        let layout = super::layouts::layout(self.shell.read(cx), &self.id, None, width, false);
         // A live folder's item: its block's place, and its row's in the block.
         if let Some((folder, item)) = key.strip_prefix("l:").and_then(|k| k.split_once('|')) {
             let block = layout.row(&format!("l:{folder}")).map_or(0., |r| r.y);
@@ -378,25 +365,20 @@ impl BrowserWindow {
                 }
             }))
             .child(body);
-        if surface {
+        let panel = if surface {
             let from = if right { 4. } else { -4. };
             let reduced = crate::new_tab::motion::reduced(cx);
-            let panel = panel
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(16.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+            panel
                 .with_animation(
                     SharedString::from(format!("hover-surface-{:?}", card.target)),
                     gpui::Animation::new(Duration::from_millis(if reduced { 1 } else { 140 }))
                         .with_easing(|t| 1. - (1. - t).powi(3)),
                     move |d, t| d.opacity(t).ml(px(from * (1. - t))),
-                );
-            return Some(deferred(panel).with_priority(2).into_any_element());
-        }
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
         Some(deferred(panel).with_priority(2).into_any_element())
     }
 

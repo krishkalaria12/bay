@@ -1007,7 +1007,7 @@ mod tests {
         tree.inspected(PATH, available("folder"));
         let layout = |b: &Browser, tree: &FileTree| {
             let files = tree.rows(b, &w, None);
-            crate::sidebar::sidebar_layout_files(b, &w, None, 240., true, &[], &files)
+            crate::sidebar::sidebar_layout_files(b, &w, None, 240., true, &[], &files, false)
         };
         let with_pin = layout(&b, &tree);
         let row = with_pin.row(&row_id(&pin, "")).unwrap();

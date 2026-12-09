@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use bay_runtime::sidebar::{SidebarLayout, sidebar_layout, sidebar_layout_expanded};
+use bay_runtime::sidebar::{SidebarLayout, sidebar_layout, sidebar_layout_files};
 use bay_runtime::sidebar_rows::{Frame, Rows};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, GroupPatch, NewTab, SpacePatch};
@@ -53,7 +53,7 @@ fn sample(rows: &mut Rows, f: &Fixture, now: f64, reduced: bool) -> Vec<Frame> {
     rows.sample(
         &f.b,
         &f.window,
-        &sidebar_layout_expanded(&f.b, &f.window, None, 216., true, &[], &[]),
+        &sidebar_layout_files(&f.b, &f.window, None, 216., true, &[], &[], true),
         now,
         reduced,
     )
