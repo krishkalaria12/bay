@@ -313,38 +313,26 @@ pub fn answer_agent(agent: &str, space_ids: Option<Vec<String>>, cx: &mut App) {
         return;
     };
     let args = agents::allow_args(&shell.read(cx).store, agent, space_ids.as_deref());
-    let agent = agent.to_owned();
-    call(cx, "nn_cli_agent_answer", args, move |answer| {
-        Msg::Answered { agent, answer }
-    });
+    call_about(cx, "nn_cli_agent_answer", args, agent);
 }
 
 /// Don't Allow: the agent waiting is refused.
 pub fn refuse_agent(agent: &str, cx: &mut App) {
-    let owned = agent.to_owned();
-    call(
-        cx,
-        "nn_cli_agent_answer",
-        agents::refuse_args(agent),
-        move |answer| Msg::Answered {
-            agent: owned,
-            answer,
-        },
-    );
+    call_about(cx, "nn_cli_agent_answer", agents::refuse_args(agent), agent);
 }
 
 /// Remove: the agent's access is taken back, and its connections end.
 pub fn remove_agent(agent: &str, cx: &mut App) {
-    let owned = agent.to_owned();
-    call(
-        cx,
-        "nn_cli_agent_revoke",
-        json!({ "agent": agent }),
-        move |answer| Msg::Answered {
-            agent: owned,
-            answer,
-        },
-    );
+    call_about(cx, "nn_cli_agent_revoke", json!({ "agent": agent }), agent);
+}
+
+/// A call about one agent: its answer comes back as [`Msg::Answered`].
+fn call_about(cx: &App, name: &str, args: Value, agent: &str) {
+    let agent = agent.to_owned();
+    call(cx, name, args, move |answer| Msg::Answered {
+        agent,
+        answer,
+    });
 }
 
 /// The engine's agents as last heard.
