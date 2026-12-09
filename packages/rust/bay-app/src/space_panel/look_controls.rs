@@ -7,7 +7,6 @@ use bay_runtime::theme_controls::{
     dial_step, dial_value, wave_points,
 };
 use bay_theme::Theme;
-use bay_theme::look::{DEFAULT_GRAIN, DEFAULT_INTENSITY};
 use bay_widgets::{color, grain_hash};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, Context, DragMoveEvent, Hsla, LineCap, MouseButton,
@@ -64,11 +63,7 @@ impl SpacePanel {
     /// Grain from a pointer `dx`, `dy` from the dial's centre: a tap at each step it passes.
     fn dial_at(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         let next = dial_value(f64::from(dx), f64::from(dy), DIAL_STEPS);
-        let now = self
-            .look
-            .theme
-            .as_ref()
-            .map_or(DEFAULT_GRAIN, |t| t.grain.0);
+        let now = self.dials().1;
         if dial_step(now, DIAL_STEPS) != dial_step(next, DIAL_STEPS) {
             crate::motion::haptic("alignment");
             self.set_dial(None, Some(next), cx);
@@ -81,13 +76,7 @@ impl SpacePanel {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (intensity, grain) = self
-            .look
-            .theme
-            .as_ref()
-            .map_or((DEFAULT_INTENSITY, DEFAULT_GRAIN), |t| {
-                (t.intensity.0, t.grain.0)
-            });
+        let (intensity, grain) = self.dials();
         let wave_width = (width - 14. - DIAL as f32).max(60.);
         div()
             .flex()
