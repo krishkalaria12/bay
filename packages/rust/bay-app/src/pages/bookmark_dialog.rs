@@ -12,7 +12,7 @@ use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, color};
+use bay_widgets::color;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement,
@@ -253,84 +253,22 @@ impl BookmarkDialogView {
         let rows = rows.into_iter().map(|row| {
             let selected = self.folder.as_deref() == Some(row.id.as_str());
             let open = self.expanded.contains(&row.id);
-            let (text, icon) = if selected {
-                (
-                    gpui::Rgba::from(gpui::white()),
-                    gpui::Rgba::from(gpui::white()),
-                )
-            } else {
-                (color(&theme.text_primary), color(&theme.icon))
-            };
-            let id = row.id.clone();
-            div()
-                .id(SharedString::from(format!("dialog-tree-{}", row.id)))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .pl(px(4. + row.depth as f32 * 16.))
-                .pr(px(8.))
-                .rounded(px(6.))
-                .when(selected, |d| d.bg(color(form.accent)))
-                .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| {
-                        this.folder = Some(id.clone());
-                        cx.notify();
+            super::bookmarks::folder_tree_row(
+                theme,
+                row,
+                ("dialog-tree", 24.),
+                (selected, open, false),
+                |this: &mut Self, id, cx| {
+                    this.folder = Some(id.to_owned());
+                    cx.notify();
+                },
+                |this, id| {
+                    if !this.expanded.remove(id) {
+                        this.expanded.insert(id.to_owned());
                     }
-                }))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("dialog-chevron-{}", row.id)))
-                        .w(px(16.))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(row.has_children, |d| {
-                            d.child(
-                                Icon::new(if open {
-                                    "chevron.down"
-                                } else {
-                                    "chevron.right"
-                                })
-                                .size(9.)
-                                .weight(600)
-                                .color(if selected {
-                                    color("#FFFFFFCC")
-                                } else {
-                                    color(&theme.text_secondary)
-                                }),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if !this.expanded.remove(&id) {
-                                        this.expanded.insert(id.clone());
-                                    }
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                )
-                .child(
-                    div()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new("folder").size(13.).color(icon)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ml(px(6.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(text)
-                        .child(SharedString::from(row.title)),
-                )
+                },
+                cx,
+            )
         });
         div()
             .id("dialog-tree")
@@ -374,17 +312,8 @@ fn field(theme: &Theme, input: &Entity<TextInput>) -> impl IntoElement {
 impl Render for BookmarkDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.request.window_id, window, cx);
-        let placeholder = color(&theme.text_tertiary);
         for input in [&self.name, &self.url] {
-            input.update(cx, |input, cx| {
-                input.style(placeholder.into(), 13., cx);
-                input.set_metrics(16., 0., cx);
-                input.set_ink(
-                    color(&theme.text_primary).into(),
-                    color(&theme.selection).into(),
-                    cx,
-                );
-            });
+            super::style_search(input, &theme, cx);
         }
         // The page panel's shadow is 24 round, 10 down; the editor sheet's 30 and 12.
         let panel = |d: gpui::Div, radius: f32, y: f32| {

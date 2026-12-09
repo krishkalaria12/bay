@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
-    list_ids, path_label, select,
+    Drop, DropOver, FolderRow, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for,
+    folder_rows, list_ids, path_label, select,
 };
 use bay_runtime::history_page::host_label;
 use bay_runtime::open::{
@@ -607,87 +607,22 @@ impl Render for BookmarksPage {
         let tree_rows = tree.into_iter().map(|row| {
             let selected = !searching && self.folder.as_deref() == Some(row.id.as_str());
             let open = expanded.contains(&row.id);
-            let (text, icon) = if selected {
-                (
-                    gpui::Rgba::from(gpui::white()),
-                    gpui::Rgba::from(gpui::white()),
-                )
-            } else {
-                (color(&theme.text_primary), color(&theme.icon))
-            };
-            let id = row.id.clone();
-            div()
-                .id(SharedString::from(format!("tree-{}", row.id)))
-                .h(px(TREE_ROW))
-                .flex()
-                .items_center()
-                .pl(px(4. + row.depth as f32 * 16.))
-                .pr(px(8.))
-                .rounded(px(6.))
-                .when(selected, |d| d.bg(color(form.accent)))
-                .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
-                .when(into.as_deref() == Some(row.id.as_str()), |d| {
-                    d.bg(color(&format!("{}40", form.accent)))
-                })
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| this.open_folder_view(&id, cx)
-                }))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("tree-chevron-{}", row.id)))
-                        .w(px(16.))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(row.has_children, |d| {
-                            d.child(
-                                Icon::new(if open {
-                                    "chevron.down"
-                                } else {
-                                    "chevron.right"
-                                })
-                                .size(9.)
-                                .weight(600)
-                                .color(if selected {
-                                    color("#FFFFFFCC")
-                                } else {
-                                    color(&theme.text_secondary)
-                                }),
-                            )
-                            .on_click(cx.listener({
-                                let id = id.clone();
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(expanded) = &mut this.expanded
-                                        && !expanded.remove(&id)
-                                    {
-                                        expanded.insert(id.clone());
-                                    }
-                                    cx.notify();
-                                }
-                            }))
-                        }),
-                )
-                .child(
-                    div()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new("folder").size(13.).color(icon)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ml(px(6.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(text)
-                        .child(SharedString::from(row.title)),
-                )
+            let drop_into = into.as_deref() == Some(row.id.as_str());
+            folder_tree_row(
+                &theme,
+                row,
+                ("tree", TREE_ROW),
+                (selected, open, drop_into),
+                |this: &mut Self, id, cx| this.open_folder_view(id, cx),
+                |this, id| {
+                    if let Some(expanded) = &mut this.expanded
+                        && !expanded.remove(id)
+                    {
+                        expanded.insert(id.to_owned());
+                    }
+                },
+                cx,
+            )
         });
         let tree_panel = div()
             .id("bookmarks-tree")
@@ -889,6 +824,91 @@ impl Render for BookmarksPage {
             })
             .into_any_element()
     }
+}
+
+/// A folder in a bookmarks tree (the page's and the dialog's): `choose` picks it, `toggle` opens or closes it.
+pub(super) fn folder_tree_row<T: 'static>(
+    theme: &Theme,
+    row: FolderRow,
+    (prefix, height): (&str, f32),
+    (selected, open, drop_into): (bool, bool, bool),
+    choose: fn(&mut T, &str, &mut Context<T>),
+    toggle: fn(&mut T, &str),
+    cx: &Context<T>,
+) -> gpui::Stateful<gpui::Div> {
+    let form = form_colors(theme.dark);
+    let (text, icon) = if selected {
+        (
+            gpui::Rgba::from(gpui::white()),
+            gpui::Rgba::from(gpui::white()),
+        )
+    } else {
+        (color(&theme.text_primary), color(&theme.icon))
+    };
+    let id = row.id.clone();
+    div()
+        .id(SharedString::from(format!("{prefix}-{}", row.id)))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .pl(px(4. + row.depth as f32 * 16.))
+        .pr(px(8.))
+        .rounded(px(6.))
+        .when(selected, |d| d.bg(color(form.accent)))
+        .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
+        .when(drop_into, |d| d.bg(color(&format!("{}40", form.accent))))
+        .on_click(cx.listener({
+            let id = id.clone();
+            move |this, _, _, cx| choose(this, &id, cx)
+        }))
+        .child(
+            div()
+                .id(SharedString::from(format!("{prefix}-chevron-{}", row.id)))
+                .w(px(16.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(row.has_children, |d| {
+                    d.child(
+                        Icon::new(if open {
+                            "chevron.down"
+                        } else {
+                            "chevron.right"
+                        })
+                        .size(9.)
+                        .weight(600)
+                        .color(if selected {
+                            color("#FFFFFFCC")
+                        } else {
+                            color(&theme.text_secondary)
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        toggle(this, &id);
+                        cx.notify();
+                    }))
+                }),
+        )
+        .child(
+            div()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new("folder").size(13.).color(icon)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .ml(px(6.))
+                .truncate()
+                .text_size(px(13.))
+                .text_color(text)
+                .child(SharedString::from(row.title)),
+        )
 }
 
 /// What every row draws with and acts on.
