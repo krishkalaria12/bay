@@ -5,7 +5,15 @@
 pub extern crate accesskit;
 pub extern crate http_client;
 /// Subsecond entry points for hot-patching callbacks outside GPUI's render boundaries.
-#[cfg(all(feature = "hot-reload", any(target_os = "macos", target_os = "linux", target_os = "windows", target_os = "ios")))]
+#[cfg(all(
+    feature = "hot-reload",
+    any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "ios"
+    )
+))]
 pub extern crate subsecond;
 
 extern crate self as gpui;

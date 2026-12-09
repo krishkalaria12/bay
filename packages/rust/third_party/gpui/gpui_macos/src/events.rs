@@ -592,4 +592,3 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
     }
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }
-

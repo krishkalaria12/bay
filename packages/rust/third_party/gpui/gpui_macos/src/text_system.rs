@@ -310,4 +310,3 @@ fn family_names_in_font_data(bytes: &[u8]) -> Vec<String> {
         })
         .collect()
 }
-

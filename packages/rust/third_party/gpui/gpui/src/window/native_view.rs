@@ -703,4 +703,3 @@ fn rounded_bounds_contain(
         dx * side_x <= 0. || dy * side_y <= 0. || dx * dx + dy * dy <= radius * radius
     })
 }
-

@@ -770,4 +770,3 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
 
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
-

@@ -1794,4 +1794,3 @@ const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
 fn is_line_separator(character: char) -> bool {
     matches!(character, '\u{2028}' | '\u{2029}')
 }
-

@@ -339,4 +339,3 @@ impl PoolOps<Retained<NSView>, EffectPlacement> for EffectOps<'_> {
 fn rect([x, y, width, height]: [f64; 4]) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
-

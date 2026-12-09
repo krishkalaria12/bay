@@ -106,4 +106,3 @@ fn patch_for_process(message: DevserverMsg, build_id: u64, process_id: u32) -> O
         _ => None,
     }
 }
-

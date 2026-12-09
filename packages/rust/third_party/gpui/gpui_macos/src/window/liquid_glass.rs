@@ -870,4 +870,3 @@ pub(super) fn with_disabled_actions<R>(f: impl FnOnce() -> R) -> R {
     }
     result
 }
-

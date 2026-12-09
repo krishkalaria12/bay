@@ -891,7 +891,12 @@ fn system_suspended_time() -> Option<Duration> {
     ))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+)))]
 fn system_suspended_time() -> Option<Duration> {
     None
 }
@@ -1138,7 +1143,6 @@ struct JournalRing {
 }
 
 impl JournalRing {
-
     /// A ring whose slots are allocated by [`Self::allocate`]. Until then, and
     /// forever when `capacity` is zero, entries offered to it are dropped
     /// without being counted, since no collector could observe them.
@@ -1283,7 +1287,6 @@ pub struct ForegroundJournal {
 }
 
 impl ForegroundJournal {
-
     /// Whether entries can be collected: false once the journal was disabled
     /// before its ring was allocated.
     pub(crate) fn is_enabled(&self) -> bool {
@@ -1494,4 +1497,3 @@ impl IntervalSealer {
         snapshot
     }
 }
-

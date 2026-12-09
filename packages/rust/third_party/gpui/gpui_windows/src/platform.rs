@@ -2112,4 +2112,3 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
     };
     Ok((username, password))
 }
-

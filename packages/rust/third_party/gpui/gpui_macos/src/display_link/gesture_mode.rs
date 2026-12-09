@@ -166,4 +166,3 @@ impl GesturePresenter {
         self.active = false;
     }
 }
-

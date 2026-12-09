@@ -338,4 +338,3 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
             .update(cx, |view, cx| view.text_input_editable_range(window, cx))
     }
 }
-

@@ -7,7 +7,6 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 
 /// A plugin's limits: what its folder may hold.

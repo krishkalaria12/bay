@@ -390,4 +390,3 @@ fn swizzle_upload_data(bytes: &[u8], format: wgpu::TextureFormat) -> Vec<u8> {
         _ => bytes.to_vec(),
     }
 }
-

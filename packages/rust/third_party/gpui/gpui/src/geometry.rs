@@ -4079,4 +4079,3 @@ where
             && self.bottom_left.is_zero()
     }
 }
-

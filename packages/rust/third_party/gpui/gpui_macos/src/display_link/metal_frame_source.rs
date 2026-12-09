@@ -126,4 +126,3 @@ impl Drop for MetalFrameSource {
         self.link.invalidate();
     }
 }
-

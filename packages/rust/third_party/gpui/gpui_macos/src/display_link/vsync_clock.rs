@@ -50,4 +50,3 @@ impl VsyncClock {
         Some(shown + refresh_interval * EPSILON * 2.0 - self.latency()?)
     }
 }
-

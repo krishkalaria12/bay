@@ -1744,4 +1744,3 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
         Ord::cmp(&self.0, &other.height)
     }
 }
-

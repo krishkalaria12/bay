@@ -47,7 +47,10 @@ pub fn attached_windows_application() -> anyhow::Result<gpui::Application> {
 /// driver's readiness FD and deadline, dispatch on notification, then refresh both
 /// registrations. Remove the watches before dropping the driver on its creating
 /// UI thread. Native window rendering must be supplied separately by the host.
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "freebsd"),
+    not(target_env = "ohos")
+))]
 pub fn attached_linux_driver() -> anyhow::Result<gpui_linux::LinuxHostDriver> {
     gpui_linux::LinuxHostDriver::new()
 }
@@ -57,7 +60,10 @@ pub fn attached_linux_driver() -> anyhow::Result<gpui_linux::LinuxHostDriver> {
 /// It starts windowed in the process's own environment, or headless if that names no allowed
 /// display server. Set another initial mode with [`gpui::Application::with_windowing`], and
 /// switch later with [`gpui::App::request_windowing`].
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "freebsd"),
+    not(target_env = "ohos")
+))]
 pub fn linux(allowed_modes: gpui::WindowingModes) -> gpui::Application {
     gpui::Application::with_platform(gpui_linux::linux_platform(allowed_modes))
 }
@@ -108,4 +114,3 @@ pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
         },
     }
 }
-

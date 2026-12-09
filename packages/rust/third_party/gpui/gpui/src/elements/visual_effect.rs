@@ -277,4 +277,3 @@ impl Element for EffectLayer {
         }
     }
 }
-

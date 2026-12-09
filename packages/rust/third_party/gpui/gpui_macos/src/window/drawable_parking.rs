@@ -107,4 +107,3 @@ pub(super) fn unpark_layer(parking: &mut DrawableParking, renderer: &mut Rendere
 fn area(size: Size<DevicePixels>) -> i64 {
     i64::from(size.width.0.max(0)) * i64::from(size.height.0.max(0))
 }
-

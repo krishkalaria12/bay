@@ -52,4 +52,3 @@ impl PlatformDisplay for WaylandDisplay {
 pub(crate) fn refresh_interval_from_millihertz(millihertz: i32) -> Option<Duration> {
     refresh_interval_from_hz(f64::from(millihertz) / 1000.0)
 }
-

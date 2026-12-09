@@ -13,10 +13,16 @@ pub mod layer_shell;
 /// Types for configuring parent-anchored popup windows such as menus, dropdowns and tooltips.
 pub mod popup;
 
-#[cfg(all(feature = "screen-capture", any(target_os = "windows", target_os = "linux", target_os = "freebsd")))]
+#[cfg(all(
+    feature = "screen-capture",
+    any(target_os = "windows", target_os = "linux", target_os = "freebsd")
+))]
 pub mod scap_screen_capture;
 
-#[cfg(all(any(target_os = "windows", target_os = "linux"), feature = "screen-capture"))]
+#[cfg(all(
+    any(target_os = "windows", target_os = "linux"),
+    feature = "screen-capture"
+))]
 pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;
 #[cfg(not(feature = "screen-capture"))]
 pub(crate) type PlatformScreenCaptureFrame = ();
@@ -1008,7 +1014,6 @@ impl WindowButtonLayout {
 
         Ok(layout)
     }
-
 }
 
 /// A type to describe which sides of the window are currently tiled in some way
@@ -1912,7 +1917,6 @@ pub trait PlatformAtlas {
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
-
 }
 
 #[doc(hidden)]
@@ -2038,7 +2042,6 @@ impl PlatformAtlas for HeadlessAtlas {
     fn remove(&self, key: &AtlasKey) {
         self.0.lock().remove(key);
     }
-
 }
 
 #[doc(hidden)]
@@ -3757,4 +3760,3 @@ impl From<String> for ClipboardString {
         }
     }
 }
-

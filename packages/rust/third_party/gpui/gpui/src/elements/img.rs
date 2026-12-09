@@ -571,7 +571,6 @@ impl ImageSource {
             ImageSource::Image(data) => cx.remove_asset::<AssetLogger<ImageDecoder>>(data),
         }
     }
-
 }
 
 #[derive(Clone)]
@@ -714,4 +713,3 @@ impl From<image::ImageError> for ImageCacheError {
         Self::Image(Arc::new(value))
     }
 }
-

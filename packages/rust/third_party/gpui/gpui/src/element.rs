@@ -884,4 +884,3 @@ fn prepare_inspector_id(
     };
     window.build_inspector_element_id(path)
 }
-

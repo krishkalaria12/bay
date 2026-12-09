@@ -617,4 +617,3 @@ impl DispatchTree {
         self.node_stack.last().copied()
     }
 }
-

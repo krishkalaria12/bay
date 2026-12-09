@@ -2079,4 +2079,3 @@ extern "C" fn resign_first_responder(this: &AnyObject, _: Sel) -> Bool {
         accepted
     }
 }
-

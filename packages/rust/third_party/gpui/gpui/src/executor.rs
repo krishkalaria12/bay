@@ -85,7 +85,6 @@ where
 impl BackgroundExecutor {
     /// Creates a new BackgroundExecutor from the given PlatformDispatcher.
     pub fn new(dispatcher: Arc<dyn PlatformDispatcher>) -> Self {
-
         let scheduler: Arc<dyn Scheduler> = Arc::new(PlatformScheduler::new(dispatcher.clone()));
 
         Self {
@@ -232,7 +231,6 @@ impl ForegroundExecutor {
 
     /// Creates a new ForegroundExecutor from the given PlatformDispatcher.
     pub fn new(dispatcher: Arc<dyn PlatformDispatcher>) -> Self {
-
         let platform_scheduler = Arc::new(PlatformScheduler::new(dispatcher.clone()));
         let inner = platform_scheduler.foreground_executor();
         #[cfg(feature = "profiler")]
@@ -408,4 +406,3 @@ impl Drop for Scope<'_> {
             .block(None, future.as_mut(), None);
     }
 }
-

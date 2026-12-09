@@ -323,7 +323,6 @@ mod friction_spline {
         let velocity_coefficient = (distance_upper - distance_lower) / (time_upper - time_lower);
         distance_lower + (time - time_lower) * velocity_coefficient
     }
-
 }
 
 /// The set of gesture kinds that participate in recognition.
@@ -1168,4 +1167,3 @@ fn quadratic_velocity_at_newest(times: &[f64], values: &[f64]) -> Option<f64> {
         + sum_t2 * (sum_t1 * sum_vt2 - sum_vt * sum_t2);
     Some(linear_determinant / determinant)
 }
-

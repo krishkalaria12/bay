@@ -363,4 +363,3 @@ impl<T> calloop::EventSource for PriorityQueueCalloopReceiver<T> {
         self.source.unregister(poll)
     }
 }
-

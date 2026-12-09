@@ -242,4 +242,3 @@ fn pass_gesture_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, event: &NSEven
     window_state.lock().event_callback = Some(callback);
     handled
 }
-

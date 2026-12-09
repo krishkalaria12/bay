@@ -229,4 +229,3 @@ fn window_appearance_from_color_scheme(cs: ColorScheme) -> WindowAppearance {
         ColorScheme::NoPreference => WindowAppearance::Light,
     }
 }
-

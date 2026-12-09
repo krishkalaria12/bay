@@ -3203,4 +3203,3 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
     ) {
     }
 }
-

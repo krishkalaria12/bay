@@ -1742,4 +1742,3 @@ impl From<PaintedPath> for Primitive {
         Primitive::Path(path)
     }
 }
-

@@ -1143,7 +1143,6 @@ impl HitboxOwners {
     fn restore(&self, owners: SmallVec<[Option<HitboxId>; 32]>) {
         *self.0.borrow_mut() = owners;
     }
-
 }
 
 pub(crate) struct HitboxOwnerFrame {
@@ -1179,7 +1178,6 @@ pub(crate) struct PaintIndex {
 }
 
 impl Frame {
-
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
         Frame {
             focus: None,
@@ -9260,4 +9258,3 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
         ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
     }
 }
-

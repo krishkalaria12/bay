@@ -2907,4 +2907,3 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
 
     key_event_state
 }
-

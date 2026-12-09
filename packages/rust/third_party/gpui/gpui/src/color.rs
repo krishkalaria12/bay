@@ -940,4 +940,3 @@ impl From<Rgba> for Background {
         }
     }
 }
-

@@ -188,4 +188,3 @@ impl Clock for PlatformClock {
         self.dispatcher.now()
     }
 }
-

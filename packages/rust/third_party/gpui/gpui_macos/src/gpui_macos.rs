@@ -20,7 +20,6 @@ use gpui_apple::metal_renderer as renderer;
 
 pub mod metal_renderer {
     pub use gpui_apple::metal_renderer::SurfaceBounds;
-
 }
 
 mod platform;

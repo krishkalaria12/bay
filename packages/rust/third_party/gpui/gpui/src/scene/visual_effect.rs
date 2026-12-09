@@ -231,4 +231,3 @@ fn rounded_cutouts(
     }
     cutouts
 }
-

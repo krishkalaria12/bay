@@ -467,4 +467,3 @@ fn woven_grain(texture: GrainTexture, seed: u32) -> Vec<u8> {
         .map(|value| ((floor + gain * value).clamp(0., 1.) * 255.) as u8)
         .collect()
 }
-

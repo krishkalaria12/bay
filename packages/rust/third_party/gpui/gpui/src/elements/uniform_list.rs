@@ -702,4 +702,3 @@ impl InteractiveElement for UniformList {
         &mut self.interactivity
     }
 }
-

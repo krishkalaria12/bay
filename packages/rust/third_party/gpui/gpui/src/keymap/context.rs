@@ -508,4 +508,3 @@ fn skip_whitespace(source: &str) -> &str {
         .unwrap_or(source.len());
     &source[len..]
 }
-

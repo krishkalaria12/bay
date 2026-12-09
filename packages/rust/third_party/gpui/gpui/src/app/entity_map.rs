@@ -1291,4 +1291,3 @@ impl fmt::Debug for BacktraceFormatter {
         Ok(())
     }
 }
-

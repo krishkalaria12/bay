@@ -1870,4 +1870,3 @@ fn notify_frame_changed(handle: HWND) {
         .log_err();
     }
 }
-

@@ -701,4 +701,3 @@ fn monotone_quadratic_root(a: f32, b: f32, c: f32, direction: f32) -> f32 {
     }
     (-2.0 * c / denominator).fast_clamp(0.0, 1.0)
 }
-

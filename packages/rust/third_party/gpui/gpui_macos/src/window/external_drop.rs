@@ -396,4 +396,3 @@ extern "C" fn view_dragging_ended(this: &AnyObject, _: Sel, dragging_info: *mut 
         let () = unsafe { msg_send![&*view, draggingEnded: dragging_info] };
     }
 }
-

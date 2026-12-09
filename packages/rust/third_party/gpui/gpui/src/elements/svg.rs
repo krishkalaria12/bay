@@ -552,4 +552,3 @@ impl Asset for SvgAsset {
         }
     }
 }
-

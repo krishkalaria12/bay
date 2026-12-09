@@ -260,4 +260,3 @@ fn read_back(
     RgbaImage::from_raw(width as u32, height as u32, rgba)
         .context("creating an RGBA image from the snapshot")
 }
-

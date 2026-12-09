@@ -443,4 +443,3 @@ fn mix(first: Rgba, second: Rgba) -> Rgba {
         a: (first.a + second.a) / 2.,
     }
 }
-

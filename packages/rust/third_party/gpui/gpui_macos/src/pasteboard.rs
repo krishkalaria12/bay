@@ -383,4 +383,3 @@ impl UTType {
         &self.0
     }
 }
-

@@ -847,7 +847,6 @@ pub(crate) enum GpuiMode {
 }
 
 impl GpuiMode {
-
     #[inline]
     pub(crate) fn skip_drawing(&self) -> bool {
         match self {
@@ -2333,7 +2332,6 @@ impl App {
                     }
                 }
             } else {
-
                 if self.pending_effects.is_empty() {
                     for window in self.windows.values().filter_map(|window| window.as_deref()) {
                         if window.invalidator.is_dirty()
@@ -3830,4 +3828,3 @@ impl<'a, T: 'static> std::ops::DerefMut for GpuiBorrow<'a, T> {
         &mut self.guard.as_mut().expect("borrow owns its lease").0
     }
 }
-

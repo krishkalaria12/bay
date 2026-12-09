@@ -282,4 +282,3 @@ impl Element for GlassLayer {
         }
     }
 }
-

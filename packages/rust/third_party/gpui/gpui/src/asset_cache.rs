@@ -139,4 +139,3 @@ where
 pub fn hash<T: Hash>(data: &T) -> u64 {
     collections::FxBuildHasher.hash_one(data)
 }
-

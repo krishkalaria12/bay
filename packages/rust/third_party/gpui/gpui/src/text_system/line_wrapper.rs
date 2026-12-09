@@ -753,4 +753,3 @@ impl Boundary {
         Self { ix, next_indent }
     }
 }
-

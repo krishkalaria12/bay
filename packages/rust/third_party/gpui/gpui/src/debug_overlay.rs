@@ -314,4 +314,3 @@ fn glyph(character: char) -> Option<[u8; GLYPH_HEIGHT]> {
         _ => return None,
     })
 }
-

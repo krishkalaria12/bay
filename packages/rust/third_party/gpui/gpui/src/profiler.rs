@@ -1671,4 +1671,3 @@ impl FrameTimingCollector {
         unseen
     }
 }
-

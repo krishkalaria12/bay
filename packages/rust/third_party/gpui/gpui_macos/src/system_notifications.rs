@@ -350,4 +350,3 @@ impl NotificationResponseDelegate {
         unsafe { msg_send![super(this), init] }
     }
 }
-

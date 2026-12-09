@@ -1729,4 +1729,3 @@ fn is_cloaked(hwnd: HWND) -> bool {
     }
     .is_ok_and(|()| cloaked != 0)
 }
-

@@ -121,4 +121,3 @@ fn keep_bits_upto(bits: u32, bit_index: u16) -> u32 {
         bits & ((1 << bit_index) - 1)
     }
 }
-

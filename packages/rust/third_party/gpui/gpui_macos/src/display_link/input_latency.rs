@@ -332,4 +332,3 @@ impl InputLatencyLog {
         self.tracker.borrow_mut().end_frame(drew, went_idle);
     }
 }
-

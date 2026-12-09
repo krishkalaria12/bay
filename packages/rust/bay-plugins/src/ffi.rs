@@ -4,7 +4,6 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 
-
 use crate::files;
 
 /// # Safety

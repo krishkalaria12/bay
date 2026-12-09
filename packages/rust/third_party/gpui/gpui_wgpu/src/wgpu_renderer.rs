@@ -2667,4 +2667,3 @@ impl RenderingParameters {
         }
     }
 }
-

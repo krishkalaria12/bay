@@ -313,4 +313,3 @@ const CANDIDATE_VKEYS: &[VIRTUAL_KEY] = &[
     VK_8,
     VK_9,
 ];
-

@@ -649,4 +649,3 @@ impl HangIncident {
         })
     }
 }
-

@@ -4830,4 +4830,3 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
         }
     }
 }
-

@@ -128,4 +128,3 @@ fn response_action_id(
         action_ids.get(transport_id).cloned().map(Some)
     }
 }
-

@@ -84,4 +84,3 @@ pub(super) async fn monitor_power_mode(
         }
     }
 }
-

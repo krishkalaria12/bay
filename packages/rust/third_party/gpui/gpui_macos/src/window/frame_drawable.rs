@@ -74,4 +74,3 @@ pub(super) fn in_transaction<R>(f: impl FnOnce() -> R) -> R {
     }
     result
 }
-

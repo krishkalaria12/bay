@@ -2331,7 +2331,6 @@ pub struct Interactivity {
 
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) source_location: Option<&'static core::panic::Location<'static>>,
-
 }
 
 impl Interactivity {
@@ -4746,4 +4745,3 @@ impl ScrollHandle {
         self.0.borrow().child_bounds.len()
     }
 }
-

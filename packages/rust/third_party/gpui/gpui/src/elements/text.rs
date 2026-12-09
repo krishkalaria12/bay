@@ -1372,4 +1372,3 @@ impl Element for InteractiveText {
         );
     }
 }
-

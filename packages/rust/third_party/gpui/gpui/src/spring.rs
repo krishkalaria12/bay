@@ -611,4 +611,3 @@ fn duration_from_secs(seconds: f32) -> Duration {
         Duration::from_secs_f32(seconds)
     }
 }
-

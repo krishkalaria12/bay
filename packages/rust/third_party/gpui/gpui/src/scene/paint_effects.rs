@@ -1049,4 +1049,3 @@ impl Primitive {
         Some(self)
     }
 }
-

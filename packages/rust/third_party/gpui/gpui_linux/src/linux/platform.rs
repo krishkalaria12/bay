@@ -1923,4 +1923,3 @@ async fn await_idle_sleep_prevention(
         )),
     }
 }
-

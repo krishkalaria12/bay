@@ -242,4 +242,3 @@ unsafe extern "system" fn close_dialog(hwnd: HWND, _: LPARAM) -> BOOL {
     }
     TRUE
 }
-

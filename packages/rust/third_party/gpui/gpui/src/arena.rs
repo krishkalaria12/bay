@@ -255,4 +255,3 @@ impl<T: ?Sized> DerefMut for ArenaBox<T> {
         unsafe { &mut *self.ptr }
     }
 }
-

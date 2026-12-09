@@ -394,4 +394,3 @@ impl Drop for LockedGlobal {
         unsafe { GlobalUnlock(self.global).ok() };
     }
 }
-
