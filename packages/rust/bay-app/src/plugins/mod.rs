@@ -41,7 +41,6 @@ const NOTIFY_EVERY: Duration = Duration::from_secs(10);
 pub const HALTED: &str = "Bay turned plugins off for this release (Settings › Advanced says why)";
 
 type Answer = Result<Value, String>;
-type SecretJob = Box<dyn FnOnce() + Send>;
 
 /// A plugin in the plugins folder (PluginEntry).
 #[derive(Clone, Debug)]
@@ -80,15 +79,13 @@ struct Model {
     running: BTreeMap<String, Running>,
     generation: u64,
     halted: bool,
-    secret_jobs: Option<mpsc::UnboundedSender<SecretJob>>,
+    secret_jobs: crate::live::SecretQueue,
     secret_gens: BTreeMap<(String, String), u64>,
 }
 
 thread_local! { static MODEL: RefCell<Model> = RefCell::default(); }
 
-fn data_dir() -> Option<bay_state::DataDir> {
-    crate::app::data_dir()
-}
+use crate::app::data_dir;
 
 /// Bay's plugins folder: Plugins beside the documents (PluginFolder.root).
 pub fn root() -> Option<PathBuf> {
@@ -99,15 +96,13 @@ fn secret_account(plugin: &str, key: &str) -> String {
     format!("plugin:{plugin}:{key}")
 }
 
-fn enqueue_secret_job(job: SecretJob, cx: &mut App) {
-    let tx = MODEL.with_borrow(|m| m.secret_jobs.clone());
-    if let Some(tx) = tx {
-        let _ = tx.unbounded_send(job);
-    } else {
-        cx.background_executor()
-            .spawn(async move { job() })
-            .detach();
-    }
+/// Runs secret-store work in the plugins' queue.
+fn secret_job<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+    cx: &App,
+) -> oneshot::Receiver<T> {
+    let queue = MODEL.with_borrow(|m| m.secret_jobs.clone());
+    queue.run(cx.background_executor(), job)
 }
 
 fn save(saved: &Saved) {
@@ -275,20 +270,14 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let saved = data_dir()
         .and_then(|d| d.read(host::DOC).ok().flatten())
         .map_or_else(Saved::default, |t| Saved::read(Some(&t)));
-    let (secret_tx, mut secret_rx) = mpsc::unbounded::<SecretJob>();
+    let secret_jobs = crate::live::SecretQueue::start(cx);
     MODEL.with_borrow_mut(|m| {
         m.shell = Some(shell.clone());
         m.saved = saved;
         m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
             || crate::kill_switches::off("plugins");
-        m.secret_jobs = Some(secret_tx);
+        m.secret_jobs = secret_jobs;
     });
-    cx.spawn(async move |cx| {
-        while let Some(job) = secret_rx.next().await {
-            cx.background_executor().spawn(async move { job() }).await;
-        }
-    })
-    .detach();
     let (to, mut events) = mpsc::unbounded();
     services::subscribe("plugins", move |name, payload| {
         let _ = to.unbounded_send((name.to_owned(), payload));
@@ -407,7 +396,7 @@ fn on_message(id: &str, message: Message, cx: &mut App) {
 
 /// A plugin's settings as it reads them: its defaults, what the person set, and its secrets (settingsOf).
 async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
-    let (mine, secrets, tx) = MODEL.with_borrow(|m| {
+    let (mine, secrets, queue) = MODEL.with_borrow(|m| {
         (
             m.saved
                 .settings
@@ -437,24 +426,15 @@ async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
         BTreeMap::new()
     } else {
         let store = Secrets::for_process();
-        let (reply, answer) = oneshot::channel();
-        let job: SecretJob = Box::new(move || {
-            let loaded = secret_keys
-                .into_iter()
-                .filter_map(|(key, account)| store.account(&account).map(|value| (key, value)))
-                .collect();
-            let _ = reply.send(loaded);
-        });
-        if let Some(tx) = tx {
-            if tx.unbounded_send(job).is_ok() {
-                answer.await.unwrap_or_default()
-            } else {
-                BTreeMap::new()
-            }
-        } else {
-            cx.background_executor().spawn(async move { job() }).await;
-            answer.await.unwrap_or_default()
-        }
+        queue
+            .run(cx.background_executor(), move || {
+                secret_keys
+                    .into_iter()
+                    .filter_map(|(key, account)| store.account(&account).map(|value| (key, value)))
+                    .collect()
+            })
+            .await
+            .unwrap_or_default()
     };
     let mut values = Map::new();
     for setting in &manifest.settings {
@@ -602,14 +582,14 @@ pub fn delete(id: &str, cx: &mut App) {
     });
     if !accounts.is_empty() {
         let store = Secrets::for_process();
-        enqueue_secret_job(
-            Box::new(move || {
+        drop(secret_job(
+            move || {
                 for account in accounts {
                     store.set_account(&account, None);
                 }
-            }),
+            },
             cx,
-        );
+        ));
     }
     save(&saved);
     if let Some(root) = root() {
@@ -660,14 +640,7 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
     });
     let account = secret_account(&id, &key);
     let store = Secrets::for_process();
-    let (reply, answer) = oneshot::channel();
-    enqueue_secret_job(
-        Box::new(move || {
-            let stored = store.set_account(&account, secret.as_deref());
-            let _ = reply.send(stored);
-        }),
-        cx,
-    );
+    let answer = secret_job(move || store.set_account(&account, secret.as_deref()), cx);
     cx.spawn(async move |cx| {
         if answer.await != Ok(true) {
             eprintln!("bay: plugin {id}'s {key} wasn't kept: Bay couldn't update the secret");

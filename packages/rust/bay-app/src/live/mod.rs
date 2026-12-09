@@ -32,7 +32,7 @@ use futures::future::{AbortHandle, Abortable};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
-use crate::app::{Shell, update_store};
+use crate::app::{Shell, data_dir, update_store};
 
 /// How many of a folder's sources are asked at once.
 const SOURCE_CONCURRENCY: usize = 4;
@@ -44,12 +44,50 @@ const WATCH_AFTER: Duration = Duration::from_millis(250);
 
 type SecretJob = Box<dyn FnOnce() + Send>;
 
+/// Secret-store reads and writes, off the UI thread in strict FIFO order.
+#[derive(Clone, Default)]
+pub(crate) struct SecretQueue(Option<UnboundedSender<SecretJob>>);
+
+impl SecretQueue {
+    /// Starts the queue's worker on the app's executor.
+    pub(crate) fn start(cx: &mut App) -> Self {
+        let (tx, mut jobs) = unbounded::<SecretJob>();
+        cx.spawn(async move |cx| {
+            while let Some(job) = jobs.next().await {
+                cx.background_executor().spawn(async move { job() }).await;
+            }
+        })
+        .detach();
+        Self(Some(tx))
+    }
+
+    /// Runs `job` in its turn (at once, off the UI thread, before the queue starts). The answer is cancelled when the
+    /// queue has stopped.
+    pub(crate) fn run<T: Send + 'static>(
+        &self,
+        executor: &gpui::BackgroundExecutor,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> oneshot::Receiver<T> {
+        let (reply, answer) = oneshot::channel();
+        let job: SecretJob = Box::new(move || {
+            let _ = reply.send(job());
+        });
+        match &self.0 {
+            Some(tx) => {
+                let _ = tx.unbounded_send(job);
+            }
+            None => executor.spawn(async move { job() }).detach(),
+        }
+        answer
+    }
+}
+
 /// The live folders' state and what their refresh and connections keep.
 pub struct Model {
     pub state: LiveState,
     pub endpoints: Endpoints,
     secrets: Secrets,
-    secret_jobs: Option<UnboundedSender<SecretJob>>,
+    secret_jobs: SecretQueue,
     /// The folders refreshing now: a second ask while one runs is the same refresh.
     running: HashSet<String>,
     refreshes: HashMap<String, AbortHandle>,
@@ -104,10 +142,6 @@ pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R>
     });
     cx.refresh_windows();
     out
-}
-
-fn data_dir() -> Option<bay_state::DataDir> {
-    crate::app::data_dir()
 }
 
 fn read_doc() -> Option<String> {
@@ -167,13 +201,13 @@ impl Model {
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mock = std::env::var("BAY_LIVE_MOCK").ok();
     let (wake, mut woken) = unbounded::<()>();
-    let (secret_tx, mut secret_rx) = unbounded::<SecretJob>();
+    let secret_jobs = SecretQueue::start(cx);
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
             state: LiveState::load(read_doc().as_deref()),
             endpoints: Endpoints::with_mock(mock.as_deref()),
             secrets: Secrets::for_process(),
-            secret_jobs: Some(secret_tx),
+            secret_jobs,
             running: HashSet::new(),
             refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
@@ -188,12 +222,6 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             wake: Some(wake.clone()),
         })
     });
-    cx.spawn(async move |cx| {
-        while let Some(job) = secret_rx.next().await {
-            cx.background_executor().spawn(async move { job() }).await;
-        }
-    })
-    .detach();
     let mut seen = shell.read(cx).revision();
     cx.observe(shell, move |shell, cx| {
         let revision = shell.read(cx).revision();
@@ -372,25 +400,18 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
 
 /// Reads an account's secret off the UI thread through the FIFO secret queue.
 async fn read_secret(source: &str, cx: &AsyncApp) -> Option<String> {
-    let (secrets, account, tx) = with(|m| {
+    let (secrets, account, queue) = with(|m| {
         (
             m.secrets.clone(),
             m.endpoints.secret_account(source),
             m.secret_jobs.clone(),
         )
     })?;
-    let (reply, answer) = oneshot::channel();
-    let job: SecretJob = Box::new(move || {
-        let _ = reply.send(secrets.account(&account));
-    });
-    if let Some(tx) = tx {
-        if tx.unbounded_send(job).is_ok() {
-            return answer.await.ok().flatten();
-        }
-        return None;
-    }
-    cx.background_executor().spawn(async move { job() }).await;
-    answer.await.ok().flatten()
+    queue
+        .run(cx.background_executor(), move || secrets.account(&account))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Queues a secret-store write or delete off the UI thread in strict FIFO order.
@@ -399,26 +420,16 @@ pub(super) fn queue_secret_write(
     secret: Option<String>,
     cx: &mut App,
 ) -> Option<oneshot::Receiver<bool>> {
-    let (secrets, account, tx) = with(|m| {
+    let (secrets, account, queue) = with(|m| {
         (
             m.secrets.clone(),
             m.endpoints.secret_account(source),
             m.secret_jobs.clone(),
         )
     })?;
-    let (reply, answer) = oneshot::channel();
-    let job: SecretJob = Box::new(move || {
-        let ok = secrets.set_account(&account, secret.as_deref());
-        let _ = reply.send(ok);
-    });
-    if let Some(tx) = tx {
-        let _ = tx.unbounded_send(job);
-    } else {
-        cx.background_executor()
-            .spawn(async move { job() })
-            .detach();
-    }
-    Some(answer)
+    Some(queue.run(cx.background_executor(), move || {
+        secrets.set_account(&account, secret.as_deref())
+    }))
 }
 
 /// What a source's fetch reaches: its secret, refreshed for Google Drive.
