@@ -10,6 +10,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, switch_row,
@@ -29,25 +30,19 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
         .border(px(1.))
         .border_color(color(form.group_border))
         .child(
-            div()
-                .flex_none()
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(if is_default {
-                        "checkmark.seal.fill"
-                    } else {
-                        "safari"
-                    })
-                    .size(20.)
-                    .color(if is_default {
-                        color("#34C759")
-                    } else {
-                        color(&theme.icon)
-                    }),
-                ),
+            centered().flex_none().size(px(28.)).child(
+                Icon::new(if is_default {
+                    "checkmark.seal.fill"
+                } else {
+                    "safari"
+                })
+                .size(20.)
+                .color(if is_default {
+                    color("#34C759")
+                } else {
+                    color(&theme.icon)
+                }),
+            ),
         )
         .child(
             div()

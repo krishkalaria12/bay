@@ -17,6 +17,7 @@ use super::kit::{self, Kind};
 use super::site_icon;
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, pop_up_row, row};
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
@@ -330,17 +331,11 @@ pub(super) fn pane(
                 .items_center()
                 .gap(px(10.))
                 .child(
-                    div()
-                        .size(px(36.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("lock.fill")
-                                .size(26.)
-                                .color(color(&theme.text_tertiary)),
-                        ),
+                    centered().size(px(36.)).flex_none().child(
+                        Icon::new("lock.fill")
+                            .size(26.)
+                            .color(color(&theme.text_tertiary)),
+                    ),
                 )
                 .child(
                     div()

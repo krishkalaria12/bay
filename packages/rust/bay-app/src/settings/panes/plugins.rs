@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::kit::{self, Choice, push_button, rich_row};
 use crate::plugins::{self, Entry};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
 
 /// A plugin's details while they show: its text and secret settings' fields, by key.
@@ -153,11 +154,8 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     .aria_label(SharedString::from(manifest.name.clone()))
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
-    let icon = div()
+    let icon = centered()
         .size(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
         .child(
             Icon::new("puzzlepiece.extension")
                 .size(14.)

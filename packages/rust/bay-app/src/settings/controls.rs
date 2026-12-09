@@ -101,6 +101,11 @@ fn mark_probe() -> AnyElement {
     .into_any_element()
 }
 
+/// A box that centres what it holds.
+pub fn centered() -> Div {
+    div().flex().items_center().justify_center()
+}
+
 /// A section's title over its group, with what it's for under it (SectionHeader).
 pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> AnyElement {
     let text = description.map(|text| SharedString::from(text.to_owned()).into_any_element());
@@ -244,13 +249,10 @@ pub fn icon_row(
     description: Option<&str>,
     control: Option<AnyElement>,
 ) -> AnyElement {
-    let lead = div()
+    let lead = centered()
         .flex_none()
         .min_w(px(16.))
         .min_h(px(16.))
-        .flex()
-        .items_center()
-        .justify_center()
         .child(icon);
     row_after(lead, row(theme, title, description, control))
 }
@@ -623,11 +625,8 @@ pub fn button(
         .when(enabled, |d| d.focus_ring(theme.dark))
         .when_some(icon, |d, icon| {
             d.child(
-                div()
+                centered()
                     .size(px(13.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .child(Icon::new(icon).size(11.).color(ink)),
             )
         });
@@ -713,17 +712,11 @@ pub fn search_field(
             }
         })
         .child(
-            div()
-                .size(px(14.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("magnifyingglass")
-                        .size(12.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            centered().size(px(14.)).flex_none().child(
+                Icon::new("magnifyingglass")
+                    .size(12.)
+                    .color(color(&theme.text_secondary)),
+            ),
         )
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(nonempty, |d| {

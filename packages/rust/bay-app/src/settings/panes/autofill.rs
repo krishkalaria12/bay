@@ -16,6 +16,7 @@ use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
 
 /// Add Address, or a saved one edited (AddressSheet).
@@ -266,12 +267,9 @@ pub(super) fn pane(
                 .into_iter()
                 .map(|a| {
                     let p = profile.clone();
-                    let icon = div()
+                    let icon = centered()
                         .size(px(22.))
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
                         .child(
                             Icon::new("person.crop.circle")
                                 .size(15.)

@@ -37,6 +37,7 @@ use gpui::{
 
 use super::SettingsWindow;
 use super::controls::not_yet;
+use crate::settings::controls::centered;
 use crate::settings::focus_ring::{Focus, toggled};
 
 pub use app_icon::restore as restore_app_icon;
@@ -127,12 +128,9 @@ pub(super) fn choice_card(
                 .gap(px(5.))
                 .when(selected, |d| {
                     d.child(
-                        div()
+                        centered()
                             .size(px(14.))
                             .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
                     )
                 })

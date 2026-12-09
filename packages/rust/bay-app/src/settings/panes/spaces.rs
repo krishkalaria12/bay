@@ -11,6 +11,7 @@ use gpui::{
 use crate::app::update_store;
 use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 use crate::settings::focus_ring::Focus;
@@ -239,18 +240,12 @@ pub(super) fn spaces(
                         }),
                 )
                 .child(
-                    div()
-                        .w(px(12.))
-                        .h(px(14.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("chevron.right")
-                                .size(11.)
-                                .weight(600)
-                                .color(color(&theme.text_tertiary)),
-                        ),
+                    centered().w(px(12.)).h(px(14.)).child(
+                        Icon::new("chevron.right")
+                            .size(11.)
+                            .weight(600)
+                            .color(color(&theme.text_tertiary)),
+                    ),
                 )
                 .into_any_element();
             (

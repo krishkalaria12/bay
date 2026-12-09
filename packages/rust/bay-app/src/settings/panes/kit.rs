@@ -15,6 +15,7 @@ use gpui::{
 
 use crate::settings::SettingsWindow;
 pub use crate::settings::controls::ButtonKind as Kind;
+use crate::settings::controls::centered;
 pub use crate::settings::controls::{Choice, pop_up_control};
 use crate::settings::controls::{field_box, row};
 use crate::settings::focus_ring::Focus;
@@ -209,19 +210,12 @@ pub fn pressable_row(
         .focus_ring(theme.dark)
         .child(div().flex_1().min_w_0().child(row))
         .child(
-            div()
-                .w(px(12.))
-                .h(px(14.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("chevron.right")
-                        .size(11.)
-                        .weight(600)
-                        .color(color(&theme.text_tertiary)),
-                ),
+            centered().w(px(12.)).h(px(14.)).flex_none().child(
+                Icon::new("chevron.right")
+                    .size(11.)
+                    .weight(600)
+                    .color(color(&theme.text_tertiary)),
+            ),
         )
 }
 
@@ -432,15 +426,7 @@ pub fn sheet_over(
                     cx.notify();
                 })),
         )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(panel),
-        )
+        .child(centered().absolute().inset_0().child(panel))
         .into_any_element()
 }
 

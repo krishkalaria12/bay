@@ -25,6 +25,7 @@ use gpui::{
 use super::kit::{self, Kind};
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, section_header, toggle};
 
 /// The words of a recovery phrase.
@@ -219,12 +220,7 @@ fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// Sync's round icon, filled with the accent when on (SyncIcon).
 fn sync_icon(on: bool, theme: &Theme) -> AnyElement {
     let form = form_colors(theme.dark);
-    let d = div()
-        .size(px(28.))
-        .rounded(px(14.))
-        .flex()
-        .items_center()
-        .justify_center();
+    let d = centered().size(px(28.)).rounded(px(14.));
     let d = if on {
         d.bg(color(form.accent))
     } else {
@@ -246,13 +242,10 @@ fn sync_icon(on: bool, theme: &Theme) -> AnyElement {
 }
 
 fn symbol(name: &str, theme: &Theme) -> AnyElement {
-    div()
+    centered()
         .w(px(24.))
         .h(px(20.))
         .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
         .child(Icon::new(name).size(15.).color(color(&theme.icon)))
         .into_any_element()
 }
@@ -461,7 +454,7 @@ fn off(
     if no_icloud {
         rows.push(icon_row(
             theme,
-            div().w(px(28.)).h(px(20.)).flex().items_center().justify_center().child(Icon::new("exclamationmark.icloud")
+            centered().w(px(28.)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
                 .size(14.)
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
@@ -602,18 +595,11 @@ fn on(
                 .flex()
                 .gap(px(6.))
                 .child(
-                    div()
-                        .w(px(14.))
-                        .h(px(15.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("exclamationmark.circle.fill")
-                                .size(11.)
-                                .color(color(form.destructive)),
-                        ),
+                    centered().w(px(14.)).h(px(15.)).flex_none().child(
+                        Icon::new("exclamationmark.circle.fill")
+                            .size(11.)
+                            .color(color(form.destructive)),
+                    ),
                 )
                 .child(kit::note(error, 11.5, &theme.text_secondary).flex_1())
                 .into_any_element(),

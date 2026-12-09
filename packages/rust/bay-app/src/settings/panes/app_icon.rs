@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::section_header;
 use crate::settings::focus_ring::{Focus, toggled};
 
@@ -130,12 +131,9 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                 cx.notify();
             }))
             .child(
-                div()
+                centered()
                     .size(px(70.))
                     .rounded(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .border(px(2.5))
                     .border_color(if selected {
                         color(form.accent)
@@ -154,17 +152,11 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     .gap(px(4.))
                     .when(selected, |d| {
                         d.child(
-                            div()
-                                .size(px(13.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new("checkmark.circle.fill")
-                                        .size(11.)
-                                        .color(color(form.accent)),
-                                ),
+                            centered().size(px(13.)).flex_none().child(
+                                Icon::new("checkmark.circle.fill")
+                                    .size(11.)
+                                    .color(color(form.accent)),
+                            ),
                         )
                     })
                     .child(

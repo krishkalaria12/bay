@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::app::Shell;
+use crate::settings::controls::centered;
 use crate::settings::focus_ring::Focus;
 
 pub use panes::check_sync_sheet;
@@ -840,17 +841,11 @@ impl SettingsWindow {
                             "rgba(0,0,0,0.06)"
                         }))
                         .child(
-                            div()
-                                .size(px(14.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new("magnifyingglass")
-                                        .size(12.)
-                                        .color(color(&theme.text_secondary)),
-                                ),
+                            centered().size(px(14.)).flex_none().child(
+                                Icon::new("magnifyingglass")
+                                    .size(12.)
+                                    .color(color(&theme.text_secondary)),
+                            ),
                         )
                         .child(
                             div()

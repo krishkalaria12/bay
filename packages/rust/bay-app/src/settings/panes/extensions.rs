@@ -17,6 +17,7 @@ use crate::app::Shell;
 use crate::extensions::{SETTINGS_WINDOW, add_from_web_store, load_unpacked};
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, row, section_header, toggle};
 
 /// The space's extensions are read when the pane first shows them, and followed from then on (crate::extensions).
@@ -141,14 +142,7 @@ pub(super) fn pane(
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .size(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(picture),
-                    )
+                    .child(centered().size(px(24.)).child(picture))
                     .child(
                         div()
                             .flex_1()
@@ -316,14 +310,7 @@ fn details(
         .flex()
         .items_center()
         .gap(px(14.))
-        .child(
-            div()
-                .size(px(48.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(picture),
-        )
+        .child(centered().size(px(48.)).child(picture))
         .child(
             div()
                 .flex_1()

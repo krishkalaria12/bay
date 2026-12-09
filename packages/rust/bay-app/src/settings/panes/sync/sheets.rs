@@ -1,6 +1,7 @@
 //! Sync's recovery, connection and stop sheets.
 
 use super::*;
+use crate::settings::controls::centered;
 use crate::settings::focus_ring::toggled;
 use gpui::App;
 
@@ -86,17 +87,11 @@ fn kit_sheet(
             "rgba(255,149,0,0.1)"
         }))
         .child(
-            div()
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("exclamationmark.triangle.fill")
-                        .size(12.)
-                        .color(color("#FF9500")),
-                ),
+            centered().size(px(16.)).flex_none().child(
+                Icon::new("exclamationmark.triangle.fill")
+                    .size(12.)
+                    .color(color("#FF9500")),
+            ),
         )
         .child(
             div()
@@ -330,17 +325,11 @@ fn phrase_sheet(
             .items_center()
             .gap(px(6.))
             .child(
-                div()
-                    .size(px(14.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new("folder")
-                            .size(11.)
-                            .color(color(&theme.text_secondary)),
-                    ),
+                centered().size(px(14.)).flex_none().child(
+                    Icon::new("folder")
+                        .size(11.)
+                        .color(color(&theme.text_secondary)),
+                ),
             )
             .child(
                 kit::note(
@@ -814,12 +803,9 @@ fn delete_sheet(
             cx.notify();
         }))
         .child(
-            div()
+            centered()
                 .size(px(14.))
                 .rounded(px(3.5))
-                .flex()
-                .items_center()
-                .justify_center()
                 .when(!understood, |d| {
                     d.bg(color(form.control))
                         .border(px(1.))

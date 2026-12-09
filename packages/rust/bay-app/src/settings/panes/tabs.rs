@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{
     group, row, section_header, set_setting, setting_toggle, switch_row,
 };
@@ -399,12 +400,9 @@ fn layout_choice(
                 .gap(px(5.))
                 .when(selected, |d| {
                     d.child(
-                        div()
+                        centered()
                             .size(px(14.))
                             .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
                     )
                 })
