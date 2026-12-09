@@ -19,6 +19,8 @@ use gpui::{
     Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
     px,
 };
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use serde_json::{Value, json};
 
 /// Native macOS traffic-light clearance (apps/browser/src/lib/constants.ts).
 pub const LIGHTS_WIDTH: f32 = 70.75;
@@ -212,8 +214,7 @@ pub fn window_button_room(layout: &WindowButtonLayout, has_traffic_lights: bool)
 }
 
 /// The maximize button's rect `[x, y, w, h]` in window content DIPs, for Windows `HTMAXBUTTON`.
-#[cfg(any(target_os = "windows", test))]
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "windows")]
 pub fn maximize_rect(layout: &WindowButtonLayout, width: f32, height: f32) -> Option<[f32; 4]> {
     if let Some(index) = layout
         .left
