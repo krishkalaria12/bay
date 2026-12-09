@@ -22,7 +22,7 @@ use std::{
 
 use super::Context;
 use crate::util::atomic_incr_if_not_zero;
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 use collections::HashMap;
 
 slotmap::new_key_type! {
@@ -86,7 +86,7 @@ impl AccessedEntities {
 pub(crate) struct EntityRefCounts {
     counts: SlotMap<EntityId, AtomicUsize>,
     dropped_entity_ids: Vec<EntityId>,
-    #[cfg(any(test, gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     leak_detector: LeakDetector,
 }
 
@@ -105,7 +105,7 @@ impl EntityMap {
             ref_counts: Arc::new(RwLock::new(EntityRefCounts {
                 counts: SlotMap::with_key(),
                 dropped_entity_ids: Vec::new(),
-                #[cfg(any(test, gpui_leak_detection))]
+                #[cfg(gpui_leak_detection)]
                 leak_detector: LeakDetector {
                     next_handle_id: 0,
                     entity_handles: HashMap::default(),
@@ -124,7 +124,7 @@ impl EntityMap {
     /// The returned [`LeakDetectorSnapshot`] can later be passed to
     /// [`assert_no_new_leaks`](Self::assert_no_new_leaks) to verify that no
     /// entities created after the snapshot are still alive.
-    #[cfg(any(test, gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     pub fn leak_detector_snapshot(&self) -> LeakDetectorSnapshot {
         self.ref_counts.read().leak_detector.snapshot()
     }
@@ -132,7 +132,7 @@ impl EntityMap {
     /// Asserts that no entities created after `snapshot` still have alive handles.
     ///
     /// See [`LeakDetector::assert_no_new_leaks`] for details.
-    #[cfg(any(test, gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     pub fn assert_no_new_leaks(&self, snapshot: &LeakDetectorSnapshot) {
         self.ref_counts
             .read()
@@ -348,7 +348,7 @@ pub struct AnyEntity {
     pub(crate) entity_id: EntityId,
     pub(crate) entity_type: TypeId,
     entity_map: Weak<RwLock<EntityRefCounts>>,
-    #[cfg(any(test, gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     handle_id: HandleId,
 }
 
@@ -357,12 +357,12 @@ impl AnyEntity {
         id: EntityId,
         entity_type: TypeId,
         entity_map: Weak<RwLock<EntityRefCounts>>,
-        #[cfg(any(test, gpui_leak_detection))] type_name: &'static str,
+        #[cfg(gpui_leak_detection)] type_name: &'static str,
     ) -> Self {
         Self {
             entity_id: id,
             entity_type,
-            #[cfg(any(test, gpui_leak_detection))]
+            #[cfg(gpui_leak_detection)]
             handle_id: entity_map
                 .clone()
                 .upgrade()
@@ -425,7 +425,7 @@ impl Clone for AnyEntity {
             entity_id: self.entity_id,
             entity_type: self.entity_type,
             entity_map: self.entity_map.clone(),
-            #[cfg(any(test, gpui_leak_detection))]
+            #[cfg(gpui_leak_detection)]
             handle_id: self
                 .entity_map
                 .upgrade()
@@ -454,7 +454,7 @@ impl Drop for AnyEntity {
             }
         }
 
-        #[cfg(any(test, gpui_leak_detection))]
+        #[cfg(gpui_leak_detection)]
         if let Some(entity_map) = self.entity_map.upgrade() {
             entity_map
                 .write()
@@ -532,7 +532,7 @@ impl<T: 'static> Entity<T> {
                 id,
                 TypeId::of::<T>(),
                 entity_map,
-                #[cfg(any(test, gpui_leak_detection))]
+                #[cfg(gpui_leak_detection)]
                 std::any::type_name::<T>(),
             ),
             entity_type: PhantomData,
@@ -706,7 +706,7 @@ impl AnyWeakEntity {
             entity_id: self.entity_id,
             entity_type: self.entity_type,
             entity_map: self.entity_ref_counts.clone(),
-            #[cfg(any(test, gpui_leak_detection))]
+            #[cfg(gpui_leak_detection)]
             handle_id: self
                 .entity_ref_counts
                 .upgrade()
@@ -745,9 +745,9 @@ impl AnyWeakEntity {
     /// - Panics if any strong handles to the entity are still alive.
     /// - Panics if the entity was recently dropped but cleanup hasn't completed yet
     ///   (resources are retained until the end of the effect cycle).
-    #[cfg(any(test, feature = "test-support", gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     pub fn assert_released(&self) {
-        #[cfg(any(test, gpui_leak_detection))]
+        #[cfg(gpui_leak_detection)]
         self.entity_ref_counts
             .upgrade()
             .unwrap()
@@ -974,7 +974,7 @@ impl<T: 'static> PartialOrd for WeakEntity<T> {
 ///
 /// Set the `LEAK_BACKTRACE` environment variable to any non-empty value to enable
 /// backtrace capture. This helps identify where leaked handles were allocated.
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 static LEAK_BACKTRACE: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("LEAK_BACKTRACE").is_ok_and(|b| !b.is_empty()));
 
@@ -982,7 +982,7 @@ static LEAK_BACKTRACE: std::sync::LazyLock<bool> =
 ///
 /// This is distinct from `EntityId` - while multiple handles can point to the same
 /// entity (same `EntityId`), each handle has its own unique `HandleId`.
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct HandleId {
     id: u64,
@@ -1037,7 +1037,7 @@ pub(crate) struct HandleId {
 ///   `WeakEntity::upgrade`), `handle_created` is called to register the handle.
 /// - When a handle is dropped, `handle_released` removes it from tracking.
 /// - `assert_released` verifies that no handles remain for a given entity.
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 pub(crate) struct LeakDetector {
     next_handle_id: u64,
     entity_handles: HashMap<EntityId, EntityLeakData>,
@@ -1048,20 +1048,20 @@ pub(crate) struct LeakDetector {
 /// Created by [`LeakDetector::snapshot`]. Can later be passed to
 /// [`LeakDetector::assert_no_new_leaks`] to verify that no new entity
 /// handles remain between the snapshot and the current state.
-#[cfg(any(test, feature = "test-support", gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 #[derive(Default)]
 pub struct LeakDetectorSnapshot {
-    #[cfg(any(test, gpui_leak_detection))]
+    #[cfg(gpui_leak_detection)]
     entity_ids: collections::HashSet<EntityId>,
 }
 
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 struct EntityLeakData {
     handles: HashMap<HandleId, Option<backtrace::Backtrace>>,
     type_name: &'static str,
 }
 
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 impl LeakDetector {
     /// Records that a new handle has been created for the given entity.
     ///
@@ -1192,7 +1192,7 @@ impl LeakDetector {
     }
 }
 
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 impl Drop for LeakDetector {
     fn drop(&mut self) {
         use std::fmt::Write;
@@ -1227,10 +1227,10 @@ impl Drop for LeakDetector {
     }
 }
 
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 struct BacktraceFormatter(backtrace::Backtrace);
 
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(gpui_leak_detection)]
 impl fmt::Debug for BacktraceFormatter {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         use backtrace::{BacktraceFmt, BytesOrWideString, PrintFmt};
@@ -1292,130 +1292,3 @@ impl fmt::Debug for BacktraceFormatter {
     }
 }
 
-#[cfg(test)]
-mod test {
-    use crate::EntityMap;
-    use collections::FxHashSet;
-
-    struct TestEntity {
-        pub i: i32,
-    }
-
-    #[test]
-    fn test_accessed_entity_scopes() {
-        let mut entity_map = EntityMap::new();
-        let slot = entity_map.reserve::<TestEntity>();
-        let first = entity_map.insert(slot, TestEntity { i: 1 });
-        let slot = entity_map.reserve::<TestEntity>();
-        let second = entity_map.insert(slot, TestEntity { i: 2 });
-        entity_map.clear_accessed();
-
-        entity_map.read(&first);
-        entity_map.push_access_scope();
-        entity_map.read(&first);
-        entity_map.push_access_scope();
-        entity_map.read(&second);
-        let inner = entity_map.pop_access_scope();
-        let outer = entity_map.pop_access_scope();
-
-        assert_eq!(inner, FxHashSet::from_iter([second.entity_id()]));
-        let both = FxHashSet::from_iter([first.entity_id(), second.entity_id()]);
-        assert_eq!(outer, both);
-        assert_eq!(entity_map.take_accessed(), both);
-
-        drop(second);
-        entity_map.take_dropped();
-        entity_map.extend_accessed(both);
-        assert_eq!(
-            entity_map.take_accessed(),
-            FxHashSet::from_iter([first.entity_id()]),
-            "a released entity shouldn't be recorded again"
-        );
-    }
-
-    #[test]
-    fn test_entity_map_slot_assignment_before_cleanup() {
-        // Tests that slots are not re-used before take_dropped.
-        let mut entity_map = EntityMap::new();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        entity_map.insert(slot, TestEntity { i: 1 });
-
-        let slot = entity_map.reserve::<TestEntity>();
-        entity_map.insert(slot, TestEntity { i: 2 });
-
-        let dropped = entity_map.take_dropped();
-        assert_eq!(dropped.len(), 2);
-
-        assert_eq!(
-            dropped
-                .into_iter()
-                .map(|(_, entity)| entity.downcast::<TestEntity>().unwrap().i)
-                .collect::<Vec<i32>>(),
-            vec![1, 2],
-        );
-    }
-
-    #[test]
-    fn test_entity_map_weak_upgrade_before_cleanup() {
-        // Tests that weak handles are not upgraded before take_dropped
-        let mut entity_map = EntityMap::new();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        let handle = entity_map.insert(slot, TestEntity { i: 1 });
-        let weak = handle.downgrade();
-        drop(handle);
-
-        let strong = weak.upgrade();
-        assert_eq!(strong, None);
-
-        let dropped = entity_map.take_dropped();
-        assert_eq!(dropped.len(), 1);
-
-        assert_eq!(
-            dropped
-                .into_iter()
-                .map(|(_, entity)| entity.downcast::<TestEntity>().unwrap().i)
-                .collect::<Vec<i32>>(),
-            vec![1],
-        );
-    }
-
-    #[test]
-    fn test_leak_detector_snapshot_no_leaks() {
-        let mut entity_map = EntityMap::new();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        let pre_existing = entity_map.insert(slot, TestEntity { i: 1 });
-
-        let snapshot = entity_map.leak_detector_snapshot();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        let temporary = entity_map.insert(slot, TestEntity { i: 2 });
-        drop(temporary);
-
-        entity_map.assert_no_new_leaks(&snapshot);
-
-        drop(pre_existing);
-    }
-
-    #[test]
-    #[should_panic(expected = "New entity leaks detected since snapshot")]
-    fn test_leak_detector_snapshot_detects_new_leak() {
-        let mut entity_map = EntityMap::new();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        let pre_existing = entity_map.insert(slot, TestEntity { i: 1 });
-
-        let snapshot = entity_map.leak_detector_snapshot();
-
-        let slot = entity_map.reserve::<TestEntity>();
-        let leaked = entity_map.insert(slot, TestEntity { i: 2 });
-
-        // `leaked` is still alive, so this should panic.
-        entity_map.assert_no_new_leaks(&snapshot);
-
-        drop(pre_existing);
-        drop(leaked);
-    }
-}

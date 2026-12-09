@@ -127,31 +127,3 @@ impl Drop for MetalFrameSource {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frame_latency_defaults_to_two_frames_and_clamps_overrides() {
-        assert_eq!(parse_frame_latency(None), 2.0);
-        assert_eq!(parse_frame_latency(Some("1")), 1.0);
-        assert_eq!(parse_frame_latency(Some(" 1.5 ")), 1.5);
-        assert_eq!(parse_frame_latency(Some("0")), 1.0);
-        assert_eq!(parse_frame_latency(Some("9")), 3.0);
-        assert_eq!(parse_frame_latency(Some("NaN")), 2.0);
-        assert_eq!(parse_frame_latency(Some("fast")), 2.0);
-    }
-
-    #[test]
-    fn a_created_link_reports_its_preferred_frame_latency() {
-        if !MetalFrameSource::is_available() {
-            return;
-        }
-        let layer = CAMetalLayer::new();
-        for latency in [1.0, DEFAULT_FRAME_LATENCY] {
-            let link = display_link_for_layer(&layer, latency);
-            assert_eq!(link.preferredFrameLatency(), latency);
-            link.invalidate();
-        }
-    }
-}

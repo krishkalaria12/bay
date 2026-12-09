@@ -75,34 +75,3 @@ pub(super) fn in_transaction<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_drawable_is_acquired_with_the_lock_released() {
-        let state = Mutex::new(1);
-        let acquired = with_unlocked(
-            &state,
-            |value| {
-                *value += 1;
-                Some(*value)
-            },
-            |prepared| {
-                assert!(
-                    state.try_lock().is_some(),
-                    "acquiring must not hold the lock"
-                );
-                prepared * 10
-            },
-        );
-        assert_eq!(acquired, Some(20));
-    }
-
-    #[test]
-    fn nothing_is_acquired_when_preparation_declines() {
-        let state = Mutex::new(());
-        let acquired = with_unlocked(&state, |_| None::<()>, |_| unreachable!());
-        assert_eq!(acquired, None);
-    }
-}

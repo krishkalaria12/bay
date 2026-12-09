@@ -11,9 +11,7 @@ doctest = false
 
 [features]
 default = ["gpui/default"]
-test-support = ["gpui/test-support"]
 screen-capture = ["gpui/screen-capture", "scap"]
-
 
 [target.'cfg(target_os = "windows")'.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }

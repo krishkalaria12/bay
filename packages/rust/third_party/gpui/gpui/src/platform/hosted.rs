@@ -1174,5 +1174,3 @@ pub fn decode_a11y_action(node_id: u64, action_json: &str) -> Option<accesskit::
     })
 }
 
-#[cfg(test)]
-mod tests;

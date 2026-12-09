@@ -11,7 +11,6 @@ doctest = false
 
 [features]
 default = ["wayland", "x11"]
-test-support = ["gpui/test-support"]
 wayland = [
     "dep:accesskit_unix",
     "gpui_wgpu",
@@ -47,7 +46,6 @@ screen-capture = [
     "gpui/screen-capture",
     "scap",
 ]
-
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }
@@ -98,9 +96,6 @@ as-raw-xcb-connection = { version = "1", optional = true }
 x11rb = { version = "0.13.1", features = [ "allow-unsafe-code", "xkb", "randr", "xinput", "cursor", "resource_manager", "sync", "dri3", ], optional = true }
 # WARNING: If you change this, you must also publish a new version of zed-xim to crates.io
 xim = { git = "https://github.com/zed-industries/xim-rs.git", rev = "16f35a2c881b815a2b6cdfd6687988e84f8447d8", features = [ "x11rb-xcb", "x11rb-client", ], package = "zed-xim", version = "0.4.0-zed", optional = true }
-
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
-gpui = { path = "../gpui", default-features = false, features = ["test-support"] }
 
 [package.metadata.cargo-shear]
 ignored = ["scap"]

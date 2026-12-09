@@ -8,11 +8,6 @@ Workspace dependency declarations are expanded; `gpui` refers to Bay's sibling f
 Three constant-size pixel loops use `as_chunks_mut::<4>()` for Rust 1.100 clippy,
 preserving their complete-pixel iteration and remainder handling.
 
-The upstream text tests and benchmark use three fonts. Their unchanged files live
-in `test_fonts`, with Lilex's OFL and IBM Plex Sans's license beside them. Their
-include paths point to these local fixtures. Tests additionally enable GPUI's
-`test-support` feature to construct native-view IDs and hitboxes.
-
 ## Offscreen integration
 
 `WgpuOffscreenRenderer::new()` creates the shared WGPU renderer with transparent

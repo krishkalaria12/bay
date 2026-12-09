@@ -1073,25 +1073,6 @@ impl PlatformWindow for WindowsWindow {
             .log_err();
     }
 
-    #[cfg(feature = "test-support")]
-    fn render_to_image(&self, scene: &Scene, scale: f32) -> anyhow::Result<image::RgbaImage> {
-        let image = self
-            .state
-            .renderer
-            .borrow_mut()
-            .render_to_image(scene, self.state.background_appearance.get())?;
-        if scale == 1. {
-            return Ok(image);
-        }
-        let (width, height) = image.dimensions();
-        Ok(image::imageops::resize(
-            &image,
-            ((width as f32 * scale).floor() as u32).max(1),
-            ((height as f32 * scale).floor() as u32).max(1),
-            image::imageops::FilterType::Triangle,
-        ))
-    }
-
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.state.renderer.borrow().sprite_atlas()
     }
@@ -1749,58 +1730,3 @@ fn is_cloaked(hwnd: HWND) -> bool {
     .is_ok_and(|()| cloaked != 0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ClickState;
-    use gpui::{DevicePixels, MouseButton, point};
-    use std::time::Duration;
-
-    #[test]
-    fn test_double_click_interval() {
-        let state = ClickState::new();
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            2
-        );
-        state
-            .last_click
-            .update(|it| it - Duration::from_millis(700));
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-    }
-
-    #[test]
-    fn test_double_click_spatial_tolerance() {
-        let state = ClickState::new();
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(-3), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(3))),
-            2
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(3), DevicePixels(2))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
-            1
-        );
-    }
-}

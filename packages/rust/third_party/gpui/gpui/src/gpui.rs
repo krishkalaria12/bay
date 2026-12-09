@@ -4,18 +4,8 @@
 
 pub extern crate accesskit;
 pub extern crate http_client;
-#[cfg(any(test, feature = "test-support"))]
-pub extern crate proptest;
 /// Subsecond entry points for hot-patching callbacks outside GPUI's render boundaries.
-#[cfg(all(
-    feature = "hot-reload",
-    any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "ios"
-    )
-))]
+#[cfg(all(feature = "hot-reload", any(target_os = "macos", target_os = "linux", target_os = "windows", target_os = "ios")))]
 pub extern crate subsecond;
 
 extern crate self as gpui;
@@ -68,35 +58,8 @@ pub use debug_overlay::*;
 
 #[cfg(gpui_hot_reload)]
 mod hot_reload;
-#[cfg(any(
-    test,
-    target_os = "windows",
-    target_os = "linux",
-    target_family = "wasm",
-    feature = "test-support",
-    feature = "bench-support"
-))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]
 pub mod queue;
-
-#[cfg(any(test, feature = "bench-support"))]
-pub mod randomized_element_tree;
-
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-mod bench;
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-mod seeds;
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-pub use seeds::calculate_seeds;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod test;
-#[cfg(any(test, feature = "test-support"))]
-pub use test::*;
-
-#[cfg(doc)]
-pub mod _accessibility;
-#[cfg(doc)]
-pub mod _ownership_and_data_flow;
 
 /// Do not touch, here be dragons for use by gpui_macros and such.
 #[doc(hidden)]

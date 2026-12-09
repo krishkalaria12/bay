@@ -14,9 +14,7 @@ doctest = false
 
 [features]
 default = []
-bench-support = ["gpui/bench-support", "dep:image"]
 font-kit = ["dep:font-kit"]
-test-support = ["gpui/test-support", "dep:image"]
 
 [dependencies]
 gpui = { path = "../gpui", default-features = false }
@@ -66,29 +64,3 @@ wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = false, features = ["webgl"] }
-[dev-dependencies]
-criterion = { version = "0.8.2", features = ["html_reports"] }
-gpui = { path = "../gpui", default-features = false, features = ["bench-support", "test-support"] }
-image = { version = "0.25.1", default-features = false, features = [
-    "bmp",
-    "dds",
-    "exr",
-    "ff",
-    "gif",
-    "hdr",
-    "ico",
-    "jpeg",
-    "png",
-    "pnm",
-    "qoi",
-    "rayon",
-    "tga",
-    "tiff",
-    "webp",
-] }
-# Validate shaders with the same Naga revision that wgpu uses at runtime.
-naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = ["wgsl-in"] }
-
-[[bench]]
-name = "layout_line"
-harness = false

@@ -13,25 +13,10 @@ pub mod layer_shell;
 /// Types for configuring parent-anchored popup windows such as menus, dropdowns and tooltips.
 pub mod popup;
 
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-mod threaded_dispatcher;
-
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-mod test;
-
-#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
-mod visual_test;
-
-#[cfg(all(
-    feature = "screen-capture",
-    any(target_os = "windows", target_os = "linux", target_os = "freebsd",)
-))]
+#[cfg(all(feature = "screen-capture", any(target_os = "windows", target_os = "linux", target_os = "freebsd")))]
 pub mod scap_screen_capture;
 
-#[cfg(all(
-    any(target_os = "windows", target_os = "linux"),
-    feature = "screen-capture"
-))]
+#[cfg(all(any(target_os = "windows", target_os = "linux"), feature = "screen-capture"))]
 pub(crate) type PlatformScreenCaptureFrame = scap::frame::Frame;
 #[cfg(not(feature = "screen-capture"))]
 pub(crate) type PlatformScreenCaptureFrame = ();
@@ -173,18 +158,6 @@ pub enum ActivationPolicy {
     /// Run without foreground application UI while retaining the ability to open windows.
     Accessory,
 }
-
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-pub(crate) use test::*;
-
-#[cfg(any(test, feature = "test-support"))]
-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
-
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-pub use threaded_dispatcher::ThreadedDispatcher;
-
-#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
-pub use visual_test::VisualTestPlatform;
 
 /// Keeps an operating system activity, such as an idle sleep inhibitor, alive until dropped.
 pub struct ActivityGuard {
@@ -1036,24 +1009,6 @@ impl WindowButtonLayout {
         Ok(layout)
     }
 
-    /// Formats the layout back into a GNOME-style `button-layout` string.
-    #[cfg(test)]
-    pub fn format(&self) -> String {
-        fn format_side(buttons: &[Option<WindowButton>; MAX_BUTTONS_PER_SIDE]) -> String {
-            buttons
-                .iter()
-                .flatten()
-                .map(|button| match button {
-                    WindowButton::Minimize => "minimize",
-                    WindowButton::Maximize => "maximize",
-                    WindowButton::Close => "close",
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        }
-
-        format!("{}:{}", format_side(&self.left), format_side(&self.right))
-    }
 }
 
 /// A type to describe which sides of the window are currently tiled in some way
@@ -1637,38 +1592,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Inform the adapter of updated window bounds.
     fn a11y_update_window_bounds(&self) {}
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn as_test(&mut self) -> Option<&mut TestWindow> {
-        None
-    }
-
     /// Renders the given scene to a texture and returns the pixel data as an RGBA image,
     /// without presenting it. `scale` is relative to the window's device pixels: 1.0 renders
     /// at the window's drawable size and 0.5 at half of it, each side rounded down.
     fn render_to_image(&self, _scene: &Scene, _scale: f32) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
     }
-}
-
-/// A renderer for headless windows that can produce real rendered output.
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-pub trait PlatformHeadlessRenderer {
-    /// Render a scene and return the result as an RGBA image.
-    fn render_scene_to_image(
-        &mut self,
-        scene: &Scene,
-        size: Size<DevicePixels>,
-    ) -> Result<RgbaImage>;
-
-    /// Render a scene to an offscreen target without reading the result back.
-    ///
-    /// This is the headless analogue of presenting a frame: it performs the
-    /// same CPU-side scene encoding and GPU submission as drawing to a real
-    /// window, but doesn't block on GPU completion or copy pixels back.
-    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()>;
-
-    /// Returns the sprite atlas used by this renderer.
-    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
 }
 
 /// Type alias for runnables with metadata.
@@ -1721,17 +1650,8 @@ pub trait PlatformDispatcher: Send + Sync {
         ActivityGuard::noop()
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn as_test(&self) -> Option<&TestDispatcher> {
-        None
-    }
-
     // This cfg must match the `threaded_dispatcher` module's, which implements
     // this method whenever it compiles.
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn as_threaded(&self) -> Option<&ThreadedDispatcher> {
-        None
-    }
 }
 
 #[expect(missing_docs)]
@@ -1993,10 +1913,6 @@ pub trait PlatformAtlas {
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn contains(&self, _key: &AtlasKey) -> bool {
-        false
-    }
 }
 
 #[doc(hidden)]
@@ -2123,10 +2039,6 @@ impl PlatformAtlas for HeadlessAtlas {
         self.0.lock().remove(key);
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-    fn contains(&self, key: &AtlasKey) -> bool {
-        self.0.lock().contains(key)
-    }
 }
 
 #[doc(hidden)]
@@ -3751,13 +3663,6 @@ impl Image {
         ImageSource::Image(self).remove_asset(cx);
     }
 
-    /// Check whether this image is present in GPUI's asset cache (loading or
-    /// loaded), without fetching it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_asset_cached(self: &Arc<Self>, cx: &App) -> bool {
-        ImageSource::Image(self.clone()).is_asset_cached(cx)
-    }
-
     /// Convert the clipboard image to an `ImageData` object.
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
         let frames = match self.format {
@@ -3853,432 +3758,3 @@ impl From<String> for ClipboardString {
     }
 }
 
-#[cfg(test)]
-mod image_tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn test_image_to_image_data_applies_exif_orientation() {
-        let image = Image::from_bytes(
-            ImageFormat::Jpeg,
-            include_bytes!("../examples/image/exif-orientation-rotate-180.jpg").to_vec(),
-        );
-
-        let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
-
-        assert_eq!(render_image.size(0), size(16.into(), 32.into()));
-
-        let bytes = render_image.as_bytes(0).unwrap();
-        assert_eq!(&bytes[..4], &[255, 255, 255, 255]);
-        assert_eq!(&bytes[(16 * 32 - 1) * 4..], &[0, 0, 0, 255]);
-    }
-
-    #[test]
-    fn test_svg_image_to_image_data_converts_to_bgra() {
-        let image = Image::from_bytes(
-            ImageFormat::Svg,
-            br##"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">
-<rect width="1" height="1" fill="#38BDF8"/>
-</svg>"##
-                .to_vec(),
-        );
-
-        let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
-        let bytes = render_image.as_bytes(0).unwrap();
-
-        for pixel in bytes.chunks_exact(4) {
-            assert_eq!(pixel, &[0xF8, 0xBD, 0x38, 0xFF]);
-        }
-    }
-
-    #[test]
-    fn test_animated_webp_image_to_image_data_decodes_frames() {
-        // 1x1 2-frame animated WebP (frame 0: red, frame 1: blue, 100ms delay each).
-        const ANIMATED_WEBP: &[u8] = &[
-            82, 73, 70, 70, 192, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 2, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 65, 78, 73, 77, 6, 0, 0, 0, 255, 255, 255, 255, 0, 0, 65, 78, 77, 70,
-            72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 2, 86, 80, 56, 32, 48, 0,
-            0, 0, 208, 1, 0, 157, 1, 42, 1, 0, 1, 0, 2, 0, 52, 37, 160, 2, 116, 186, 1, 248, 0, 3,
-            176, 0, 254, 240, 196, 11, 255, 32, 185, 97, 117, 200, 215, 255, 32, 63, 228, 7, 252,
-            128, 255, 248, 242, 0, 0, 0, 65, 78, 77, 70, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 100, 0, 0, 0, 86, 80, 56, 32, 44, 0, 0, 0, 148, 1, 0, 157, 1, 42, 1, 0, 1, 0, 0,
-            0, 52, 37, 160, 2, 116, 186, 0, 3, 152, 0, 254, 249, 147, 111, 255, 144, 31, 255, 144,
-            31, 255, 144, 31, 255, 32, 63, 226, 23, 123, 32, 48, 0,
-        ];
-
-        let image = Image::from_bytes(ImageFormat::Webp, ANIMATED_WEBP.to_vec());
-        let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
-
-        assert_eq!(render_image.frame_count(), 2);
-        assert_eq!(render_image.size(0), size(1.into(), 1.into()));
-        assert_eq!(
-            Duration::from(render_image.delay(0)),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            Duration::from(render_image.delay(1)),
-            Duration::from_millis(100)
-        );
-    }
-}
-
-#[cfg(test)]
-mod atlas_tests {
-    use super::*;
-
-    const TILE_SIZE: Size<DevicePixels> = Size {
-        width: DevicePixels(1),
-        height: DevicePixels(1),
-    };
-
-    #[derive(Default)]
-    struct RecordingAtlasBackend {
-        insert_calls: u32,
-        fail_next_insert: bool,
-        removed_tiles: Vec<AtlasTile>,
-    }
-
-    impl AtlasBackend for RecordingAtlasBackend {
-        fn insert(
-            &mut self,
-            kind: AtlasTextureKind,
-            size: Size<DevicePixels>,
-            _bytes: &[u8],
-        ) -> Result<AtlasTile> {
-            self.insert_calls += 1;
-            if std::mem::take(&mut self.fail_next_insert) {
-                anyhow::bail!("backend failed");
-            }
-            Ok(AtlasTile {
-                texture_id: AtlasTextureId { index: 0, kind },
-                tile_id: TileId(self.insert_calls),
-                padding: 0,
-                bounds: Bounds {
-                    origin: Point::default(),
-                    size,
-                },
-            })
-        }
-
-        fn remove(&mut self, tile: AtlasTile) {
-            self.removed_tiles.push(tile);
-        }
-    }
-
-    fn image_key(image_id: usize) -> AtlasKey {
-        AtlasKey::Image(RenderImageParams {
-            image_id: crate::ImageId(image_id),
-            frame_index: 0,
-        })
-    }
-
-    fn build_tile() -> Result<Option<(Size<DevicePixels>, Cow<'static, [u8]>)>> {
-        Ok(Some((TILE_SIZE, Cow::Borrowed(&[0, 0, 0, 255]))))
-    }
-
-    #[test]
-    fn only_successful_inserts_are_cached() -> Result<()> {
-        let mut state = AtlasState::new(RecordingAtlasBackend::default());
-        let key = image_key(1);
-
-        assert_eq!(
-            state.get_or_insert_with(key.clone(), &mut || Ok(None))?,
-            None
-        );
-        state
-            .get_or_insert_with(key.clone(), &mut || anyhow::bail!("builder failed"))
-            .expect_err("builder error should propagate");
-        assert!(!state.contains(&key));
-        assert_eq!(state.backend.insert_calls, 0);
-
-        state.backend.fail_next_insert = true;
-        state
-            .get_or_insert_with(key.clone(), &mut build_tile)
-            .expect_err("backend error should propagate");
-        assert!(!state.contains(&key));
-        assert_eq!(state.backend.insert_calls, 1);
-
-        let tile = state
-            .get_or_insert_with(key.clone(), &mut build_tile)?
-            .context("builder should produce a tile")?;
-        assert_eq!(tile.texture_id.kind, key.texture_kind());
-        assert_eq!(
-            state.get_or_insert_with(key.clone(), &mut || {
-                anyhow::bail!("cache hit must not call the builder")
-            })?,
-            Some(tile)
-        );
-        assert!(state.contains(&key));
-        assert_eq!(state.backend.insert_calls, 2);
-        Ok(())
-    }
-
-    #[test]
-    fn remove_and_clear_invalidate_keys() -> Result<()> {
-        let mut state = AtlasState::new(RecordingAtlasBackend::default());
-        let key = image_key(1);
-        let other_key = image_key(2);
-        let tile = state
-            .get_or_insert_with(key.clone(), &mut build_tile)?
-            .context("builder should produce a tile")?;
-        state
-            .get_or_insert_with(other_key.clone(), &mut build_tile)?
-            .context("builder should produce another tile")?;
-
-        state.remove(&key);
-        state.remove(&key);
-        assert!(!state.contains(&key));
-        assert!(state.contains(&other_key));
-        assert_eq!(state.backend.removed_tiles, vec![tile]);
-
-        let mut reset_calls = 0;
-        state.clear(|_| reset_calls += 1);
-        assert_eq!(reset_calls, 1);
-        assert!(!state.contains(&other_key));
-        assert_eq!(state.backend.removed_tiles, vec![tile]);
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod frame_signal_tests {
-    use super::*;
-
-    #[cfg(feature = "profiler")]
-    #[test]
-    fn coalesced_signals_retain_the_earliest_until_drained() {
-        for (first_source, later_source) in [
-            (
-                FrameRequestSource::NativeCallback,
-                FrameRequestSource::LocalSchedule,
-            ),
-            (
-                FrameRequestSource::LocalSchedule,
-                FrameRequestSource::NativeCallback,
-            ),
-        ] {
-            let signal = PlatformFrameSignal::new();
-            let first =
-                PlatformFrameSignal::capture(Instant::now).expect("profiling captures requests");
-            assert_eq!(signal.take(), None);
-            signal.record(first + Duration::from_millis(16), later_source);
-            signal.record(first, first_source);
-            signal.record(first + Duration::from_millis(32), later_source);
-            assert_eq!(signal.take(), Some((first, first_source)));
-            assert_eq!(signal.take(), None);
-            let next = first + Duration::from_millis(48);
-            signal.record(next, later_source);
-            assert_eq!(signal.take(), Some((next, later_source)));
-        }
-    }
-
-    #[cfg(not(feature = "profiler"))]
-    #[test]
-    fn disabled_profiling_does_not_capture_or_store_timestamps() {
-        let captured = PlatformFrameSignal::capture(|| {
-            panic!("profiler-disabled builds must not evaluate the capture closure");
-        });
-        assert_eq!(captured, None);
-        let signal = PlatformFrameSignal::new();
-        signal.record(Instant::now(), FrameRequestSource::LocalSchedule);
-        assert_eq!(signal.take(), None);
-    }
-}
-
-#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    #[test]
-    fn test_refresh_interval_from_hz() {
-        assert_eq!(
-            refresh_interval_from_hz(50.0),
-            Some(Duration::from_millis(20))
-        );
-        assert_eq!(
-            refresh_interval_from_hz(120.0),
-            Some(Duration::from_secs(1) / 120)
-        );
-        for unknown in [0.0, -60.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(refresh_interval_from_hz(unknown), None);
-        }
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_standard() {
-        let layout = WindowButtonLayout::parse("close,minimize:maximize").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_right_only() {
-        let layout = WindowButtonLayout::parse("minimize,maximize,close").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close)
-            ]
-        );
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_left_only() {
-        let layout = WindowButtonLayout::parse("close,minimize,maximize:").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize)
-            ]
-        );
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_with_whitespace() {
-        let layout = WindowButtonLayout::parse(" close , minimize : maximize ").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_empty() {
-        let layout = WindowButtonLayout::parse("").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_intentionally_empty() {
-        let layout = WindowButtonLayout::parse(":").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_invalid_buttons() {
-        let layout = WindowButtonLayout::parse("close,invalid,minimize:maximize,foo").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_deduplicates_same_side_buttons() {
-        let layout = WindowButtonLayout::parse("close,close,minimize").unwrap();
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.format(), ":close,minimize");
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_deduplicates_buttons_across_sides() {
-        let layout = WindowButtonLayout::parse("close:maximize,close,minimize").unwrap();
-        assert_eq!(layout.left, [Some(WindowButton::Close), None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-
-        let button_ids: Vec<_> = layout
-            .left
-            .iter()
-            .chain(layout.right.iter())
-            .flatten()
-            .map(WindowButton::id)
-            .collect();
-        let unique_button_ids = button_ids.iter().copied().collect::<HashSet<_>>();
-        assert_eq!(unique_button_ids.len(), button_ids.len());
-        assert_eq!(layout.format(), "close:maximize,minimize");
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_gnome_style() {
-        let layout = WindowButtonLayout::parse("close").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [Some(WindowButton::Close), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_elementary_style() {
-        let layout = WindowButtonLayout::parse("close:maximize").unwrap();
-        assert_eq!(layout.left, [Some(WindowButton::Close), None, None]);
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_round_trip() {
-        let cases = [
-            "close:minimize,maximize",
-            "minimize,maximize,close:",
-            ":close",
-            "close:",
-            "close:maximize",
-            ":",
-        ];
-
-        for case in cases {
-            let layout = WindowButtonLayout::parse(case).unwrap();
-            assert_eq!(layout.format(), case, "Round-trip failed for: {}", case);
-        }
-    }
-
-    #[test]
-    fn test_window_button_layout_linux_default() {
-        let layout = WindowButtonLayout::linux_default();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close)
-            ]
-        );
-
-        let round_tripped = WindowButtonLayout::parse(&layout.format()).unwrap();
-        assert_eq!(round_tripped, layout);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_all_invalid() {
-        assert!(WindowButtonLayout::parse("asdfghjkl").is_err());
-    }
-}

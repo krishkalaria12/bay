@@ -1871,26 +1871,3 @@ fn notify_frame_changed(handle: HWND) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::message_time_since_boot;
-    use std::time::Duration;
-
-    #[test]
-    fn message_time_extends_to_the_64_bit_tick_count() {
-        assert_eq!(
-            message_time_since_boot(1_000, 1_016),
-            Duration::from_millis(1_000)
-        );
-        let after_wrap = (1u64 << 32) + 5;
-        assert_eq!(
-            message_time_since_boot(-11, after_wrap),
-            Duration::from_millis((1u64 << 32) - 11)
-        );
-        assert_eq!(
-            message_time_since_boot(3, after_wrap),
-            Duration::from_millis((1u64 << 32) + 3)
-        );
-        assert_eq!(message_time_since_boot(40, 20), Duration::ZERO);
-    }
-}

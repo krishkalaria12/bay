@@ -11,8 +11,6 @@ doctest = false
 
 [features]
 default = ["gpui/default"]
-bench-support = ["gpui/bench-support", "gpui_apple/bench-support"]
-test-support = ["gpui/test-support", "gpui_apple/test-support"]
 runtime_shaders = ["gpui_apple/runtime_shaders"]
 font-kit = ["gpui_apple/font-kit"]
 screen-capture = ["gpui/screen-capture", "dep:objc2-core-media", "dep:objc2-screen-capture-kit"]
@@ -57,13 +55,6 @@ serde_json = { version = "1.0.144", features = ["preserve_order", "raw_value"] }
 smallvec = { version = "1.6", features = ["union", "const_new"] }
 strum = { version = "0.28", features = ["derive"] }
 uuid = { version = "1.1", features = ["serde"] }
-
-# The macOS test-only window implementation depends on test-only APIs from both
-# GPUI and the extracted renderer. A dependency does not inherit this crate's
-# `cfg(test)`, so dev-dependencies enable those APIs only for test builds.
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui = { path = "../gpui", default-features = false, features = ["test-support"] }
-gpui_apple = { git = "https://github.com/zed-industries/zed", rev = "a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281", features = ["test-support", "font-kit"] }
 
 [lints.cargo]
 missing_lints_inheritance = "allow"

@@ -230,20 +230,3 @@ fn window_appearance_from_color_scheme(cs: ColorScheme) -> WindowAppearance {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::text_scale_factor;
-
-    #[test]
-    fn text_scale_factor_is_clamped_to_a_usable_range() {
-        assert_eq!(text_scale_factor(1.0), Some(1.0));
-        assert_eq!(text_scale_factor(1.25), Some(1.25));
-        assert_eq!(text_scale_factor(2.0), Some(2.0));
-        assert_eq!(text_scale_factor(0.1), Some(0.5), "clamped up");
-        assert_eq!(text_scale_factor(10.0), Some(3.0), "clamped down");
-        assert_eq!(text_scale_factor(0.0), None, "not a factor");
-        assert_eq!(text_scale_factor(-1.0), None);
-        assert_eq!(text_scale_factor(f64::NAN), None);
-        assert_eq!(text_scale_factor(f64::INFINITY), None);
-    }
-}

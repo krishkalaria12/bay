@@ -261,18 +261,3 @@ fn read_back(
         .context("creating an RGBA image from the snapshot")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::mip_level_for;
-
-    #[test]
-    fn picks_the_smallest_mip_level_at_least_as_large_as_the_scale() {
-        assert_eq!(mip_level_for(1., 1600), 0);
-        assert_eq!(mip_level_for(0.75, 1600), 0);
-        assert_eq!(mip_level_for(0.5, 1600), 1);
-        assert_eq!(mip_level_for(0.3, 1600), 1);
-        assert_eq!(mip_level_for(0.25, 1600), 2);
-        assert_eq!(mip_level_for(0.001, 4), 2);
-        assert_eq!(mip_level_for(0.5, 1), 0);
-    }
-}

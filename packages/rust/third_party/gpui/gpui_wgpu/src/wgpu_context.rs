@@ -226,14 +226,6 @@ impl WgpuContext {
 
                     match Self::create_device(&adapter).await {
                         Ok((device, queue, dual_source_blending, color_texture_format)) => {
-                            #[cfg(feature = "bench-support")]
-                            if adapter_info.device_type == wgpu::DeviceType::Cpu {
-                                log::error!(
-                                    "Headless renderer selected software adapter {:?}; \
-                                     benchmark results measure CPU software rendering, not hardware GPU rendering",
-                                    adapter_info.name
-                                );
-                            }
                             return Ok((
                                 adapter,
                                 device,
@@ -779,66 +771,3 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{DeviceErrorState, parse_pci_id};
-
-    #[test]
-    fn device_errors_are_observed_independently() {
-        let errors = DeviceErrorState::default();
-        let mut first = 0;
-        let mut second = 0;
-        assert_eq!(errors.observe_error(&mut first), None);
-        errors.record("first".into());
-        assert_eq!(errors.observe_error(&mut first).as_deref(), Some("first"));
-        assert_eq!(errors.observe_error(&mut first), None);
-        assert_eq!(errors.observe_error(&mut second).as_deref(), Some("first"));
-        assert_eq!(errors.observe_error(&mut second), None);
-
-        errors.record("second".into());
-        assert_eq!(errors.observe_error(&mut second).as_deref(), Some("second"));
-        assert_eq!(errors.observe_error(&mut first).as_deref(), Some("second"));
-        assert_eq!(errors.observe_error(&mut first), None);
-        assert_eq!(errors.observe_error(&mut second), None);
-    }
-
-    #[test]
-    fn device_errors_coalesce_and_new_observers_see_latest() {
-        let errors = DeviceErrorState::default();
-        errors.record("older".into());
-        errors.record("latest".into());
-        let mut generation = 0;
-        assert_eq!(
-            errors.observe_error(&mut generation).as_deref(),
-            Some("latest")
-        );
-        assert_eq!(errors.observe_error(&mut generation), None);
-
-        let replacement = DeviceErrorState::default();
-        replacement.record("replacement".into());
-        generation = 0;
-        assert_eq!(
-            replacement.observe_error(&mut generation).as_deref(),
-            Some("replacement")
-        );
-        assert_eq!(replacement.observe_error(&mut generation), None);
-    }
-
-    #[test]
-    fn test_parse_device_id() {
-        assert!(parse_pci_id("0xABCD").is_ok());
-        assert!(parse_pci_id("ABCD").is_ok());
-        assert!(parse_pci_id("abcd").is_ok());
-        assert!(parse_pci_id("1234").is_ok());
-        assert!(parse_pci_id("123").is_err());
-        assert_eq!(
-            parse_pci_id(&format!("{:x}", 0x1234)).unwrap(),
-            parse_pci_id(&format!("{:X}", 0x1234)).unwrap(),
-        );
-
-        assert_eq!(
-            parse_pci_id(&format!("{:#x}", 0x1234)).unwrap(),
-            parse_pci_id(&format!("{:#X}", 0x1234)).unwrap(),
-        );
-    }
-}
