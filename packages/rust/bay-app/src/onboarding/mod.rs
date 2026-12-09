@@ -31,9 +31,7 @@ struct Onboard {
 
 impl Global for Onboard {}
 
-fn data_dir() -> Option<bay_state::DataDir> {
-    crate::app::data_dir()
-}
+use crate::app::data_dir;
 
 fn read_saved() -> Option<String> {
     data_dir().and_then(|d| d.read(logic::DOC).ok().flatten())
@@ -206,34 +204,34 @@ fn keep_import(
 /// The dev harness's `{"app": "onboarding", …}`: `"do": "start"` starts it; `"go": "<step>"` shows a step; the rest
 /// reach the shown step (OnboardingView::dev).
 pub fn dev(command: serde_json::Value, cx: &mut App) {
-    let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).map(str::to_owned);
-    if arg("do").as_deref() == Some("tour") {
-        if let Some(shell) = cx.default_global::<Onboard>().shell.clone() {
-            let window = shell.read(cx).store.resolve_window_id(None);
+    let arg = |k: &str| command.get(k).and_then(|v| v.as_str());
+    let g = cx.default_global::<Onboard>();
+    let (shell, tour, view) = (g.shell.clone(), g.tour.clone(), g.view.clone());
+    let window = shell.and_then(|s| s.read(cx).store.resolve_window_id(None));
+    match arg("do") {
+        Some("tour") => {
             if let Some(window) = window {
                 tour::start(&window, cx);
             }
         }
-        return;
-    }
-    if arg("do").as_deref() == Some("tourNext") {
-        if let Some(view) = cx.default_global::<Onboard>().tour.clone() {
-            view.update(cx, |v, cx| v.step(1, cx));
+        Some("tourNext") => {
+            if let Some(view) = tour {
+                view.update(cx, |v, cx| v.step(1, cx));
+            }
         }
-        return;
-    }
-    if arg("do").as_deref() == Some("start") {
-        let Some(shell) = cx.default_global::<Onboard>().shell.clone() else {
-            return;
-        };
-        let window = shell.read(cx).store.resolve_window_id(None);
-        let step = arg("step")
-            .and_then(|s| Step::parse(&s))
-            .unwrap_or(logic::FIRST_STEP);
-        return show(window, step, Vec::new(), cx);
-    }
-    if let Some(view) = cx.default_global::<Onboard>().view.clone() {
-        view.update(cx, |view, cx| view.dev(&command, cx));
+        Some("start") => {
+            if window.is_some() {
+                let step = arg("step")
+                    .and_then(Step::parse)
+                    .unwrap_or(logic::FIRST_STEP);
+                show(window, step, Vec::new(), cx);
+            }
+        }
+        _ => {
+            if let Some(view) = view {
+                view.update(cx, |view, cx| view.dev(&command, cx));
+            }
+        }
     }
 }
 

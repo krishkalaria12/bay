@@ -20,7 +20,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::OnboardingView;
-use super::ui::{Colors, progress};
+use super::ui::{Colors, progress, text};
 use crate::app::Shell;
 use crate::import::flow::ImportFlow;
 
@@ -415,10 +415,6 @@ fn light_spinner(size: f32) -> AnyElement {
         ..bay_theme::theme_for("plum:dark")
     };
     crate::import::spinner(&theme, size).into_any_element()
-}
-
-fn text(s: impl Into<String>) -> SharedString {
-    SharedString::from(s.into())
 }
 
 fn headline(title: &str, subtitle: Option<&str>) -> gpui::Div {

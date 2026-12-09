@@ -17,9 +17,10 @@ use serde_json::Value;
 use super::OnboardingView;
 use super::ui::{
     Colors, back_button, check_mark, check_row, primary_button, secondary_button, section_label,
-    select_tile, step_layout, step_title, swatch_dot, traffic_lights,
+    select_tile, step_layout, step_title, swatch_dot, text, traffic_lights,
 };
 use crate::app::update_store;
+use crate::import::flow::toggle;
 
 type Cx<'a> = Context<'a, OnboardingView>;
 
@@ -78,10 +79,6 @@ impl StepState {
             in_dock: system["inDock"] == true,
         }
     }
-}
-
-fn text(s: impl Into<String>) -> SharedString {
-    SharedString::from(s.into())
 }
 
 /// Back (but on the first step), Continue, and Skip.
@@ -206,14 +203,6 @@ pub fn dev(view: &mut OnboardingView, command: &Value, cx: &mut Cx) {
         other => eprintln!("bay: no onboarding pick called {other}"),
     }
     cx.notify();
-}
-
-fn toggle(list: &mut Vec<String>, id: &str) {
-    if let Some(at) = list.iter().position(|x| x == id) {
-        list.remove(at);
-    } else {
-        list.push(id.to_owned());
-    }
 }
 
 fn pick_color(view: &OnboardingView, color: Option<&str>, cx: &mut Cx) {

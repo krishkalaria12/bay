@@ -117,7 +117,7 @@ impl Colors {
     }
 }
 
-fn text(s: impl Into<String>) -> SharedString {
+pub(super) fn text(s: impl Into<String>) -> SharedString {
     SharedString::from(s.into())
 }
 
