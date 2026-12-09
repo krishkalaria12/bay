@@ -157,6 +157,10 @@ export function startDevHarness() {
     get updates(): typeof import("./updates") {
       return require("./updates");
     },
+    // The in-window confirm and prompt dialogs: a hidden instance answers what a test can't click.
+    get dialogs(): typeof import("../components/AppDialog").useDialogs {
+      return require("../components/AppDialog").useDialogs;
+    },
     // New Space's panel: its steps, which a test goes through without clicks.
     get newSpace(): typeof import("../components/spaces/NewSpace") {
       return require("../components/spaces/NewSpace");

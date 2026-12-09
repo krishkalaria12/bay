@@ -765,3 +765,48 @@ test("a delta naming a field the state doesn't have breaks the protocol", async 
   assert.equal(client.getStatus(), "closed");
   authority.close();
 });
+
+test("a window keeps running with every setting that can be empty, set or not", async () => {
+  const values = {
+    cleanUpInactiveTabsAfterHours: [null, 24],
+    externalLinkDefault: [null, { kind: "mostRecentSpace" }],
+    littleBayPutAwayAfterHours: [null, 12],
+    littleBayShortcut: [null, { key: "b", keyCode: 11, modifiers: ["command"] }],
+  };
+
+  for (const [key, choices] of Object.entries(values)) {
+    for (const value of choices) {
+      const authority = makeAuthority();
+      const { fake, client } = await connect(copy(authority.getSnapshot()));
+      const next = copy(authority.getSnapshot());
+      next.revision = 1;
+      next.state.settings[key] = value;
+      fake.emit(next);
+      assert.equal(client.getStatus(), "ready", `${key} = ${JSON.stringify(value)}`);
+      assert.deepEqual(client.getSnapshot().state.settings[key], value);
+
+      const wrong = copy(next);
+      wrong.revision = 2;
+      wrong.state.settings[key] = "text";
+      fake.emit(wrong);
+      assert.equal(client.getStatus(), "closed", `${key} = text`);
+      authority.close();
+    }
+  }
+});
+
+test("turning tab clean-up off reaches the window, and the window opens with it off", async () => {
+  const authority = makeAuthority();
+  const { fake, client } = await connect(copy(authority.getSnapshot()));
+  await authority.dispatch(request(1, { method: "updateSettings", patch: { cleanUpInactiveTabsAfterHours: null } }));
+  const off = copy(authority.getSnapshot());
+  assert.equal(off.state.settings.cleanUpInactiveTabsAfterHours, null);
+  fake.emit(off);
+  assert.equal(client.getStatus(), "ready");
+  client.close();
+
+  const reopened = await connect(off);
+  assert.equal(reopened.client.getStatus(), "ready");
+  reopened.client.close();
+  authority.close();
+});

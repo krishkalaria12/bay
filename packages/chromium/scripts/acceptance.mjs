@@ -1601,7 +1601,7 @@ try {
   });
 
   await check("window-size", async () => {
-    // AppKit constrains CEF's 1360 × 860 frame to the screen's usable height.
+    // Windows.place fills the usable screen on a fresh profile with no remembered window frame.
     const frame = await evalApp(`return nn.shell.windowFrame(${JSON.stringify(mainWindow)})`);
 
     const screens = JSON.parse(
@@ -1613,7 +1613,7 @@ try {
           "-e",
           `ObjC.import("AppKit");
       JSON.stringify(ObjC.unwrap($.NSScreen.screens).map(s => {
-        const f = s.frame; return [f.origin.x, f.origin.y, f.size.width, f.size.height, s.visibleFrame.size.height];
+        const f = s.frame, v = s.visibleFrame; return [f.origin.x, f.origin.y, f.size.width, f.size.height, v.size.width, v.size.height];
       }));`,
         ],
         { encoding: "utf8" },
@@ -1626,9 +1626,10 @@ try {
         ([x, y, w, h]) => frame[0] + frame[2] / 2 >= x && frame[0] + frame[2] / 2 <= x + w && frame[1] + frame[3] / 2 >= y && frame[1] + frame[3] / 2 <= y + h,
       );
 
-    const height = screen && Math.min(860, screen[4]);
+    const width = screen && screen[4];
+    const height = screen && screen[5];
 
-    if (frame?.[2] !== 1360 || frame?.[3] !== height) throw new Error(`frame ${JSON.stringify(frame)}, expected 1360 × ${height}`);
+    if (frame?.[2] !== width || frame?.[3] !== height) throw new Error(`frame ${JSON.stringify(frame)}, expected ${width} × ${height}`);
 
     return { frame };
   });
@@ -2774,7 +2775,6 @@ try {
     // A → B, then the tab goes with its window, or by itself from Chrome's side, at once; reopened, Back reaches A.
     // Its Chrome TabRestoreService entry has to carry the app's key before the close starts (nn_tab_restore_tag on
     // attach and each new NavigationEntry), not from the app's teardown that comes after.
-    const shell = "globalThis.expo.modules.BayShell";
     const s = (expr) => evalApp(`const s = nn.store.getState(); return ${expr}`);
 
     const toB = async (tabId, tag) => {
@@ -2847,6 +2847,16 @@ try {
       return evalApp(`return globalThis.expo.modules.BayCEF.devWindow(${number}, "close-button")`);
     };
 
+    // The in-window dialog a window is showing (Dia's, not the system's): its title, or null.
+    const dialogOf = (windowId) =>
+      evalApp(`return nn.dialogs.getState().requests.find((r) => r.windowId === ${JSON.stringify(windowId)})?.options.title ?? null`);
+
+    // Its action button: the dialog is dequeued as its host does, then the close goes on.
+    const answerDialog = (windowId) =>
+      evalApp(
+        `const s = nn.dialogs.getState(); const r = s.requests.find((r) => r.windowId === ${JSON.stringify(windowId)}); if (!r) return null; nn.dialogs.setState((x) => ({ requests: x.requests.filter((y) => y.id !== r.id) })); r.resolve({ confirmed: true, suppressed: false }); return true`,
+      );
+
     const warn = await s(`s.settings.warnBeforeClosingWindow`);
     const results = {};
 
@@ -2854,15 +2864,12 @@ try {
       results.appCommand = await windowCase("r1", (w) => evalApp(`nn.store.getState().closeWindow("${w}"); return true`));
       // Closing a main window doesn't warn, however many tabs it shows: they're its space's and stay. A private window's go.
       await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: true }); return true`);
-      await evalApp(
-        `globalThis.__nnConfirm = ${shell}.confirm; ${shell}.confirm = (o) => { globalThis.__nnAsked = o.title; return Promise.resolve({ confirmed: true, suppressed: false }); }; return true`,
-      );
       results.noCloseWarning = await windowCase("r2", async (w, tabId) => {
         await evalApp(`nn.store.getState().newTab("${w}", { url: "${base}/c?r2", background: true }); return true`);
         await sleep(300);
         await closeButton(tabId);
       });
-      const asked = await evalApp(`return globalThis.__nnAsked ?? null`);
+      const asked = await evalApp(`return nn.dialogs.getState().requests.length`);
 
       if (asked) throw new Error(`closing a main window asked: ${asked}`);
       const secret = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/a?private-close" })`);
@@ -2871,9 +2878,11 @@ try {
       await until("its view", () => evalApp(`return !!nn.webviews.get("${secretTab}") || null`), 15000);
       await sleep(500);
       await closeButton(secretTab);
-      await until("the private window's close warning", () => evalApp(`return globalThis.__nnAsked ?? null`), 5000);
+      const warning = await until("the private window's close warning", () => dialogOf(secret), 5000);
+
+      if (warning !== "Close 2 tabs?") throw new Error(`the private close warning says "${warning}"`);
+      await answerDialog(secret);
       await until("the private window closed", async () => !(await s(`!!s.windows["${secret}"]`)), 10000);
-      await evalApp(`${shell}.confirm = globalThis.__nnConfirm; return true`);
       results.nativeClose = await windowCase("r3", async (w, tabId) => {
         await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: false }); return true`);
         await sleep(300);
@@ -2943,9 +2952,9 @@ try {
         }
       })();
     } finally {
-      await evalApp(
-        `if (globalThis.__nnConfirm) ${shell}.confirm = globalThis.__nnConfirm; nn.store.getState().updateSettings({ warnBeforeClosingWindow: ${warn} }); nn.actions.switchToTab("${first.id}"); return true`,
-      ).catch(() => null);
+      await evalApp(`nn.store.getState().updateSettings({ warnBeforeClosingWindow: ${warn} }); nn.actions.switchToTab("${first.id}"); return true`).catch(
+        () => null,
+      );
     }
 
     const failed = Object.entries(results).filter(([, r]) => !r.canGoBack || !r.back?.startsWith("/a?"));
@@ -3241,7 +3250,9 @@ try {
 
   await check("private-release", async () => {
     // A private window's profile goes when its last window closes (releaseProfile): a new private window starts
-    // without the old one's cookies.
+    // without the old one's cookies. Chrome destroys the profile in its own time, and until it has, a private window
+    // opening is handed the same one (as Chrome does): open one until it starts clean, which a profile that stays
+    // fails.
     const a = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/cookie?private1" })`);
     await until(
       "the private cookie set",
@@ -3256,30 +3267,35 @@ try {
     );
     await sleep(500);
     await evalApp(`nn.store.getState().closeWindow("${a}"); return true`);
-    await sleep(2000);
-    const b = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/b?private2" })`);
+    const deadline = Date.now() + 30000;
 
-    try {
-      await until(
-        "the second private window's page",
-        async () => {
-          const tabs = await evalApp(
-            `const s = nn.store.getState(); const w = s.windows["${b}"]; return (s.tabLists[w?.spaceId] ?? []).map((i) => s.tabs[i]?.title)`,
-          );
+    while (Date.now() < deadline) {
+      const b = await evalApp(`return nn.actions.openWindow({ incognito: true, url: "${base}/b?private2" })`);
 
-          return tabs.includes("Page B") ? true : null;
-        },
-        10000,
-      );
-      const pt = await pageTarget(`${base}/b?private2`);
-      const cookie = (await cdp(pt, "Runtime.evaluate", { expression: "document.cookie", returnByValue: true })).result.value;
+      try {
+        await until(
+          "the next private window's page",
+          async () => {
+            const tabs = await evalApp(
+              `const s = nn.store.getState(); const w = s.windows["${b}"]; return (s.tabLists[w?.spaceId] ?? []).map((i) => s.tabs[i]?.title)`,
+            );
 
-      if (cookie.includes("private1")) throw new Error(`the first private window's cookie survived: ${cookie}`);
+            return tabs.includes("Page B") ? true : null;
+          },
+          10000,
+        );
+        const pt = await pageTarget(`${base}/b?private2`);
+        const cookie = (await cdp(pt, "Runtime.evaluate", { expression: "document.cookie", returnByValue: true })).result.value ?? "";
 
-      return { cookie: cookie || "(none)" };
-    } finally {
-      await evalApp(`nn.store.getState().closeWindow("${b}"); return true`);
+        if (!cookie.includes("private1")) return { cookie: cookie || "(none)" };
+      } finally {
+        await evalApp(`nn.store.getState().closeWindow("${b}"); return true`);
+      }
+
+      await sleep(1000);
     }
+
+    throw new Error("the first private window's cookie outlived every private window: its profile was never released");
   });
 
   await check("private-churn", async () => {
@@ -6912,8 +6928,8 @@ try {
     // fetchFavicon with no tab (restored and unloaded tabs, bookmarks, history) goes through Chrome's network stack
     // with the profile's own loader, as Chrome fetches icons: plain http to any host (App Transport Security exempts
     // only 127.0.0.1, so NSURLSession failed *.localhost and the web), no cookies or credentials, redirects followed,
-    // 200 only, at most 2 MB, Chrome's favicon types only, and a time-out. A private window fetches through its own
-    // profile and never one it would have to make.
+    // 200 only, at most 2 MB, only what it sniffs as a favicon whatever the server calls it (an .ico, a PNG, an SVG),
+    // and a time-out. A private window fetches through its own profile and never one it would have to make.
     const png = (side, rgb) => {
       const chunk = (type, body) => {
         const out = Buffer.alloc(12 + body.length);
@@ -7027,6 +7043,8 @@ try {
         png: await fetchIcon(`${favBase}/icon.png?cookie`),
         ico: await fetchIcon(`${favBase}/icon.ico`),
         svg: await fetchIcon(`${favBase}/icon.svg`),
+        // Sniffed from its bytes like an .ico, whatever type the server calls it (IsSvgBody).
+        svgAsText: await fetchIcon(`${favBase}/svg-as-text`),
         redirect: await fetchIcon(`${favBase}/redirect`),
         https: await fetchIcon("https://github.githubassets.com/favicons/favicon.svg"),
       };
@@ -7036,7 +7054,6 @@ try {
         auth: await fetchIcon(`${favBase}/auth`),
         oversized: await fetchIcon(`${favBase}/oversized`),
         tiff: await fetchIcon(`${favBase}/icon.tiff`),
-        svgAsText: await fetchIcon(`${favBase}/svg-as-text`),
         noHost: await fetchIcon("http://nnfav-nowhere.invalid/favicon.ico"),
         notHttp: await fetchIcon("file:///System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns"),
       };

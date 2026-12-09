@@ -31,7 +31,7 @@ export function SidebarHeaderTools({ width }: { width: number }) {
   const top = ADDRESS_LIGHTS_Y - ADDRESS_BUTTON / 2;
   const right = useSidebarOnRight();
   const room = sidebarButtonRoom(useWindowButtonLayout(), right);
-  const toggleX = !right && LIGHTS_WIDTH ? ADDRESS_TOGGLE_X : ADDRESS_TOGGLE_X_RIGHT + room.left;
+  const toggleX = LIGHTS_WIDTH ? ADDRESS_TOGGLE_X : ADDRESS_TOGGLE_X_RIGHT + room.left;
   const end = ADDRESS_EDGE + room.right;
   const sidebarSymbol = useSidebarSymbol();
 
