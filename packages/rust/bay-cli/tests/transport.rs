@@ -95,7 +95,8 @@ async fn secure_endpoints_use_trusted_certificates_and_reject_untrusted_ones() {
             )),
         )
         .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // The URL names localhost, so listen where it resolves first (::1 on Windows), not on a fixed loopback address.
+    let listener = TcpListener::bind("localhost:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let acceptor = TlsAcceptor::from(Arc::new(server_config));
