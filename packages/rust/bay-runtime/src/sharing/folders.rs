@@ -307,6 +307,20 @@ fn known(url: &str, title: &str, tab_id: &str) -> KnownLink {
     }
 }
 
+impl SyncPlan {
+    /// The tab goes to the file `name`, which both then hold.
+    fn write_tab(&mut self, name: String, tab: &FolderTab) {
+        self.write_files.push(WriteFile {
+            name: name.clone(),
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+            tab_id: tab.id.clone(),
+        });
+        self.known
+            .insert(name, known(&tab.url, &tab.title, &tab.id));
+    }
+}
+
 /// The three-way sync (planSync).
 pub fn plan_sync(
     was: &Known,
@@ -337,14 +351,7 @@ pub fn plan_sync(
             // Removed from the directory: the tab goes, unless it changed here since.
             (None, Some(tab)) => {
                 if tab_changed {
-                    plan.write_files.push(WriteFile {
-                        name: name.clone(),
-                        url: tab.url.clone(),
-                        title: tab.title.clone(),
-                        tab_id: tab.id.clone(),
-                    });
-                    plan.known
-                        .insert(name.clone(), known(&tab.url, &tab.title, &tab.id));
+                    plan.write_tab(name.clone(), tab);
                 } else {
                     plan.remove_tabs.push(tab.id.clone());
                 }
@@ -376,14 +383,7 @@ pub fn plan_sync(
                         plan.remove_files.push(name.clone());
                         taken.insert(renamed.clone());
                     }
-                    plan.write_files.push(WriteFile {
-                        name: renamed.clone(),
-                        url: tab.url.clone(),
-                        title: tab.title.clone(),
-                        tab_id: tab.id.clone(),
-                    });
-                    plan.known
-                        .insert(renamed, known(&tab.url, &tab.title, &tab.id));
+                    plan.write_tab(renamed, tab);
                 } else {
                     plan.known.insert(name.clone(), before.clone());
                 }
@@ -401,14 +401,7 @@ pub fn plan_sync(
         }
         let name = file_name_for(&tab.title, format, &taken);
         taken.insert(name.clone());
-        plan.write_files.push(WriteFile {
-            name: name.clone(),
-            url: tab.url.clone(),
-            title: tab.title.clone(),
-            tab_id: tab.id.clone(),
-        });
-        plan.known
-            .insert(name, known(&tab.url, &tab.title, &tab.id));
+        plan.write_tab(name, tab);
     }
     plan
 }
