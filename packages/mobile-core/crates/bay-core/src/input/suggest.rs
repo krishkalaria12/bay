@@ -289,8 +289,10 @@ struct TabsOver {
 }
 
 // Open tabs, then archived ones, over the pool: a page open in a tab switches to it rather than restoring a copy.
+// A pooled page shows its open tab's icon, the one the page reported (its history or bookmark row may have none yet),
+// else an archived copy's when it has none.
 fn tabs_over(
-    pool: &Pool,
+    pool: &mut Pool,
     tabs: &[SuggestTab],
     cleaned: &[SuggestArchived],
     now: f64,
@@ -310,7 +312,9 @@ fn tabs_over(
             continue;
         }
         over.tab_ids.insert(text.key.clone(), tab.id.clone());
-        if !pool.by_key.contains_key(&text.key) {
+        if let Some(&i) = pool.by_key.get(&text.key) {
+            take_icon(&mut pool.list[i], &tab.favicon, true);
+        } else {
             over.extra.push(Candidate {
                 url: tab.url.clone(),
                 title: tab.title.clone(),
@@ -333,7 +337,9 @@ fn tabs_over(
             continue;
         }
         over.cleaned_ids.insert(text.key.clone(), row.id.clone());
-        if !pool.by_key.contains_key(&text.key) {
+        if let Some(&i) = pool.by_key.get(&text.key) {
+            take_icon(&mut pool.list[i], &row.favicon, false);
+        } else {
             over.extra.push(Candidate {
                 url: row.url.clone(),
                 title: row.title.clone(),
@@ -348,6 +354,15 @@ fn tabs_over(
         }
     }
     over
+}
+
+fn take_icon(candidate: &mut Candidate, icon: &Option<String>, over_own: bool) {
+    if !over_own && candidate.favicon.as_ref().is_some_and(|i| !i.is_empty()) {
+        return;
+    }
+    if let Some(icon) = icon.as_ref().filter(|i| !i.is_empty()) {
+        candidate.favicon = Some(icon.clone());
+    }
 }
 
 // The tab a site's address goes to when none is on that very page: one pinned to the site, else the one used last.
@@ -791,9 +806,9 @@ pub fn build_suggestions(
         };
     }
 
-    let pool = pool(&source.history, &source.bookmarks);
+    let mut pool = pool(&source.history, &source.bookmarks);
     let over = tabs_over(
-        &pool,
+        &mut pool,
         &source.tabs,
         &source.cleaned,
         options.now,
@@ -1008,5 +1023,110 @@ pub fn build_suggestions(
     SuggestionResult {
         items: out.items,
         completion,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options() -> SuggestOptions {
+        SuggestOptions {
+            limit: 8,
+            remote_limit: 0,
+            pages_ahead: 4,
+            now: 1_000.0,
+            engine: SuggestEngine {
+                name: "Google".into(),
+                url: "https://www.google.com/search?q=%s".into(),
+            },
+            website_first: true,
+            remote: Vec::new(),
+            current_tab_id: None,
+            current_url: None,
+            calculator_enabled: false,
+        }
+    }
+
+    fn page_icon(result: &SuggestionResult, url: &str) -> Option<Option<String>> {
+        result.items.iter().find_map(|s| match s {
+            Suggestion::Page {
+                url: u, favicon, ..
+            } if u == url => Some(favicon.clone()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_visited_page_open_in_a_tab_shows_the_tab_icon() {
+        let url = "https://en.wikipedia.org/wiki/Bay";
+        let history = |favicon: Option<&str>| SuggestHistory {
+            url: url.into(),
+            title: "Bay - Wikipedia".into(),
+            favicon: favicon.map(Into::into),
+            visits: 1.0,
+            last_visit: 900.0,
+        };
+        let tab = SuggestTab {
+            id: "t1".into(),
+            url: url.into(),
+            title: "Bay - Wikipedia".into(),
+            favicon: Some("https://en.wikipedia.org/favicon.ico".into()),
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: Some(950.0),
+        };
+        let mut source = SuggestionSource {
+            tabs: vec![tab],
+            history: vec![history(None)],
+            ..Default::default()
+        };
+        let icon = Some("https://en.wikipedia.org/favicon.ico".to_owned());
+        assert_eq!(
+            page_icon(&build_suggestions("bay wiki", &source, &options()), url),
+            Some(icon.clone())
+        );
+        // The open tab's icon is the page's latest, over an older one in its history.
+        source.history = vec![history(Some("https://old.example/icon.png"))];
+        assert_eq!(
+            page_icon(&build_suggestions("bay wiki", &source, &options()), url),
+            Some(icon)
+        );
+    }
+
+    #[test]
+    fn an_archived_copy_only_fills_a_missing_icon() {
+        let url = "https://example.com/page";
+        let archived = SuggestArchived {
+            id: "c1".into(),
+            url: url.into(),
+            title: "Example page".into(),
+            favicon: Some("https://example.com/archived.png".into()),
+            closed_at: 900.0,
+        };
+        let history = |favicon: Option<&str>| SuggestHistory {
+            url: url.into(),
+            title: "Example page".into(),
+            favicon: favicon.map(Into::into),
+            visits: 1.0,
+            last_visit: 900.0,
+        };
+        let mut source = SuggestionSource {
+            history: vec![history(None)],
+            cleaned: vec![archived],
+            ..Default::default()
+        };
+        let found = |source: &SuggestionSource| {
+            page_icon(&build_suggestions("example page", source, &options()), url)
+        };
+        assert_eq!(
+            found(&source),
+            Some(Some("https://example.com/archived.png".into()))
+        );
+        source.history = vec![history(Some("https://example.com/own.png"))];
+        assert_eq!(
+            found(&source),
+            Some(Some("https://example.com/own.png".into()))
+        );
     }
 }
