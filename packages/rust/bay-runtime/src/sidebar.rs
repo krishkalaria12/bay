@@ -214,6 +214,24 @@ impl Builder<'_> {
         self.y += height + ROW_GAP;
     }
 
+    /// A row of its own: in no section or parent, not set in, standing for no tabs.
+    fn fixed(&mut self, key: String, kind: RowKind, height: f64) {
+        self.push(key, kind, None, None, 0., height, Vec::new());
+    }
+
+    fn new_tab(&mut self) {
+        let (kind, list) = (RowKind::NewTab, Some(Section::List));
+        self.push(
+            "new-tab".into(),
+            kind,
+            list,
+            None,
+            0.,
+            ROW_HEIGHT,
+            Vec::new(),
+        );
+    }
+
     fn entry(&mut self, entry: &str, section: Section, parent: Option<&str>, indent: f64) {
         let b = self.b;
         match Entry::parse(entry) {
@@ -349,69 +367,23 @@ pub fn sidebar_layout(
     inner_width: f64,
     field_shown: bool,
 ) -> SidebarLayout {
-    sidebar_layout_with(b, window_id, space_id, inner_width, field_shown, &[])
-}
-
-/// The rows with the space's live folders' blocks (`live`: each folder's id and its block's height) after the pinned
-/// groups (Sidebar.tsx LiveFolders).
-pub fn sidebar_layout_with(
-    b: &Browser,
-    window_id: &str,
-    space_id: Option<&str>,
-    inner_width: f64,
-    field_shown: bool,
-    live: &[(String, f64)],
-) -> SidebarLayout {
-    sidebar_layout_files(b, window_id, space_id, inner_width, field_shown, live, &[])
-}
-
-/// The rows with the space's Finder files (`files`: local_files::FileTree's) at the end of its Pinned section, over the
-/// line.
-pub fn sidebar_layout_files(
-    b: &Browser,
-    window_id: &str,
-    space_id: Option<&str>,
-    inner_width: f64,
-    field_shown: bool,
-    live: &[(String, f64)],
-    files: &[crate::local_files::FileRow],
-) -> SidebarLayout {
-    build_layout(
+    sidebar_layout_files(
         b,
         window_id,
         space_id,
         inner_width,
         field_shown,
-        live,
-        files,
+        &[],
+        &[],
         false,
     )
 }
 
-/// The natural heights inside Fold, including members hidden at rest.
-pub fn sidebar_layout_expanded(
-    b: &Browser,
-    window_id: &str,
-    space_id: Option<&str>,
-    inner_width: f64,
-    field_shown: bool,
-    live: &[(String, f64)],
-    files: &[crate::local_files::FileRow],
-) -> SidebarLayout {
-    build_layout(
-        b,
-        window_id,
-        space_id,
-        inner_width,
-        field_shown,
-        live,
-        files,
-        true,
-    )
-}
-
+/// The rows with the space's live folders' blocks (`live`: each folder's id and its block's height) after the pinned
+/// groups (Sidebar.tsx LiveFolders), and its Finder files (`files`: local_files::FileTree's) at the end of its Pinned
+/// section, over the line. `unfolded`: the natural heights inside Fold, including members hidden at rest.
 #[allow(clippy::too_many_arguments)]
-fn build_layout(
+pub fn sidebar_layout_files(
     b: &Browser,
     window_id: &str,
     space_id: Option<&str>,
@@ -469,15 +441,7 @@ fn build_layout(
     let folded = !unfolded && space_folded;
     let titled = b.spaces.contains_key(&space) && !header_hidden(b);
     if titled {
-        s.push(
-            "space-title".into(),
-            RowKind::SpaceTitle,
-            None,
-            None,
-            0.,
-            ROW_HEIGHT,
-            Vec::new(),
-        );
+        s.fixed("space-title".into(), RowKind::SpaceTitle, ROW_HEIGHT);
         s.y -= ROW_GAP;
     }
     // The pinned section folds away with the title (Sidebar.tsx FoldAway): its rows 6 pt under the title, in a Finder
@@ -489,15 +453,7 @@ fn build_layout(
             s.entry(entry, Section::Pinned, None, 0.);
         }
         for (i, file) in files.iter().enumerate() {
-            s.push(
-                file.key.clone(),
-                RowKind::File(file.clone()),
-                None,
-                None,
-                0.,
-                file.height(),
-                Vec::new(),
-            );
+            s.fixed(file.key.clone(), RowKind::File(file.clone()), file.height());
             // A pin's own rows touch; the list's gap is between pins.
             if files
                 .get(i + 1)
@@ -518,15 +474,7 @@ fn build_layout(
     }
     let listed = !entries.list.is_empty() || (!folded && !entries.pinned_groups.is_empty());
     if pinned_shown || listed {
-        s.push(
-            "divider".into(),
-            RowKind::Divider,
-            None,
-            None,
-            0.,
-            DIVIDER_HEIGHT,
-            Vec::new(),
-        );
+        s.fixed("divider".into(), RowKind::Divider, DIVIDER_HEIGHT);
         s.y -= ROW_GAP;
     }
     if !folded && !entries.pinned_groups.is_empty() {
@@ -538,15 +486,7 @@ fn build_layout(
     }
     if !live.is_empty() {
         for (id, height) in live {
-            s.push(
-                format!("l:{id}"),
-                RowKind::Live(id.clone()),
-                None,
-                None,
-                0.,
-                *height,
-                Vec::new(),
-            );
+            s.fixed(format!("l:{id}"), RowKind::Live(id.clone()), *height);
         }
         // Under open pinned groups the list keeps its own gap below.
         let spaced = !space_folded && !entries.pinned_groups.is_empty();
@@ -555,15 +495,7 @@ fn build_layout(
     let single_tab = entries.list.len() == 1 && entries.list[0].starts_with("t:");
     let at_top = single_tab || b.settings.new_tabs_at_top();
     if at_top {
-        s.push(
-            "new-tab".into(),
-            RowKind::NewTab,
-            Some(Section::List),
-            None,
-            0.,
-            ROW_HEIGHT,
-            Vec::new(),
-        );
+        s.new_tab();
         s.y += NEW_TAB_GAP - ROW_GAP;
     }
     for entry in &entries.list {
@@ -571,15 +503,7 @@ fn build_layout(
     }
     if !at_top {
         s.y += NEW_TAB_GAP - ROW_GAP;
-        s.push(
-            "new-tab".into(),
-            RowKind::NewTab,
-            Some(Section::List),
-            None,
-            0.,
-            ROW_HEIGHT,
-            Vec::new(),
-        );
+        s.new_tab();
     }
     let mut layout = SidebarLayout {
         rows: s.rows,

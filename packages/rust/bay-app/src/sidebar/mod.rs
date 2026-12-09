@@ -159,6 +159,7 @@ pub fn sidebar_layout(
         field_shown,
         &live,
         &files,
+        false,
     );
     if crate::tidy::divider::has_buttons(b, window_id, space_id) {
         layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
