@@ -174,10 +174,22 @@ jobs:
           github-token: ${{ github.token }}
       - name: Restore saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
+        env:
+          STATE_RUN: ${{ steps.state.outputs.run }}
         run: |
-          python scripts/windows/engine-state.py restore --root $env:ENGINE_ROOT --archive "$env:STATE_DIR\state.tar.gz"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Remove-Item $env:STATE_DIR -Recurse -Force
+          # The download can stop short without failing. A restore refuses an archive that doesn't match its recorded
+          # size and leaves the tree empty, so fetch it again rather than compile from scratch.
+          foreach ($attempt in 1..3) {
+            python scripts/windows/engine-state.py restore --root $env:ENGINE_ROOT --archive "$env:STATE_DIR\state.tar.gz"
+            if (-not $LASTEXITCODE) {
+              Remove-Item $env:STATE_DIR -Recurse -Force
+              exit 0
+            }
+            if ($attempt -eq 3) { exit 1 }
+            Write-Output "::warning::the saved state didn't restore (attempt $attempt); downloading it again"
+            Remove-Item $env:STATE_DIR -Recurse -Force -ErrorAction SilentlyContinue
+            gh run download $env:STATE_RUN -R $env:GITHUB_REPOSITORY -n $env:STATE_ARTIFACT -D $env:STATE_DIR
+          }
       - name: Download sources
         if: env.DONE != 'true' && steps.state.outputs.run == ''
         run: python scripts/windows/engine.py download --root $env:ENGINE_ROOT
@@ -238,7 +250,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.STATE_ARTIFACT }}
-          path: ${{ env.STATE_DIR }}\state.tar.gz
+          # The size record lets the next stage refuse a download that stopped short.
+          path: |
+            ${{ env.STATE_DIR }}\state.tar.gz
+            ${{ env.STATE_DIR }}\state.tar.gz.size
           if-no-files-found: error
           compression-level: 0
           overwrite: true

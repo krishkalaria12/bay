@@ -94,6 +94,28 @@ def restore_zstd(root, archive):
     pipe(["zstd", "-dcq", str(archive)], ["tar", "--numeric-owner", "-C", str(root), "-xpf", "-"])
 
 
+def size_record(archive):
+    """Where create writes the archive's size, which travels in the same artifact."""
+    return archive.with_name(f"{archive.name}.size")
+
+
+def verify(archive):
+    """Refuse an archive a download cut short, in seconds rather than after most of a restore.
+
+    The artifact download can end early without failing. An archive saved before
+    size records existed has none, and its own end-of-stream check catches it.
+    """
+    if not archive.is_file():
+        raise ValueError(f"state archive is missing: {archive}")
+    record = size_record(archive)
+    if not record.is_file():
+        return
+    expected = int(record.read_text())
+    actual = archive.stat().st_size
+    if actual != expected:
+        raise ValueError(f"state archive is incomplete: {actual} of {expected} bytes")
+
+
 def create(root: Path, archive: Path):
     root = root.resolve()
     archive = archive.resolve()
@@ -117,6 +139,7 @@ def create(root: Path, archive: Path):
                     add_entry(tar, entry, name)
                     report_progress("saved", count)
         temporary.replace(archive)
+        size_record(archive).write_text(f"{archive.stat().st_size}\n")
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -124,11 +147,19 @@ def create(root: Path, archive: Path):
 def restore(root: Path, archive: Path):
     root = root.resolve()
     archive = archive.resolve()
-    if not archive.is_file():
-        raise ValueError(f"state archive is missing: {archive}")
+    verify(archive)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise ValueError(f"restore destination must be empty: {root}")
     root.mkdir(parents=True, exist_ok=True)
+    try:
+        extract(root, archive)
+    except BaseException:
+        # Leave the destination empty, so a retry with a fresh download can restore into it.
+        shutil.rmtree(root, onexc=clear_read_only_and_retry)
+        raise
+
+
+def extract(root, archive):
     if uses_zstd(archive):
         restore_zstd(root, archive)
         return
@@ -190,6 +221,7 @@ def check(root: Path, archive: Path):
         if restored.exists():
             shutil.rmtree(restored, onexc=clear_read_only_and_retry)
         archive.unlink(missing_ok=True)
+        size_record(archive).unlink(missing_ok=True)
 
 
 def main():

@@ -150,9 +150,21 @@ jobs:
           github-token: ${{ github.token }}
       - name: Restore saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
+        env:
+          STATE_RUN: ${{ steps.state.outputs.run }}
         run: |
-          python scripts/windows/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"
-          rm -rf "$STATE_DIR"
+          # The download can stop short without failing. A restore refuses an archive that doesn't match its recorded
+          # size, or that ends early, and leaves the tree empty, so fetch it again rather than compile from scratch.
+          for attempt in 1 2 3; do
+            if python scripts/windows/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"; then
+              rm -rf "$STATE_DIR"
+              exit 0
+            fi
+            (( attempt == 3 )) && exit 1
+            echo "::warning::the saved state didn't restore (attempt $attempt); downloading it again"
+            rm -rf "$STATE_DIR"
+            gh run download "$STATE_RUN" -R "$GITHUB_REPOSITORY" -n "$STATE_ARTIFACT" -D "$STATE_DIR" || true
+          done
       - name: Download sources
         if: env.DONE != 'true' && steps.state.outputs.run == ''
         run: python scripts/engine.py --platform linux download --root "$ENGINE_ROOT"
@@ -217,7 +229,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.STATE_ARTIFACT }}
-          path: ${{ env.STATE_DIR }}/state.tar.zst
+          # The size record lets the next stage refuse a download that stopped short.
+          path: |
+            ${{ env.STATE_DIR }}/state.tar.zst
+            ${{ env.STATE_DIR }}/state.tar.zst.size
           if-no-files-found: error
           compression-level: 0
           overwrite: true
