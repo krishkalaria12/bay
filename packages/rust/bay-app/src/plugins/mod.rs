@@ -156,6 +156,16 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
     }
 }
 
+/// Works on a running plugin while it's still the run of `generation`.
+fn with_live<R>(id: &str, generation: u64, f: impl FnOnce(&mut Running) -> R) -> Option<R> {
+    MODEL.with_borrow_mut(|m| {
+        m.running
+            .get_mut(id)
+            .filter(|p| p.generation == generation)
+            .map(f)
+    })
+}
+
 fn current(id: &str, generation: u64) -> bool {
     MODEL.with_borrow(|m| {
         m.running

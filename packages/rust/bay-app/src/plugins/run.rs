@@ -1,6 +1,6 @@
 //! Plugin handler runs and cancellation of their waiting host tasks.
 
-use super::{Answer, MODEL, post};
+use super::{Answer, MODEL, post, with_live};
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use gpui::AsyncApp;
@@ -17,15 +17,9 @@ struct PendingRun {
 
 impl Drop for PendingRun {
     fn drop(&mut self) {
-        MODEL.with_borrow_mut(|m| {
-            if let Some(live) = m
-                .running
-                .get_mut(&self.plugin)
-                .filter(|p| p.generation == self.generation)
-            {
-                live.runs.remove(&self.n);
-                live.personal = live.personal.saturating_sub(usize::from(self.personal));
-            }
+        with_live(&self.plugin, self.generation, |live| {
+            live.runs.remove(&self.n);
+            live.personal = live.personal.saturating_sub(usize::from(self.personal));
         });
     }
 }
@@ -58,18 +52,13 @@ pub async fn run_in_plugin(
         return Err(not_running());
     }
     let (tx, rx) = oneshot::channel();
-    let n = MODEL
-        .with_borrow_mut(|m| {
-            let live = m
-                .running
-                .get_mut(id)
-                .filter(|p| p.generation == generation)?;
-            live.next += 1;
-            live.personal += usize::from(personal);
-            live.runs.insert(live.next, tx);
-            Some(live.next)
-        })
-        .ok_or_else(not_running)?;
+    let n = with_live(id, generation, |live| {
+        live.next += 1;
+        live.personal += usize::from(personal);
+        live.runs.insert(live.next, tx);
+        live.next
+    })
+    .ok_or_else(not_running)?;
     let pending = PendingRun {
         plugin: id.to_owned(),
         generation,

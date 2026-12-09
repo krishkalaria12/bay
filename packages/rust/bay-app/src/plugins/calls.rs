@@ -12,7 +12,7 @@ use futures::channel::oneshot;
 use gpui::AsyncApp;
 use serde_json::{Value, json};
 
-use super::{Answer, MAX_FETCHES, MODEL, NOTIFY_EVERY, current, save, settings_of};
+use super::{Answer, MAX_FETCHES, MODEL, NOTIFY_EVERY, current, save, settings_of, with_live};
 
 /// The page a command runs on, as the plugin sees it: `{url, title}` or null.
 pub(super) fn command_page(b: &Browser, window_id: &str, tab_id: Option<&str>) -> Value {
@@ -30,21 +30,16 @@ async fn fetch(
     mut url: String,
     mut init: protocol::FetchInit,
 ) -> Answer {
-    let taken = MODEL.with_borrow_mut(|m| {
-        let live = m
-            .running
-            .get_mut(id)
-            .filter(|p| p.generation == generation)?;
+    let taken = with_live(id, generation, |live| {
         (live.fetches < MAX_FETCHES).then(|| live.fetches += 1)
-    });
+    })
+    .flatten();
     if taken.is_none() {
         return Err(format!("At most {MAX_FETCHES} requests at a time"));
     }
     let answer = fetch_steps(id, generation, manifest, &mut url, &mut init).await;
-    MODEL.with_borrow_mut(|m| {
-        if let Some(live) = m.running.get_mut(id).filter(|p| p.generation == generation) {
-            live.fetches = live.fetches.saturating_sub(1);
-        }
+    with_live(id, generation, |live| {
+        live.fetches = live.fetches.saturating_sub(1)
     });
     answer
 }
@@ -72,21 +67,13 @@ async fn fetch_steps(
         let token = crate::platform::net::request_cancellable(&spec.to_string(), move |text| {
             let _ = to.send(text);
         });
-        MODEL.with_borrow_mut(|m| {
-            if let Some(live) = m.running.get_mut(id).filter(|p| p.generation == generation) {
-                live.requests.push(token);
-            }
-        });
+        with_live(id, generation, |live| live.requests.push(token));
         let answer: Option<Value> = answer
             .await
             .ok()
             .flatten()
             .and_then(|t| serde_json::from_str(&t).ok());
-        MODEL.with_borrow_mut(|m| {
-            if let Some(live) = m.running.get_mut(id).filter(|p| p.generation == generation) {
-                live.requests.retain(|t| *t != token);
-            }
-        });
+        with_live(id, generation, |live| live.requests.retain(|t| *t != token));
         let answer = answer.ok_or("The request failed")?;
         if let Some(error) = answer.get("error").and_then(Value::as_str) {
             return Err(if error == "answer too large" {
