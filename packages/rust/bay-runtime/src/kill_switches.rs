@@ -1,12 +1,18 @@
 //! Remote kill switches (lib/killSwitches.ts): a release can turn off a feature that broke without shipping an update.
-//! Bay publishes a small signed feed; the app fetches it at launch and every few hours, and bay-switches checks its
-//! signature and says which switches apply to this platform and release. The last feed accepted is kept
+//! Bay publishes a small signed feed (JSON signed with Ed25519 over its exact bytes, the signature in base64, the private
+//! key off the repository in scripts/sign-switches.mjs); the app fetches it at launch and every few hours, checks its
+//! signature and works out which switches apply to this platform and release. The last feed accepted is kept
 //! (switches.json), so a switch holds offline and from the first moment of the next launch, and a feed older than it is
 //! refused. Settings › Advanced says what's off and why.
 
-use bay_switches::Checked;
-pub use bay_switches::{Active, PUBLIC_KEYS};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ed25519_dalek::{Signature, VerifyingKey};
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
+
+/// Bay's feed keys, raw Ed25519 public keys in base64. A new key goes in before the old one is retired.
+pub const PUBLIC_KEYS: &[&str] = &["k5bcnQ1b2B1lf5w+HmTtIRJyYUJhZajsmDGEE0DnlOg="];
 
 /// The kept feed, beside the app's other documents.
 pub const KEPT_DOC: &str = "switches.json";
@@ -71,7 +77,7 @@ impl KillSwitches {
     pub fn restore(document: Option<&str>, cx: &Context) -> Self {
         let mut out = Self::default();
         if let Some(kept) = document.and_then(|t| serde_json::from_str::<Kept>(t).ok())
-            && let Ok(checked) = check(&kept.feed, &kept.signature, cx, 0)
+            && let Some(checked) = check(&kept.feed, &kept.signature, cx, 0)
         {
             out.kept = Some(Kept {
                 issued: checked.issued,
@@ -85,7 +91,7 @@ impl KillSwitches {
     /// The kept feed checked again at `cx.now`, so a switch that lapsed while the app runs offline is lifted.
     pub fn recheck(&mut self, cx: &Context) {
         if let Some(kept) = &self.kept
-            && let Ok(checked) = check(&kept.feed, &kept.signature, cx, 0)
+            && let Some(checked) = check(&kept.feed, &kept.signature, cx, 0)
         {
             self.active = checked.switches;
         }
@@ -96,7 +102,7 @@ impl KillSwitches {
         if self.kept.as_ref().is_some_and(|k| k.feed == feed) {
             return Taken::Kept;
         }
-        let Ok(checked) = check(feed, signature, cx, self.issued()) else {
+        let Some(checked) = check(feed, signature, cx, self.issued()) else {
             return Taken::Kept;
         };
         let kept = Kept {
@@ -125,21 +131,123 @@ impl KillSwitches {
     }
 }
 
-fn check(
-    feed: &str,
-    signature: &str,
-    cx: &Context,
-    last_issued: i64,
-) -> Result<Checked, bay_switches::Refusal> {
-    bay_switches::check_with(
-        feed.as_bytes(),
-        signature,
-        cx.keys,
-        cx.platform,
-        cx.version,
-        cx.now,
-        last_issued,
-    )
+#[derive(Deserialize)]
+struct Feed {
+    /// Seconds since 1970 when the feed was signed; never lower than the last one's.
+    issued: i64,
+    #[serde(default)]
+    switches: Vec<Switch>,
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    id: String,
+    feature: String,
+    /// What Settings says, in a sentence.
+    reason: String,
+    /// The platforms it applies to; every platform when empty.
+    #[serde(default)]
+    platforms: Vec<String>,
+    /// The releases it applies to, like ">=1.6.0, <1.6.4"; every release when absent.
+    #[serde(default)]
+    versions: Option<String>,
+    /// Seconds since 1970 after which it lapses, so a switch nobody retires doesn't stay on forever.
+    #[serde(default)]
+    until: Option<i64>,
+}
+
+/// A switch that applies here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Active {
+    pub id: String,
+    pub feature: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+}
+
+struct Checked {
+    issued: i64,
+    switches: Vec<Active>,
+}
+
+/// Whether `signature` (base64) is one of `keys` signing `feed`.
+fn verify(feed: &[u8], signature: &str, keys: &[&str]) -> bool {
+    let Some(signature) = STANDARD
+        .decode(signature.trim())
+        .ok()
+        .and_then(|b| Signature::from_slice(&b).ok())
+    else {
+        return false;
+    };
+    keys.iter().any(|key| {
+        STANDARD
+            .decode(key)
+            .ok()
+            .and_then(|raw| <[u8; 32]>::try_from(raw.as_slice()).ok())
+            .and_then(|raw| VerifyingKey::from_bytes(&raw).ok())
+            .is_some_and(|key| key.verify_strict(feed, &signature).is_ok())
+    })
+}
+
+/// The release a version string names, without its pre-release or build: "1.6.2-nightly.3" is 1.6.2, so a nightly is
+/// switched off with its release. A missing part reads as 0 ("1.6" is 1.6.0).
+fn release(version: &str) -> Option<Version> {
+    let core = version
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()?;
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    let major = parts.next()??;
+    let minor = parts.next().unwrap_or(Some(0))?;
+    let patch = parts.next().unwrap_or(Some(0))?;
+    parts
+        .next()
+        .is_none()
+        .then(|| Version::new(major, minor, patch))
+}
+
+fn applies(switch: &Switch, platform: &str, version: Option<&Version>, now: i64) -> bool {
+    if switch.until.is_some_and(|until| until <= now)
+        || !switch.platforms.is_empty() && !switch.platforms.iter().any(|p| p == platform)
+    {
+        return false;
+    }
+    // A range this release can't be compared with, or a version that isn't one, applies: a switch is turned on to stop
+    // harm, so a doubt leaves it on.
+    match (switch.versions.as_deref().map(VersionReq::parse), version) {
+        (Some(Ok(range)), Some(version)) => range.matches(version),
+        _ => true,
+    }
+}
+
+/// The switches in a feed that apply under `cx`, or None when it isn't signed by one of `cx.keys`, isn't a feed, or was
+/// issued before `last_issued` (so an old copy can't turn a fixed feature back off).
+fn check(feed: &str, signature: &str, cx: &Context, last_issued: i64) -> Option<Checked> {
+    if !verify(feed.as_bytes(), signature, cx.keys) {
+        return None;
+    }
+    let parsed: Feed = serde_json::from_str(feed).ok()?;
+    if parsed.issued < last_issued {
+        return None;
+    }
+    let version = release(cx.version);
+    let switches = parsed
+        .switches
+        .into_iter()
+        .filter(|switch| applies(switch, cx.platform, version.as_ref(), cx.now))
+        .map(|switch| Active {
+            id: switch.id,
+            feature: switch.feature,
+            reason: switch.reason,
+            until: switch.until,
+        })
+        .collect();
+    Some(Checked {
+        issued: parsed.issued,
+        switches,
+    })
 }
 
 #[cfg(test)]
@@ -173,6 +281,102 @@ mod tests {
             version: "1.6.0",
             now,
         })
+    }
+
+    const FEED: &str = r#"{"issued": 1000, "switches": [
+        {"id": "a", "feature": "webkit", "reason": "WebKit pages crash.", "platforms": ["macos"], "versions": ">=1.6.0, <1.6.4"},
+        {"id": "b", "feature": "askPage", "reason": "Answers are wrong.", "until": 5000},
+        {"id": "c", "feature": "sync", "reason": "Sync loses tabs.", "platforms": ["windows", "linux"]}
+    ]}"#;
+
+    fn sign(feed: &str) -> String {
+        STANDARD.encode(key().sign(feed.as_bytes()).to_bytes())
+    }
+
+    fn check_at(
+        feed: &str,
+        signature: &str,
+        platform: &str,
+        version: &str,
+        now: i64,
+        last: i64,
+    ) -> Option<Checked> {
+        let public = public();
+        let keys = [public.as_str()];
+        check(
+            feed,
+            signature,
+            &Context {
+                keys: &keys,
+                platform,
+                version,
+                now,
+            },
+            last,
+        )
+    }
+
+    fn run(platform: &str, version: &str, now: i64) -> Vec<String> {
+        let checked = check_at(FEED, &sign(FEED), platform, version, now, 0).unwrap();
+        checked.switches.into_iter().map(|s| s.id).collect()
+    }
+
+    #[test]
+    fn matches_platform_version_and_time() {
+        assert_eq!(run("macos", "1.6.2", 100), ["a", "b"]);
+        assert_eq!(run("macos", "1.6.4", 100), ["b"]);
+        assert_eq!(run("macos", "1.5.9", 6000), Vec::<String>::new());
+        assert_eq!(run("linux", "1.0.0", 100), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_nightly_counts_as_its_release_and_an_unreadable_version_leaves_the_switch_on() {
+        assert_eq!(run("macos", "1.6.3-nightly.20261126", 100), ["a", "b"]);
+        assert_eq!(run("macos", "v1.6", 100), ["a", "b"]);
+        assert_eq!(run("macos", "dev", 100), ["a", "b"]);
+    }
+
+    #[test]
+    fn refuses_other_keys_edits_older_feeds_and_signed_non_feeds() {
+        let other = STANDARD.encode(
+            SigningKey::from_bytes(&[9; 32])
+                .sign(FEED.as_bytes())
+                .to_bytes(),
+        );
+        assert!(check_at(FEED, &other, "macos", "1.6.2", 0, 0).is_none());
+        assert!(
+            check_at(
+                &FEED.replace("1000", "1001"),
+                &sign(FEED),
+                "macos",
+                "1.6.2",
+                0,
+                0
+            )
+            .is_none()
+        );
+        assert!(check_at(FEED, "not base64!", "macos", "1.6.2", 0, 0).is_none());
+        assert!(check_at(FEED, &sign(FEED), "macos", "1.6.2", 0, 1001).is_none());
+        assert_eq!(
+            check_at(FEED, &sign(FEED), "macos", "1.6.2", 0, 1000).map(|c| c.issued),
+            Some(1000)
+        );
+        assert!(check_at("[]", &sign("[]"), "macos", "1.6.2", 0, 0).is_none());
+    }
+
+    #[test]
+    fn the_shipped_feed_is_signed_by_bays_key() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/web/public");
+        let feed = std::fs::read_to_string(root.join("switches.json")).unwrap();
+        let signature = std::fs::read_to_string(root.join("switches.json.sig")).unwrap();
+        let cx = Context {
+            keys: PUBLIC_KEYS,
+            platform: "macos",
+            version: "1.6.2",
+            now: 0,
+        };
+        assert!(check(&feed, &signature, &cx, 0).is_some());
     }
 
     #[test]

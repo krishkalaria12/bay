@@ -18,7 +18,6 @@ members = [
   "bay-runtime",
   "bay-secrets",
   "bay-state",
-  "bay-switches",
   "bay-sync",
   "bay-sync-engine",
   "bay-theme",
@@ -37,7 +36,6 @@ bay-adblock = { path = "../adblock" }
 bay-import = { path = "bay-import" }
 bay-lists = { path = "bay-lists" }
 bay-plugins = { path = "bay-plugins" }
-bay-switches = { path = "bay-switches" }
 bay-sync = { path = "bay-sync" }
 gpui = { path = "third_party/gpui/gpui" }
 gpui_platform = { path = "third_party/gpui/gpui_platform" }

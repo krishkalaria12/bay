@@ -974,13 +974,13 @@ dependencies = [
  "bay-core",
  "bay-plugins",
  "bay-state",
- "bay-switches",
  "chrono",
  "ed25519-dalek",
  "indexmap 2.14.2",
  "libc",
  "percent-encoding",
  "regex",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
@@ -1017,17 +1017,6 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
  "url",
-]
-
-[[package]]
-name = "bay-switches"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ed25519-dalek",
- "semver",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2213,7 +2202,6 @@ checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
  "curve25519-dalek 4.1.3",
  "ed25519",
- "rand_core 0.6.4",
  "serde",
  "sha2 0.10.9",
  "subtle",
