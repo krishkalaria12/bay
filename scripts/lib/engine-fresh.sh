@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that a Chromium Framework was built from this checkout's own Chromium code: NNCore's (engine/nncore), the
-# filters every engine shares (engine/shared) and the services it calls (engine/chromium). Each apply.sh puts its copy
+# filters every engine shares (engine/shared) and the services it calls (engine/chromium). Each apply.py puts its copy
 # in the tree and gives a changed file a new mtime, so a framework older than the tree's copy is stale. (The patches in engine/patches aren't checked here: they change only
 # at a rebuild.)
 #
@@ -14,8 +14,8 @@ root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 die() { echo "error: $*" >&2; exit 1; }
 
 for layer in shared nncore chromium; do
-  "$root/engine/$layer/apply.sh" --check \
-    || die "the Chromium tree differs from engine/$layer: run engine/$layer/apply.sh and rebuild chrome_framework"
+  python3 "$root/engine/$layer/apply.py" --check \
+    || die "the Chromium tree differs from engine/$layer: run engine/$layer/apply.py and rebuild chrome_framework"
 done
 newest="$(find "$chromium_src/bay" "$chromium_src/chrome/browser/bay" -type f \
   -newer "$framework_src/Versions/Current/Chromium Framework" -print -quit)"

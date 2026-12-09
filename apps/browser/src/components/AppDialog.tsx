@@ -18,7 +18,7 @@ type Request =
   | { id: number; windowId: string; kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void };
 
 // The requests waiting, in order, and how many hosts each window has here.
-const useDialogs = create<{ requests: Request[]; hosts: Record<string, number> }>(() => ({ requests: [], hosts: {} }));
+export const useDialogs = create<{ requests: Request[]; hosts: Record<string, number> }>(() => ({ requests: [], hosts: {} }));
 let nextId = 1;
 
 // The window named, else the focused one: null when no window in this document shows dialogs (the system's then).
