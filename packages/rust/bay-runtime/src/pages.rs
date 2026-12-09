@@ -283,9 +283,7 @@ impl Pages {
                 gone.push(id.clone());
             }
         }
-        if gone.len() > 1 {
-            gone.sort();
-        }
+        gone.sort();
         for tab_id in gone {
             let Some(m) = self.mounted.remove(&tab_id) else {
                 continue;
@@ -302,19 +300,16 @@ impl Pages {
             });
         }
 
-        let mut new: Vec<(&str, &Wanted<'_>)> = Vec::new();
-        for (&id, w) in &wanted {
-            if !self.mounted.contains_key(id) {
-                new.push((id, w));
-            }
-        }
-        if new.len() > 1 {
-            // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
-            new.sort_by(|a, b2| {
-                let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
-                at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
-            });
-        }
+        let mut new: Vec<(&str, &Wanted<'_>)> = wanted
+            .iter()
+            .filter(|(id, _)| !self.mounted.contains_key(**id))
+            .map(|(&id, w)| (id, w))
+            .collect();
+        // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
+        new.sort_by(|a, b2| {
+            let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
+            at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
+        });
         for (tab_id, w) in new {
             let t = &b.tabs[tab_id];
             let url = t
@@ -396,37 +391,29 @@ impl Pages {
                 });
             }
         }
-        if ops.len() - update_start > 1 {
-            fn op_key(op: &PageOp) -> (&str, u8) {
-                match op {
-                    PageOp::Load { tab_id, .. } => (tab_id.as_str(), 0),
-                    PageOp::SetMuted { tab_id, .. } => (tab_id.as_str(), 1),
-                    PageOp::SetWarm { tab_id, .. } => (tab_id.as_str(), 2),
-                    PageOp::SetPeekLinks { tab_id, .. } => (tab_id.as_str(), 3),
-                    _ => ("", 4),
-                }
+        fn op_key(op: &PageOp) -> (&str, u8) {
+            match op {
+                PageOp::Load { tab_id, .. } => (tab_id.as_str(), 0),
+                PageOp::SetMuted { tab_id, .. } => (tab_id.as_str(), 1),
+                PageOp::SetWarm { tab_id, .. } => (tab_id.as_str(), 2),
+                PageOp::SetPeekLinks { tab_id, .. } => (tab_id.as_str(), 3),
+                _ => ("", 4),
             }
-            ops[update_start..].sort_by(|a, b2| op_key(a).cmp(&op_key(b2)));
         }
+        ops[update_start..].sort_by(|a, b2| op_key(a).cmp(&op_key(b2)));
 
-        if !self.handed_off.is_empty() {
-            let mut released: Vec<String> = self
-                .handed_off
-                .iter()
-                .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if released.len() > 1 {
-                released.sort();
-            }
-            for tab_id in released {
-                self.handed_off.remove(&tab_id);
-                ops.push(PageOp::Release { tab_id });
-            }
+        let mut released: Vec<String> = self
+            .handed_off
+            .iter()
+            .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
+            .map(|(id, _)| id.clone())
+            .collect();
+        released.sort();
+        for tab_id in released {
+            self.handed_off.remove(&tab_id);
+            ops.push(PageOp::Release { tab_id });
         }
-        if !self.facts.is_empty() {
-            self.facts.retain(|id, _| b.tabs.contains_key(id));
-        }
+        self.facts.retain(|id, _| b.tabs.contains_key(id));
         ops
     }
 
@@ -503,7 +490,6 @@ impl Pages {
             PageEvent::DownloadNavigation {
                 committed_url,
                 skipped,
-                ..
             } => self.download_navigation(b, tab_id, &committed_url, skipped),
             PageEvent::Discarded { url } => {
                 if let Some(m) = self.mounted.get_mut(tab_id) {
@@ -768,7 +754,6 @@ pub enum PageEvent {
         blocked_page: bool,
     },
     DownloadNavigation {
-        url: String,
         committed_url: String,
         skipped: bool,
     },
@@ -855,7 +840,6 @@ impl PageEvent {
                 blocked_page: flag("blockedPage"),
             },
             "downloadNavigation" => Self::DownloadNavigation {
-                url: to_app_url(&text("url")),
                 committed_url: text("committedUrl"),
                 skipped: flag("skipped"),
             },
