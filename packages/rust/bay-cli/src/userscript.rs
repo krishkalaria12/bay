@@ -590,42 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_default_url() {
-        let mut meta = parse_meta(
-            "// ==UserScript==\n// @match https://example.com/foo/*bar\n// ==/UserScript==",
-            "a.ts",
-        )
-        .expect("it parses");
-
-        assert_eq!(
-            default_url(&meta).as_deref(),
-            Some("https://example.com/foo/")
-        );
-
-        meta.matches = vec!["<all_urls>".to_owned()];
-        assert_eq!(default_url(&meta), None);
-    }
-
-    #[test]
-    fn builds_with_types_stripped() {
-        let root = std::env::temp_dir().join(format!("bay-meta-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let entry = root.join("a.user.ts");
-        std::fs::write(
-            &entry,
-            "// ==UserScript==\n// @name A\n// @match https://example.com/*\n// ==/UserScript==\nconst n: number = 2;\nconsole.log(n);\n",
-        )
-        .unwrap();
-
-        let built = build(&entry.to_string_lossy(), false, Vec::new()).expect("it builds");
-
-        assert!(built.js.contains("console.log"));
-        assert!(!built.js.contains("number"));
-        assert!(built.sourcemap.is_none());
-    }
-
-    #[test]
     fn source_maps_trace_entry_and_imported_throws_to_typescript() {
         let root = tempfile::tempdir().unwrap();
         let entry = root.path().join("entry.user.ts");

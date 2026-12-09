@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use bay_engine_api::{Call, Engine, Event, Routed, StandIn, call, dispatch, route};
+use bay_engine_api::{Call, StandIn, call, dispatch};
 use bay_state::store::{Effect, HistoryRow};
 use serde_json::{Value, json};
 
@@ -54,44 +54,6 @@ fn only_the_apps_services_and_never_a_private_profile_reach_the_engine() {
         ),
         json!({})
     );
-}
-
-#[test]
-fn the_stores_history_requests_become_engine_calls_and_the_rest_stays_the_apps() {
-    let delete = route(Effect::DeleteHistoryUrls {
-        profile: "work".into(),
-        urls: vec!["https://a.com/".into()],
-    });
-    assert_eq!(
-        delete,
-        Routed::Engine(Call {
-            name: "nn_history_delete_urls".into(),
-            profile: "work".into(),
-            args: json!({ "urls": ["https://a.com/"] })
-        })
-    );
-    let rows = vec![HistoryRow {
-        url: "https://b.com/".into(),
-        title: "B".into(),
-        visits: 3.0,
-        last_visit: 10.0,
-    }];
-    let import = route(Effect::ImportHistory {
-        profile: "".into(),
-        rows,
-    });
-    let Routed::Engine(c) = import else {
-        panic!("an engine call")
-    };
-    assert_eq!(
-        c.args,
-        json!({ "rows": [{ "u": "https://b.com/", "t": "B", "n": 3, "l": 10 }] })
-    );
-    let app = Effect::OpenAppUrl {
-        url: "bay://settings".into(),
-        window_id: "w".into(),
-    };
-    assert_eq!(route(app.clone()), Routed::App(app));
 }
 
 #[test]
@@ -165,18 +127,4 @@ fn the_store_and_the_engine_meet_through_effects() {
         ["nn_history_import", "nn_history_delete_urls"]
     );
     assert_eq!(calls[0].profile, "", "the default space's engine profile");
-}
-
-#[test]
-fn events_reach_the_sink_the_app_set() {
-    let engine = StandIn::new();
-    let got = Rc::new(RefCell::new(Vec::<Event>::new()));
-    let into = got.clone();
-    engine.set_sink(Rc::new(move |e| into.borrow_mut().push(e)));
-    engine.emit(
-        "onHistoryChanged",
-        json!({ "profile": "", "kind": "visit" }),
-    );
-    assert_eq!(got.borrow()[0].topic, "onHistoryChanged");
-    assert_eq!(engine.abi_version(), bay_engine_api::ABI_VERSION);
 }

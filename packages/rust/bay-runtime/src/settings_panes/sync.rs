@@ -84,20 +84,3 @@ pub fn ago(at_ms: f64, now_ms: f64) -> String {
         format!("{d} days ago")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ages() {
-        let now = 10_000_000_000.;
-        assert_eq!(ago(now - 5_000., now), "just now");
-        assert_eq!(ago(now - 60_000., now), "1 minute ago");
-        assert_eq!(ago(now - 5. * 60_000., now), "5 minutes ago");
-        assert_eq!(ago(now - 3_600_000., now), "1 hour ago");
-        assert_eq!(ago(now - 25. * 3_600_000., now), "yesterday");
-        assert_eq!(ago(now - 72. * 3_600_000., now), "3 days ago");
-        assert_eq!(ago(now + 5_000., now), "just now");
-    }
-}

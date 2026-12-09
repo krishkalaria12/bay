@@ -4,6 +4,100 @@ use bay_dev::{ANSWER, Harness, REQUEST};
 use bay_state::Browser;
 use serde_json::{Value, json};
 
+#[test]
+fn engine_series_references_unique_existing_patches_and_platform_layers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let series = std::fs::read_to_string(root.join("engine/patches/series")).unwrap();
+    let mut patches = std::collections::HashSet::new();
+    for (line, text) in series.lines().enumerate() {
+        let text = text.split('#').next().unwrap().trim();
+        if text.is_empty() {
+            continue;
+        }
+        let fields: Vec<_> = text.split_whitespace().collect();
+        assert_eq!(fields.len(), 3, "series:{}: {text}", line + 1);
+        assert!(
+            matches!(fields[0], "cef" | "chromium" | "layer"),
+            "series:{}: {text}",
+            line + 1
+        );
+        let platforms: Vec<_> = fields[1].split(',').collect();
+        let unique: std::collections::HashSet<_> = platforms.iter().collect();
+        assert_eq!(
+            unique.len(),
+            platforms.len(),
+            "series:{}: duplicate platform",
+            line + 1
+        );
+        assert!(
+            platforms
+                .iter()
+                .all(|p| matches!(*p, "all" | "mac" | "win" | "linux" | "android")),
+            "series:{}: {text}",
+            line + 1
+        );
+        assert!(
+            platforms.len() == 1 || !platforms.contains(&"all"),
+            "series:{}: {text}",
+            line + 1
+        );
+        if fields[0] == "layer" {
+            let layer = root.join(fields[2]);
+            assert!(
+                layer.join("apply.sh").is_file() || layer.join("apply.py").is_file(),
+                "series:{}: missing layer {text}",
+                line + 1
+            );
+        } else {
+            assert!(
+                patches.insert(fields[2]),
+                "series:{}: duplicate patch {text}",
+                line + 1
+            );
+            assert!(
+                root.join("engine/patches").join(fields[2]).is_file(),
+                "series:{}: missing patch {text}",
+                line + 1
+            );
+        }
+    }
+    assert!(!patches.is_empty());
+}
+
+#[test]
+fn release_version_has_one_numeric_build_and_three_numeric_version_components() {
+    let text = include_str!("../../../../scripts/gpui/version.env");
+    let values: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        .map(|line| line.split_once('=').expect("version assignment"))
+        .collect();
+    for key in ["MARKETING_VERSION", "CURRENT_PROJECT_VERSION"] {
+        let matches: Vec<_> = values.iter().filter(|(name, _)| *name == key).collect();
+        assert_eq!(matches.len(), 1, "one assignment required for {key}");
+        let components: Vec<_> = matches[0].1.split('.').collect();
+        assert_eq!(
+            components.len(),
+            if key == "MARKETING_VERSION" { 3 } else { 1 },
+            "{key}"
+        );
+        for component in components {
+            assert!(
+                component.bytes().all(|b| b.is_ascii_digit()) && !component.is_empty(),
+                "{key}: {component}"
+            );
+            assert!(component.parse::<u64>().is_ok(), "{key}: {component}");
+            if key == "MARKETING_VERSION" {
+                assert!(
+                    component == "0" || !component.starts_with('0'),
+                    "{key}: leading zero in {component}"
+                );
+            }
+        }
+    }
+}
+
 fn ask(
     dir: &std::path::Path,
     harness: &mut Harness,

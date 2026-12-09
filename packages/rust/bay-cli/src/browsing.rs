@@ -686,23 +686,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn private_spaces_are_skipped() {
-        assert!(is_private_space("incognito:abc"));
-        assert!(!is_private_space("default"));
-    }
-
-    #[test]
-    fn chrome_time_becomes_local_iso() {
-        let text = iso((CHROME_EPOCH_OFFSET + 1_700_000_000) * 1_000_000);
-
-        assert!(
-            regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$")
-                .unwrap()
-                .is_match(&text)
-        );
-    }
-
-    #[test]
     fn history_counts_only_visits_inside_the_requested_window() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("History");

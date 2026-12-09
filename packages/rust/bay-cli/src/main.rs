@@ -475,6 +475,22 @@ fn block_on<F: std::future::Future<Output = i32>>(future: F) -> i32 {
     }
 }
 
+fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
+    let top = args
+        .first()
+        .map(String::as_str)
+        .filter(|arg| matches!(*arg, "exec" | "skills" | "scripts" | "mcp" | "on"));
+    let command = match top {
+        Some(sub) => format!("bay {sub}"),
+        None => "bay".to_owned(),
+    };
+    let message = error.to_string();
+    let message = message.strip_prefix("error: ").unwrap_or(&message);
+    let first = message.lines().next().unwrap_or("invalid arguments");
+
+    format!("{command}: {first}")
+}
+
 fn clap_failure(error: &clap::Error, args: &[String]) -> i32 {
     use clap::error::ErrorKind;
 
@@ -486,19 +502,7 @@ fn clap_failure(error: &clap::Error, args: &[String]) -> i32 {
             0
         }
         _ => {
-            let top = args
-                .first()
-                .map(String::as_str)
-                .filter(|arg| matches!(*arg, "exec" | "skills" | "scripts" | "mcp" | "on"));
-            let command = match top {
-                Some(sub) => format!("bay {sub}"),
-                None => "bay".to_owned(),
-            };
-            let message = error.to_string();
-            let message = message.strip_prefix("error: ").unwrap_or(&message);
-            let first = message.lines().next().unwrap_or("invalid arguments");
-
-            complain(&format!("{command}: {first}"));
+            complain(&format_clap_error(error, args));
             1
         }
     }
@@ -608,4 +612,50 @@ fn stdin_source() -> Result<(String, String), bay_cli::output::Stop> {
         .map_err(|error| fail(1, &format!("bay exec: {error}")))?;
 
     Ok((source, "<stdin>".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_arguments() {
+        let cases: &[&[&str]] = &[
+            &["exec", "--port"],
+            &["exec", "1", "--port", "123abc"],
+            &["exec", "1", "--timeout", "NaN"],
+            &["exec", "1", "--timeout", "-1"],
+            &["exec", "1", "--timeout", "Infinity"],
+            &["exec", "1", "--unknown"],
+            &["exec", "1", "2"],
+            &["scripts", "new", "--match"],
+            &["scripts", "test", "file.ts", "--wait", "NaN"],
+            &["scripts", "install", "file.ts", "--data-dir"],
+            &["scripts", "list", "--data-dir"],
+            &["skills", "install", "--target"],
+            &["skills", "install", "--target", "constructor"],
+            &["skills", "typo"],
+            &["on", "tab-opened"],
+            &["on", "page-done", "--", "true"],
+            &["on", "tab-opened", "--parallel", "0", "--", "true"],
+            &["mcp", "serve", "--agent", "BadAgent"],
+            &["mcp", "install", "--agent", "unknown"],
+        ];
+
+        for args in cases {
+            let argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            let err = Cli::try_parse_from(std::iter::once("bay").chain(args.iter().copied()))
+                .err()
+                .unwrap_or_else(|| panic!("expected parse failure for {args:?}"));
+            let formatted = format_clap_error(&err, &argv);
+            assert!(
+                formatted.starts_with("bay exec:")
+                    || formatted.starts_with("bay scripts:")
+                    || formatted.starts_with("bay skills:")
+                    || formatted.starts_with("bay on:")
+                    || formatted.starts_with("bay mcp:"),
+                "unexpected error for {args:?}: {formatted}"
+            );
+        }
+    }
 }

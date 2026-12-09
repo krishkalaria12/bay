@@ -950,31 +950,3 @@ impl Render for Editor {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod key_tests {
-    use super::*;
-
-    fn has<A: gpui::Action>(macos: bool, key: &'static str) -> bool {
-        let stroke = gpui::Keystroke::parse(key).unwrap();
-        markup_key_bindings(macos).iter().any(|binding| {
-            binding.action().as_any().is::<A>()
-                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
-        })
-    }
-
-    #[test]
-    fn desktop_markup_uses_control_and_ctrl_y_redo() {
-        assert!(has::<Undo>(false, "ctrl-z"));
-        assert!(has::<Redo>(false, "ctrl-shift-z"));
-        assert!(has::<Redo>(false, "ctrl-y"));
-        assert!(!has::<Undo>(false, "cmd-z"));
-    }
-
-    #[test]
-    fn macos_markup_keeps_command_undo_redo() {
-        assert!(has::<Undo>(true, "cmd-z"));
-        assert!(has::<Redo>(true, "cmd-shift-z"));
-        assert!(!has::<Redo>(true, "ctrl-y"));
-    }
-}

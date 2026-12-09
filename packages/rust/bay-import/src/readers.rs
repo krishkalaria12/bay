@@ -70,6 +70,62 @@ fn read_json(path: &Path) -> Result<Value> {
         .map_err(|_| Failure::new("unreadable", "Source file isn't valid JSON"))
 }
 
+#[cfg(test)]
+mod seeded_parser_properties {
+    #[test]
+    fn seeded_numeric_prefix_parsing_preserves_values_before_unicode_suffixes() {
+        const SEED: u64 = 0xf10a_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let value = state as i32;
+            let source = format!("  {value}.125日本語🔑");
+            let expected = format!("{value}.125").parse::<f64>().unwrap();
+            assert_eq!(
+                super::leading_float(&source),
+                Some(expected),
+                "seed={SEED:#x} case={case} source={source}"
+            );
+            let bytes: Vec<_> = (0..case % 32)
+                .map(|i| (state >> (i % 8 * 8)) as u8)
+                .collect();
+            let _ = super::leading_float(&String::from_utf8_lossy(&bytes));
+        }
+    }
+
+    #[test]
+    fn seeded_firefox_literal_blocks_roundtrip_and_truncation_is_rejected() {
+        const SEED: u64 = 0x124b_2026;
+        let mut state = SEED;
+        for case in 1..65 {
+            let bytes: Vec<u8> = (0..case)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (state >> 32) as u8
+                })
+                .collect();
+            let mut encoded = b"mozLz40\0".to_vec();
+            encoded.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            encoded.push((bytes.len().min(15) as u8) << 4);
+            if bytes.len() >= 15 {
+                encoded.push((bytes.len() - 15) as u8);
+            }
+            encoded.extend_from_slice(&bytes);
+            assert_eq!(
+                crate::sessions::decompress_moz_lz4(&encoded).unwrap(),
+                bytes,
+                "seed={SEED:#x} case={case}"
+            );
+            for length in 0..encoded.len() {
+                assert!(
+                    crate::sessions::decompress_moz_lz4(&encoded[..length]).is_err(),
+                    "seed={SEED:#x} case={case} length={length}"
+                );
+            }
+        }
+    }
+}
+
 /// Chromium's time (microseconds since 1601) in whole milliseconds since 1970; the app rejects fractional times.
 pub fn chromium_time(micros: i64) -> f64 {
     if micros > 0 {

@@ -100,6 +100,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn seeded_host_replies_complete_once_and_stale_origins_discard_every_result() {
+        use std::{cell::RefCell, rc::Rc};
+        const SEED: u64 = 0x9e91_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let answer = match state % 3 {
+                0 => Ok(None),
+                1 => Ok(Some(format!("action-{state:x}"))),
+                _ => Err(format!("error-{state:x}")),
+            };
+            assert_eq!(
+                result_for_origin(false, answer.clone()),
+                Ok(None),
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                result_for_origin(true, answer.clone()),
+                answer,
+                "seed={SEED:#x} case={case}"
+            );
+            let answers = Rc::new(RefCell::new(Vec::new()));
+            let output = Rc::clone(&answers);
+            let pending =
+                PendingReply::new(Box::new(move |answer| output.borrow_mut().push(answer)));
+            let expected = if state & 4 == 0 {
+                pending.finish(answer.clone());
+                answer
+            } else {
+                drop(pending);
+                Err("popup host task cancelled".to_owned())
+            };
+            assert_eq!(*answers.borrow(), [expected], "seed={SEED:#x} case={case}");
+        }
+    }
+
+    #[test]
+    fn every_modifier_subset_preserves_nested_menu_actions() {
+        let modifiers = ["command", "control", "option", "function", "shift", "alt"];
+        for mask in 0..1 << modifiers.len() {
+            let selected: Vec<_> = modifiers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, name)| (mask & (1 << i) != 0).then_some(*name))
+                .collect();
+            let action = MenuItem::action(format!("action-{mask}"), format!("Action {mask}"))
+                .shortcut("k", &selected);
+            let transformed = portable_items(vec![MenuItem::submenu(
+                "Outer",
+                vec![MenuItem::submenu("Inner", vec![action.clone()])],
+            )]);
+            assert_eq!(transformed[0].title, "Outer", "mask={mask}");
+            let inner = &transformed[0].children.as_ref().unwrap()[0];
+            assert_eq!(inner.title, "Inner", "mask={mask}");
+            let children = inner.children.as_ref().unwrap();
+            assert_eq!(children.len(), 1, "mask={mask}");
+            let output = &children[0];
+            assert_eq!(
+                (&output.id, &output.title),
+                (&action.id, &action.title),
+                "mask={mask}"
+            );
+            if selected.contains(&"function")
+                || selected.contains(&"command") && selected.contains(&"control")
+            {
+                assert!(
+                    output.key.is_empty() && output.modifiers.is_empty(),
+                    "mask={mask}"
+                );
+            } else {
+                assert_eq!(output.key, "k", "mask={mask}");
+                assert!(
+                    !output
+                        .modifiers
+                        .iter()
+                        .any(|m| m == "command" || m == "option"),
+                    "mask={mask}"
+                );
+                assert_eq!(output.modifiers.len(), selected.len(), "mask={mask}");
+            }
+        }
+    }
+
+    #[test]
     fn discarded_host_task_replies_once_and_success_does_not_reply_again() {
         use std::{cell::RefCell, rc::Rc};
         let answers = Rc::new(RefCell::new(Vec::new()));

@@ -113,9 +113,26 @@ pub(crate) fn sanitize_splits(
             remove_from_splits(&mut one, &gone);
             one.shift_remove(&v.id)
         };
-        let Some(fixed) = fixed.filter(|f| f.tab_ids.len() <= MAX_SPLIT_PANES) else {
+        let Some(mut fixed) = fixed else {
             continue;
         };
+        // A damaged session can repeat a tab within one split, not just across splits.
+        let mut unique = HashSet::new();
+        let slots: Vec<Vec<String>> = slots_of(&fixed)
+            .into_iter()
+            .map(|slot| {
+                slot.into_iter()
+                    .filter(|id| unique.insert(id.clone()))
+                    .collect()
+            })
+            .filter(|slot: &Vec<String>| !slot.is_empty())
+            .collect();
+        if unique.len() != fixed.tab_ids.len() {
+            fixed = from_slots(&fixed, &slots, None);
+        }
+        if !(2..=MAX_SPLIT_PANES).contains(&fixed.tab_ids.len()) {
+            continue;
+        }
         used.extend(fixed.tab_ids.iter().cloned());
         next.insert(fixed.id.clone(), fixed);
     }

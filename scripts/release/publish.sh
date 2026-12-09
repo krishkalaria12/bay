@@ -140,7 +140,7 @@ fi
 
 echo "==> Release"
 if [ "$channel" = stable ]; then
-  cp -c "$dmg" "$work/out/Bay.dmg"
+  cp "$dmg" "$work/out/Bay.dmg"
   run gh release create "v$version" -R "$repo" --latest "${tag_args[@]}" --title "Bay $version" \
     --notes-file "$notes" "$dmg" "$work/out/Bay.dmg" "$zip" "$cli" "$cli.sha256" "$merged"
 else
@@ -152,7 +152,7 @@ else
   if [ "$dry" = 1 ] || ! gh release view nightly -R "$repo" >/dev/null 2>&1; then
     run gh release create nightly -R "$repo" --prerelease --latest=false --target "$provenance_commit" --title "Bay Nightly" --notes "$nightly_notes"
   fi
-  cp -c "$dmg" "$work/out/Bay-Nightly.dmg"
+  cp "$dmg" "$work/out/Bay-Nightly.dmg"
   run gh release upload nightly -R "$repo" --clobber "$work/out/Bay-Nightly.dmg"
   run gh release edit nightly -R "$repo" --notes "$nightly_notes"
 
@@ -180,7 +180,7 @@ done
 if [ "$channel" = nightly ]; then
   url="https://github.com/$repo/releases/download/nightly/Bay-Nightly.dmg"
   size="$(curl -fsSLI --max-time 30 "$url" | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')"
-  [ "$size" = "$(stat -f %z "$dmg")" ] && echo "PASS  $url is $version's DMG" \
-    || { echo "FAIL  $url is $version's DMG (size $size, expected $(stat -f %z "$dmg"))"; status=1; }
+  [ "$size" = "$(wc -c < "$dmg" | tr -d '[:space:]')" ] && echo "PASS  $url is $version's DMG" \
+    || { echo "FAIL  $url is $version's DMG (size $size, expected $(wc -c < "$dmg" | tr -d '[:space:]'))"; status=1; }
 fi
 exit $status

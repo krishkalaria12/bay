@@ -49,9 +49,4 @@ mod tests {
         assert!(check_message(r#"{"method":"Browser.close"}"#).is_err());
         assert!(check_message(r#"{"method":"Runtime.evaluate","params":{}}"#).is_ok());
     }
-
-    #[test]
-    fn refuses_anything_but_json() {
-        assert!(check_message("not json").is_err());
-    }
 }

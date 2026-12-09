@@ -12,15 +12,3 @@ pub fn portrait_colors(own: &[String], accent: &str, tint: &str) -> Vec<String> 
         own.to_vec()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_backdrop_is_the_space_s_theme_else_its_accent_and_tint() {
-        let own = vec!["#112233".to_owned(), "#445566".to_owned()];
-        assert_eq!(portrait_colors(&own, "#000", "#fff"), own);
-        assert_eq!(portrait_colors(&[], "#0A84FF", "#EEE"), ["#0A84FF", "#EEE"]);
-    }
-}

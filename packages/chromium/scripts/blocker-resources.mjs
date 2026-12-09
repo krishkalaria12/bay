@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import * as v from "valibot";
 
 const [sourceArg, output] = process.argv.slice(2);
 
@@ -42,7 +41,7 @@ for (const [name, details] of redirects) {
 }
 
 for (const details of builtinScriptlets) {
-  assert.ok(v.is(v.function(), details.fn), `resource ${details.name} must have a function or class`);
+  assert.ok(details.fn instanceof Function, `resource ${details.name} must have a function or class`);
   resources.push({
     name: details.name,
     aliases: aliases(details.aliases),

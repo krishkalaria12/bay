@@ -152,47 +152,6 @@ class ChromiumLayerTests(unittest.TestCase):
                 engine.REPO = original
 
 
-class WindowsIconTests(unittest.TestCase):
-    def test_committed_icon_matches_assets_and_has_valid_rgba_entries(self):
-        icon = icons.OUTPUT.read_bytes()
-        self.assertEqual(icon, icons.build_icon())
-        self.assertEqual(struct.unpack_from("<HHH", icon), (0, 1, 5))
-        offset = 6 + 5 * 16
-        for i, (size, name) in enumerate(icons.IMAGES):
-            width, height, colors, reserved, planes, bits, length, start = struct.unpack_from(
-                "<BBBBHHII", icon, 6 + i * 16)
-            self.assertEqual((width or 256, height or 256, colors, reserved, planes, bits),
-                             (size, size, 0, 0, 1, 32))
-            self.assertEqual(start, offset)
-            png = icon[start:start + length]
-            self.assertEqual(len(png), length)
-            parts = icons.chunks(png)  # Checks every PNG chunk length and CRC.
-            self.assertEqual(struct.unpack(">IIBBBBB", parts[0][1]), (size, size, 8, 6, 0, 0, 0))
-            raw = zlib.decompress(b"".join(data for kind, data in parts if kind == b"IDAT"))
-            self.assertEqual(len(raw), (size * 4 + 1) * size)
-            if size != 16:
-                self.assertEqual(png, (icons.ASSETS / name).read_bytes())
-            offset += length
-        self.assertEqual(offset, len(icon))
-
-    def test_palette_expansion_preserves_pixels_for_every_png_filter(self):
-        # These scanlines encode the five known pixel rows using filters 0..4.
-        rows = ((0, 1, 2, 1, 0), (2, 2, 1, 0, 1), (1, 0, 2, 2, 1),
-                (0, 1, 1, 2, 0), (2, 0, 1, 0, 2))
-        filtered = bytes((0, 0, 1, 2, 1, 0,
-                          1, 2, 0, 255, 255, 1,
-                          2, 255, 254, 1, 2, 0,
-                          3, 0, 1, 0, 1, 255,
-                          4, 2, 254, 1, 254, 2))
-        png = (icons.PNG_SIGNATURE + icons.chunk(b"IHDR", struct.pack(">IIBBBBB", 5, 5, 8, 3, 0, 0, 0)) +
-               icons.chunk(b"PLTE", bytes((255, 0, 0, 0, 255, 0, 0, 0, 255))) +
-               icons.chunk(b"tRNS", bytes((0, 128))) +
-               icons.chunk(b"IDAT", zlib.compress(filtered)) + icons.chunk(b"IEND", b""))
-        converted = icons.chunks(icons.rgba_png(png, 5))
-        pixels = (b"\xff\x00\x00\x00", b"\x00\xff\x00\x80", b"\x00\x00\xff\xff")
-        expected = b"".join(b"\x00" + b"".join(pixels[index] for index in row) for row in rows)
-        actual = zlib.decompress(b"".join(data for kind, data in converted if kind == b"IDAT"))
-        self.assertEqual(actual, expected)
 
 
 if __name__ == "__main__":

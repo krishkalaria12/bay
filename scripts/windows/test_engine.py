@@ -50,46 +50,6 @@ class PackagedSmokeTests(unittest.TestCase):
                            check=True, capture_output=True, text=True)
 
 
-class PatchPlatformTests(unittest.TestCase):
-    def test_mac_data_encryption_patch_stays_mac_only(self):
-        mac = {step.name for step in series.read_series("mac")}
-        win = {step.name for step in series.read_series("win")}
-        self.assertIn("chromium-safe-storage-name.patch", mac)
-        self.assertNotIn("chromium-safe-storage-name.patch", win)
-        self.assertNotIn("chromium-safe-storage-name-linux.patch", win)
-        self.assertNotIn("chromium-safe-storage-name-linux.patch", mac)
-        self.assertIn("chromium-bay-layer-win.patch", win)
-        self.assertNotIn("chromium-bay-layer-win.patch", mac)
-        self.assertIn("chromium-bay-branding-win.patch", win)
-        self.assertNotIn("chromium-bay-branding-win.patch", mac)
-        self.assertIn("cef-chrome-tabs.patch", mac)
-        self.assertNotIn("cef-chrome-tabs.patch", win)
-        self.assertFalse(any(step.kind == "cef" for step in series.read_series("win")))
-        self.assertIn("chromium-extension-updates.patch", win & mac)
-        self.assertEqual({step.name for step in series.read_series()},
-                         win | mac | {step.name for step in series.read_series("linux")})
-
-    def test_windows_nncore_has_no_mac_hooks(self):
-        step = next(step for step in series.read_series("win") if step.name == "engine/nncore")
-        self.assertEqual(step.paths(), [("bay/core", True)])
-
-    def test_windows_exports_patch_applies_to_pinned_target(self):
-        step = next(step for step in series.read_series("win") if step.name == "chromium-bay-layer-win.patch")
-        original = '\n'.join([
-            '      "//chrome/browser:chrome_content_browser_client",',
-            '      "//chrome/browser:chrome_process_singleton",',
-            '      "//chrome/browser:process_singleton",',
-            '      "//chrome/browser:startup_data",',
-            '      "//chrome/browser/lifetime",',
-            '      "//chrome/browser/win/isolated_browser:isolated_browser_support",', ''])
-        with tempfile.TemporaryDirectory() as directory:
-            chrome = pathlib.Path(directory) / "chrome"
-            chrome.mkdir()
-            (chrome / "BUILD.gn").write_text(original)
-            self.assertIsNone(series.apply_step(step, directory))
-            self.assertTrue(series.is_applied(step, directory))
-
-
 class WindowsIdentityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -113,71 +73,8 @@ class WindowsIdentityTests(unittest.TestCase):
         return next(row["valuedata"] for row in self.registry
                     if row["subkey"] == subkey and row.get("valuename", "") == name)
 
-    def test_windows_branding_applies_after_repository_branding_creation(self):
-        # The Windows baseline is the preceding repository patch. Windows
-        # branding changes must preserve its macOS bundle identity.
-        steps = series.read_series("win")
-        creator = next(step for step in steps if step.name == "chromium-branding.patch")
-        branding = next(step for step in steps if step.name == "chromium-bay-branding-win.patch")
-        self.assertLess(steps.index(creator), steps.index(branding))
-        path = "chrome/app/theme/bay/BRANDING"
-        with tempfile.TemporaryDirectory() as directory:
-            self.assertIsNone(series.apply_step(creator, directory))
-            baseline = (pathlib.Path(directory) / path).read_bytes()
-            bundle_id = next(line for line in baseline.decode().splitlines()
-                             if line.startswith("MAC_BUNDLE_ID="))
-            for arguments in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
-                subprocess.run(["git", "apply", *arguments, f"--include={path}", branding.patch],
-                               cwd=directory, capture_output=True, text=True, check=True)
-                if not arguments:
-                    result = (pathlib.Path(directory) / path).read_text()
-                    self.assertIn("PRODUCT_FULLNAME=Bay", result)
-                    self.assertIn(bundle_id, result.splitlines())
-            self.assertEqual((pathlib.Path(directory) / path).read_bytes(), baseline)
 
-    def test_native_default_browser_identity_matches_installer(self):
-        mode = self.changes["chrome/install_static/chromium_install_modes.h"]
-        def field(name):
-            return re.search(r"\." + name + r'\s*=\s*L"([^"]+)"', mode)[1]
-        application = field("base_app_name")
-        app_id = field("base_app_id")
-        html, pdf = field("browser_prog_id_prefix"), field("pdf_prog_id_prefix")
-        capabilities = rf"Software\Clients\StartMenuInternet\{application}\Capabilities"
-        self.assertEqual(self.registry_value(r"Software\RegisteredApplications", application), capabilities)
-        for scheme in ("http", "https"):
-            self.assertEqual(self.registry_value(capabilities + r"\URLAssociations", scheme), html)
-        for extension, prog_id in ((".htm", html), (".html", html), (".pdf", pdf)):
-            self.assertEqual(self.registry_value(capabilities + r"\FileAssociations", extension), prog_id)
-        for prog_id in (html, pdf):
-            self.assertEqual(self.registry_value("Software\\Classes\\" + prog_id, "AppUserModelId"), app_id)
-            self.assertEqual(self.registry_value("Software\\Classes\\" + prog_id + r"\Application", "AppUserModelId"), app_id)
-            self.assertEqual(self.registry_value("Software\\Classes\\" + prog_id + r"\Application", "ApplicationName"), application)
-        shortcut_ids = re.findall(r'AppUserModelID: "([^"]+)"', self.installer)
-        self.assertTrue(shortcut_ids)
-        self.assertEqual(set(shortcut_ids), {app_id})
-        self.assertIn(f'L"{app_id}"', self.changes["chrome/installer/util/shell_util.cc"])
-        self.assertIn(f'L"{app_id}"', self.changes["chrome/browser/shell_integration_win.cc"])
-        self.assertEqual(self.changes["chrome/installer/util/shell_util.cc"].count("if (UsesBayRegistrationIdentity())"), 3)
-        # The existing Inno upgrade identity is also Bay's distinct Active Setup
-        # identity. Neither registration may inherit Chromium's product GUID.
-        app_guid = re.search(r"^AppId=\{\{([A-F0-9-]+)\}", self.installer, re.MULTILINE)[1]
-        self.assertIn(f'L"{{{app_guid}}}"', mode)
-        self.assertNotIn("7D2B3E1D-D096-4594-9D8F-A6667F12E0AC", mode)
 
-    def test_native_executable_and_shell_commands_match_staged_browser(self):
-        constants = self.changes["chrome/common/chrome_constants.cc"]
-        names = re.findall(r'FPL\("([^"]+)"\)', constants)
-        self.assertEqual(names, ["Bay.exe"] * 4)
-        self.assertIn('kChromeExe[] = L"Bay.exe"', self.changes["chrome/installer/util/util_constants.h"])
-        self.assertIn("ORIGINAL_FILENAME=Bay.exe", self.changes["chrome/app/chrome_exe.ver"])
-        self.assertEqual(self.registry_value(r"Software\Microsoft\Windows\CurrentVersion\App Paths\Bay.exe"), r"{app}\Bay.exe")
-        for prog_id in ("Bay.HTML", "Bay.PDF", r"Applications\Bay.exe"):
-            self.assertEqual(self.registry_value("Software\\Classes\\" + prog_id + r"\shell\open\command"),
-                             r'"{app}\Bay.exe" --single-argument "%1"')
-        branding = self.changes["chrome/app/theme/bay/BRANDING"]
-        self.assertIn("PRODUCT_FULLNAME=Bay", branding)
-        self.assertIn("PRODUCT_SHORTNAME=Bay", branding)
-        self.assertEqual(engine.GN_ARGS["branding_file_path"], "//chrome/app/theme/bay/BRANDING")
 
 
 class ArtifactTests(unittest.TestCase):

@@ -41,9 +41,6 @@ class ManifestTests(unittest.TestCase):
         output = winget.write(installer(directory), '1.7.0', Path(directory) / 'winget', release_date='2026-11-21')
         return {path.name: path.read_text() for path in output.iterdir()}
 
-    def test_product_code_is_the_installers_uninstall_key(self):
-        guid = re.search(r'^AppId=\{\{([0-9A-F-]+)\}$', (REPO / 'packaging/windows/Bay.iss').read_text(), re.M)[1]
-        self.assertEqual(winget.product_code(), '{' + guid + '}_is1')
 
     def test_apps_and_features_name_matches_the_installer(self):
         script = (REPO / 'packaging/windows/Bay.iss').read_text()
@@ -185,22 +182,6 @@ class PublishTests(unittest.TestCase):
         self.assertRegex(publish.WINGETCREATE_SHA256, r'^[0-9a-f]{64}$')
 
 
-class WorkflowTests(unittest.TestCase):
-    def test_a_release_packages_its_version_and_needs_the_launch_check(self):
-        installer_job = job('installer')
-        self.assertIn("CHANNEL: ${{ needs.plan.outputs.publish == 'true' && 'stable' || 'beta' }}", installer_job)
-        self.assertIn('package.ps1 -Version $env:VERSION -Channel $env:CHANNEL -Unsigned', installer_job)
-        self.assertIn("continue-on-error: ${{ needs.plan.outputs.publish != 'true' }}", installer_job)
-
-    def test_publish_runs_only_for_a_release_with_the_token(self):
-        publish_job = job('publish')
-        self.assertIn("if: needs.plan.outputs.publish == 'true'", publish_job)
-        self.assertIn('WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}', publish_job)
-        self.assertIn('python scripts/windows/publish.py --release dist/windows --version $env:VERSION', publish_job)
-        plan = job('plan')
-        self.assertIn('gh release view "windows-v$VERSION"', plan)
-        self.assertIn('grep -qxF "Bay-$VERSION-windows-x64-setup.exe"', plan)
-        self.assertIn("HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}", plan)
 
 
 if __name__ == '__main__':

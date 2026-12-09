@@ -1,5 +1,5 @@
-# The engine's standalone Swift and Objective-C++ checks and the Metal shaders' offline compile, on macOS (runner minutes cost more there), only
-# when they change.
+# The engine's standalone Swift and Objective-C++ checks and the Metal shaders' offline compile, on macOS (runner
+# minutes cost more there), only when they change.
 name: Swift and Metal
 
 on:
@@ -7,16 +7,22 @@ on:
     branches: [main]
     paths:
       - "packages/import/fixtures/dia/**"
-      - "packages/sync/**"
       - "packages/shaders/**"
-      - "packages/rust/**"
+      - "packages/chromium/ios/**"
+      - "packages/rust/bay-engine/swift/**"
+      - "packages/rust/bay-engine/include/**"
+      - "packages/rust/bay-engine/src/macos/capture.mm"
+      - "packages/rust/bay-engine/tests/**"
       - ".github/workflows/swift.yml"
   pull_request:
     paths:
       - "packages/import/fixtures/dia/**"
-      - "packages/sync/**"
       - "packages/shaders/**"
-      - "packages/rust/**"
+      - "packages/chromium/ios/**"
+      - "packages/rust/bay-engine/swift/**"
+      - "packages/rust/bay-engine/include/**"
+      - "packages/rust/bay-engine/src/macos/capture.mm"
+      - "packages/rust/bay-engine/tests/**"
       - ".github/workflows/swift.yml"
   workflow_dispatch:
 

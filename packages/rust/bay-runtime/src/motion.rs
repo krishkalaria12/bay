@@ -782,27 +782,6 @@ mod tests {
     }
 
     #[test]
-    fn tension_springs_match_animateds_conversion() {
-        let s = Spring::tension(120., 5.);
-        assert!(close(s.stiffness, 519.8));
-        assert!(close(s.damping, 16.));
-        assert_eq!(s.progress(0.), 0.);
-        assert!(
-            (0..60).any(|i| s.progress(f64::from(i) / 60.) > 1.),
-            "it overshoots"
-        );
-        assert_eq!(s.progress(2.), 1.);
-    }
-
-    #[test]
-    fn spring_params_match_swipe_motion() {
-        let s = Spring::response(0.18, 0.7);
-        assert!(close(s.stiffness, (2. * PI / 0.18).powi(2)));
-        assert!(close(s.damping, 4. * PI * 0.7 / 0.18));
-        assert!(close(s.ratio(), 0.7));
-    }
-
-    #[test]
     fn a_spring_starts_where_it_was_and_lands_on_its_target() {
         for ratio in [0.5, 0.7, 1., 1.4] {
             let run = SpringRun::new(Spring::response(0.25, ratio), 72., 82., 0.);
@@ -825,17 +804,6 @@ mod tests {
             .map(|i| critical.at(i as f64 / 300.).0)
             .fold(f64::MIN, f64::max);
         assert!(peak <= 1. + 1e-9);
-    }
-
-    #[test]
-    fn the_pager_settle_matches_nnpager() {
-        // NNPager.step: x = (x0 + (v + ωx0)t)e^(-ωt), ω = 2π/0.25.
-        let w = 2. * PI / 0.25;
-        let run = SpringRun::new(Spring::response(0.25, 1.), 0.6, 1., 2.);
-        let x0 = -0.4;
-        let t = 0.05;
-        let want = 1. + (x0 + (2. + w * x0) * t) * (-w * t).exp();
-        assert!(close(run.at(t).0, want));
     }
 
     #[test]

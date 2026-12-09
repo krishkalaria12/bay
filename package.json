@@ -11,11 +11,9 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "shaders:check": "turbo run shaders:check",
-    "compiler:check": "turbo run compiler:check",
     "test": "turbo run test",
     "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",
-    "slop": "oxlint -c .oxlintrc.anti-slop.json",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "windows": "node scripts/windows/run-python.mjs build-app.py",
@@ -25,7 +23,6 @@
     "windows:build": "node scripts/windows/run-python.mjs build-app.py"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.87.0",
     "oxfmt": "0.72.0",
     "oxlint": "1.87.0",
     "turbo": "^2.11.3",

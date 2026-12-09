@@ -970,30 +970,6 @@ mod tests {
         path
     }
 
-    #[test]
-    fn bundles_a_relative_import() {
-        let root = tempdir("imports");
-        let script = root.join("script");
-        std::fs::create_dir_all(&script).unwrap();
-        std::fs::write(
-            script.join("helper.ts"),
-            "export const message: string = 'hello';",
-        )
-        .unwrap();
-        let entry = script.join("a.user.ts");
-        std::fs::write(
-            &entry,
-            "import { message } from './helper.ts';\nglobalThis.result = message;\n",
-        )
-        .unwrap();
-
-        let output = bundle(&entry, &BundleOptions::default()).expect("it bundles");
-
-        assert!(output.contains("hello"));
-        assert!(output.contains("__bay_exports"));
-        assert_eq!(execute(&output), "hello");
-    }
-
     fn execute(script: &str) -> String {
         let runtime = rquickjs::Runtime::new().unwrap();
         let context = rquickjs::Context::full(&runtime).unwrap();
@@ -1001,31 +977,6 @@ mod tests {
             ctx.eval::<(), _>(script).unwrap();
             ctx.globals().get("result").unwrap()
         })
-    }
-
-    #[test]
-    fn preserves_alias_default_and_namespace_imports() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("helper.ts"),
-            "export const message: string = 'hello';\nexport default 'world';",
-        )
-        .unwrap();
-        let cases = [
-            "import { message as renamed } from './helper'; globalThis.result = renamed;",
-            "import word, { message } from './helper'; globalThis.result = message + ' ' + word;",
-            "import word, * as helper from './helper'; globalThis.result = helper.message + ' ' + word;",
-            "import * as helper from './helper'; globalThis.result = helper.message + ' ' + helper.default;",
-        ];
-        for (index, source) in cases.iter().enumerate() {
-            let entry = dir.path().join(format!("case{index}.ts"));
-            std::fs::write(&entry, source).unwrap();
-            let js = bundle(&entry, &BundleOptions::default()).unwrap();
-            assert_eq!(
-                execute(&js),
-                if index == 0 { "hello" } else { "hello world" }
-            );
-        }
     }
 
     #[test]

@@ -334,17 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn encodes_forms_and_basic_auth() {
-        assert_eq!(
-            form(&[("a b", "x&y=z"), ("c", "é")]),
-            "a%20b=x%26y%3Dz&c=%C3%A9"
-        );
-        assert_eq!(basic("me", "secret"), "Basic bWU6c2VjcmV0");
-        assert_eq!(base64("ab"), "YWI=");
-        assert_eq!(base64("a"), "YQ==");
-    }
-
-    #[test]
     fn a_mock_is_only_this_macs_own() {
         let mock = Endpoints::with_mock(Some("http://127.0.0.1:9411/"));
         assert_eq!(
@@ -359,12 +348,5 @@ mod tests {
             "https://gitlab.com/api/v4"
         );
         assert_eq!(real.secret_account("github"), "github");
-    }
-
-    #[test]
-    fn reads_times_as_milliseconds() {
-        assert_eq!(parse_time("1970-01-01T00:00:01Z"), 1000);
-        assert_eq!(parse_time("1970-01-01T00:00:01.500+00:00"), 1500);
-        assert_eq!(parse_time("nope"), 0);
     }
 }

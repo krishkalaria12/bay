@@ -450,4 +450,35 @@ mod tests {
         );
         assert_eq!(switch_title("somethingNew"), "somethingNew");
     }
+
+    #[test]
+    fn seeded_signed_feeds_reject_tampering_and_rollback() {
+        const SEED: u64 = 0xed25_2026_1208;
+        let mut state = SEED;
+        for case in 0..32 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let issued = (state % 1_000_000) as i64;
+            let feed = format!(r#"{{"issued":{issued},"switches":[]}}"#);
+            let signature = sign(&feed);
+            let checked = check_at(&feed, &signature, "linux", "1.0.0", issued, issued);
+            assert_eq!(
+                checked.map(|c| c.issued),
+                Some(issued),
+                "seed={SEED:#x} case={case}"
+            );
+            let stale = check_at(&feed, &signature, "linux", "1.0.0", issued, issued + 1);
+            assert!(stale.is_none(), "seed={SEED:#x} case={case}");
+            let mut altered = feed.into_bytes();
+            let index = state as usize % altered.len();
+            altered[index] ^= 1;
+            let altered = String::from_utf8(altered).unwrap();
+            let tampered = check_at(&altered, &signature, "linux", "1.0.0", issued, 0);
+            assert!(
+                tampered.is_none(),
+                "seed={SEED:#x} case={case} index={index}"
+            );
+        }
+    }
 }

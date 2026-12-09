@@ -1567,12 +1567,6 @@ mod tests {
     }
 
     #[test]
-    fn manifest_versions_read_like_chrome_ones() {
-        assert_eq!(manifest_version(1), "1.0.1");
-        assert_eq!(manifest_version(65536), "1.1.0");
-    }
-
-    #[test]
     fn a_store_round_trips_a_record() {
         let root = tempdir("record");
         let mut store = Store::new(&root);

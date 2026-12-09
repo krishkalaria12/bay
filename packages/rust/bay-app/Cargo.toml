@@ -9,7 +9,7 @@ description = "Bay's desktop app on GPUI (docs/gpui-desktop-plan.html): its wind
 # The app links Chrome's framework, which loads only from inside the app bundle. Keep tests in
 # the store/runtime crates, where they use the stand-in engine.
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 test = false
 doctest = false
 

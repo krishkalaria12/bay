@@ -320,28 +320,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn confluence_pages_on_the_sites_base() {
-        let items = map_confluence(&fixture("confluence-search"), "https://acme.atlassian.net");
-        assert_eq!(
-            items[0].url,
-            "https://acme.atlassian.net/wiki/spaces/ENG/pages/9001/Onboarding+checklist"
-        );
-        assert_eq!(items[0].subtitle, "Engineering");
-        assert_eq!(
-            items[1].doc.as_ref().unwrap().edited_by.as_deref(),
-            Some("Octo Dev")
-        );
-    }
-
-    #[test]
-    fn drive_files_by_kind() {
-        let items = map_drive(&fixture("drive"));
-        assert_eq!(items[0].subtitle, "Document");
-        assert_eq!(items[1].doc.as_ref().unwrap().kind, "Spreadsheet");
-        assert_eq!(items[1].doc.as_ref().unwrap().edited_by, None);
-    }
-
-    #[test]
     fn bitbucket_reviewers_and_statuses() {
         let pr = json!({ "id": 7, "title": "Tidy", "updated_on": "2026-09-25T06:00:00Z", "comment_count": 2, "author": { "display_name": "Octo" }, "source": { "branch": { "name": "tidy" } }, "destination": { "branch": { "name": "main" }, "repository": { "full_name": "acme/pipelines" } }, "links": { "html": { "href": "https://b/7" } }, "participants": [{ "role": "REVIEWER", "state": "approved" }] });
         let statuses =

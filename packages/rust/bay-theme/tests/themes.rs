@@ -5,6 +5,35 @@
 use bay_theme::{is_light_color, page_tint, parse_color, profile_name_color, theme_for};
 use serde_json::Value;
 
+#[test]
+fn seeded_color_formats_agree_and_unicode_input_never_panics() {
+    const SEED: u64 = 0xc010_2026;
+    let mut state = SEED;
+    for case in 0..128 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let [r, g, b] = [state as u8, (state >> 8) as u8, (state >> 16) as u8];
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        let rgb = format!("rgb({r},{g},{b})");
+        assert_eq!(
+            parse_color(&hex),
+            parse_color(&rgb),
+            "seed={SEED:#x} case={case} {hex}"
+        );
+        let [r, g, b] = [r & 15, g & 15, b & 15];
+        let short = format!("#{r:x}{g:x}{b:x}");
+        let long = format!("#{r:x}{r:x}{g:x}{g:x}{b:x}{b:x}");
+        assert_eq!(
+            parse_color(&short),
+            parse_color(&long),
+            "seed={SEED:#x} case={case} {short}"
+        );
+        let text: String = (0..(case % 32))
+            .filter_map(|i| char::from_u32(((state >> (i % 32)) as u32) % 0x110000))
+            .collect();
+        let _ = parse_color(&text);
+    }
+}
+
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/themes.json")).unwrap()
 }

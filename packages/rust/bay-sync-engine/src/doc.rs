@@ -170,14 +170,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_react_native_apps_document_reads_back_as_it_was() {
-        let json = r#"{"v":1,"enabled":true,"folder":"/sync","deviceId":"dev","clock":"0loyw3v28.0003.dev","types":{"bookmarks":true,"history":false,"tabs":true,"pinned":true,"passwords":true,"settings":true},"profiles":{"default":{"syncId":"p1","enabled":true},"p2":{"syncId":"x","enabled":false,"retire":true}},"lastSyncedAt":12,"setupAt":1,"joining":false,"relay":true,"mirror":{"app":["f1"]},"seqs":{"app":4}}"#;
-        let doc = SyncDoc::parse(Some(json)).unwrap();
-        assert!(doc.types.get("bookmarks") && !doc.types.get("history"));
-        assert_eq!(doc.to_json(), json);
-    }
-
-    #[test]
     fn fields_of_a_newer_build_stay_and_old_scopes_go() {
         let json = r#"{"v":1,"enabled":false,"scopes":{},"later":{"a":1}}"#;
         let doc = SyncDoc::parse(Some(json)).unwrap();
@@ -200,6 +192,48 @@ mod tests {
             r#"{"v":1,"enabled":false,"seqs":{"app":-1}}"#,
         ] {
             assert!(SyncDoc::parse(Some(broken)).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn seeded_sync_documents_preserve_unknown_fields_and_reject_invalid_metadata() {
+        const SEED: u64 = 0xd0c0_2026_1208;
+        let mut state = SEED;
+        for case in 0..64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let seq = (state & i64::MAX as u64) as i64;
+            let value = serde_json::json!({
+                "v": 1, "enabled": true, "folder": format!("/sync/{case}"), "deviceId": format!("device-{case}"),
+                "seqs": {"app": seq}, "futureField": {"nested": [case, seq]}, "scopes": {"retired": true}
+            });
+            let doc = SyncDoc::parse(Some(&value.to_string())).unwrap();
+            assert_eq!(
+                doc.extra.get("futureField"),
+                value.get("futureField"),
+                "seed={SEED:#x} case={case}"
+            );
+            assert!(
+                !doc.extra.contains_key("scopes"),
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                SyncDoc::parse(Some(&doc.to_json())).unwrap(),
+                doc,
+                "seed={SEED:#x} case={case}"
+            );
+            for invalid in [
+                serde_json::json!({"v": 2 + case, "enabled": false}),
+                serde_json::json!({"v": 1, "enabled": false, "seqs": {"app": -1 - seq}}),
+                serde_json::json!({"v": 1, "enabled": true, "folder": null, "deviceId": "dev"}),
+                serde_json::json!({"v": 1, "enabled": true, "folder": "/sync", "deviceId": null}),
+            ] {
+                assert!(
+                    SyncDoc::parse(Some(&invalid.to_string())).is_err(),
+                    "seed={SEED:#x} case={case} invalid={invalid}"
+                );
+            }
         }
     }
 }

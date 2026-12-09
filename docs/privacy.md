@@ -6,9 +6,9 @@ open, and the extensions you install, contact whatever they contact. So do plugi
 only the hosts their manifest lists, which Bay shows before you add one, and never with your cookies
 ([plugins.md](plugins.md)). This list covers only what Bay itself does.
 
-Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't count. Neither do three kinds of
-file that only name sites: `packages/core/src/bangList.ts` (search shortcuts, opened only when you type one),
-`packages/core/src/siteSearch.ts` (site searches, the same) and the icon name tables (`lucideSymbols.web.ts`).
+Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't count. Neither do the two files
+that only name sites: `packages/mobile-core/data/bangs.txt` (search shortcuts and site searches, opened only when you
+type one) and `packages/rust/bay-widgets/assets/lucide-symbols.json` (icon name tables).
 
 ## Bay's own services
 

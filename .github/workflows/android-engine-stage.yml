@@ -28,14 +28,23 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Note the start
-        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Check if an earlier stage already published the engine
+        run: |
+          echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ENGINE_ARTIFACT" --jq .total_count)
+          if (( built > 0 )); then
+            echo "An earlier stage published the engine"
+            echo "DONE=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7
+        if: env.DONE != 'true'
       - uses: actions/setup-python@v5
+        if: env.DONE != 'true'
         with:
           python-version: "3.12"
       - name: Find saved work
         id: find
+        if: env.DONE != 'true'
         run: |
           pin=$(python scripts/android/engine.py pin)
           echo "$pin"
@@ -43,12 +52,6 @@ jobs:
           # GITHUB_ENV only reaches later steps, so this step reads its own copy.
           state=$(jq -r .stateArtifact <<<"$pin")
           echo "STATE_ARTIFACT=$state" >> "$GITHUB_ENV"
-          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ENGINE_ARTIFACT" --jq .total_count)
-          if (( built > 0 )); then
-            echo "An earlier stage published the engine"
-            echo "DONE=true" >> "$GITHUB_ENV"
-            exit 0
-          fi
           # Saved work only counts from this repository's own pushes and dispatches of android-engine.yml: never a
           # fork's pull request, and never another workflow that happens to upload the same name. The name is
           # checked here too, in case the API's filter ever matches loosely.

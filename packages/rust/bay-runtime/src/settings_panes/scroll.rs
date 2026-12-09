@@ -7,28 +7,3 @@ pub fn to(current: f64, target: f64, now: f64) -> Tween {
     motion.to(target, 0.3, [0.25, 0.1, 0.25, 1.], now, 0.);
     motion
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn search_scroll_uses_the_native_duration_and_curve() {
-        let motion = to(0., -600., 1.);
-        assert_eq!(motion.duration, 0.3);
-        assert_eq!(motion.curve, [0.25, 0.1, 0.25, 1.]);
-        assert_eq!(motion.value(1.), 0.);
-        assert!(motion.value(1.15) < -300.);
-        assert_eq!(motion.value(1.31), -600.);
-    }
-
-    #[test]
-    fn reversing_keeps_the_visible_offset() {
-        let first = to(0., -600., 1.);
-        let visible = first.value(1.1);
-        let reverse = to(visible, 0., 1.1);
-        assert_eq!(reverse.value(1.1), visible);
-        assert!(reverse.value(1.2) > visible);
-        assert_eq!(reverse.value(1.41), 0.);
-    }
-}

@@ -85,6 +85,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn seeded_overlapping_and_encoded_secrets_are_masked_idempotently() {
+        const SEED: u64 = 0x5ec2_2026;
+        let mut state = SEED;
+        for case in 0..64 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let short = format!("property-secret-{state:016x}");
+            let long = format!("{short} /?日本語");
+            add_secret(&short);
+            add_secret(&long);
+            let encoded = quote_token(&long);
+            let input = format!(
+                "{short}|{long}|{encoded}|https://example.test/?token=unregistered-{case}&keep=ok"
+            );
+            let result = redact(&input);
+            assert_eq!(
+                result, "***|***|***|https://example.test/?token=***&keep=ok",
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(redact(&result), result, "seed={SEED:#x} case={case}");
+        }
+    }
+
+    #[test]
     fn masks_known_secrets_and_token_queries() {
         add_secret("a-secret-token-1234567890");
 
@@ -93,10 +116,5 @@ mod tests {
             redact("ws://host/?token=other-secret-1234567890"),
             "ws://host/?token=***"
         );
-    }
-
-    #[test]
-    fn percent_encoding_matches_encode_uri_component() {
-        assert_eq!(quote_token("a b/c?d=e&f"), "a%20b%2Fc%3Fd%3De%26f");
     }
 }

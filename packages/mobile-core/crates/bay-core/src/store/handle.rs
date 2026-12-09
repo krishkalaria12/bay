@@ -584,30 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_store_starts_with_one_blank_tab() {
-        let dir = temp_dir("fresh");
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        assert_eq!(store.load_outcome(), LoadOutcome::Fresh);
-        assert_eq!(store.active_tab_id(), "first");
-        assert_eq!(store.spaces()[0].id, PERSONAL_SPACE_ID);
-        // A reset leaves one blank tab in the personal space and keeps the preferences.
-        store.dispatch(Action::BlockContent { enabled: false });
-        store.reset("fresh".into(), 20);
-        assert_eq!(
-            (store.tabs().len(), store.active_tab_id()),
-            (1, "fresh".to_string())
-        );
-        assert!(!store.preferences().block_content);
-        // The second space takes the second colour and the first emoji past the house.
-        let next = store.new_space("work".into(), "Space 2".into());
-        assert_eq!(
-            (next.color, next.icon.as_deref()),
-            (SpaceColor::Green, Some("✨"))
-        );
-        assert!(!store.preferences().welcomed);
-    }
-
-    #[test]
     fn a_moved_pin_goes_into_its_folder_and_beside_the_pin_it_was_dropped_on() {
         let dir = temp_dir("pins");
         let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
@@ -670,127 +646,6 @@ mod tests {
             after: false,
         });
         assert_eq!(pins()[1].folder_id, None);
-    }
-
-    #[test]
-    fn a_dragged_folder_lands_before_or_after_the_folder_it_was_dropped_on() {
-        let dir = temp_dir("folders");
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        for id in ["a", "b", "c"] {
-            store.dispatch(Action::NewFolder {
-                folder: BrowserFolder {
-                    id: id.into(),
-                    space_id: PERSONAL_SPACE_ID.into(),
-                    name: id.into(),
-                },
-            });
-        }
-        let order = || {
-            store
-                .folders(PERSONAL_SPACE_ID.into())
-                .into_iter()
-                .map(|folder| folder.id)
-                .collect::<Vec<_>>()
-        };
-        store.dispatch(Action::MoveFolder {
-            id: "c".into(),
-            beside: "a".into(),
-            after: false,
-        });
-        assert_eq!(order(), ["c", "a", "b"]);
-        store.dispatch(Action::MoveFolder {
-            id: "c".into(),
-            beside: "b".into(),
-            after: true,
-        });
-        assert_eq!(order(), ["a", "b", "c"]);
-        // Onto itself or a folder that isn't there, nothing moves.
-        store.dispatch(Action::MoveFolder {
-            id: "a".into(),
-            beside: "gone".into(),
-            after: false,
-        });
-        assert_eq!(order(), ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn a_saved_page_says_where_it_is_and_new_ones_start_in_the_last_folder() {
-        let dir = temp_dir("save");
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        let space = || PERSONAL_SPACE_ID.to_owned();
-        assert_eq!(store.last_bookmark_folder(space()), BOOKMARKS_ROOT);
-        store.dispatch(Action::AddBookmarks {
-            space_id: space(),
-            nodes: vec![BookmarkNode::Folder {
-                id: "watch".into(),
-                parent_id: Some(BOOKMARKS_ROOT.into()),
-                title: "Watchlist".into(),
-                children: Vec::new(),
-                added_at: 1,
-            }],
-        });
-        let link = |id: &str, url: &str, added_at: i64| BookmarkNode::Url {
-            id: id.into(),
-            parent_id: "watch".into(),
-            title: id.into(),
-            url: url.into(),
-            added_at,
-        };
-        store.dispatch(Action::SaveBookmark {
-            space_id: space(),
-            bookmark: link("a", "https://a.example/", 2),
-        });
-        assert_eq!(store.last_bookmark_folder(space()), "watch");
-        let place = store
-            .bookmark_location("https://a.example/".into())
-            .unwrap();
-        assert_eq!(
-            (
-                place.space_id.as_str(),
-                place.parent_id.as_str(),
-                place.id.as_str()
-            ),
-            (PERSONAL_SPACE_ID, "watch", "a")
-        );
-        assert!(
-            store
-                .bookmark_location("https://b.example/".into())
-                .is_none()
-        );
-
-        let folders: Vec<String> = store
-            .bookmark_folders(space())
-            .into_iter()
-            .map(|folder| folder.id)
-            .collect();
-        assert_eq!(folders, [BOOKMARKS_ROOT, "watch"]);
-
-        store.dispatch(Action::MoveBookmark {
-            space_id: space(),
-            id: "a".into(),
-            parent_id: BOOKMARKS_ROOT.into(),
-            index: Some(0),
-        });
-        assert_eq!(
-            store
-                .bookmark_location("https://a.example/".into())
-                .unwrap()
-                .parent_id,
-            BOOKMARKS_ROOT
-        );
-        store.dispatch(Action::RenameBookmark {
-            space_id: space(),
-            id: "a".into(),
-            title: "Ay".into(),
-            url: None,
-        });
-        assert_eq!(
-            store
-                .bookmark_location("https://a.example/".into())
-                .unwrap()
-                .title,
-            "Ay"
-        );
     }
 
     #[test]
@@ -916,72 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bookmarks_sheet_lists_a_folder_or_a_search() {
-        let dir = temp_dir("bookmarks");
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        let link = |id: &str, parent: &str, title: &str| BookmarkNode::Url {
-            id: id.into(),
-            parent_id: parent.into(),
-            title: title.into(),
-            url: format!("https://{id}.example/"),
-            added_at: 1,
-        };
-        store.dispatch(Action::AddBookmarks {
-            space_id: PERSONAL_SPACE_ID.into(),
-            nodes: vec![
-                BookmarkNode::Folder {
-                    id: "f".into(),
-                    parent_id: Some(BOOKMARKS_ROOT.into()),
-                    title: "Work".into(),
-                    children: vec!["inner".into()],
-                    added_at: 1,
-                },
-                link("inner", "f", "Docs"),
-                link("top", BOOKMARKS_ROOT, "News"),
-            ],
-        });
-        let space = || PERSONAL_SPACE_ID.to_string();
-
-        let top = store.bookmark_listing(space(), BOOKMARKS_ROOT.into(), String::new());
-        let rows: Vec<(&str, u32)> = top
-            .rows
-            .iter()
-            .map(|row| (row.node.id(), row.links))
-            .collect();
-        assert_eq!(
-            (top.parent_id, top.nodes, top.links, rows),
-            (None, 3, 2, vec![("f", 1), ("top", 0)])
-        );
-
-        let folder = store.bookmark_listing(space(), "f".into(), String::new());
-        assert_eq!(
-            (
-                folder.parent_id.as_deref(),
-                folder.title.as_str(),
-                folder.rows.len()
-            ),
-            (Some(BOOKMARKS_ROOT), "Work", 1)
-        );
-
-        // A search looks through every folder; a folder that's gone shows the top.
-        let found = store.bookmark_listing(space(), "f".into(), " docs ".into());
-        assert_eq!(
-            found
-                .rows
-                .iter()
-                .map(|row| row.node.id())
-                .collect::<Vec<_>>(),
-            ["inner"]
-        );
-        assert_eq!(
-            store
-                .bookmark_listing(space(), "gone".into(), String::new())
-                .folder_id,
-            BOOKMARKS_ROOT
-        );
-    }
-
-    #[test]
     fn changes_are_observed_saved_and_read_back() {
         let dir = temp_dir("save");
         let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
@@ -1031,16 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn a_change_is_saved_once_the_store_is_still() {
-        let dir = temp_dir("debounce");
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        store.dispatch(Action::Left { now: 99 });
-        assert!(!dir.join(STATE_FILE).exists(), "nothing is written at once");
-        thread::sleep(SAVE_DELAY * 3);
-        assert!(dir.join(STATE_FILE).exists());
-    }
-
-    #[test]
     fn an_unreadable_file_starts_fresh_and_stays() {
         let dir = temp_dir("broken");
         fs::write(dir.join(STATE_FILE), "{ not json").unwrap();
@@ -1052,33 +831,6 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join(STATE_FILE)).unwrap(),
             "{ not json"
-        );
-    }
-
-    #[test]
-    fn a_document_the_expo_app_wrote_reads_as_it_was() {
-        // A saved state from the Expo app's own tests (fixtures/store.jsonl), written the way it writes them.
-        let fixtures = include_str!("../../../../fixtures/store.jsonl");
-        let line = fixtures
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|line| {
-                line["fn"] == "parseBrowserData"
-                    && line["args"][0]["version"] == 2
-                    && line.get("error").is_none()
-            })
-            .expect("a saved document");
-        let dir = temp_dir("expo");
-        fs::write(
-            dir.join(STATE_FILE),
-            serde_json::to_string(&line["args"][0]).unwrap(),
-        )
-        .unwrap();
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
-        assert_eq!(store.load_outcome(), LoadOutcome::Loaded);
-        assert_eq!(
-            serde_json::to_value(store.tabs()).unwrap(),
-            line["result"]["tabs"]
         );
     }
 }

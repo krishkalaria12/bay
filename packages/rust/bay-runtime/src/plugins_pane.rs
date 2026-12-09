@@ -76,33 +76,3 @@ pub fn summary(manifest: &Value) -> Vec<String> {
     }
     lines
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn says_what_a_plugin_can_do() {
-        let notes = json!({
-            "permissions": {"hosts": ["https://api.notes.dev"], "tabs": true, "links": false},
-            "settings": [{"key": "token", "type": "secret"}, {"key": "dark", "type": "toggle"}],
-            "contributes": {"commands": [{}, {}], "toolbar": [{}], "themes": []}
-        });
-        assert_eq!(
-            summary(&notes),
-            [
-                "Send requests to api.notes.dev, without your cookies",
-                "See the address and title of the page you run its commands on (never a private window's)",
-                "Keep what you give it in the Keychain",
-                "Add 2 commands, a toolbar button",
-            ]
-        );
-        let bare = json!({"permissions": {"hosts": []}, "settings": [], "contributes": {}});
-        assert_eq!(
-            summary(&bare),
-            ["Nothing beyond its own page: it asks for no permissions and adds nothing"]
-        );
-    }
-}

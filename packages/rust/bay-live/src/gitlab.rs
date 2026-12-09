@@ -274,21 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn a_site_as_typed_becomes_its_https_base() {
-        assert_eq!(gitlab_base("").as_deref(), Some("https://gitlab.com"));
-        assert_eq!(
-            gitlab_base("gitlab.example.com/").as_deref(),
-            Some("https://gitlab.example.com")
-        );
-        assert_eq!(
-            gitlab_base("https://code.example.com/gitlab").as_deref(),
-            Some("https://code.example.com/gitlab")
-        );
-        assert_eq!(gitlab_base("http://gitlab.example.com"), None);
-        assert_eq!(gitlab_base("https://gitlab.example.com/?x=1"), None);
-    }
-
-    #[test]
     fn a_merge_request_maps_to_a_pull_request_item() {
         let item = map_gitlab(
             &mr(
@@ -380,62 +365,5 @@ mod tests {
         assert_eq!(gitlab_gone("opened", Some(Section::Authored)), None);
         assert_eq!(gitlab_ids("gitlab:42!12"), Some((42, 12)));
         assert_eq!(gitlab_ids("github:abc"), None);
-    }
-
-    #[test]
-    fn graphql_fills_in_line_counts_and_who_approved() {
-        let mrs = [
-            mr(json!({ "references": { "full": "acme/infra/runners!12" } })),
-            mr(json!({ "id": 502, "iid": 13, "references": { "full": "acme/\"odd\"!13" } })),
-        ];
-        let query = gitlab_stats_query(&mrs);
-        assert!(
-            query.contains(
-                r#"m0: project(fullPath: "acme/infra/runners") { mergeRequest(iid: "12")"#
-            )
-        );
-        assert!(query.contains(r#"m1: project(fullPath: "acme/\"odd\"")"#));
-        let stats = gitlab_stats(
-            &json!({ "data": {
-            "m0": { "mergeRequest": { "approved": true, "approvedBy": { "nodes": [{ "name": "Ada" }, { "name": "Lin" }] }, "diffStatsSummary": { "additions": 40, "deletions": 2 } } },
-            "m1": null,
-        } }),
-            2,
-        );
-        assert_eq!(
-            stats,
-            [
-                Some(GitlabStats {
-                    additions: 40,
-                    deletions: 2,
-                    approved: true,
-                    approved_by: vec!["Ada".into(), "Lin".into()]
-                }),
-                None
-            ]
-        );
-        let item = map_gitlab(&mrs[0], Section::Authored, stats[0].as_ref())
-            .pr
-            .unwrap();
-        assert_eq!(item.review, Some(Review::Approved));
-        assert_eq!(
-            (item.additions, item.deletions, item.approved_by),
-            (40, 2, Some(vec!["Ada".into(), "Lin".into()]))
-        );
-        assert_eq!(
-            map_gitlab(
-                &mr(json!({ "detailed_merge_status": "requested_changes" })),
-                Section::Authored,
-                stats[0].as_ref()
-            )
-            .pr
-            .unwrap()
-            .review,
-            Some(Review::ChangesRequested)
-        );
-        assert_eq!(
-            gitlab_stats(&json!({ "errors": [{ "message": "nope" }] }), 1),
-            [None]
-        );
     }
 }

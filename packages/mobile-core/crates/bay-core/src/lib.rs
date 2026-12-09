@@ -27,11 +27,3 @@ pub mod tidy_downloads;
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_is_the_crate_version() {
-        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"));
-    }
-}

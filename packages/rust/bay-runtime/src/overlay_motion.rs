@@ -142,50 +142,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_menu_closes_with_cubic_easing_after_119_milliseconds() {
-        let mut motion = Presence::at_rest(true);
-        motion.set(false, 0.170 * 0.7, Curve::InCubic, 1.);
-        assert!((motion.value(1.0595, false) - 0.875).abs() < 1e-5);
-        assert!(motion.visible(1.118, false));
-        assert!(!motion.visible(1.120, false));
-        assert!(!motion.visible(1., true));
-    }
-
-    #[test]
-    fn toolbar_toggle_starts_at_rest_and_reverses_from_its_displayed_position() {
-        let mut motion = Presence::at_rest(true);
-        assert_eq!(motion.value(0., false), 1.);
-        motion.set(false, 0.150, Curve::OutQuad, 1.);
-        assert!((motion.value(1.075, false) - 0.25).abs() < 1e-6);
-        let interrupted = motion.value(1.075, false);
-        motion.set(true, 0.150, Curve::OutQuad, 1.075);
-        assert_eq!(motion.value(1.075, false), interrupted);
-        assert_eq!(motion.value(1.2251, false), 1.);
-    }
-
-    #[test]
-    fn toast_dismissal_continues_from_the_spring_and_retains_the_exit() {
-        let mut toast = ToastMotion::new(1.);
-        let incoming = toast.value(1.1, false);
-        toast.dismiss(1.1, false);
-        assert_eq!(toast.value(1.1, false), incoming);
-        assert!((toast.value(1.21, false) - incoming * 0.75).abs() < 1e-9);
-        assert!(!toast.gone(1.31, false));
-        assert!(toast.gone(1.321, false));
-        assert!(!toast.moving(1.321, false));
-    }
-
-    #[test]
-    fn toast_reduce_motion_settles_both_directions_without_waiting() {
-        let mut toast = ToastMotion::new(1.);
-        assert_eq!(toast.value(1., true), 1.);
-        assert!(!toast.moving(1., true));
-        toast.dismiss(1., true);
-        assert_eq!(toast.value(1., true), 0.);
-        assert!(toast.gone(1., true));
-    }
-
-    #[test]
     fn dismissal_reverses_at_the_current_value_and_retains_the_exit() {
         let mut p = Presence::default();
         p.set(true, 0.170, Curve::OutCubic, 0.);

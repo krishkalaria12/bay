@@ -128,4 +128,46 @@ mod tests {
             words[23] != words[0]
         );
     }
+
+    #[test]
+    fn seeded_recovery_phrases_roundtrip_full_words_and_prefixes() {
+        const SEED: u64 = 0xb139_2026_1208;
+        let mut state = SEED;
+        for case in 0..32 {
+            let entropy = std::array::from_fn(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            });
+            let words = phrase_words(&entropy);
+            assert_eq!(
+                phrase_entropy(&words.join(" ")),
+                Ok(entropy),
+                "seed={SEED:#x} case={case}"
+            );
+            let prefixes: Vec<_> = words
+                .iter()
+                .map(|word| word[..4.min(word.len())].to_uppercase())
+                .collect();
+            assert_eq!(
+                phrase_entropy(&prefixes.join(",\n")),
+                Ok(entropy),
+                "seed={SEED:#x} case={case}"
+            );
+            // Flip a checksum bit while preserving all 256 entropy bits.
+            let mut wrong = words;
+            let last = Language::English
+                .word_list()
+                .iter()
+                .position(|word| *word == wrong[23])
+                .unwrap();
+            wrong[23] = Language::English.word_list()[last ^ 1].to_owned();
+            assert_eq!(
+                phrase_entropy(&wrong.join(" ")),
+                Err(PhraseProblem::Checksum),
+                "seed={SEED:#x} case={case}"
+            );
+        }
+    }
 }

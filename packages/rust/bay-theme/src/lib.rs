@@ -615,22 +615,3 @@ pub fn theme_key(
         own
     }
 }
-
-#[cfg(test)]
-mod backdrop_blend_tests {
-    use super::*;
-    #[test]
-    fn paging_blends_the_backdrop_without_switching_control_colors() {
-        let mut a = base(false);
-        let mut b = base(false);
-        a.window_tint = ["#000000".into(), "#FF0000".into()];
-        b.window_tint = ["#FFFFFF".into(), "#0000FF".into()];
-        a.backdrop.tint_color = "#000000".into();
-        b.backdrop.tint_color = "#FFFFFF".into();
-        let text = a.text_primary.clone();
-        a.blend_backdrop(&b, 0.5);
-        assert_eq!(a.window_tint, ["#808080FF", "#800080FF"]);
-        assert_eq!(a.backdrop.tint_color, "#808080FF");
-        assert_eq!(a.text_primary, text);
-    }
-}

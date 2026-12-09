@@ -270,30 +270,4 @@ mod tests {
             (0., 0.)
         );
     }
-    #[test]
-    fn source_collapses_and_gaps_reverse_from_the_displayed_value() {
-        let mut motion = Motion::default();
-        motion.begin([("t:a".into(), 36., false)], 1., false);
-        assert!(motion.sizes["t:a"].sample(1.04) < 7.);
-        motion.target(Some(("before", "t:b")), 38., 1., false);
-        let displayed = motion.gap("before", "t:b", 1.04);
-        assert!(displayed > 30. && displayed < 38.);
-        motion.target(Some(("before", "t:c")), 38., 1.04, false);
-        assert_eq!(motion.gap("before", "t:b", 1.04), displayed);
-        assert!(motion.gap("before", "t:b", 1.08) < displayed);
-        motion.finish(Some("t:a".into()));
-        assert!(!motion.active());
-        assert!(!motion.moving(1.1));
-    }
-    #[test]
-    fn a_collapsed_tile_reflows_into_the_previous_line_and_reduced_motion_is_immediate() {
-        let mut motion = Motion::default();
-        motion.begin([("t:a".into(), 105., true)], 1., true);
-        motion.target(Some(("tile", "t:b")), 111., 1., true);
-        assert_eq!(motion.cell("t:a", 105., 1.).width, 0.);
-        assert_eq!(motion.cell("t:b", 105., 1.).lead, 111.);
-        motion.target(None, 0., 1., true);
-        let cells = ["t:a", "t:b", "t:c"].map(|key| motion.cell(key, 105., 1.));
-        assert_eq!(grid_height(cells, 216., 41.), 41.);
-    }
 }

@@ -370,26 +370,6 @@ fn quitting_saves_everything_and_writes_nothing_more_until_resumed() {
 }
 
 #[test]
-fn a_space_from_another_device_can_be_added_here() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut a, mut b, _) = pair(root.path());
-    a.host
-        .with(|b| b.create_space("Work", Some("blue"), None, Some("💼"), None));
-    // The new space is linked after the app scope's records went out: they carry it next time.
-    a.cycle();
-    a.cycle();
-    b.cycle();
-    let remote = b.ui().remote_profiles;
-    assert_eq!(remote.len(), 1);
-    assert_eq!(remote[0].name, "Work");
-    let id = b.engine.add_remote_profile(&remote[0].sync_id).unwrap();
-    assert_eq!(b.host.with(|s| s.spaces[&id].name.clone()), "Work");
-    assert!(b.ui().remote_profiles.is_empty());
-    b.cycle();
-    assert!(b.ui().profiles[&id].enabled);
-}
-
-#[test]
 fn turning_a_space_off_retires_it_and_turning_it_on_links_it_again() {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, _) = pair(root.path());

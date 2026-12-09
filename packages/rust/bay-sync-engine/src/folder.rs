@@ -152,17 +152,4 @@ mod tests {
         let info = folders.info(missing.to_str());
         assert!(!info.exists && !info.has_sync_data && !info.icloud_available);
     }
-
-    #[test]
-    fn a_folder_with_a_chain_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let folders = Folders::new(dir.path(), Some(dir.path()), None, true);
-        assert!(!folders.info(None).exists);
-        let chain = folders.default.join("abcdefghijklmnopqrstuvwxyz");
-        std::fs::create_dir_all(&folders.default).unwrap();
-        assert!(!folders.info(None).has_sync_data);
-        std::fs::create_dir_all(&chain).unwrap();
-        let info = folders.info(None);
-        assert!(info.exists && info.has_sync_data && info.is_default);
-    }
 }

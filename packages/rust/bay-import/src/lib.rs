@@ -18,7 +18,7 @@ mod secrets;
 mod sessions;
 mod snapshot;
 
-pub use arc::arc_sidebar;
+pub use arc::{arc_sidebar, arc_sidebar_from_json};
 pub use discovery::{DiscoveryOptions, available, profiles};
 pub use failure::Failure;
 pub use firefox_logins::{firefox_logins, firefox_logins_from_json, firefox_master_key};
