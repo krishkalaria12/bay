@@ -10,12 +10,12 @@ use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
+use crate::app::data_dir;
 use crate::platform::webkit;
 use bay_runtime::page_engines::sign_ins::{self, Ledger};
 use bay_runtime::page_engines::visits::WebKitPage;
 use bay_runtime::page_engines::{self as engines, OfferAnswer, PageEngines, ProtectedVideo};
 use bay_runtime::pages::Navigation;
-use bay_state::DataDir;
 use bay_state::store::{CHROMIUM, WEBKIT, engine_name, site_domain_of, site_of};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
@@ -65,10 +65,6 @@ fn send(job: Job) {
 
 fn state(cx: &mut App) -> &mut EngineState {
     cx.default_global::<EngineState>()
-}
-
-fn data_dir() -> Option<DataDir> {
-    crate::app::data_dir()
 }
 
 fn read_doc(name: &str) -> Option<String> {
