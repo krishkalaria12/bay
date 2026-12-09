@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 use crate::settings::focus_ring::toggled;
 use gpui::App;
 
@@ -94,9 +95,7 @@ fn kit_sheet(
             ),
         )
         .child(
-            div()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_primary))
+            text_in(12., &theme.text_primary)
                 .line_height(px(16.))
                 .flex_1()
                 .min_w_0()

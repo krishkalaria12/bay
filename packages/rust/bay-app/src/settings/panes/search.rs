@@ -14,6 +14,7 @@ use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_toggle,
 };
@@ -117,12 +118,7 @@ pub(super) fn search(
                                 .color(color(form.accent)),
                         ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_secondary))
-                            .child("Default"),
-                    ),
+                    .child(text_in(12., &theme.text_secondary).child("Default")),
             )
         } else {
             let (shell, id) = (shell.clone(), e.id.clone());

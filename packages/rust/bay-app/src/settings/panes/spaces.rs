@@ -13,6 +13,7 @@ use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
 use crate::settings::focus_ring::Focus;
 
@@ -224,17 +225,13 @@ pub(super) fn spaces(
                         .flex()
                         .flex_col()
                         .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
+                            text_in(13., &theme.text_primary)
                                 .child(SharedString::from(name.clone())),
                         )
                         .when(is_default, |d| {
                             d.child(
-                                div()
+                                text_in(11.5, &theme.text_secondary)
                                     .mt(px(2.))
-                                    .text_size(px(11.5))
-                                    .text_color(color(&theme.text_secondary))
                                     .child("Default"),
                             )
                         }),
@@ -259,11 +256,9 @@ pub(super) fn spaces(
         })
         .collect();
     vec![
-        div()
+        text_in(12.5, &theme.text_secondary)
             .mt(px(20.))
-            .text_size(px(12.5))
             .line_height(px(17.))
-            .text_color(color(&theme.text_secondary))
             .child("Each space has its own browsing profile, with separate tabs, pinned tabs, history, logins, cookies, passwords, extensions and bookmarks. Its icon and theme help you tell it apart.")
             .into_any_element(),
         section_header(theme, "New windows open with", None),
@@ -420,13 +415,10 @@ pub(super) fn space_details(
                     )),
             )
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(space_stats(
-                        &shell.read(cx).store,
-                        space,
-                    ))),
+                text_in(12., &theme.text_secondary).child(SharedString::from(space_stats(
+                    &shell.read(cx).store,
+                    space,
+                ))),
             )
             .into_any_element(),
         section_header(theme, "Space", None),

@@ -101,6 +101,11 @@ fn mark_probe() -> AnyElement {
     .into_any_element()
 }
 
+/// Text `size` points tall in `ink`.
+pub fn text_in(size: f32, ink: &str) -> Div {
+    div().text_size(px(size)).text_color(color(ink))
+}
+
 /// A box that centres what it holds.
 pub fn centered() -> Div {
     div().flex().items_center().justify_center()
@@ -157,11 +162,9 @@ pub fn section_header_action(
                 )
                 .when_some(description, |d, text| {
                     d.child(
-                        div()
+                        text_in(12., &theme.text_secondary)
                             .mt(px(3.))
-                            .text_size(px(12.))
                             .line_height(px(16.))
-                            .text_color(color(&theme.text_secondary))
                             .child(text),
                     )
                 }),
@@ -221,18 +224,13 @@ pub fn row(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(title.to_owned())),
+                    text_in(13., &theme.text_primary).child(SharedString::from(title.to_owned())),
                 )
                 .when_some(description, |d, text| {
                     d.child(
-                        div()
+                        text_in(11.5, &theme.text_secondary)
                             .mt(px(2.))
-                            .text_size(px(11.5))
                             .line_height(px(15.))
-                            .text_color(color(&theme.text_secondary))
                             .child(SharedString::from(text.to_owned())),
                     )
                 }),
@@ -772,9 +770,7 @@ pub fn not_yet(theme: &Theme, icon: &str, title: &str) -> AnyElement {
                 .child(SharedString::from(title.to_owned())),
         )
         .child(
-            div()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tertiary))
+            text_in(13., &theme.text_tertiary)
                 .child("This pane comes with a later part of the GPUI app."),
         )
         .into_any_element()

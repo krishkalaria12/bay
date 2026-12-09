@@ -15,6 +15,7 @@ use gpui::{
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::section_header;
+use crate::settings::controls::text_in;
 use crate::settings::focus_ring::{Focus, toggled};
 
 const DEFAULTS_KEY: &str = "NNAppIcon";
@@ -160,14 +161,15 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                         )
                     })
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(if selected {
+                        text_in(
+                            12.,
+                            if selected {
                                 &theme.text_primary
                             } else {
                                 &theme.text_secondary
-                            }))
-                            .child(SharedString::from(*name)),
+                            },
+                        )
+                        .child(SharedString::from(*name)),
                     ),
             )
             .into_any_element()

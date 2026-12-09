@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::kit::{self, Choice, push_button, rich_row};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, row, section_header, setting_toggle, toggle};
 use crate::settings::focus_ring::{Focus, toggled};
 
@@ -353,10 +354,8 @@ pub(super) fn pane(
         out.push(group(theme, lists));
     } else if access == CalendarAccess::Full {
         out.push(
-            div()
+            text_in(12., &theme.text_secondary)
                 .mt(px(12.))
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
                 .child("No calendars found. Add accounts in the Calendar app.")
                 .into_any_element(),
         );

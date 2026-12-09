@@ -18,6 +18,7 @@ use super::site_icon;
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, icon_row, pop_up_row, row};
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
@@ -344,9 +345,7 @@ pub(super) fn pane(
                         .child("Passwords are locked"),
                 )
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
+                    text_in(12., &theme.text_secondary)
                         .child("Unlock with Touch ID or your login password to see them."),
                 )
                 .child(

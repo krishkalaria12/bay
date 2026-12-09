@@ -38,6 +38,7 @@ use gpui::{
 use super::SettingsWindow;
 use super::controls::not_yet;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 use crate::settings::focus_ring::{Focus, toggled};
 
 pub use app_icon::restore as restore_app_icon;
@@ -135,14 +136,15 @@ pub(super) fn choice_card(
                     )
                 })
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(if selected {
+                    text_in(
+                        12.,
+                        if selected {
                             &theme.text_primary
                         } else {
                             &theme.text_secondary
-                        }))
-                        .child(SharedString::from(title.to_owned())),
+                        },
+                    )
+                    .child(SharedString::from(title.to_owned())),
                 ),
         )
         .into_any_element()

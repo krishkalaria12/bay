@@ -16,6 +16,7 @@ use gpui::{
 use crate::settings::SettingsWindow;
 pub use crate::settings::controls::ButtonKind as Kind;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 pub use crate::settings::controls::{Choice, pop_up_control};
 use crate::settings::controls::{field_box, row};
 use crate::settings::focus_ring::Focus;
@@ -43,12 +44,7 @@ pub fn rich_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
-                        .child(title),
-                )
+                .child(text_in(13., &theme.text_primary).child(title))
                 .children(description),
         )
         .when(!controls.is_empty(), |d| {
@@ -348,21 +344,17 @@ pub fn labelled(theme: &Theme, label: &str, control: AnyElement, help: Option<&s
         .flex()
         .flex_col()
         .child(
-            div()
+            text_in(11.5, &theme.text_secondary)
                 .mb(px(5.))
-                .text_size(px(11.5))
                 .line_height(px(13.))
-                .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(label.to_owned())),
         )
         .child(control)
         .when_some(help, |d, help| {
             d.child(
-                div()
+                text_in(11.5, &theme.text_secondary)
                     .mt(px(5.))
-                    .text_size(px(11.5))
                     .line_height(px(16.))
-                    .text_color(color(&theme.text_secondary))
                     .child(SharedString::from(help.to_owned())),
             )
         })

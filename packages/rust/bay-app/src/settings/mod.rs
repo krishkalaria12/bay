@@ -20,6 +20,7 @@ use gpui::{
 
 use crate::app::Shell;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 use crate::settings::focus_ring::Focus;
 
 pub use panes::check_sync_sheet;
@@ -667,10 +668,7 @@ impl SettingsWindow {
             (None, false) => "Add Search Engine",
         };
         let label = |text: &str| {
-            div()
-                .text_size(px(11.5))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(text.to_owned()))
+            text_in(11.5, &theme.text_secondary).child(SharedString::from(text.to_owned()))
         };
         let field = |text: &str, input: &Entity<TextInput>| {
             div()
@@ -693,10 +691,8 @@ impl SettingsWindow {
         ];
         if let Some(error) = sheet.error.clone() {
             body.push(
-                div()
+                text_in(12., "#FF453A")
                     .mt(px(10.))
-                    .text_size(px(12.))
-                    .text_color(color("#FF453A"))
                     .child(SharedString::from(error))
                     .into_any_element(),
             );
@@ -948,15 +944,11 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .child(
-                                                    div()
-                                                        .text_size(px(12.5))
-                                                        .text_color(color(&theme.text_primary))
+                                                    text_in(12.5, &theme.text_primary)
                                                         .child(SharedString::from(title)),
                                                 )
                                                 .child(
-                                                    div()
-                                                        .text_size(px(11.))
-                                                        .text_color(color(&theme.text_tertiary))
+                                                    text_in(11., &theme.text_tertiary)
                                                         .child(pane.title),
                                                 ),
                                         )
@@ -965,10 +957,8 @@ impl SettingsWindow {
                     })
                     .when(empty && found.is_empty(), |d| {
                         d.child(
-                            div()
+                            text_in(12., &theme.text_tertiary)
                                 .p(px(8.))
-                                .text_size(px(12.))
-                                .text_color(color(&theme.text_tertiary))
                                 .child("No Results"),
                         )
                     }),

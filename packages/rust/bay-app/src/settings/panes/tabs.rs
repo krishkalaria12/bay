@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, row, section_header, set_setting, setting_toggle, switch_row,
 };
@@ -222,10 +223,8 @@ pub(super) fn tabs(
     out.push(group(theme, rows));
     if let Some(error) = &view.awake_error {
         out.push(
-            div()
+            text_in(12., &theme.text_secondary)
                 .mt(px(6.))
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(error.clone()))
                 .into_any_element(),
         );
@@ -279,9 +278,7 @@ pub(super) fn tabs(
                 .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
+                    text_in(13., &theme.text_primary)
                         .child("Clean up tabs I haven't used in:"),
                 );
             let shell = shell.clone();
@@ -407,14 +404,15 @@ fn layout_choice(
                     )
                 })
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(if selected {
+                    text_in(
+                        12.,
+                        if selected {
                             &theme.text_primary
                         } else {
                             &theme.text_secondary
-                        }))
-                        .child(SharedString::from(title.to_owned())),
+                        },
+                    )
+                    .child(SharedString::from(title.to_owned())),
                 ),
         )
         .into_any_element()

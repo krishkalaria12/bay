@@ -16,6 +16,7 @@ use super::kit::{self, Choice, WARNING, description, push_button, rich_row};
 use super::pane_state::{RecordTarget, Recording};
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, section_header, set_setting};
 use crate::settings::focus_ring::Focus;
 
@@ -307,11 +308,9 @@ pub(super) fn pane(
         )
     };
     let mut out = vec![
-        div()
+        text_in(12.5, &theme.text_secondary)
             .mt(px(20.))
-            .text_size(px(12.5))
             .line_height(px(17.))
-            .text_color(color(&theme.text_secondary))
             .child("Perform common actions in Bay faster and from anywhere. Select an action to customize its keyboard shortcut.")
             .into_any_element(),
         div()
@@ -326,12 +325,10 @@ pub(super) fn pane(
     ];
     if shown.is_empty() {
         out.push(
-            div()
+            text_in(13., &theme.text_tertiary)
                 .mt(px(30.))
                 .flex()
                 .justify_center()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tertiary))
                 .child("No matching actions")
                 .into_any_element(),
         );

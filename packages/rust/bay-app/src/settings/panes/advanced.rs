@@ -2,16 +2,15 @@
 
 use bay_runtime::kill_switches::switch_title;
 use bay_theme::Theme;
-use bay_widgets::color;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
 };
 use serde_json::json;
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, row, section_header, set_setting, setting_toggle, switch_row,
 };
@@ -131,9 +130,7 @@ pub(super) fn advanced(
                     "Chromium",
                     view.chromium_version.is_some().then_some("NNCore"),
                     Some(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color(&theme.text_secondary))
+                        text_in(13., &theme.text_secondary)
                             .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
                             .into_any_element(),
                     ),

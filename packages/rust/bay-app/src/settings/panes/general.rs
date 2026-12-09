@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, switch_row,
 };
@@ -45,10 +46,8 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
             ),
         )
         .child(
-            div()
+            text_in(13., &theme.text_primary)
                 .flex_1()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_primary))
                 .child(if is_default {
                     "Bay is your default browser"
                 } else {

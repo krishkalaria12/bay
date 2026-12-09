@@ -13,6 +13,7 @@ use gpui::{
 use super::kit::{self, push_button};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, row};
 use crate::settings::focus_ring::{Focus, toggled};
 
@@ -137,12 +138,10 @@ pub(super) fn spaces_sheet(
     let spaces = agents::spaces(&view.shell.read(cx).store);
     let mut body = vec![
         kit::sheet_title(format!("Spaces {} Can Use", sheet.name)),
-        div()
+        text_in(12., &theme.text_secondary)
             .mt(px(4.))
             .mb(px(12.))
-            .text_size(px(12.))
             .line_height(px(16.))
-            .text_color(color(&theme.text_secondary))
             .child("It can open, read and use web pages in these spaces. Private windows are never reachable.")
             .into_any_element(),
         check(
