@@ -1,5 +1,6 @@
 //! Settings › Appearance › App Icon (components/settings/panes/Appearance.tsx AppIconPicker): the icons people can
-//! pick (packages/desktop/ios/AppIcon.swift), kept in this app's defaults under NNAppIcon and shown in the Dock.
+//! pick, kept in this app's defaults under NNAppIcon and shown in the Dock, also after the app quits (the Dock tile
+//! plug-in, packages/desktop/docktile, reads the same key and the bundle's AppIcon<Id>.png artwork).
 
 use std::sync::Arc;
 
@@ -88,7 +89,7 @@ fn apply(id: &str) {
     desktop::set_app_icon(png);
 }
 
-/// Shows the chosen icon at launch (AppIcons.restore).
+/// Shows the chosen icon at launch.
 pub fn restore() {
     if !crate::platform::capabilities::CURRENT.app_icon {
         return;
