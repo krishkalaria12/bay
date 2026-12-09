@@ -570,10 +570,10 @@ void HostSession::EngineInfo(size_t live_browsers, Response response) const {
 // with the engine's raw JSON.
 void HostSession::InvokeWebEngine(const base::ListValue& args,
                                   Response callback) {
-  if (!IsWebEngineCall(Text(args, 0))) {
+  if (!IsAppEngineCall(Text(args, 0))) {
     std::move(callback).Run(
         Failure("unsupported_engine_call",
-                "This engine operation is not exposed to JavaScript"));
+                "The desktop app may not make this engine call"));
     return;
   }
   const auto* json = args.size() > 2 ? args[2].GetIfString() : nullptr;

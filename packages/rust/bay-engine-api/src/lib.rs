@@ -15,7 +15,7 @@ use bay_state::JsNumber;
 use bay_state::store::Effect;
 use serde_json::{Value, json};
 
-/// The engine services the app calls (packages/chromium/ios NNCoreEngineCalls.swift): history, icons, closed tabs,
+/// The engine services the app calls (Windows and Linux allow only these: scripts/windows/generate-engine-calls.py): history, icons, closed tabs,
 /// bookmarks, the preferences the engine allows, suggestions, spelling, the command-line agent, and the settings' saved
 /// passwords, autofill, extensions, site settings, zoom levels and external apps.
 pub const SERVICES: [&str; 54] = [

@@ -4,8 +4,8 @@
 #include <string_view>
 #include "chrome/browser/bay/public/nn_engine.h"
 namespace bay {
-// The generic JS bridge has the same restricted store access as macOS.
-bool IsWebEngineCall(std::string_view name);
+// The engine calls the desktop app may make (bay-engine-api's SERVICES).
+bool IsAppEngineCall(std::string_view name);
 bool DispatchEngineCall(std::string_view name,
                         const char* profile,
                         const char* args,
