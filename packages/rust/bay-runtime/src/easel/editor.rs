@@ -361,12 +361,7 @@ impl EaselEditor {
     }
 
     pub fn selected_bounds(&self) -> Option<Rect> {
-        self.document
-            .items
-            .iter()
-            .filter(|i| self.selection.contains(&i.id))
-            .map(item_rect)
-            .reduce(Rect::union)
+        self.selected().map(item_rect).reduce(Rect::union)
     }
 
     fn emit(&mut self) {
@@ -405,24 +400,25 @@ impl EaselEditor {
     }
 
     pub fn undo(&mut self) {
-        self.commit_text();
-        let Some(previous) = self.history.pop() else {
-            return;
-        };
-        self.future
-            .push(std::mem::replace(&mut self.document, previous));
-        self.mark_edit();
-        self.selection.clear();
-        self.emit();
+        self.step(true);
     }
 
     pub fn redo(&mut self) {
+        self.step(false);
+    }
+
+    /// Undo (`back`) or Redo: the document from one history into its place, the one it replaces onto the other.
+    fn step(&mut self, back: bool) {
         self.commit_text();
-        let Some(next) = self.future.pop() else {
+        let (from, to) = if back {
+            (&mut self.history, &mut self.future)
+        } else {
+            (&mut self.future, &mut self.history)
+        };
+        let Some(document) = from.pop() else {
             return;
         };
-        self.history
-            .push(std::mem::replace(&mut self.document, next));
+        to.push(std::mem::replace(&mut self.document, document));
         self.mark_edit();
         self.selection.clear();
         self.emit();
@@ -450,12 +446,15 @@ impl EaselEditor {
     }
 
     fn chosen(&self) -> Vec<EaselItem> {
+        self.selected().cloned().collect()
+    }
+
+    /// The selected items, in the document's order.
+    fn selected(&self) -> impl Iterator<Item = &EaselItem> {
         self.document
             .items
             .iter()
             .filter(|i| self.selection.contains(&i.id))
-            .cloned()
-            .collect()
     }
 
     pub fn reorder(&mut self, front: bool) {
@@ -1019,12 +1018,8 @@ impl EaselEditor {
             }
             "Enter" => {
                 let Some(id) = self
-                    .document
-                    .items
-                    .iter()
-                    .find(|i| {
-                        self.selection.contains(&i.id) && matches!(i.kind.as_str(), "text" | "link")
-                    })
+                    .selected()
+                    .find(|i| matches!(i.kind.as_str(), "text" | "link"))
                     .map(|i| i.id.clone())
                 else {
                     return false;
@@ -1089,17 +1084,13 @@ impl EaselEditor {
     }
 
     fn selected_link_url(&self) -> Option<String> {
-        self.document
-            .items
-            .iter()
-            .filter(|i| self.selection.contains(&i.id))
-            .find_map(|i| {
-                let url = i
-                    .url
-                    .as_deref()
-                    .or(i.source.as_ref().map(|s| s.url.as_str()))?;
-                safe_url(url).map(|_| url.to_owned())
-            })
+        self.selected().find_map(|i| {
+            let url = i
+                .url
+                .as_deref()
+                .or(i.source.as_ref().map(|s| s.url.as_str()))?;
+            safe_url(url).map(|_| url.to_owned())
+        })
     }
 
     pub fn menu(&self) -> Vec<MenuEntry> {
@@ -1117,10 +1108,7 @@ impl EaselEditor {
             entry(
                 "editLink",
                 "Edit Link URL",
-                self.document
-                    .items
-                    .iter()
-                    .any(|i| self.selection.contains(&i.id) && i.kind == "link"),
+                self.selected().any(|i| i.kind == "link"),
             ),
             entry("openLink", "Open Link", self.selected_link_url().is_some()),
         ]
@@ -1135,13 +1123,8 @@ impl EaselEditor {
             "selectAll" => self.select_all(),
             "delete" => self.delete_selection(),
             "editLink" => {
-                if let Some(id) = self
-                    .document
-                    .items
-                    .iter()
-                    .find(|i| self.selection.contains(&i.id) && i.kind == "link")
-                    .map(|i| i.id.clone())
-                {
+                let link = self.selected().find(|i| i.kind == "link");
+                if let Some(id) = link.map(|i| i.id.clone()) {
                     self.begin_editing(&id, EditKey::Url);
                 }
             }

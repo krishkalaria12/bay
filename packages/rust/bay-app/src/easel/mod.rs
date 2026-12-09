@@ -30,7 +30,7 @@ use gpui::{
 };
 
 use crate::app::Shell;
-use crate::pages::{button, page_theme};
+use crate::pages::{button, icon_button, page_theme};
 use crate::toast::{Toast, show};
 
 actions!(
@@ -76,40 +76,31 @@ fn bind_keys(cx: &mut App) {
 
 fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     let c = Some(CONTEXT);
-    if macos {
-        vec![
-            KeyBinding::new("cmd-z", Undo, c),
-            KeyBinding::new("cmd-shift-z", Redo, c),
-            KeyBinding::new("cmd-a", SelectAll, c),
-            KeyBinding::new("cmd-c", Copy, c),
-            KeyBinding::new("cmd-x", Cut, c),
-            KeyBinding::new("cmd-v", Paste, c),
-            KeyBinding::new("cmd-d", Duplicate, c),
-            KeyBinding::new("cmd-=", ZoomIn, c),
-            KeyBinding::new("cmd-+", ZoomIn, c),
-            KeyBinding::new("cmd--", ZoomOut, c),
-            KeyBinding::new("cmd-0", Fit, c),
-            KeyBinding::new("cmd-]", Front, c),
-            KeyBinding::new("cmd-[", Back, c),
-        ]
-    } else {
-        vec![
-            KeyBinding::new("ctrl-z", Undo, c),
-            KeyBinding::new("ctrl-shift-z", Redo, c),
-            KeyBinding::new("ctrl-y", Redo, c),
-            KeyBinding::new("ctrl-a", SelectAll, c),
-            KeyBinding::new("ctrl-c", Copy, c),
-            KeyBinding::new("ctrl-x", Cut, c),
-            KeyBinding::new("ctrl-v", Paste, c),
-            KeyBinding::new("ctrl-d", Duplicate, c),
-            KeyBinding::new("ctrl-=", ZoomIn, c),
-            KeyBinding::new("ctrl-+", ZoomIn, c),
-            KeyBinding::new("ctrl--", ZoomOut, c),
-            KeyBinding::new("ctrl-0", Fit, c),
-            KeyBinding::new("ctrl-]", Front, c),
-            KeyBinding::new("ctrl-[", Back, c),
-        ]
+    macro_rules! keys {
+        ($m:literal) => {
+            vec![
+                KeyBinding::new(concat!($m, "-z"), Undo, c),
+                KeyBinding::new(concat!($m, "-shift-z"), Redo, c),
+                KeyBinding::new(concat!($m, "-a"), SelectAll, c),
+                KeyBinding::new(concat!($m, "-c"), Copy, c),
+                KeyBinding::new(concat!($m, "-x"), Cut, c),
+                KeyBinding::new(concat!($m, "-v"), Paste, c),
+                KeyBinding::new(concat!($m, "-d"), Duplicate, c),
+                KeyBinding::new(concat!($m, "-="), ZoomIn, c),
+                KeyBinding::new(concat!($m, "-+"), ZoomIn, c),
+                KeyBinding::new(concat!($m, "--"), ZoomOut, c),
+                KeyBinding::new(concat!($m, "-0"), Fit, c),
+                KeyBinding::new(concat!($m, "-]"), Front, c),
+                KeyBinding::new(concat!($m, "-["), Back, c),
+            ]
+        };
     }
+    if macos {
+        return keys!("cmd");
+    }
+    let mut keys = keys!("ctrl");
+    keys.insert(2, KeyBinding::new("ctrl-y", Redo, c));
+    keys
 }
 
 thread_local! {
@@ -282,14 +273,11 @@ impl EaselPage {
     }
 
     fn rename(&mut self, title: String, cx: &mut Context<Self>) {
-        let Some(id) = self.document().map(|d| d.id.clone()) else {
-            return;
-        };
         let patch = EaselPatch {
             title: Some(title),
             ..Default::default()
         };
-        crate::library::change(cx, |d| d.update_easel(&id, patch, None, now_ms()));
+        self.patch(patch, cx);
     }
 
     fn patch(&mut self, patch: EaselPatch, cx: &mut Context<Self>) {
@@ -346,6 +334,17 @@ impl EaselPage {
             f64::from(f32::from(position.x - origin.x)),
             f64::from(f32::from(position.y - origin.y)),
         )
+    }
+
+    /// A listener that runs `run` on the editor, then does what it asked.
+    fn edit<E: ?Sized + 'static>(
+        run: fn(&mut EaselEditor),
+        cx: &Context<Self>,
+    ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &E, window, cx| {
+            run(&mut this.editor);
+            this.sync(window, cx);
+        })
     }
 
     fn modifiers(m: gpui::Modifiers) -> Modifiers {
@@ -411,6 +410,17 @@ impl EaselPage {
             .into_iter()
             .map(|e| MenuItem::action(e.id, e.title).enabled(e.enabled))
             .collect();
+        self.show_menu(items, Self::run_canvas_menu, window, cx);
+    }
+
+    /// A menu at the pointer; its choice runs while the canvas still shows the document and selection it was for.
+    fn show_menu(
+        &self,
+        items: Vec<MenuItem>,
+        run: fn(&mut Self, &str, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let origin = window.window_handle();
         let this = cx.weak_entity();
         let document = self.editor.document.id.clone();
@@ -420,7 +430,7 @@ impl EaselPage {
             let _ = origin.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if this.editor.document.id == document && this.editor.selection == selection {
-                        this.run_canvas_menu(&choice, window, cx);
+                        run(this, &choice, window, cx);
                     }
                 });
             });
@@ -721,20 +731,7 @@ impl EaselPage {
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Easel…"),
         ];
-        let origin = window.window_handle();
-        let this = cx.weak_entity();
-        let document = self.editor.document.id.clone();
-        let selection = self.editor.selection.clone();
-        crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
-            let Ok(Some(choice)) = answer else { return };
-            let _ = origin.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if this.editor.document.id == document && this.editor.selection == selection {
-                        this.run_more(&choice, window, cx);
-                    }
-                });
-            });
-        });
+        self.show_menu(items.into(), Self::run_more, window, cx);
     }
 
     fn run_more(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -810,42 +807,29 @@ impl EaselPage {
 
 // MARK: Drawing
 
-/// A small icon button (ui/primitives IconButton), with the given corner radius.
-fn icon_button(
+/// Undo or Redo: its click while there's something to take back or bring again, else off.
+fn history_button(
     id: &'static str,
     icon: &str,
-    size: f32,
-    boxed: f32,
-    radius: f32,
     tip: &'static str,
+    press: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>,
     theme: &Theme,
 ) -> Stateful<gpui::Div> {
-    crate::pages::icon_button(id, icon, size, boxed, radius, tip, theme)
-}
-
-/// An icon button that's off: the disabled ink, no fills, its clicks left to the caller.
-fn disabled_icon_button(
-    id: &'static str,
-    icon: &str,
-    size: f32,
-    tip: &'static str,
-    theme: &Theme,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .tooltip(bay_widgets::tooltip(tip))
-        .flex_none()
-        .size(px(30.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .role(gpui::Role::Button)
-        .aria_label(tip)
-        .child(
-            Icon::new(icon)
-                .size(size)
-                .color(color(&theme.icon_disabled)),
-        )
+    match press {
+        Some(press) => icon_button(id, icon, 14., 30., 7., tip, theme).on_click(press),
+        // Off: the disabled ink, no fills.
+        None => div()
+            .id(id)
+            .tooltip(bay_widgets::tooltip(tip))
+            .flex_none()
+            .size(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .role(gpui::Role::Button)
+            .aria_label(tip)
+            .child(Icon::new(icon).size(14.).color(color(&theme.icon_disabled))),
+    }
 }
 
 fn hairline(theme: &Theme) -> gpui::Rgba {
@@ -982,7 +966,7 @@ impl EaselPage {
 
     fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tools = TOOLS.iter().map(|&(tool, icon, tip)| {
-            crate::pages::icon_button(
+            icon_button(
                 SharedString::from(format!("easel-tool-{}", tool.kind())),
                 icon,
                 15.,
@@ -1105,52 +1089,20 @@ impl EaselPage {
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_width(cx)))
             })
             .child(div().flex_1())
-            .child(if undo {
-                icon_button(
-                    "easel-undo",
-                    "arrow.uturn.backward",
-                    14.,
-                    30.,
-                    7.,
-                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.editor.undo();
-                    this.sync(window, cx);
-                }))
-            } else {
-                disabled_icon_button(
-                    "easel-undo",
-                    "arrow.uturn.backward",
-                    14.,
-                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
-                    theme,
-                )
-            })
-            .child(if redo {
-                icon_button(
-                    "easel-redo",
-                    "arrow.uturn.forward",
-                    14.,
-                    30.,
-                    7.,
-                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.editor.redo();
-                    this.sync(window, cx);
-                }))
-            } else {
-                disabled_icon_button(
-                    "easel-redo",
-                    "arrow.uturn.forward",
-                    14.,
-                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
-                    theme,
-                )
-            })
+            .child(history_button(
+                "easel-undo",
+                "arrow.uturn.backward",
+                crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
+                undo.then(|| Self::edit(|e| e.undo(), cx)),
+                theme,
+            ))
+            .child(history_button(
+                "easel-redo",
+                "arrow.uturn.forward",
+                crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
+                redo.then(|| Self::edit(|e| e.redo(), cx)),
+                theme,
+            ))
             .into_any_element()
     }
 
@@ -1170,12 +1122,8 @@ impl EaselPage {
             .border(px(0.5))
             .border_color(hairline(theme))
             .child(
-                icon_button("easel-zoom-out", "minus", 12., 28., 6., "Zoom Out", theme).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.editor.zoom_by(1. / 1.2, None);
-                        this.sync(window, cx);
-                    }),
-                ),
+                icon_button("easel-zoom-out", "minus", 12., 28., 6., "Zoom Out", theme)
+                    .on_click(Self::edit(|e| e.zoom_by(1. / 1.2, None), cx)),
             )
             .child(
                 div()
@@ -1187,12 +1135,8 @@ impl EaselPage {
                     .child(SharedString::from(zoom)),
             )
             .child(
-                icon_button("easel-zoom-in", "plus", 12., 28., 6., "Zoom In", theme).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.editor.zoom_by(1.2, None);
-                        this.sync(window, cx);
-                    }),
-                ),
+                icon_button("easel-zoom-in", "plus", 12., 28., 6., "Zoom In", theme)
+                    .on_click(Self::edit(|e| e.zoom_by(1.2, None), cx)),
             )
             .child(
                 icon_button(
@@ -1204,10 +1148,7 @@ impl EaselPage {
                     "Fit Canvas",
                     theme,
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.editor.fit();
-                    this.sync(window, cx);
-                })),
+                .on_click(Self::edit(|e| e.fit(), cx)),
             )
             .into_any_element()
     }
@@ -1414,18 +1355,9 @@ impl EaselPage {
             }))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.key_up(e, cx)))
-            .on_action(cx.listener(|this, _: &Undo, window, cx| {
-                this.editor.undo();
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Redo, window, cx| {
-                this.editor.redo();
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                this.editor.select_all();
-                this.sync(window, cx);
-            }))
+            .on_action(Self::edit::<Undo>(|e| e.undo(), cx))
+            .on_action(Self::edit::<Redo>(|e| e.redo(), cx))
+            .on_action(Self::edit::<SelectAll>(|e| e.select_all(), cx))
             .on_action(cx.listener(|this, _: &Copy, window, cx| {
                 this.run_canvas_menu("copy", window, cx)
             }))
@@ -1435,30 +1367,12 @@ impl EaselPage {
             .on_action(cx.listener(|this, _: &Paste, window, cx| {
                 this.run_canvas_menu("paste", window, cx)
             }))
-            .on_action(cx.listener(|this, _: &Duplicate, window, cx| {
-                this.editor.duplicate_selection();
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
-                this.editor.zoom_by(1.2, None);
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
-                this.editor.zoom_by(1. / 1.2, None);
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Fit, window, cx| {
-                this.editor.fit();
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Front, window, cx| {
-                this.editor.reorder(true);
-                this.sync(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Back, window, cx| {
-                this.editor.reorder(false);
-                this.sync(window, cx);
-            }))
+            .on_action(Self::edit::<Duplicate>(|e| e.duplicate_selection(), cx))
+            .on_action(Self::edit::<ZoomIn>(|e| e.zoom_by(1.2, None), cx))
+            .on_action(Self::edit::<ZoomOut>(|e| e.zoom_by(1. / 1.2, None), cx))
+            .on_action(Self::edit::<Fit>(|e| e.fit(), cx))
+            .on_action(Self::edit::<Front>(|e| e.reorder(true), cx))
+            .on_action(Self::edit::<Back>(|e| e.reorder(false), cx))
             .child(surface)
             .children(live)
             .when(empty, |d| {
