@@ -12,7 +12,7 @@ use crate::app::{Shell, update_store};
 use crate::tokens::GROUP_COLORS;
 
 /// Resolve only the captured browser and revalidate its current space before applying a stale choice.
-fn open_popup(
+pub(super) fn open_popup(
     shell: &Entity<Shell>,
     window_id: &str,
     items: Vec<MenuItem>,

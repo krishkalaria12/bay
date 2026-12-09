@@ -3,7 +3,9 @@
 use bay_theme::Theme;
 use gpui::{AnyElement, Context, MouseButton, Role, SharedString, Window, div, prelude::*, px};
 
-use super::{DOT, DOTS_CELL, SPACE_CELL, SPACE_GAP, SPACE_PLUS, icon_window, space_glyph};
+use super::{
+    DOT, DOTS_CELL, KeyboardControl, SPACE_CELL, SPACE_GAP, SPACE_PLUS, icon_window, space_glyph,
+};
 use crate::{app::update_store, window::BrowserWindow};
 
 pub fn render(
@@ -67,10 +69,7 @@ pub fn render(
                 .scale(if lifted { 1.15 } else { 1. })
                 .group("space-cell")
                 .role(Role::Button)
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                .keyboard_control(theme.dark)
                 .aria_label(SharedString::from(name.clone()))
                 .when(!lifted, |d| d.tooltip(bay_widgets::tooltip(name.clone())))
                 .on_mouse_down(

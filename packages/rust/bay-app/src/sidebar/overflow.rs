@@ -129,37 +129,13 @@ pub fn open(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         (items, muted, daily)
     };
     let (items, muted, daily) = items;
-    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
-        return;
-    };
-    let Some(origin) = shell.read(cx).window_handle(window_id) else {
-        return;
-    };
-    let space = shell
-        .read(cx)
-        .store
-        .windows
-        .get(window_id)
-        .map(|window| window.space_id.clone());
-    let window_id = window_id.to_owned();
-    let weak = shell.downgrade();
-    parent.show(items, cx, move |answer, cx| {
-        let Ok(Some(choice)) = answer else { return };
-        let Some(shell) = weak.upgrade() else { return };
-        let current = shell.read(cx);
-        if current.window_handle(&window_id) != Some(origin)
-            || current
-                .store
-                .windows
-                .get(&window_id)
-                .map(|window| &window.space_id)
-                != space.as_ref()
-        {
-            return;
-        }
-        run(&shell, &window_id, &choice, muted, daily, cx);
-    });
+    super::menus::open_popup(
+        shell,
+        window_id,
+        items,
+        cx,
+        move |shell, window_id, choice, cx| run(shell, window_id, &choice, muted, daily, cx),
+    );
 }
 
 fn run(
@@ -176,34 +152,33 @@ fn run(
     if choice == "tidy" {
         return crate::tidy::tidy_tabs(window_id, cx);
     }
-    let w = window_id.to_owned();
     update_store(shell, cx, |b| {
         if let Some(tab) = choice.strip_prefix("tab:") {
-            b.activate(tab, Some(&w));
+            b.activate(tab, Some(window_id));
         } else if let Some(entry) = choice.strip_prefix("restore:") {
-            b.restore_closed(entry, Some(&w));
+            b.restore_closed(entry, Some(window_id));
         } else if let Some(entry) = choice.strip_prefix("cleaned:") {
-            b.restore_cleaned(Some(entry), Some(&w));
+            b.restore_cleaned(Some(entry), Some(window_id));
         } else {
             match choice {
-                "search" => b.open_search_tabs(&w),
+                "search" => b.open_search_tabs(window_id),
                 "restoreAll" => {
-                    b.restore_cleaned(None, Some(&w));
+                    b.restore_cleaned(None, Some(window_id));
                 }
                 "clean" => {
-                    b.clean_up_tabs(&w, None, None);
+                    b.clean_up_tabs(window_id, None, None);
                 }
                 "daily" => b.update_settings([(
                     "cleanUpInactiveTabsAfterHours".to_owned(),
                     if daily { json!(null) } else { json!(24) },
                 )]),
                 "mute" => {
-                    let view = b.view_tab_ids(&w, None);
+                    let view = b.view_tab_ids(window_id, None);
                     b.set_muted(&view, !muted);
                 }
                 "closeAll" => {
                     let all: Vec<String> = b
-                        .view_tab_ids(&w, None)
+                        .view_tab_ids(window_id, None)
                         .into_iter()
                         .filter(|id| !b.in_pinned_container(id))
                         .collect();
