@@ -639,6 +639,19 @@ pub fn drop_at(
         .iter()
         .filter(|r| r.key != source_key && !inside_source(r))
         .collect();
+    let members = |parent: &str| -> Vec<&Row> {
+        live.iter()
+            .copied()
+            .filter(|m| m.parent.as_deref() == Some(parent))
+            .collect()
+    };
+    // A folder drop goes before a folder, or a block's first tab.
+    let folder_before = |before: Option<&Row>| {
+        before.and_then(|r| match &r.kind {
+            RowKind::Folder { id, .. } => Some(id.clone()),
+            _ => first_tab(Some(r)),
+        })
+    };
     let tabs_drag = matches!(source, DragSource::Tabs { split: false, .. });
     let rows_drag = matches!(source, DragSource::Tabs { .. });
     if x < -40. || x > inner_width + 40. {
@@ -710,11 +723,7 @@ pub fn drop_at(
                 else {
                     return false;
                 };
-                let members: Vec<&&Row> = live
-                    .iter()
-                    .filter(|m| m.parent.as_deref() == Some(id.as_str()))
-                    .collect();
-                members
+                members(id)
                     .last()
                     .is_some_and(|last| y > f.y && y <= last.y + last.height)
             })
@@ -731,11 +740,7 @@ pub fn drop_at(
                 if *collapsed {
                     return y >= g.y && y <= g.y + g.height && (y - g.mid()).abs() < g.height / 3.;
                 }
-                let members: Vec<&&Row> = live
-                    .iter()
-                    .filter(|m| m.parent.as_deref() == Some(id.as_str()))
-                    .collect();
-                members
+                members(id)
                     .last()
                     .is_some_and(|last| y > g.y + g.height * 0.75 && y <= last.y + last.height)
             })
@@ -765,19 +770,12 @@ pub fn drop_at(
                 into: Some(folder_id.clone()),
             };
         }
-        let members: Vec<&&Row> = live
-            .iter()
-            .filter(|m| m.parent.as_deref() == Some(folder_id.as_str()))
-            .collect();
-        let before = members.iter().find(|m| m.mid() > y).map(|r| **r);
+        let before = members(folder_id).into_iter().find(|m| m.mid() > y);
         let drop = match source {
             DragSource::Folder(id) => Drop::Folder {
                 id: id.clone(),
                 parent: Some(folder_id.clone()),
-                before: before.and_then(|r| match &r.kind {
-                    RowKind::Folder { id, .. } => Some(id.clone()),
-                    _ => first_tab(Some(r)),
-                }),
+                before: folder_before(before),
             },
             _ => Drop::Tabs(TabPlacement {
                 row: Some(true),
@@ -812,11 +810,7 @@ pub fn drop_at(
                 into: Some(group_id.clone()),
             };
         }
-        let members: Vec<&&Row> = live
-            .iter()
-            .filter(|m| m.parent.as_deref() == Some(group_id.as_str()))
-            .collect();
-        let before = members.iter().find(|m| m.mid() > y).map(|r| **r);
+        let before = members(group_id).into_iter().find(|m| m.mid() > y);
         return DropTarget {
             drop: Drop::Tabs(TabPlacement {
                 group_id: Some(group_id.clone()),
@@ -893,10 +887,7 @@ pub fn drop_at(
         DragSource::Folder(id) => Drop::Folder {
             id: id.clone(),
             parent: None,
-            before: before.and_then(|r| match &r.kind {
-                RowKind::Folder { id, .. } => Some(id.clone()),
-                _ => first_tab(Some(r)),
-            }),
+            before: folder_before(before),
         },
         DragSource::Tabs { .. } => Drop::Tabs(TabPlacement {
             row: Some(section == Section::Pinned),
