@@ -225,8 +225,7 @@ fn history_streams_in_chunks_stops_at_its_limit_and_can_be_cancelled() {
     assert_eq!(cancelled.unwrap_err().code, "cancelled");
 }
 
-/// Zen's spaces in the shapes Zen 1.22 writes (the session store's window, which zen-sessions.jsonlz4 shares), as
-/// `packages/import/portable/tests/Readers.cpp` builds them.
+/// Zen's spaces in the shapes Zen 1.22 writes (the session store's window, which zen-sessions.jsonlz4 shares).
 #[test]
 fn zen_spaces_keep_pins_folders_tabs_and_essentials_by_container() {
     use serde_json::json;

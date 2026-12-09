@@ -68,14 +68,11 @@ routed verbs use `call`/`services::answer`.
 | profiles.deleteData | BayCEF.deleteProfileData [profile] | same | wired; preserves `{remaining}` and queued retry on failure |
 | webkit.* | none | none | unsupported (`webkit_pages`) |
 
-The portable import adapter preserves discovered browser and source-profile IDs, including sandbox roots, and parses
-BayImport's JSON-string results. Reads get unique native job IDs. Job cancellation immediately cancels the active
-reader or staged write, rejects queued operations and disposes any late vault token. Native writes check cancellation
-before each engine batch. Writes consume an owned token and retain its native successor for the next destination. Successors keep the original ten-minute expiry. Job cleanup discards
-unconsumed tokens; unlocked keys are forgotten after the last job ends. The native backend never sends cookies or
-card values through the GPUI service bus. Extensions offered by the existing portable reader are enabled Chrome Web
-Store extensions; writing them uses the verified engine import operation and its storage hydration. Firefox/local
-extension discovery and preparation remain unavailable in this backend. macOS keeps its existing Swift services.
+Import runs in process (import/native.rs): each job's session holds what was unlocked for it and the cookies and
+cards read for the engine, behind a single-use token that expires ten minutes after the read; a write hands back a
+successor token for the next destination. Forgetting a job cancels its reads and drops what it kept. Cookies and card
+values never cross the host bus. Extensions offered are the enabled Chrome Web Store ones, written by
+nn_extensions_import. macOS keeps its Swift services.
 
 ## Window and page hosting (`platform::shell`)
 

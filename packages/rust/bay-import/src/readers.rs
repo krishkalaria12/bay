@@ -1,5 +1,5 @@
 //! The readers that need no secret: exported files (passwords CSV, bookmarks HTML), Chromium and Firefox bookmarks,
-//! history, and Chromium's extension list. Ported from `packages/import/portable/Readers.cpp`, answer for answer.
+//! history, and Chromium's extension list.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;

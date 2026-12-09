@@ -266,24 +266,6 @@ struct ShellFilePickerRequest {
 };
 
 namespace {
-ShellFilePickerRequest ImportFileRequest(ShellUI::ImportFileKind kind) {
-  ShellFilePickerRequest request;
-  request.type = ui::SelectFileDialog::SELECT_OPEN_FILE;
-  request.title = u"Choose import file";
-  request.file_type_index = 1;
-  auto& types = request.file_types.emplace();
-  const bool csv = kind == ShellUI::ImportFileKind::kPasswordsCSV;
-  types.extensions =
-      csv ? std::vector<
-                std::vector<base::FilePath::StringType>>{{FILE_PATH_LITERAL(
-                "csv")}}
-          : std::vector<std::vector<base::FilePath::StringType>>{
-                {FILE_PATH_LITERAL("html"), FILE_PATH_LITERAL("htm")}};
-  types.extension_description_overrides = {csv ? u"Password CSV"
-                                               : u"Bookmarks HTML"};
-  types.include_all_files = false;
-  return request;
-}
 ShellFilePickerRequest SaveTextRequest(const HostContext& context,
                                        ShellSaveTextRequest save) {
   ShellFilePickerRequest request;
@@ -601,11 +583,6 @@ ShellUI::~ShellUI() {
     std::move(icon->callback).Run(Success(std::nullopt));
 }
 
-void ShellUI::PickImportFile(const HostContext& context,
-                             ImportFileKind kind,
-                             Response callback) {
-  StartFilePicker(context, ImportFileRequest(kind), std::move(callback));
-}
 void ShellUI::PickLocalFileGrant(const HostContext& context,
                                  const std::string& root,
                                  bool folder,

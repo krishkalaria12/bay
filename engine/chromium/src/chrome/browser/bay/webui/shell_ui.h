@@ -32,7 +32,6 @@ struct ShellFilePickerRequest;
 class ShellUI {
  public:
   using Response = base::OnceCallback<void(const std::string&)>;
-  enum class ImportFileKind { kPasswordsCSV, kBookmarksHTML };
   ShellUI();
   ~ShellUI();
   ShellUI(const ShellUI&) = delete;
@@ -59,11 +58,6 @@ class ShellUI {
   // Parent Widget closure/destruction and ShellUI destruction also cancel.
   void CancelMenu();
 
-  // Native-only single-file adapter. Shares the public picker's authority,
-  // busy slot, URL response and cancellation lifecycle.
-  void PickImportFile(const HostContext& context,
-                      ImportFileKind kind,
-                      Response callback);
   // BayLocalFiles.reconnect: the file or folder the user picks is granted
   // (local_files.h), under `root` too, so its pin stays valid. Answers the
   // pin's descriptor, or null when cancelled.

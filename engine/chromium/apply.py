@@ -82,18 +82,8 @@ def layer_source(here: Path, owned: str):
         shutil.copy2(repository / "packages/adblock/include/bay_blocker_hooks.h", staged / "webui/bay_blocker_hooks.h")
         shutil.copy2(repository / "packages/rust/bay-lists/include/bay_lists.h", staged / "webui/bay_lists.h")
         shutil.copy2(repository / "packages/rust/bay-plugins/include/bay_plugins.h", staged / "webui/bay_plugins.h")
-        # The import readers' C ABI (data/BUILD.gn include_dirs).
-        (staged / "data/rust").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(repository / "packages/rust/bay-import/include/bay_import.h", staged / "data/rust/bay_import.h")
-        # portable/ builds on Windows and Linux; linux/ holds the Linux-only adapters.
-        for package in ("import", "sync"):
-            for folder in ("portable", "linux"):
-                canonical = repository / "packages" / package / folder
-                if folder == "linux" and not canonical.exists():
-                    continue
-                destination = staged / "data/packages" / package / folder
-                shutil.copytree(canonical, destination,
-                                ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+        # The import readers' C ABI (BaySync.readPasswords, webui/sync_passwords.cc).
+        shutil.copy2(repository / "packages/rust/bay-import/include/bay_import.h", staged / "webui/bay_import.h")
         yield staged
 
 

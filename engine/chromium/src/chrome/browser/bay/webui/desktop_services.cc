@@ -7,7 +7,6 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/task/bind_post_task.h"
@@ -15,18 +14,15 @@
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/bay/data/data_services.h"
-#include "chrome/browser/bay/webui/data_bridge.h"
 #include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
 #include "chrome/browser/bay/webui/shell_accessibility.h"
 #include "chrome/browser/bay/webui/shell_appearance.h"
 #include "chrome/browser/bay/webui/shell_ui.h"
+#include "chrome/browser/bay/webui/sync_passwords.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/platform_util.h"
-#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
-#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #endif
 #if BUILDFLAG(IS_WIN)
@@ -35,15 +31,12 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
-#include "base/strings/string_util.h"
 #include "chrome/browser/bay/webui/app_services_linux.h"
 #include "chrome/browser/bay/webui/autostart_linux.h"
 #include "chrome/browser/bay/webui/default_browser.h"
 #include "chrome/browser/bay/webui/shell_clipboard.h"
 #include "chrome/browser/bay/webui/shell_files.h"
 #include "chrome/browser/bay/webui/window_button_layout_linux.h"
-#include "net/base/filename_util.h"
-#include "url/gurl.h"
 #endif
 
 namespace bay {
@@ -68,13 +61,6 @@ std::string Text(const base::ListValue& args, size_t index) {
 }
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-void DataEvent(const std::string& module,
-               const std::string& event,
-               const std::string& json) {
-  auto payload = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
-  if (payload)
-    HostSession::EmitToCoordinators(module.c_str(), event.c_str(), *payload);
-}
 void RefreshNotifications() {
   bool connected = false;
   for (const auto& session : WindowRegistry::Get().Sessions())
@@ -175,8 +161,7 @@ void DesktopServices::Prepare(base::OnceClosure ready) {
     return;
   preparing_ = true;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  RegisterDataProfile(context_.profile());
-  InitializeDataBridge(base::BindRepeating(&DataEvent));
+  PrepareSyncPasswords();
 #endif
 #if BUILDFLAG(IS_WIN)
   AppUpdater().Prepare(base::BindPostTaskToCurrentDefault(base::BindOnce(
@@ -292,9 +277,7 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
   }
   for (auto& value : ShellAccessibility::SupportedMethods())
     methods.Append(std::move(value));
-  for (const auto& module : data::ModuleNames())
-    for (const auto& method : data::MethodNames(module))
-      methods.Append(module + "." + method);
+  methods.Append("BaySync.readPasswords");
 #endif
   return methods;
 }
@@ -412,66 +395,25 @@ bool DesktopServices::DispatchImpl(const std::string& module,
   }
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  if (module == "BayImport" || module == "BaySync") {
-    if (module == "BaySync" && context_.is_window()) {
+  if (module == "BaySync" && method == "readPasswords") {
+    if (context_.is_window()) {
       std::move(response).Run(Failure(
           "forbidden", "The application coordinator owns sync operations"));
       return true;
     }
-#if BUILDFLAG(IS_LINUX)
-    if (module == "BayImport" && method == "chooseImportFile") {
-      ChooseImportFile(args, std::move(response));
+    const auto* id = args.size() == 1 ? args[0].GetIfString() : nullptr;
+    Profile* profile = id ? WindowRegistry::Get().LoadedProfile(*id) : nullptr;
+    if (!profile) {
+      std::move(response).Run(Failure("profile_unavailable",
+                                      "This browser profile is not loaded"));
       return true;
     }
-#endif
-    const std::string json = base::WriteJson(args).value_or("[]");
-    if (module == "BayImport" &&
-        (method == "writeImported" || method == "writeExtension")) {
-      const size_t destination = method == "writeImported" ? 1 : 3;
-      const auto* profile =
-          destination < args.size() ? args[destination].GetIfString() : nullptr;
-      if (!profile) {
-        std::move(response).Run(
-            Failure("invalid_args", "Invalid import destination"));
-        return true;
-      }
-      // A new Space has no native window yet. Load through the same validated
-      // profile path as window creation before the data service consumes its
-      // single-use token, then keep that profile alive through the write.
-      WindowRegistry::Get().LoadProfile(
-          *profile,
-          base::BindOnce(
-              [](base::WeakPtr<DesktopServices> owner, std::string module,
-                 std::string method, std::string json, Response response,
-                 Profile* profile) {
-                if (!owner)
-                  return;
-                auto keep =
-                    profile && !profile->IsOffTheRecord()
-                        ? ScopedProfileKeepAlive::TryAcquire(
-                              profile, ProfileKeepAliveOrigin::kAppWindow)
-                        : nullptr;
-                if (!keep) {
-                  std::move(response).Run(
-                      Failure("profile_unavailable",
-                              "The import destination could not be loaded"));
-                  return;
-                }
-                RegisterDataProfile(profile);
-                owner->DispatchData(
-                    module, method, json,
-                    base::BindOnce(
-                        [](std::unique_ptr<ScopedProfileKeepAlive> keep,
-                           Response response, const std::string& result) {
-                          std::move(response).Run(result);
-                        },
-                        std::move(keep), std::move(response)));
-              },
-              weak_factory_.GetWeakPtr(), module, method, json,
-              std::move(response)));
-      return true;
-    }
-    DispatchData(module, method, json, std::move(response));
+    ReadSyncPasswords(profile, base::BindOnce(
+                                   [](Response response, base::Value value) {
+                                     std::move(response).Run(
+                                         Success(std::move(value)));
+                                   },
+                                   std::move(response)));
     return true;
   }
 #endif
@@ -559,24 +501,6 @@ void DesktopServices::LocalFilesCall(const std::string& method,
           std::move(callback)));
 }
 
-void DesktopServices::DispatchData(const std::string& module,
-                                   const std::string& method,
-                                   const std::string& json,
-                                   Response response) {
-  if (data::RequiresUIThread(module, method)) {
-    std::move(response).Run(data::Invoke(module, method, json));
-    return;
-  }
-  auto callbacks = base::SplitOnceCallback(std::move(response));
-  if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE,
-          {base::MayBlock(), base::WithBaseSyncPrimitives(),
-           base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&data::Invoke, module, method, json),
-          std::move(callbacks.first)))
-    std::move(callbacks.second)
-        .Run(Failure("unavailable", "The data worker is unavailable"));
-}
 #endif
 void DesktopServices::Complete(uint64_t request, const std::string& response) {
   const auto found = pending_.find(request);
@@ -590,52 +514,6 @@ void DesktopServices::Complete(uint64_t request, const std::string& response) {
           : Failure("profile_unavailable",
                     "The host profile is no longer available"));
 }
-#if BUILDFLAG(IS_LINUX)
-void DesktopServices::ChooseImportFile(const base::ListValue& args,
-                                       Response callback) {
-  const auto kind = Text(args, 0);
-  if (kind != "passwordsCSV" && kind != "bookmarksHTML") {
-    std::move(callback).Run(Failure(
-        "unsupported", "This import file kind is unavailable on Linux"));
-    return;
-  }
-  // ShellUI owns window authority, the busy slot and exact-once teardown.
-  auto completion = base::BindOnce(
-      [](Response callback, const std::string& response) {
-        auto reply = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
-        if (reply && reply->contains("error")) {
-          std::move(callback).Run(response);
-          return;
-        }
-        const auto* files = reply ? reply->FindList("value") : nullptr;
-        if (!files || files->size() > 1) {
-          std::move(callback).Run(
-              Failure("invalid_result", "Choose one local import file"));
-          return;
-        }
-        if (files->empty()) {
-          std::move(callback).Run(Success());
-          return;
-        }
-        base::FilePath path;
-        const auto* url = (*files)[0].GetIfString();
-        if (!url || !net::FileURLToFilePath(GURL(*url), &path) ||
-            !path.IsAbsolute() || !base::IsStringUTF8(path.value())) {
-          std::move(callback).Run(Failure(
-              "invalid_result", "Selected file has no UTF-8 local path"));
-          return;
-        }
-        // Match InvokeEnvelope: the value is a native path string, never a URL.
-        std::move(callback).Run(Success(base::Value(path.value())));
-      },
-      std::move(callback));
-  shell_ui_->PickImportFile(context_,
-                            kind == "passwordsCSV"
-                                ? ShellUI::ImportFileKind::kPasswordsCSV
-                                : ShellUI::ImportFileKind::kBookmarksHTML,
-                            std::move(completion));
-}
-#endif
 #if BUILDFLAG(IS_WIN)
 UpdaterService& DesktopServices::AppUpdater() {
   static base::NoDestructor<UpdaterService> updater(

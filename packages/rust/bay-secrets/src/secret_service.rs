@@ -1,6 +1,6 @@
-//! Secret Service items through libsecret, the library and calls the engine's WebUI (webui/keychain_linux.cc) and sync
-//! service (packages/sync/linux/SyncKeyStore.cpp) use, so the items match theirs: the same schema (and so the same
-//! `xdg:schema` attribute), attributes, label, default collection and text value. libsecret is opened at run time like
+//! Secret Service items through libsecret, the library and calls the engine's WebUI (webui/keychain_linux.cc) uses, so
+//! the items match its own: the same schema (and so the same `xdg:schema` attribute), attributes, label, default
+//! collection and text value. libsecret is opened at run time like
 //! Chromium's own loader; without it the store is unavailable. Calls are synchronous and can wait on an unlock prompt,
 //! so callers keep them off the UI thread.
 

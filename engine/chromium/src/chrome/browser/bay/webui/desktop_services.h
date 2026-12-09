@@ -77,13 +77,6 @@ class DesktopServices final {
   void LocalFilesCall(const std::string& method,
                       const base::ListValue& args,
                       Response response);
-  void DispatchData(const std::string& module,
-                    const std::string& method,
-                    const std::string& json,
-                    Response response);
-#endif
-#if BUILDFLAG(IS_LINUX)
-  void ChooseImportFile(const base::ListValue& args, Response response);
 #endif
   const HostContext context_;
   const EventSink events_;

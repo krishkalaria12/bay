@@ -120,17 +120,6 @@ inline constexpr Method methods[] = {
   {"BaySwipe", "haptic", true, 1, 1},
   {"BayPlugins", "fetch", true, 4, 4},
   {"BaySync", "readPasswords", true, 1, 1},
-  {"BayImport", "listBrowsers", true, 0, 0},
-  {"BayImport", "importData", true, 5, 5},
-  {"BayImport", "cancelImport", true, 1, 1},
-  {"BayImport", "unlockBrowser", true, 2, 2},
-  {"BayImport", "isBrowserUnlocked", true, 1, 1},
-  {"BayImport", "forgetUnlockedKeys", true, 0, 0},
-  {"BayImport", "writeImported", true, 3, 3},
-  {"BayImport", "discardImported", true, 1, 1},
-  {"BayImport", "listExtensions", true, 2, 2},
-  {"BayImport", "writeExtension", true, 4, 4},
-  {"BayImport", "chooseImportFile", true, 1, 1},
 };
 inline Method const* FindMethod(std::string_view module, std::string_view name) noexcept {
   for (auto const& method : methods) {

@@ -198,9 +198,7 @@ def source_digest(platform="win"):
     digest = hashlib.sha256(platform.encode() + b"\0gpui\0")
     for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                       "packages/adblock/include", "packages/adblock/src", "packages/rust",
-                      "packages/mobile-core/crates/bay-core",
-                      "packages/import/portable", "packages/import/linux",
-                      "packages/sync/portable", "packages/sync/linux", "packaging/macos/Assets.xcassets"):
+                      "packages/mobile-core/crates/bay-core", "packaging/macos/Assets.xcassets"):
         for path in sorted((REPO / directory).rglob("*")):
             parts = path.relative_to(REPO / directory).parts
             package_test = directory.startswith("packages/") and "tests" in parts

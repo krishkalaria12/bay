@@ -16,7 +16,6 @@ Bay builds on and ships third-party software under its own licenses, including:
   and brave/adblock-resources (MPL-2.0)
 - Sparkle (MIT)
 - React Native, React Native macOS and React Native Web (MIT)
-- nlohmann/json (MIT; Windows native import/sync and test tools)
 - Project Nayuki QR Code generator (MIT; recovery kit QR codes)
 - Zen Browser (MPL-2.0): Boosts' element selector builder (apps/browser/src/components/boosts/pickerScript.ts ›
   selectorFor) and Focus rules (apps/browser/src/lib/boosts.ts › focusCss) follow Zen's ZenSelectorComponent and

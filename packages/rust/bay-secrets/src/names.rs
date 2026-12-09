@@ -4,10 +4,9 @@
 //!
 //! - macOS: generic passwords, the
 //!   raw bytes under service [`CONNECTED_ACCOUNTS`] or [`SYNC_KEY`] and the account name.
-//! - Windows: generic credentials (webui/keychain_win.cc, packages/sync/portable/SyncCryptoWindows.cpp), the raw bytes,
-//!   persisted on the local machine.
-//! - Linux: Secret Service items in the default collection (webui/keychain_linux.cc, packages/sync/linux/
-//!   SyncKeyStore.cpp), stored as text through libsecret's password calls, so each also carries `xdg:schema`.
+//! - Windows: generic credentials (webui/keychain_win.cc), the raw bytes, persisted on the local machine.
+//! - Linux: Secret Service items in the default collection (webui/keychain_linux.cc), stored as text through
+//!   libsecret's password calls, so each also carries `xdg:schema`.
 //!
 //! Chromium's own Safe Storage key stays apart: "Bay Safe Storage" (macOS Keychain service; Linux label, schema
 //! `chrome_libsecret_os_crypt_password_v2`, application `bay`); on Windows it's a DPAPI-wrapped key in Local State,
@@ -118,7 +117,7 @@ pub fn linux_decode(kind: Kind, text: &str) -> Result<Vec<u8>, SecretError> {
     }
 }
 
-/// Bay's file-id base32 (packages/sync/portable/SyncCrypto.cpp): RFC 4648's alphabet in lowercase, no padding.
+/// Bay's file-id base32: RFC 4648's alphabet in lowercase, no padding.
 fn base32(bytes: &[u8]) -> String {
     data_encoding::BASE32_NOPAD
         .encode(bytes)

@@ -1,6 +1,5 @@
-//! Generic credentials in Windows Credential Manager, written as the engine's WebUI (webui/keychain_win.cc) and sync
-//! service (packages/sync/portable/SyncCryptoWindows.cpp) write them: the raw bytes, persisted on the local machine,
-//! no user name, targets from [`names::windows_target`].
+//! Generic credentials in Windows Credential Manager, written as the engine's WebUI (webui/keychain_win.cc) writes
+//! them: the raw bytes, persisted on the local machine, no user name, targets from [`names::windows_target`].
 
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
 use windows_sys::Win32::Security::Credentials::{

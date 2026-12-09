@@ -1,9 +1,7 @@
 """The package overlay must be reproducible without editing the checkout source."""
 import importlib.util
-import hashlib
 import json
 import os
-import re
 import shutil
 import struct
 from pathlib import Path
@@ -36,11 +34,6 @@ class ChromiumLayerTests(unittest.TestCase):
             checkout = Path(directory) / "checkout"
             here = checkout / "engine/chromium"
             shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            for package in ("import", "sync"):
-                for platform in ("portable", "linux"):
-                    source = REPO / "packages" / package / platform
-                    if source.exists():
-                        shutil.copytree(source, checkout / "packages" / package / platform)
             page_script = checkout / "packages/chromium/ios/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
             page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
@@ -61,91 +54,16 @@ class ChromiumLayerTests(unittest.TestCase):
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="mac")
             command = [sys.executable, str(here / "apply.py")]
             subprocess.run(command, env=environment, check=True, capture_output=True)
-            target = root / "chrome/browser/bay/data/packages"
             embedded = root / "chrome/browser/bay/webui/page_script.g.h"
             self.assertIn(page_script.read_text(encoding="utf-8"), embedded.read_text(encoding="utf-8"))
-            for package, source in (("import", "ImportService.cpp"), ("sync", "SyncService.cpp")):
-                copied = target / package / "portable" / source
-                self.assertEqual(copied.read_bytes(), (checkout / "packages" / package / "portable" / source).read_bytes())
-                self.assertFalse((target / package / "portable/tests").exists())
-            for source in (checkout / "packages/import").rglob("*"):
-                relative = source.relative_to(checkout / "packages/import")
-                if (source.is_file() and "tests" not in relative.parts
-                        and "__pycache__" not in relative.parts and source.suffix != ".pyc"):
-                    self.assertEqual((target / "import" / relative).read_bytes(), source.read_bytes())
-            # The Linux services stay on feat/linux; Windows' checkout has no copy to overlay.
-            has_linux = (checkout / "packages/sync/linux").exists()
-            if has_linux:
-                self.assertTrue((target / "sync/linux/SyncCryptoLinux.cpp").is_file())
-                self.assertFalse((target / "sync/linux/tests").exists())
-            data = target.parent
-            for source in re.findall(r'"([^"\n]+\.(?:cc|cpp|h))"', (data / "BUILD.gn").read_text()):
-                if has_linux or "/linux/" not in source:
-                    self.assertTrue((data / source).is_file(), f"Missing GN source {source}")
-            self.assertEqual(
-                hashlib.sha256((data / "vendor/nlohmann/json.hpp").read_bytes()).hexdigest(),
-                "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6",
-            )
+            header = root / "chrome/browser/bay/webui/bay_import.h"
+            self.assertEqual(header.read_bytes(), (imports / "bay_import.h").read_bytes())
+            self.assertFalse((root / "chrome/browser/bay/data").exists())
             subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)
-            changed = target / "import/portable/Readers.cpp"
-            changed.write_text("drift\n")
+            header.write_text("drift\n")
             result = subprocess.run([*command, "--check"], env=environment, capture_output=True)
             self.assertEqual(result.returncode, 1)
             subprocess.run(command, env=environment, check=True, capture_output=True)
-            subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)
-
-    def test_linux_overlay_tracks_canonical_sources_and_prunes_drift(self):
-        with tempfile.TemporaryDirectory(prefix="bay-linux-overlay-test-") as directory:
-            checkout = Path(directory) / "checkout"
-            here = checkout / "engine/chromium"
-            shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            for package in ("import", "sync"):
-                for platform in ("portable", "linux"):
-                    source = REPO / "packages" / package / platform
-                    if source.exists():
-                        shutil.copytree(source, checkout / "packages" / package / platform)
-            # Fixture-only source proves the overlay copies canonical Linux code
-            # even before another platform backend has landed.
-            source = checkout / "packages/import/linux/OverlayFixture.cpp"
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text("canonical linux source\n")
-            tests = source.parent / "tests"
-            tests.mkdir(exist_ok=True)
-            (tests / "OverlayFixture.cpp").write_text("test only\n")
-            page_script = checkout / "packages/chromium/ios/page_script.js"
-            page_script.parent.mkdir(parents=True, exist_ok=True)
-            page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
-            adblock = checkout / "packages/adblock/include"
-            adblock.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/adblock/include/bay_adblock.h", adblock)
-            shutil.copy2(REPO / "packages/adblock/include/bay_blocker_hooks.h", adblock)
-            lists = checkout / "packages/rust/bay-lists/include"
-            lists.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            plugins = checkout / "packages/rust/bay-plugins/include"
-            plugins.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            imports = checkout / "packages/rust/bay-import/include"
-            imports.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)
-            root = Path(directory) / "chromium"
-            environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="linux")
-            command = [sys.executable, str(here / "apply.py")]
-            subprocess.run(command, env=environment, check=True, capture_output=True)
-            copied = root / "chrome/browser/bay/data/packages/import/linux/OverlayFixture.cpp"
-            self.assertEqual(copied.read_bytes(), source.read_bytes())
-            self.assertFalse((copied.parent / "tests").exists())
-            before = copied.stat().st_mtime_ns
-            subprocess.run(command, env=environment, check=True, capture_output=True)
-            self.assertEqual(before, copied.stat().st_mtime_ns)
-            source.write_text("changed canonical linux source\n")
-            result = subprocess.run([*command, "--check"], env=environment, capture_output=True)
-            self.assertEqual(result.returncode, 1)
-            subprocess.run(command, env=environment, check=True, capture_output=True)
-            self.assertEqual(copied.read_bytes(), source.read_bytes())
-            source.unlink()
-            subprocess.run(command, env=environment, check=True, capture_output=True)
-            self.assertFalse(copied.exists())
             subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)
 
     def test_windows_icons_are_owned_as_files_and_other_platforms_leave_them_alone(self):
@@ -153,11 +71,6 @@ class ChromiumLayerTests(unittest.TestCase):
             checkout = Path(directory) / "checkout"
             here = checkout / "engine/chromium"
             shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            for package in ("import", "sync"):
-                for platform in ("portable", "linux"):
-                    source = REPO / "packages" / package / platform
-                    if source.exists():
-                        shutil.copytree(source, checkout / "packages" / package / platform)
             page_script = checkout / "packages/chromium/ios/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
             page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
@@ -209,7 +122,7 @@ class ChromiumLayerTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), expected)
             self.assertEqual(untouched.read_bytes(), b"upstream privacy icon")
 
-    def test_engine_digest_tracks_production_data_code(self):
+    def test_engine_digest_tracks_production_code(self):
         spec = importlib.util.spec_from_file_location("bay_engine_digest_test", REPO / "scripts/windows/engine.py")
         engine = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(engine)
@@ -217,31 +130,6 @@ class ChromiumLayerTests(unittest.TestCase):
             original = engine.REPO
             engine.REPO = Path(directory)
             try:
-                production = engine.REPO / "packages/import/portable/Readers.cpp"
-                production.parent.mkdir(parents=True)
-                production.write_text("before\n")
-                before = engine.source_digest()
-                production.write_text("after\n")
-                after = engine.source_digest()
-                self.assertNotEqual(before, after)
-                test_file = production.parent / "tests/Readers.cpp"
-                test_file.parent.mkdir()
-                test_file.write_text("test-only\n")
-                self.assertEqual(after, engine.source_digest())
-                for relative in ("packages/import/portable/BrowserDiscovery.cpp",
-                                 "packages/import/linux/ChromiumSecrets.cpp",
-                                 "packages/sync/linux/Backend.cpp"):
-                    source = engine.REPO / relative
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    source.write_text("before\n")
-                    before = engine.source_digest("linux")
-                    source.write_text("after\n")
-                    after = engine.source_digest("linux")
-                    self.assertNotEqual(before, after, relative)
-                    test = source.parent / "tests/DigestFixture.cpp"
-                    test.parent.mkdir(exist_ok=True)
-                    test.write_text("test-only\n")
-                    self.assertEqual(after, engine.source_digest("linux"))
                 crate = engine.REPO / "packages/adblock/src/lib.rs"
                 crate.parent.mkdir(parents=True)
                 crate.write_text("before")

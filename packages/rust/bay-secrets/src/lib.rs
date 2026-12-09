@@ -55,7 +55,7 @@ impl std::error::Error for SecretError {}
 static SYNC_KEY_NAMESPACE: Mutex<Option<String>> = Mutex::new(None);
 
 /// The namespace the host hands in for sync keys, which Linux's engine stores per user-data folder: the Chromium
-/// user-data directory (`chrome::DIR_USER_DATA`, as webui/data_bridge.cc configures sync with). Until it's set, Linux
+/// user-data directory (`chrome::DIR_USER_DATA`). Until it's set, Linux
 /// sync keys answer [`SecretError::Unavailable`] rather than miss the engine's items. Other platforms ignore it.
 pub fn set_sync_key_namespace(namespace: impl Into<String>) {
     *SYNC_KEY_NAMESPACE

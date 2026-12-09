@@ -1,6 +1,5 @@
 """Cross-platform regression tests for Windows engine artifacts and patch routing."""
 import importlib.util
-import hashlib
 import json
 import pathlib
 import re
@@ -49,26 +48,6 @@ class PackagedSmokeTests(unittest.TestCase):
             subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", driver,
                             "-Smoke", HERE / "smoke.ps1", "-App", app / "Bay.exe"],
                            check=True, capture_output=True, text=True)
-
-
-class SourceCheckoutTests(unittest.TestCase):
-    def test_windows_checkout_preserves_vendored_json_checksum(self):
-        native = load("test_native", HERE / "test-native.py")
-        relative = pathlib.Path("engine/chromium/src/chrome/browser/bay/data/vendor/nlohmann/json.hpp")
-        with tempfile.TemporaryDirectory() as directory:
-            checkout = pathlib.Path(directory)
-            header = checkout / relative
-            header.parent.mkdir(parents=True)
-            header.write_bytes((engine.REPO / relative).read_bytes())
-            (checkout / ".gitattributes").write_bytes((engine.REPO / ".gitattributes").read_bytes())
-            def git(*args):
-                return subprocess.run(["git", "-c", "core.autocrlf=true", *args],
-                                      cwd=checkout, check=True, capture_output=True)
-            git("init")
-            git("add", ".gitattributes", relative.as_posix())
-            header.unlink()
-            git("checkout-index", relative.as_posix())
-            self.assertEqual(hashlib.sha256(header.read_bytes()).hexdigest(), native.JSON_SHA256)
 
 
 class PatchPlatformTests(unittest.TestCase):

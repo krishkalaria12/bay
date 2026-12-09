@@ -1,5 +1,4 @@
-//! Open tabs: Chromium's session files (SNSS commands), Firefox's session store (mozLz4), and Zen's spaces. Ported
-//! from `packages/import/portable/Sessions.cpp`, answer for answer.
+//! Open tabs: Chromium's session files (SNSS commands), Firefox's session store (mozLz4), and Zen's spaces.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

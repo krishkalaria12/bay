@@ -1,10 +1,8 @@
 //! Bay's browser import readers, one copy for every desktop: each takes another browser's profile (or an exported
 //! file) and gives the JSON the app's import reads, the same shape on macOS (`packages/import/ios`) and on Windows and
-//! Linux (`desktop`).
-//!
-//! The hosts keep what differs: finding browsers, unlocking their secrets (Keychain, DPAPI, Secret Service), writing
-//! into Bay's own profile, and the macOS-only sources (Safari, Dia). Every reader is checked against what the C++
-//! readers answered for the shared fixtures (`packages/import/fixtures/wire`).
+//! Linux. On Windows and Linux, `desktop` also finds the browsers and opens their secrets (DPAPI, Secret Service,
+//! KWallet); macOS's Swift host keeps its own, with the Keychain and the macOS-only sources (Safari, Dia). Every reader
+//! is checked against the shared fixtures (`packages/import/fixtures/wire`).
 
 mod arc;
 pub mod browsers;

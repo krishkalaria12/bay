@@ -356,11 +356,7 @@ fn ui_services_pass_the_originating_window_while_global_services_use_coordinator
         ("BayShell", "pickFiles", serde_json::json!([])),
         ("BaySharedFolders", "pick", serde_json::json!([])),
         ("BayExtensions", "chooseFolder", serde_json::json!([])),
-        (
-            "BayImport",
-            "chooseImportFile",
-            serde_json::json!(["bookmarksHTML"]),
-        ),
+        ("BayShell", "openTextFile", serde_json::json!([["csv"]])),
     ] {
         let count = count.clone();
         services::call_parented(Some(origin.clone()), module, method, &args, move |answer| {
@@ -373,7 +369,7 @@ fn ui_services_pass_the_originating_window_while_global_services_use_coordinator
             assert_ne!(call.0, other.native());
         });
     }
-    services::call("BayImport", "writeImported", &serde_json::json!([]), |_| {});
+    services::call("BaySync", "readPasswords", &serde_json::json!([""]), |_| {});
     services::ask("BayCEF", "systemState", &serde_json::json!([])).unwrap();
     SERVICE_CALLS.with_borrow(|calls| assert!(calls[6..].iter().all(|call| call.0.is_null())));
     assert_eq!(count.get(), 0);
