@@ -72,8 +72,6 @@ source_set("bay") {
     "nn_spelling.cc",
     "nn_spelling.h",
     "nn_tab_restore.cc",
-    "nn_tabs.cc",
-    "nn_tabs.h",
     "nn_zoom.cc",
     "nn_zoom.h",
     "pip/nn_pip_controls.cc",

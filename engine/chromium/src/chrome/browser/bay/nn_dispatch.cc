@@ -18,19 +18,14 @@ NN_ENGINE_CALL(nn_cli_agent_revoke);
 NN_ENGINE_CALL(nn_cli_agents);
 NN_ENGINE_CALL(nn_cli_control);
 NN_ENGINE_CALL(nn_components_list);
-NN_ENGINE_CALL(nn_cookies_apply);
 NN_ENGINE_CALL(nn_cookies_import);
-NN_ENGINE_CALL(nn_cookies_site);
 NN_ENGINE_CALL(nn_downloads_cancel);
-NN_ENGINE_CALL(nn_downloads_keep);
 NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_pause);
-NN_ENGINE_CALL(nn_downloads_remove);
 NN_ENGINE_CALL(nn_downloads_resume);
 NN_ENGINE_CALL(nn_extensions_configure);
 NN_ENGINE_CALL(nn_extensions_import);
 NN_ENGINE_CALL(nn_extensions_install);
-NN_ENGINE_CALL(nn_extensions_install_crx);
 NN_ENGINE_CALL(nn_extensions_list);
 NN_ENGINE_CALL(nn_extensions_reload);
 NN_ENGINE_CALL(nn_extensions_set_enabled);
@@ -66,12 +61,6 @@ NN_ENGINE_CALL(nn_spare_warmup);
 NN_ENGINE_CALL(nn_spell_word);
 NN_ENGINE_CALL(nn_spell_words);
 NN_ENGINE_CALL(nn_tab_restore_load);
-NN_ENGINE_CALL(nn_tab_restore_tag);
-NN_ENGINE_CALL(nn_tab_restore_take);
-NN_ENGINE_CALL(nn_tabs_group);
-NN_ENGINE_CALL(nn_tabs_watch);
-NN_ENGINE_CALL(nn_tasks_kill);
-NN_ENGINE_CALL(nn_tasks_list);
 NN_ENGINE_CALL(nn_zoom_list);
 NN_ENGINE_CALL(nn_zoom_set);
 
@@ -102,19 +91,14 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_cli_agents", &nn_cli_agents},
       {"nn_cli_control", &nn_cli_control},
       {"nn_components_list", &nn_components_list},
-      {"nn_cookies_apply", &nn_cookies_apply},
       {"nn_cookies_import", &nn_cookies_import},
-      {"nn_cookies_site", &nn_cookies_site},
       {"nn_downloads_cancel", &nn_downloads_cancel},
-      {"nn_downloads_keep", &nn_downloads_keep},
       {"nn_downloads_list", &nn_downloads_list},
       {"nn_downloads_pause", &nn_downloads_pause},
-      {"nn_downloads_remove", &nn_downloads_remove},
       {"nn_downloads_resume", &nn_downloads_resume},
       {"nn_extensions_configure", &nn_extensions_configure},
       {"nn_extensions_import", &nn_extensions_import},
       {"nn_extensions_install", &nn_extensions_install},
-      {"nn_extensions_install_crx", &nn_extensions_install_crx},
       {"nn_extensions_list", &nn_extensions_list},
       {"nn_extensions_reload", &nn_extensions_reload},
       {"nn_extensions_set_enabled", &nn_extensions_set_enabled},
@@ -150,12 +134,6 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_spell_word", &nn_spell_word},
       {"nn_spell_words", &nn_spell_words},
       {"nn_tab_restore_load", &nn_tab_restore_load},
-      {"nn_tab_restore_tag", &nn_tab_restore_tag},
-      {"nn_tab_restore_take", &nn_tab_restore_take},
-      {"nn_tabs_group", &nn_tabs_group},
-      {"nn_tabs_watch", &nn_tabs_watch},
-      {"nn_tasks_kill", &nn_tasks_kill},
-      {"nn_tasks_list", &nn_tasks_list},
       {"nn_zoom_list", &nn_zoom_list},
       {"nn_zoom_set", &nn_zoom_set},
   };

@@ -393,42 +393,6 @@ NN_ENGINE_CALL(nn_extensions_install) {
   installer->Load(load_path);
 }
 
-NN_ENGINE_CALL(nn_extensions_install_crx) {
-  NN_EXTENSIONS_CALL();
-  const std::string path = call.String("path");
-  if (!base::FilePath::FromUTF8Unsafe(path).IsAbsolute()) {
-    return call.TakeReply().Error("an absolute path required");
-  }
-  Profile* profile = call.profile();
-  if (extensions::ExtensionManagementFactory::GetForBrowserContext(profile)
-          ->BlocklistedByDefault()) {
-    return call.TakeReply().Error(
-        "Extension installation is blocked by policy.");
-  }
-  // As a .crx dropped on chrome://extensions: Chrome's install prompt (the
-  // app's, through the install-prompt hook), then Chrome's post-install UI.
-  scoped_refptr<extensions::CrxInstaller> installer =
-      extensions::CrxInstaller::Create(
-          profile, std::make_unique<ExtensionInstallPrompt>(
-                       profile, gfx::NativeWindow(),
-                       std::make_unique<extensions::InstallPromptData>(
-                           extensions::InstallPromptData::UNSET_PROMPT_TYPE)));
-  installer->set_off_store_install_allow_reason(
-      extensions::CrxInstaller::OffStoreInstallAllowedFromSettingsPage);
-  installer->AddInstallerCallback(base::BindOnce(
-      [](Reply reply, scoped_refptr<extensions::CrxInstaller> installer,
-         const std::optional<extensions::CrxInstallError>& error) {
-        if (error) {
-          return reply.Error(base::UTF16ToUTF8(error->message()));
-        }
-        reply.Send(base::DictValue().Set(
-            "id", installer->extension() ? installer->extension()->id()
-                                         : installer->expected_id()));
-      },
-      call.TakeReply(), installer));
-  installer->InstallCrx(base::FilePath::FromUTF8Unsafe(path));
-}
-
 NN_ENGINE_CALL(nn_extensions_set_enabled) {
   NN_EXTENSIONS_CALL();
   Profile* profile = call.profile();

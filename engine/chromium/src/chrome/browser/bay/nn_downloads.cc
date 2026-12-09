@@ -436,31 +436,3 @@ NN_ENGINE_CALL(nn_downloads_resume) {
   }
 }
 
-NN_ENGINE_CALL(nn_downloads_keep) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  if (download::DownloadItem* item = bay::DownloadFor(call)) {
-    if (item->IsInsecure()) {
-      item->ValidateInsecureDownload();
-    } else if (item->IsDangerous()) {
-      item->ValidateDangerousDownload();
-    }
-    call.TakeReply().Ok();
-  }
-}
-
-NN_ENGINE_CALL(nn_downloads_remove) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  if (download::DownloadItem* item = bay::DownloadFor(call)) {
-    if (!item->IsDone()) {
-      return call.TakeReply().Error("download in progress");
-    }
-    item->Remove();
-    call.TakeReply().Ok();
-  }
-}

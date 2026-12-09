@@ -11,10 +11,6 @@
 //   nn_downloads_pause   {id} -> {ok}
 //   nn_downloads_resume  {id} -> {ok}: an interrupted download too, when
 //       Chrome can resume it.
-//   nn_downloads_keep    {id} -> {ok}: keeps a download Chrome held as
-//       dangerous or insecure (the "Keep" of Chrome's warning).
-//   nn_downloads_remove  {id} -> {ok}: forgets a finished or failed download
-//       (Chrome's history entry; the file stays).
 //   Each control replies {error: "no such download"} for an unknown id.
 //
 // Download, the JS `Download` (packages/nncore/src/module.ts) without profile:
@@ -58,8 +54,6 @@ NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_cancel);
 NN_ENGINE_CALL(nn_downloads_pause);
 NN_ENGINE_CALL(nn_downloads_resume);
-NN_ENGINE_CALL(nn_downloads_keep);
-NN_ENGINE_CALL(nn_downloads_remove);
 
 namespace bay {
 
