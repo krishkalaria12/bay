@@ -62,23 +62,6 @@ std::string Utf8(const base::FilePath& path) {
   return path.AsUTF8Unsafe();
 }
 
-// Rust's string, released once copied.
-std::string Take(char* text) {
-  std::string out = text ? text : "";
-  bay_plugins_string_free(text);
-  return out;
-}
-
-std::string List() {
-  const base::FilePath root = Plugins::Root();
-  return Take(bay_plugins_list(root.empty() ? "" : Utf8(root).c_str()));
-}
-
-bool Remove(const std::string& id) {
-  const base::FilePath root = Plugins::Root();
-  return !root.empty() && bay_plugins_remove(Utf8(root).c_str(), id.c_str());
-}
-
 // The directives bay-plugins' policy uses (network keeps its own parser
 // private).
 network::mojom::CSPDirectiveName Directive(std::string_view name) {
@@ -173,13 +156,6 @@ void Fetch(const base::ListValue& args, Plugins::Response response) {
 
 }  // namespace
 
-base::ListValue Plugins::SupportedMethods() {
-  base::ListValue methods;
-  for (const char* method : {"list", "install", "remove", "reveal", "fetch"})
-    methods.Append(std::string("BayPlugins.") + method);
-  return methods;
-}
-
 base::FilePath Plugins::Root() {
   base::FilePath dir;
   return base::PathService::Get(chrome::DIR_USER_DATA, &dir)
@@ -193,43 +169,10 @@ bool Plugins::Dispatch(const std::string& module,
                        Response& response) {
   if (module != "BayPlugins")
     return false;
-  auto answer = [](Response response, base::Value value) {
-    std::move(response).Run(Success(std::move(value)));
-  };
-  const auto disk =
-      base::TaskTraits{base::MayBlock(), base::TaskPriority::USER_VISIBLE};
-  if (method == "list") {
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk, base::BindOnce([] { return base::Value(List()); }),
-        base::BindOnce(answer, std::move(response)));
-    return true;
-  }
-  if (method == "fetch") {
-    Fetch(args, std::move(response));
-    return true;
-  }
-  if (method == "remove") {
-    if (args.size() != 1 || !args[0].is_string()) {
-      std::move(response).Run(
-          Failure("invalid_args", "A plugin id is required"));
-      return true;
-    }
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce([](std::string id) { return base::Value(Remove(id)); },
-                       args[0].GetString()),
-        base::BindOnce(answer, std::move(response)));
-    return true;
-  }
-  return false;
-}
-
-std::string Plugins::Install(const base::FilePath& source) {
-  const base::FilePath root = Root();
-  if (root.empty())
-    return Success(base::Value(R"({"ok":false,"error":"No plugins folder"})"));
-  return Success(base::Value(
-      Take(bay_plugins_install(Utf8(root).c_str(), Utf8(source).c_str()))));
+  if (method != "fetch")
+    return false;
+  Fetch(args, std::move(response));
+  return true;
 }
 
 BayPluginUIConfig::BayPluginUIConfig()

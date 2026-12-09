@@ -15,24 +15,18 @@
 #include "base/path_service.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
-#include "base/time/time.h"
 #include "bay/core/nn_page_channel.h"
-#include "chrome/browser/bay/webui/bay_switches.h"
 #include "chrome/browser/bay/webui/content_blocker.h"
 #include "chrome/browser/bay/webui/auto_picture_in_picture.h"
 #include "chrome/browser/bay/webui/context_search.h"
-#include "chrome/browser/bay/webui/dev_window.h"
 #include "chrome/browser/bay/webui/display_media_picker.h"
-#include "chrome/browser/bay/webui/download_controls.h"
 #include "chrome/browser/bay/webui/external_app_prompts.h"
 #include "chrome/browser/bay/webui/host_session.h"
-#include "chrome/browser/bay/webui/icon_fetch.h"
 #include "chrome/browser/bay/webui/permission_prompts.h"
 #include "chrome/browser/bay/webui/profile_data.h"
 #include "chrome/browser/bay/webui/system_state.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
 #include "chrome/browser/bay/webui/tab_strip_mirror.h"
-#include "chrome/browser/bay/webui/tracing_session.h"
 #include "chrome/browser/bay/webui/window_registry.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h"
@@ -47,7 +41,6 @@
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
-#include "components/version_info/version_info.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -55,8 +48,6 @@
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
-#include "url/gurl.h"
-#include "url/origin.h"
 
 namespace bay {
 namespace {
@@ -73,12 +64,7 @@ enum class Shape {
   kDomainResult,
   kObject,
   kVoid,
-  kBoolean,
   kList,
-  kDictionary,
-  kDated,
-  kZoom,
-  kTasks,
 };
 struct Method {
   const char* facade;
@@ -89,77 +75,17 @@ struct Method {
   bool profile = true;
 };
 constexpr Method kMethods[] = {
-    {"listPasswords", "nn_passwords_list", Shape::kDated, "passwords"},
-    {"unlockPasswords", "nn_passwords_unlock"},
-    {"getPassword",
-     "nn_passwords_reveal",
-     Shape::kDomainResult,
-     nullptr,
-     {{"origin"}, {"username"}}},
-    {"savePassword",
-     "nn_passwords_add",
-     Shape::kDomainResult,
-     nullptr,
-     {{"origin"}, {"username"}, {"password"}}},
-    {"updatePassword",
-     "nn_passwords_update",
-     Shape::kDomainResult,
-     nullptr,
-     {{"origin"},
-      {"username"},
-      {"newUsername", ArgumentType::kString, true},
-      {"newPassword", ArgumentType::kString, true}}},
-    {"deletePassword",
-     "nn_passwords_remove",
-     Shape::kDomainResult,
-     nullptr,
-     {{"origin"}, {"username"}}},
-    {"getNeverSavePasswordOrigins", "nn_passwords_exceptions"},
-    {"allowSavingPasswords",
-     "nn_passwords_allow",
-     Shape::kDomainResult,
-     nullptr,
-     {{"origin"}}},
-    {"listAddresses", "nn_autofill_addresses", Shape::kDated, "addresses"},
     {"saveAddress",
      "nn_autofill_save_address",
      Shape::kDomainResult,
      nullptr,
      {{"address", ArgumentType::kDictionary}}},
-    {"listCards", "nn_autofill_cards", Shape::kDated, "cards"},
     {"saveCard",
      "nn_autofill_save_card",
      Shape::kDomainResult,
      nullptr,
      {{"card", ArgumentType::kDictionary},
       {"number", ArgumentType::kString, true}}},
-    {"deleteAutofillEntry",
-     "nn_autofill_remove",
-     Shape::kDomainResult,
-     nullptr,
-     {{"id"}}},
-    {"revealCardNumber",
-     "nn_autofill_card_number",
-     Shape::kDomainResult,
-     nullptr,
-     {{"id"}}},
-    {"setSiteSetting",
-     "nn_site_settings_set",
-     Shape::kVoid,
-     nullptr,
-     {{"origin"}, {"type"}, {"value"}}},
-    {"getSiteSettings",
-     "nn_site_settings_get",
-     Shape::kDictionary,
-     "settings",
-     {{"origin"}}},
-    {"getSiteSettingsOrigins", "nn_site_settings_origins", Shape::kList,
-     "origins"},
-    {"resetSiteSettings",
-     "nn_site_settings_reset",
-     Shape::kVoid,
-     nullptr,
-     {{"origin"}}},
     {"clearSiteData",
      "nn_site_data_clear",
      Shape::kObject,
@@ -171,27 +97,12 @@ constexpr Method kMethods[] = {
      nullptr,
      {{"types", ArgumentType::kStringList},
       {"since", ArgumentType::kNumber, true}}},
-    {"getZoomLevels", "nn_zoom_list", Shape::kZoom, "levels"},
     {"setZoom",
      "nn_zoom_set",
      Shape::kVoid,
      nullptr,
      {{"host"}, {"level", ArgumentType::kNumber}}},
-    {"getExternalAppAllowances", "nn_external_apps_allowances", Shape::kList,
-     "allowances"},
-    {"removeExternalAppAllowance",
-     "nn_external_apps_remove",
-     Shape::kVoid,
-     nullptr,
-     {{"origin"}, {"scheme"}}},
     {"components", "nn_components_list", Shape::kList, "components", {}, false},
-    {"listTasks", "nn_tasks_list", Shape::kTasks, "tasks", {}, false},
-    {"killTask",
-     "nn_tasks_kill",
-     Shape::kBoolean,
-     "ok",
-     {{"id", ArgumentType::kNumber}},
-     false},
 };
 
 const base::Value* At(const base::ListValue& args, size_t index) {
@@ -258,11 +169,6 @@ bool Matches(const base::Value& value, ArgumentType type) {
       return true;
   }
 }
-std::string LoginOrigin(const std::string& text) {
-  const GURL url(text);
-  return url.SchemeIsHTTPOrHTTPS() ? url::Origin::Create(url).Serialize()
-                                   : text;
-}
 void AdaptResult(const Method* method,
                  Response response,
                  const std::string& envelope) {
@@ -274,7 +180,7 @@ void AdaptResult(const Method* method,
     std::move(response).Run(envelope);
     return;
   }
-  auto result = Result(envelope, response, method->shape == Shape::kDated);
+  auto result = Result(envelope, response);
   if (!result)
     return;
   if (method->shape == Shape::kVoid) {
@@ -286,148 +192,12 @@ void AdaptResult(const Method* method,
     return;
   }
   const auto* field = result->Find(method->field);
-  const bool valid =
-      field &&
-      ((method->shape == Shape::kBoolean && field->is_bool()) ||
-       ((method->shape == Shape::kList || method->shape == Shape::kDated ||
-         method->shape == Shape::kTasks) &&
-        field->is_list()) ||
-       ((method->shape == Shape::kDictionary ||
-         method->shape == Shape::kZoom) &&
-        field->is_dict()));
-  if (!valid) {
+  if (!field || !field->is_list()) {
     std::move(response).Run(
         Failure("invalid_result", "Unexpected NN engine result shape"));
     return;
   }
-  if (method->shape == Shape::kDated) {
-    base::ListValue entries;
-    for (const auto& item : field->GetList()) {
-      if (!item.is_dict()) {
-        std::move(response).Run(
-            Failure("invalid_result", "Unexpected saved entry"));
-        return;
-      }
-      // These stores do not expose timestamps through the NN API. Zero has
-      // the same "unknown" meaning as the existing Mac adapter.
-      entries.Append(
-          item.GetDict().Clone().Set("created", 0).Set("modified", 0));
-    }
-    std::move(response).Run(Success(
-        base::Value(base::DictValue().Set(method->field, std::move(entries)))));
-  } else if (method->shape == Shape::kTasks) {
-    base::ListValue tasks;
-    for (const auto& item : field->GetList()) {
-      if (!item.is_dict()) {
-        std::move(response).Run(
-            Failure("invalid_result", "Unexpected process task"));
-        return;
-      }
-      auto task = item.GetDict().Clone();
-      base::ListValue browser_ids;
-      if (const auto* tab_ids = task.FindList("tabIds")) {
-        for (const auto& id : *tab_ids)
-          if (id.is_int() && id.GetInt() > 0)
-            browser_ids.Append(id.GetInt());
-      }
-      // Desktop browser ids are Chrome's SessionTabHelper ids.
-      task.Set("browserIds", std::move(browser_ids));
-      tasks.Append(std::move(task));
-    }
-    std::move(response).Run(Success(base::Value(std::move(tasks))));
-  } else if (method->shape == Shape::kZoom) {
-    base::DictValue factors;
-    for (const auto entry : field->GetDict()) {
-      const auto level = entry.second.GetIfDouble();
-      const double factor = level ? std::pow(1.2, *level) : 0;
-      if (!std::isfinite(factor) || factor <= 0) {
-        std::move(response).Run(
-            Failure("invalid_result", "Unexpected zoom level"));
-        return;
-      }
-      factors.Set(entry.first, std::round(factor * 100) / 100);
-    }
-    std::move(response).Run(Success(base::Value(std::move(factors))));
-  } else {
-    std::move(response).Run(Success(field->Clone()));
-  }
-}
-
-void ReadAutofillSettings(EngineInvoker engine,
-                          std::string profile,
-                          Response response) {
-  engine.Run(
-      "nn_prefs_get", profile,
-      base::DictValue().Set("name", "autofill.profile_enabled"),
-      base::BindOnce(
-          [](EngineInvoker engine, std::string profile, Response response,
-             const std::string& envelope) {
-            auto result = Result(envelope, response);
-            if (!result)
-              return;
-            const auto addresses = result->FindBool("value");
-            if (!addresses) {
-              std::move(response).Run(
-                  Failure("invalid_result", "Invalid autofill preference"));
-              return;
-            }
-            engine.Run(
-                "nn_prefs_get", profile,
-                base::DictValue().Set("name", "autofill.credit_card_enabled"),
-                base::BindOnce(
-                    [](bool addresses, Response response,
-                       const std::string& envelope) {
-                      auto result = Result(envelope, response);
-                      if (!result)
-                        return;
-                      const auto cards = result->FindBool("value");
-                      std::move(response).Run(
-                          cards ? Success(base::Value(
-                                      base::DictValue()
-                                          .Set("addresses", addresses)
-                                          .Set("cards", *cards)))
-                                : Failure("invalid_result",
-                                          "Invalid autofill preference"));
-                    },
-                    *addresses, std::move(response)));
-          },
-          engine, profile, std::move(response)));
-}
-void WriteAutofillSettings(EngineInvoker engine,
-                           std::string profile,
-                           std::optional<bool> addresses,
-                           std::optional<bool> cards,
-                           Response response) {
-  if (!addresses && !cards) {
-    std::move(response).Run(Success());
-    return;
-  }
-  const char* name =
-      addresses ? "autofill.profile_enabled" : "autofill.credit_card_enabled";
-  const bool value = addresses ? *addresses : *cards;
-  engine.Run(
-      "nn_prefs_set", profile,
-      base::DictValue().Set("name", name).Set("value", value),
-      base::BindOnce(
-          [](EngineInvoker engine, std::string profile, bool wrote_addresses,
-             std::optional<bool> cards, Response response,
-             const std::string& envelope) {
-            auto result = Result(envelope, response);
-            if (!result)
-              return;
-            if (!result->FindBool("ok").value_or(false)) {
-              std::move(response).Run(
-                  Failure("operation_failed",
-                          "Chrome refused the autofill preference"));
-              return;
-            }
-            if (wrote_addresses && cards)
-              WriteAutofillSettings(engine, profile, std::nullopt, cards,
-                                    std::move(response));
-            else
-              std::move(response).Run(Success());
-          },
-          engine, profile, addresses.has_value(), cards, std::move(response)));
+  std::move(response).Run(Success(field->Clone()));
 }
 
 TabSharingInfoBarDelegate* SharingDelegate(content::WebContents* target,
@@ -576,9 +346,7 @@ class EngineServices::PasswordExportPicker final
 
 EngineServices::EngineServices(HostContext context, EngineInvoker engine)
     : context_(std::move(context)), engine_(std::move(engine)) {}
-EngineServices::~EngineServices() {
-  TracingSession::Get().OwnerGone(this);
-}
+EngineServices::~EngineServices() = default;
 void EngineServices::PasswordExportPickerFinished() {
   password_export_picker_.reset();
 }
@@ -588,36 +356,6 @@ void EngineServices::TrackTab(content::WebContents* contents) {
                : nullptr;
   if (client && !FocusedAutofillField::FromWebContents(contents))
     FocusedAutofillField::CreateForWebContents(contents, client);
-}
-base::ListValue EngineServices::SupportedMethods() const {
-  base::ListValue methods;
-  for (const auto& method : kMethods)
-    methods.Append(std::string("BayCEF.") + method.facade);
-  for (const char* method : {"getPasswordAutofill", "setPasswordAutofill",
-                             "getAutofillSettings", "setAutofillSettings",
-                             "exportPasswords",     "setBoosts",
-                             "listDownloads",       "pauseDownload",
-                             "resumeDownload",      "cancelDownload",
-                             "deleteProfileData",   "releaseProfile",
-                             "displayMediaSources", "setDisplayMediaPicker",
-                             "tabStrips",           "tabStripCommand",
-                             "devWindow",           "devWindowNumber",
-                             "chromeWindows",       "beginTracing",
-                             "endTracing",          "isTracing",
-                             "setAutoPictureInPicture",
-                             "setSearchEngineName", "fetchFavicon",
-                             "removeLegacyFavicons", "systemState",
-                             "getContentBlocker", "setContentBlockerEnabled",
-                             "setFilterListEnabled", "isContentBlockerAllowed",
-                             "setContentBlockerAllowed", "addFilterList",
-                             "removeFilterList",    "getUserFilters",
-                             "setUserFilters",      "checkSwitches",
-                             "setBlockedPageAllowed",
-                             "resolvePermission",   "resolveExternalApp"})
-    methods.Append(std::string("BayCEF.") + method);
-  methods.Append("BayChromeUI.changeCaptureSource");
-  methods.Append("BayChromeUI.showAutofillSuggestions");
-  return methods;
 }
 // static
 bool EngineServices::DispatchContentBlocker(const std::string& method,
@@ -734,37 +472,8 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
     std::move(response).Run(
         Failure("invalid_args", "Invalid engine facade arguments"));
   };
-  if (module == "BayCEF" &&
-      DevWindow::Dispatch(context_, method, args, response))
-    return true;
   if (module == "BayCEF" && DispatchContentBlocker(method, args, response))
     return true;
-  if (module == "BayCEF" && method == "checkSwitches") {
-    // Remote kill switches: what in Bay's signed feed applies to this release
-    // (bay-switches, packages/rust/bay-switches; the Mac's NNCoreSwitches.mm).
-    const auto* feed = At(args, 0);
-    const auto* signature = At(args, 1);
-    const auto* last_issued = At(args, 2);
-    if (!feed || !feed->is_string() || !signature || !signature->is_string() ||
-        !last_issued || (!last_issued->is_double() && !last_issued->is_int())) {
-      invalid();
-      return true;
-    }
-#if BUILDFLAG(IS_WIN)
-    constexpr char kPlatform[] = "windows";
-#else
-    constexpr char kPlatform[] = "linux";
-#endif
-    const std::string version(version_info::GetVersionNumber());
-    char* result = bay_switches_check(
-        feed->GetString().c_str(), signature->GetString().c_str(), kPlatform,
-        version.c_str(), base::Time::Now().InSecondsFSinceUnixEpoch(),
-        static_cast<int64_t>(last_issued->GetDouble()));
-    std::string text = result ? result : R"({"ok":false,"error":"format"})";
-    bay_switches_string_free(result);
-    std::move(response).Run(Success(base::Value(std::move(text))));
-    return true;
-  }
   if (module == "BayCEF" && method == "systemState") {
     std::move(response).Run(
         Success(base::Value(SystemState::Get().Snapshot())));
@@ -787,26 +496,6 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
       return true;
     }
     ContextSearch::SetEngineName(*name);
-    std::move(response).Run(Success());
-    return true;
-  }
-  if (module == "BayCEF" && method == "fetchFavicon") {
-    const auto* url = Text(args, 0);
-    const auto* profile = Text(args, 1);
-    if (!url || !profile) {
-      invalid();
-      return true;
-    }
-    FetchIcon(*url, *profile,
-              base::BindOnce(
-                  [](Response response, base::Value image) {
-                    std::move(response).Run(Success(std::move(image)));
-                  },
-                  std::move(response)));
-    return true;
-  }
-  // The folder macOS's older builds kept icons in never existed on this host.
-  if (module == "BayCEF" && method == "removeLegacyFavicons") {
     std::move(response).Run(Success());
     return true;
   }
@@ -834,39 +523,6 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
     ExternalAppPrompts::Resolve(*id, open->GetBool(),
                                 remember && remember->GetBool());
     std::move(response).Run(Success());
-    return true;
-  }
-  if (module == "BayCEF" &&
-      (method == "beginTracing" || method == "isTracing")) {
-    if (!args.empty()) {
-      invalid();
-      return true;
-    }
-    if (method == "isTracing")
-      std::move(response).Run(
-          Success(base::Value(TracingSession::Get().IsTracing())));
-    else
-      TracingSession::Get().Begin(
-          this, base::BindOnce(
-                    [](Response response, bool started) {
-                      std::move(response).Run(Success(base::Value(started)));
-                    },
-                    std::move(response)));
-    return true;
-  }
-  if (module == "BayCEF" && method == "endTracing") {
-    if (args.size() != 1 || !args[0].is_bool()) {
-      invalid();
-      return true;
-    }
-    TracingSession::Get().End(
-        this, args[0].GetBool(),
-        base::BindOnce(
-            [](Response response, std::optional<base::FilePath> path) {
-              std::move(response).Run(Success(
-                  path ? base::Value(path->AsUTF8Unsafe()) : base::Value()));
-            },
-            std::move(response)));
     return true;
   }
   if (module == "BayCEF" &&
@@ -985,86 +641,13 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
         context_.window()->GetWindow()->GetNativeWindow());
     return true;
   }
-  if (method == "listDownloads") {
-    // Download events reach the coordinator only, so a window has nothing to
-    // catch up on.
-    if (context_.is_window()) {
-      std::move(response).Run(Success(base::Value(base::ListValue())));
-      return true;
-    }
-    DownloadControls::Get().List(engine_, std::move(response));
-    return true;
-  }
-  if (method == "deleteProfileData" || method == "releaseProfile") {
+  if (method == "deleteProfileData") {
     const auto* profile = Text(args, 0);
     if (!profile) {
       invalid();
       return true;
     }
-    // Nothing on this host holds a profile the app has finished with: Chrome
-    // unloads one once its last Browser closes, and a private window's goes
-    // with its window (WindowRegistry).
-    if (method == "releaseProfile")
-      std::move(response).Run(Success());
-    else
-      ProfileData::Delete(engine_, *profile, std::move(response));
-    return true;
-  }
-  if (method == "pauseDownload" || method == "resumeDownload" ||
-      method == "cancelDownload") {
-    const auto* id = Text(args, 0);
-    if (!id) {
-      invalid();
-      return true;
-    }
-    std::string command = "cancel";
-    if (method == "pauseDownload")
-      command = "pause";
-    else if (method == "resumeDownload")
-      command = "resume";
-    DownloadControls::Get().Command(engine_, command, *id, std::move(response));
-    return true;
-  }
-  if (method == "getPasswordAutofill" || method == "setPasswordAutofill" ||
-      method == "getAutofillSettings" || method == "setAutofillSettings") {
-    const auto* profile = Text(args, 0);
-    if (!profile) {
-      invalid();
-      return true;
-    }
-    if (method == "getAutofillSettings") {
-      ReadAutofillSettings(engine_, *profile, std::move(response));
-    } else if (method == "setAutofillSettings") {
-      const auto* addresses = At(args, 1);
-      const auto* cards = At(args, 2);
-      if (!addresses || !cards ||
-          (!addresses->is_none() && !addresses->is_bool()) ||
-          (!cards->is_none() && !cards->is_bool())) {
-        invalid();
-        return true;
-      }
-      WriteAutofillSettings(engine_, *profile, addresses->GetIfBool(),
-                            cards->GetIfBool(), std::move(response));
-    } else {
-      base::DictValue values;
-      values.Set("name", "credentials_enable_service");
-      const bool set = method == "setPasswordAutofill";
-      if (set) {
-        const auto* enabled = At(args, 1);
-        if (!enabled || !enabled->is_bool()) {
-          invalid();
-          return true;
-        }
-        values.Set("value", enabled->GetBool());
-      }
-      static constexpr Method get_pref = {"getPasswordAutofill", "nn_prefs_get",
-                                          Shape::kBoolean, "value"};
-      static constexpr Method set_pref = {"setPasswordAutofill", "nn_prefs_set",
-                                          Shape::kVoid};
-      const auto* spec = set ? &set_pref : &get_pref;
-      engine_.Run(spec->engine, *profile, std::move(values),
-                  base::BindOnce(&AdaptResult, spec, std::move(response)));
-    }
+    ProfileData::Delete(engine_, *profile, std::move(response));
     return true;
   }
   for (const auto& spec : kMethods) {
@@ -1110,17 +693,6 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
       }
       values.Set("host", base::ToLowerASCII(*values.FindString("host")));
       values.Set("level", std::log(factor) / std::log(1.2));
-    }
-    if (method == "killTask") {
-      const double id = values.FindDouble("id").value_or(-1);
-      if (id < 0 || std::trunc(id) != id || id > 9007199254740991.0) {
-        invalid();
-        return true;
-      }
-    }
-    if (std::string_view(spec.engine).starts_with("nn_passwords_")) {
-      if (const auto* origin = values.FindString("origin"))
-        values.Set("origin", LoginOrigin(*origin));
     }
     engine_.Run(spec.engine, profile, std::move(values),
                 base::BindOnce(&AdaptResult, &spec, std::move(response)));

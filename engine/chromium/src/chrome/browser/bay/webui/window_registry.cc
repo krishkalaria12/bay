@@ -575,16 +575,6 @@ WindowRegistry::Result WindowRegistry::Close(const std::string& id) {
   browser->GetWindow()->Close();
   return Success();
 }
-WindowRegistry::Result WindowRegistry::Focus(const std::string& id) {
-  auto* browser = Find(id);
-  if (!browser)
-    return Failure("Unknown window id");
-  if (browser->GetWindow()->IsMinimized())
-    browser->GetWindow()->Restore();
-  browser->GetWindow()->Show();
-  browser->GetWindow()->Activate();
-  return Success();
-}
 WindowRegistry::Result WindowRegistry::SetTitle(const std::string& id,
                                                 const std::string& title) {
   auto* browser = Find(id);
@@ -595,39 +585,6 @@ WindowRegistry::Result WindowRegistry::SetTitle(const std::string& id,
     return Success();
   }
   return Failure("Window metadata is not ready");
-}
-WindowRegistry::Result WindowRegistry::SetFrame(const std::string& id,
-                                                const gfx::Rect& frame) {
-  auto* browser = Find(id);
-  if (!browser)
-    return Failure("Unknown window id");
-  if (frame.IsEmpty())
-    return Failure("Invalid window frame");
-  if (!GlobalWindowCoordinates())
-    return Failure("Global window coordinates are unavailable");
-  browser->GetWindow()->SetBounds(frame);
-  return Success();
-}
-WindowRegistry::Result WindowRegistry::Minimize(const std::string& id) {
-  auto* browser = Find(id);
-  if (!browser)
-    return Failure("Unknown window id");
-  browser->GetWindow()->Minimize();
-  return Success();
-}
-WindowRegistry::Result WindowRegistry::ToggleMaximize(const std::string& id) {
-  auto* browser = Find(id);
-  if (!browser)
-    return Failure("Unknown window id");
-  auto* window = browser->GetWindow();
-  // The caption's maximize button has no meaning while a page is full screen.
-  if (window->IsFullscreen())
-    return Success();
-  if (window->IsMaximized())
-    window->Restore();
-  else
-    window->Maximize();
-  return Success();
 }
 WindowRegistry::Result WindowRegistry::SetCaption(const std::string& id,
                                                   const base::Value* caption) {
@@ -684,18 +641,6 @@ base::DictValue WindowRegistry::StateValue(
                 base::ListValue().Append(size->width()).Append(size->height()));
   }
   return state;
-}
-std::optional<base::DictValue> WindowRegistry::State(
-    const std::string& id) const {
-  auto* browser = Find(id);
-  return browser ? std::make_optional(StateValue(browser)) : std::nullopt;
-}
-std::optional<gfx::Rect> WindowRegistry::Frame(const std::string& id) const {
-  if (!GlobalWindowCoordinates())
-    return std::nullopt;
-  auto* browser = Find(id);
-  return browser ? std::make_optional(browser->GetWindow()->GetBounds())
-                 : std::nullopt;
 }
 
 void WindowRegistry::PublishHostInfo() {

@@ -1,7 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/webui/app_services_linux.h"
 
-#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -38,12 +37,6 @@ class AppServicesLinuxTest
     ON_CALL(window_, GetProfile()).WillByDefault(testing::Return(profile()));
     ON_CALL(window_, GetWeakPtr())
         .WillByDefault(testing::Return(window_weak_factory_.GetWeakPtr()));
-    for (const char* key :
-         {"BAY_BACKGROUND", "BAY_CALENDAR_FIXTURE", "BAY_LIVE_MOCK",
-          "BAY_ONBOARDING", "BAY_WHATS_NEW", "BAY_TELEMETRY_DEV_SEND",
-          "BAY_PERF_PROBE", "BAY_DATA_DIR"})
-      environment_[key] = std::string("fixture:") + key;
-    environment_["SECRET"] = "must not be read";
     app_ = std::make_unique<AppServicesLinux>(Context(), "en-IN", Operations());
   }
   void TearDown() override {
@@ -64,13 +57,6 @@ class AppServicesLinuxTest
               content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
           ++collections_;
           system_reply_ = std::move(reply);
-        });
-    operations.read_environment = base::BindLambdaForTesting(
-        [this](const char* key) -> std::optional<std::string> {
-          environment_reads_.emplace_back(key);
-          auto it = environment_.find(key);
-          return it == environment_.end() ? std::nullopt
-                                          : std::make_optional(it->second);
         });
     operations.open_external_url =
         base::BindLambdaForTesting([this](const GURL& url) {
@@ -128,24 +114,22 @@ class AppServicesLinuxTest
   base::WeakPtrFactory<BrowserWindowInterface> window_weak_factory_{&window_};
   std::unique_ptr<AppServicesLinux> app_;
   AppServicesLinux::SystemInfoReply system_reply_;
-  std::map<std::string, std::string> environment_;
-  std::vector<std::string> environment_reads_;
   std::vector<GURL> opened_;
   base::RepeatingClosure on_open_;
   int collections_ = 0;
 };
 
 TEST_P(AppServicesLinuxTest,
-       AdvertisesOnlyFourMethodsAndPreservesUnhandledCalls) {
+       AdvertisesOnlyThreeMethodsAndPreservesUnhandledCalls) {
   auto methods = AppServicesLinux::SupportedMethods();
-  EXPECT_EQ(methods.size(), 4u);
-  for (const char* method : {"BayApp.systemInfo", "BayApp.launchEnvironment",
-                             "BayApp.openExternalURL", "BayApp.updaterState"})
+  EXPECT_EQ(methods.size(), 3u);
+  for (const char* method : {"BayApp.systemInfo", "BayApp.openExternalURL",
+                             "BayApp.updaterState"})
     EXPECT_TRUE(methods.contains(method));
   base::test::TestFuture<const std::string&> result;
   auto callback = result.GetCallback();
   for (const char* method :
-       {"environment", "checkForUpdates", "installPendingUpdate",
+       {"launchEnvironment", "checkForUpdates", "installPendingUpdate",
         "setAutomaticUpdateChecks", "setAutomaticUpdateDownloads"}) {
     EXPECT_FALSE(methods.contains(std::string("BayApp.") + method));
     EXPECT_FALSE(app_->Dispatch("BayApp", method, {}, callback));
@@ -158,8 +142,7 @@ TEST_P(AppServicesLinuxTest,
 TEST_P(AppServicesLinuxTest, ReadinessWaitsForCompleteSnapshotAndCollectsOnce) {
   EXPECT_FALSE(app_->ready());
   EXPECT_TRUE(app_->snapshots().empty());
-  for (const char* method :
-       {"systemInfo", "launchEnvironment", "updaterState", "openExternalURL"})
+  for (const char* method : {"systemInfo", "updaterState", "openExternalURL"})
     ExpectError(Invoke(method), "initialization_failed");
   base::test::TestFuture<void> first, second, again;
   app_->Prepare(first.GetCallback());
@@ -183,6 +166,7 @@ TEST_P(AppServicesLinuxTest, SnapshotMatchesFacadeAndReturnsIndependentClones) {
   Prepare();
   auto snapshots = app_->snapshots();
   EXPECT_FALSE(snapshots.contains("BayApp"));
+  EXPECT_FALSE(snapshots.contains("environment"));
   const auto* system = snapshots.FindDict("systemInfo");
   ASSERT_TRUE(system);
   auto expected = CollectedInfo();
@@ -219,83 +203,18 @@ TEST_P(AppServicesLinuxTest, UpdaterIsExplicitlyManagedByThePackageManager) {
   EXPECT_EQ(*snapshots.FindDict("updaterState"), expected);
 }
 
-TEST_P(AppServicesLinuxTest,
-       EnvironmentIsDebugAllowlistedAndNeverReadAtDispatch) {
-  Prepare();
-  auto snapshots = app_->snapshots();
-  const auto* environment = snapshots.FindDict("environment");
-  ASSERT_TRUE(environment);
-#if DCHECK_IS_ON()
-  const std::vector<std::string> allowed = {
-      "BAY_BACKGROUND", "BAY_CALENDAR_FIXTURE", "BAY_LIVE_MOCK",
-      "BAY_ONBOARDING", "BAY_WHATS_NEW",        "BAY_TELEMETRY_DEV_SEND",
-      "BAY_PERF_PROBE", "BAY_DATA_DIR"};
-  EXPECT_EQ(environment_reads_, allowed);
-  EXPECT_EQ(environment->size(), allowed.size());
-  for (const auto& key : allowed) {
-    ASSERT_TRUE(environment->FindString(key));
-    EXPECT_EQ(*environment->FindString(key), "fixture:" + key);
-  }
-#else
-  EXPECT_TRUE(environment_reads_.empty());
-  EXPECT_TRUE(environment->empty());
-#endif
-  const auto reads = environment_reads_;
-  environment_["BAY_BACKGROUND"] = "changed after prepare";
-  for (const auto& [key, value] : environment_) {
-    auto result = Result("launchEnvironment", base::ListValue().Append(key));
-    const auto* actual = result.Find("value");
-    ASSERT_TRUE(actual);
-    const auto* captured = environment->Find(key);
-    if (captured)
-      EXPECT_EQ(*actual, *captured);
-    else
-      EXPECT_TRUE(actual->is_none());
-  }
-  for (const char* key : {"", "PATH", "HOME", "BAY_UNLISTED", "unknown"})
-    EXPECT_EQ(Invoke("launchEnvironment", base::ListValue().Append(key)),
-              R"({"value":null})");
-  EXPECT_EQ(environment_reads_, reads);
-}
-
-TEST_P(AppServicesLinuxTest, MissingAndInvalidEnvironmentValuesAreOmitted) {
-  environment_.erase("BAY_BACKGROUND");
-  environment_["BAY_DATA_DIR"] = std::string("\xff", 1);
-  environment_["BAY_ONBOARDING"] = "";
-  Prepare();
-  auto snapshots = app_->snapshots();
-  const auto* environment = snapshots.FindDict("environment");
-  ASSERT_TRUE(environment);
-  EXPECT_FALSE(environment->contains("BAY_BACKGROUND"));
-  EXPECT_FALSE(environment->contains("BAY_DATA_DIR"));
-  EXPECT_EQ(
-      Invoke("launchEnvironment", base::ListValue().Append("BAY_BACKGROUND")),
-      R"({"value":null})");
-#if DCHECK_IS_ON()
-  EXPECT_EQ(
-      Invoke("launchEnvironment", base::ListValue().Append("BAY_ONBOARDING")),
-      R"({"value":""})");
-#else
-  EXPECT_EQ(
-      Invoke("launchEnvironment", base::ListValue().Append("BAY_ONBOARDING")),
-      R"({"value":null})");
-#endif
-}
-
 TEST_P(AppServicesLinuxTest, RejectsInvalidTypesNulUtf8AndArityWithoutEffects) {
   Prepare();
-  for (const char* method : {"launchEnvironment", "openExternalURL"}) {
-    for (const char* json : {"[]", "[null]", "[false]", "[1]", "[{}]", "[[]]",
-                             "[\"https://example.test\", 1]"}) {
-      auto args = base::JSONReader::ReadList(json, base::JSON_PARSE_RFC);
-      ASSERT_TRUE(args);
-      ExpectError(Invoke(method, std::move(*args)), "invalid_args");
-    }
-    for (const auto& text : {std::string("https://example.test/\0evil", 26),
-                             std::string("https://example.test/\xff", 22)})
-      ExpectError(Invoke(method, base::ListValue().Append(text)),
-                  "invalid_args");
+  for (const char* json : {"[]", "[null]", "[false]", "[1]", "[{}]", "[[]]",
+                           "[\"https://example.test\", 1]"}) {
+    auto args = base::JSONReader::ReadList(json, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(args);
+    ExpectError(Invoke("openExternalURL", std::move(*args)), "invalid_args");
   }
+  for (const auto& text : {std::string("https://example.test/\0evil", 26),
+                           std::string("https://example.test/\xff", 22)})
+    ExpectError(Invoke("openExternalURL", base::ListValue().Append(text)),
+                "invalid_args");
   for (const char* method : {"systemInfo", "updaterState"})
     ExpectError(Invoke(method, base::ListValue().Append(1)), "invalid_args");
   EXPECT_TRUE(opened_.empty());
@@ -330,8 +249,7 @@ TEST_P(AppServicesLinuxTest, ExpiredProfileRejectsAllMethodsWithoutEffects) {
   app_ = std::make_unique<AppServicesLinux>(context, "en-IN", Operations());
   Prepare();
   other.reset();
-  for (const char* method :
-       {"systemInfo", "launchEnvironment", "updaterState", "openExternalURL"})
+  for (const char* method : {"systemInfo", "updaterState", "openExternalURL"})
     ExpectError(Invoke(method), "profile_unavailable");
   EXPECT_TRUE(opened_.empty());
 }

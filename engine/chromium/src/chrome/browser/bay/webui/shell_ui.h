@@ -7,7 +7,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
@@ -40,8 +39,8 @@ class ShellUI {
   ShellUI& operator=(const ShellUI&) = delete;
   // False leaves callback untouched. The only handled methods are
   // BayShell.prompt, BayShell.confirm, BayShell.showMenu, BayShell.pickFiles,
-  // BayShell.saveTextFile, BayShell.openTextFile, BayShell.fontFamilies and
-  // BaySystem.fileIcon, with normal native wire envelopes.
+  // BayShell.saveTextFile, BayShell.openTextFile and BaySystem.fileIcon, with
+  // normal native wire envelopes.
   bool Dispatch(const HostContext& context,
                 const std::string& module,
                 const std::string& method,
@@ -75,10 +74,6 @@ class ShellUI {
   // BaySharedFolders.pick: the folder the user picks is granted
   // (shared_folders.h). Answers {path, name}, or null when cancelled.
   void PickSharedFolder(const HostContext& context, Response callback);
-  // BayPlugins.install: the plugin folder the user picks is copied into
-  // Bay's plugins folder (plugins.h). Answers bay_plugins_install's JSON, or
-  // null when cancelled.
-  void PickPluginFolder(const HostContext& context, Response callback);
 
  private:
   void StartFilePicker(const HostContext& context,
@@ -103,7 +98,6 @@ class ShellUI {
   void ContextMenuFinished(uint64_t token);
   void FilePickerFinished(FilePicker* picker);
   void DialogFinished(uint64_t token, std::string response);
-  void FontsLoaded(base::ListValue fonts);
   void IconLoaded(uint64_t token, int pixels, const gfx::Image& image);
   void IconFinished(uint64_t token, std::optional<std::string> image);
 
@@ -114,8 +108,6 @@ class ShellUI {
   scoped_refptr<FilePicker> file_picker_;
   std::map<uint64_t, std::unique_ptr<PendingDialog>> dialogs_;
   std::map<uint64_t, std::unique_ptr<PendingIcon>> icons_;
-  // Everyone asking while the system's slow font list loads shares one answer.
-  std::vector<Response> font_requests_;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ShellUI> weak_factory_{this};
 };

@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <map>
 #include <string>
-#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -15,8 +14,8 @@
 #include "chrome/browser/bay/webui/host_context.h"
 
 namespace bay {
-// Document-owned UI-sequence service. Callers retain their profile, readiness
-// and contract-arity gates. Workers receive paths and callbacks, never
+// Document-owned UI-sequence service. Callers retain their profile and
+// contract-arity gates. Workers receive paths and callbacks, never
 // profiles.
 class ShellFiles {
  public:
@@ -39,9 +38,6 @@ class ShellFiles {
   ShellFiles& operator=(const ShellFiles&) = delete;
 
   static base::ListValue SupportedMethods();
-  void Prepare(base::OnceClosure ready);
-  bool ready() const { return ready_; }
-  base::Value downloads_folder() const { return downloads_folder_.Clone(); }
   // Unhandled methods leave callback untouched. Valid requests settle exactly
   // once, including owner teardown. Accepted external work may outlive owner.
   bool Dispatch(const std::string& module,
@@ -52,23 +48,17 @@ class ShellFiles {
  private:
   enum class ItemType { kUnavailable, kFile, kDirectory };
   static ItemType Classify(const base::FilePath& path);
-  void Prepared(base::Value downloads_folder);
   void Open(uint64_t request, base::FilePath path, ItemType type);
   void Reveal(uint64_t request, base::FilePath path, ItemType type);
   void CopyToClipboard(uint64_t request, base::FilePath path, bool exists);
   void Complete(uint64_t request, bool result);
-  void CompleteWithValue(uint64_t request, base::Value result);
   // Answers and forgets a pending request.
   void Settle(uint64_t request, std::string response);
 
   const HostContext context_;
   Operations operations_;
-  base::Value downloads_folder_;
-  bool preparing_ = false;
-  bool ready_ = false;
   uint64_t next_request_ = 0;
   std::map<uint64_t, Response> pending_;
-  std::vector<base::OnceClosure> ready_callbacks_;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ShellFiles> weak_factory_{this};
 };

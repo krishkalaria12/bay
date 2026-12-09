@@ -5,26 +5,12 @@
 #include <map>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/synchronization/lock.h"
-#include "base/time/time.h"
 #include "base/values.h"
 
 namespace bay {
-// UI-sequence, trusted OS drop state. Paths supplied by service arguments never
-// enter this record. The owning window consumes the latest record once.
-class LocalFileDrop {
- public:
-  void Record(std::vector<base::FilePath> files, base::TimeTicks now);
-  std::vector<base::FilePath> Take(base::TimeTicks now);
-
- private:
-  base::TimeTicks at_;
-  std::vector<base::FilePath> files_;
-};
-
 // Local files pinned to the sidebar (LocalFileBookmarks in LocalFiles.swift).
 // A path is only metadata: access comes from a grant, made when the user picks
 // a file or folder in a native dialog or drops one from the desktop. A path

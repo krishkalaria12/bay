@@ -28,9 +28,9 @@
 #include "chrome/browser/bay/webui/form_prompts.h"
 #include "chrome/browser/bay/webui/http_service.h"
 #include "chrome/browser/bay/webui/install_prompts.h"
-#include "chrome/browser/bay/webui/library_files.h"
 #include "chrome/browser/bay/webui/native_contracts.g.h"
 #include "chrome/browser/bay/webui/page_interaction_events.h"
+#include "chrome/browser/bay/webui/plugins.h"
 #include "chrome/browser/bay/webui/page_lifecycle_events.h"
 #include "chrome/browser/bay/webui/page_menu.h"
 #include "chrome/browser/bay/webui/page_message_events.h"
@@ -229,16 +229,12 @@ void HostSession::EngineEvent(void*, const char* topic, const char* json) {
       base::Value(base::DictValue()
                       .Set("topic", topic ? topic : "")
                       .Set("payload", normalized_json)));
-  // Downloads also keep the profile they're in, for their controls.
-  const std::string_view name(topic ? topic : "");
+  // Downloads also carry the profile they're in.
   const auto* profile = parsed->FindString("profile");
-  if (name == "downloads.changed") {
+  if (std::string_view(topic ? topic : "") == "downloads.changed") {
     if (const auto* download = parsed->FindDict("download"))
       EmitDownload(
           DownloadControls::Get().Adopt(*download, profile ? *profile : ""));
-  } else if (name == "downloads.removed") {
-    if (const auto* id = parsed->FindString("id"))
-      DownloadControls::Get().Forget(*id);
   }
 }
 
@@ -472,15 +468,10 @@ void HostSession::Invoke(const std::string& module,
     return;
   }
   if (DispatchDesktopModule(module, method, *args, response) ||
-      LibraryFiles::Dispatch(module, method, *args, response) ||
       browser_services_->DispatchBrowserModule(module, method, *args,
                                                response) ||
       engine_services_->DispatchEngineModule(module, method, *args, response))
     return;
-  if (module == "BayCEF" && method == "systemState") {
-    std::move(response).Run(Success(base::Value(SystemState::Get().Snapshot())));
-    return;
-  }
   if (module == "BayCEF" && method == "prepareTransfer") {
     const auto error = TabBroker::Get().PrepareTransfer(Text(*args, 0));
     std::move(response).Run(error ? Failure("transfer_failed", *error) : Success());
@@ -499,11 +490,6 @@ void HostSession::Invoke(const std::string& module,
     return;
   std::move(response).Run(Failure(
       "unsupported_method", module + "." + method + " is not implemented"));
-}
-bool HostSession::RecordFileDrop(std::vector<base::FilePath> files) {
-  if (!context_.profile() || !context_.is_window() || !context_.window())
-    return false;
-  return desktop_services().RecordFileDrop(std::move(files));
 }
 DesktopServices& HostSession::desktop_services() {
   if (!desktop_services_) {
@@ -551,6 +537,8 @@ bool HostSession::DispatchDesktopModule(const std::string& module,
     }
     return http_service_->Dispatch(module, method, args, response);
   }
+  if (Plugins::Dispatch(module, method, args, response))
+    return true;
   return DesktopServices::SupportsMethod(module, method) &&
          desktop_services().Dispatch(module, method, args, response);
 }
@@ -578,6 +566,8 @@ void HostSession::EngineInfo(size_t live_browsers, Response response) const {
           .Set("popupWindows", popups)
           .Set("chromeWindows", windows))));
 }
+// GPUI's engine_call (gpui_host.cc Engine): [name, profile, args JSON], answered
+// with the engine's raw JSON.
 void HostSession::InvokeWebEngine(const base::ListValue& args,
                                   Response callback) {
   if (!IsWebEngineCall(Text(args, 0))) {
@@ -607,7 +597,6 @@ void HostSession::InvokeWebEngine(const base::ListValue& args,
   }
   InvokeEngine(Text(args, 0), *profile, std::move(*arguments), true,
                std::move(callback));
-  return;
 }
 bool HostSession::DispatchWindowModule(const std::string& module,
                                        const std::string& method,
@@ -615,28 +604,6 @@ bool HostSession::DispatchWindowModule(const std::string& module,
                                        Response& callback) {
   if (module == "BayShell") {
     auto& windows = WindowRegistry::Get();
-    if (method == "windowIds") {
-      std::move(callback).Run(Success(base::Value(windows.Ids())));
-      return true;
-    }
-    if (method == "windowFrame") {
-      const auto frame = windows.Frame(Text(args, 0));
-      std::move(callback).Run(
-          Success(frame ? base::Value(base::ListValue()
-                                          .Append(frame->x())
-                                          .Append(frame->y())
-                                          .Append(frame->width())
-                                          .Append(frame->height()))
-                        : base::Value()));
-      return true;
-    }
-    if (method == "windowState") {
-      auto state = windows.State(Text(args, 0));
-      std::move(callback).Run(
-          state ? Success(base::Value(std::move(*state)))
-                : Failure("window_error", "Unknown window id"));
-      return true;
-    }
     std::optional<WindowRegistry::Result> result;
     if (method == "openWindow") {
       if (context_.is_window() && !context_.window()) {
@@ -665,14 +632,6 @@ bool HostSession::DispatchWindowModule(const std::string& module,
       result = windows.Open(context_, id, options->GetDict());
     } else if (method == "closeWindow")
       result = windows.Close(Text(args, 0));
-    else if (method == "focusWindow")
-      result = windows.Focus(Text(args, 0));
-    else if (method == "setWindowTitle")
-      result = windows.SetTitle(Text(args, 0), Text(args, 1));
-    else if (method == "minimizeWindow")
-      result = windows.Minimize(Text(args, 0));
-    else if (method == "toggleMaximizeWindow")
-      result = windows.ToggleMaximize(Text(args, 0));
     else if (method == "setWindowCaption")
       result = windows.SetCaption(Text(args, 0), At(args, 1));
     if (result) {

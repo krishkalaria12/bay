@@ -18,7 +18,6 @@
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/webui/host_context.h"
-#include "chrome/browser/bay/webui/plugins.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
 #include "chrome/browser/bay/webui/shell_menu_keys.h"
 #include "chrome/browser/bay/webui/local_files.h"
@@ -30,7 +29,6 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_thread.h"
-#include "content/public/browser/font_list_async.h"
 #include "net/base/filename_util.h"
 #include "skia/ext/image_operations.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -351,14 +349,6 @@ ShellFilePickerRequest SharedFolderRequest() {
   });
   return request;
 }
-ShellFilePickerRequest PluginFolderRequest() {
-  ShellFilePickerRequest request;
-  request.type = ui::SelectFileDialog::SELECT_FOLDER;
-  request.title = u"Choose a Plugin Folder";
-  request.cancelled = Success(std::nullopt);
-  request.disk_work = base::BindOnce(&Plugins::Install);
-  return request;
-}
 ShellFilePickerRequest OpenTextRequest(
     std::vector<base::FilePath::StringType> extensions) {
   ShellFilePickerRequest request;
@@ -609,9 +599,6 @@ ShellUI::~ShellUI() {
   auto icons = std::exchange(icons_, {});
   for (auto& [token, icon] : icons)
     std::move(icon->callback).Run(Success(std::nullopt));
-  auto fonts = std::exchange(font_requests_, {});
-  for (auto& request : fonts)
-    std::move(request).Run(ListResult({}));
 }
 
 void ShellUI::PickImportFile(const HostContext& context,
@@ -629,10 +616,6 @@ void ShellUI::PickLocalFileGrant(const HostContext& context,
 void ShellUI::PickSharedFolder(const HostContext& context,
                                Response callback) {
   StartFilePicker(context, SharedFolderRequest(), std::move(callback));
-}
-void ShellUI::PickPluginFolder(const HostContext& context,
-                               Response callback) {
-  StartFilePicker(context, PluginFolderRequest(), std::move(callback));
 }
 void ShellUI::StartFilePicker(const HostContext& context,
                               ShellFilePickerRequest request,
@@ -756,14 +739,6 @@ bool ShellUI::Dispatch(const HostContext& context,
                callback, MakeDialog<ConfirmDialog>(*options));
     return true;
   }
-  if (module == "BayShell" && method == "fontFamilies") {
-    font_requests_.push_back(std::move(callback));
-    if (font_requests_.size() == 1) {
-      content::GetFontListAsync(base::BindOnce(&ShellUI::FontsLoaded,
-                                               weak_factory_.GetWeakPtr()));
-    }
-    return true;
-  }
   if (module == "BaySystem" && method == "fileIcon") {
     auto request = ParseShellFileIconArgs(args);
     if (!request) {
@@ -883,14 +858,6 @@ void ShellUI::DialogFinished(uint64_t token, std::string response) {
   auto pending = std::move(found->second);
   dialogs_.erase(found);
   std::move(pending->callback).Run(response);
-}
-void ShellUI::FontsLoaded(base::ListValue fonts) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const std::string families = ListResult(FontFamiliesFromFontList(fonts));
-  // A response may delete this owner. No member access follows.
-  auto requests = std::exchange(font_requests_, {});
-  for (auto& request : requests)
-    std::move(request).Run(families);
 }
 void ShellUI::IconLoaded(uint64_t token, int pixels, const gfx::Image& image) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);

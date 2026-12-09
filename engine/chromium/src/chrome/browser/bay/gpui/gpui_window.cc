@@ -193,7 +193,6 @@ class InputView final : public views::Textfield {
             output_drag_op = ui::mojom::DragOperation::kNone;
             return;
           }
-          window->session_->RecordFileDrop(files);
           window->root_->EmitFileDrop(NNCORE_GPUI_FILE_DROP_SUBMIT,
                                       drop_event.location_f(), files);
           output_drag_op = ui::mojom::DragOperation::kCopy;

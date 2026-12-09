@@ -387,17 +387,6 @@ BrowserServices::BrowserServices(HostContext context,
       engine_(std::move(engine)),
       events_(std::move(events)) {}
 BrowserServices::~BrowserServices() = default;
-base::ListValue BrowserServices::Modules() const {
-  return base::ListValue().Append("BayExtensions").Append("BayChromeUI");
-}
-base::ListValue BrowserServices::SupportedMethods() const {
-  base::ListValue methods;
-  for (const char* name : kExtensionMethods)
-    methods.Append(std::string("BayExtensions.") + name);
-  for (const char* name : kChromeMethods)
-    methods.Append(std::string("BayChromeUI.") + name);
-  return methods;
-}
 void BrowserServices::FolderPickerFinished() {
   folder_picker_.reset();
 }

@@ -4,29 +4,19 @@
 
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include "base/functional/callback.h"
-#include "base/memory/scoped_refptr.h"
 #include "base/values.h"
 
 namespace bay {
 
-// The files behind Library, Easels and Capture on the desktop hosts. The page
-// decodes and normalizes images (Blink, in its renderer), so this only moves
-// PNG bytes: <user data>/Library Media holds what the user keeps, and its
-// cache folder the captures not saved yet, which go after a day.
+// Page captures on the desktop hosts. The page decodes and normalizes images
+// (Blink, in its renderer), so this only moves PNG bytes into the cache folder
+// of <user data>/Library Media, where captures not saved yet go after a day.
 class LibraryFiles {
  public:
-  using Response = base::OnceCallback<void(const std::string&)>;
   using StoredImage = base::OnceCallback<void(std::optional<base::DictValue>)>;
 
-  static base::ListValue SupportedMethods();
-  // False leaves callback untouched.
-  static bool Dispatch(const std::string& module,
-                       const std::string& method,
-                       const base::ListValue& args,
-                       Response& callback);
   // A page's picture (base64 PNG) in the cache: {path, width, height}.
   static void StoreCapture(std::string base64, StoredImage done);
 };

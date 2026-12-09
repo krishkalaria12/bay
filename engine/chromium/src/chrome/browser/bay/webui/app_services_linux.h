@@ -2,7 +2,6 @@
 #ifndef CHROME_BROWSER_BAY_WEBUI_APP_SERVICES_LINUX_H_
 #define CHROME_BROWSER_BAY_WEBUI_APP_SERVICES_LINUX_H_
 
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,9 +25,6 @@ class AppServicesLinux {
     // Starts on UI, replies on UI with osVersion/osBuild/arch/model/memoryGB.
     // The native collector performs blocking reads on ThreadPool workers.
     base::RepeatingCallback<void(SystemInfoReply)> collect_system_info;
-    // Only the eight debug allowlisted keys are queried; never used in release.
-    base::RepeatingCallback<std::optional<std::string>(const char*)>
-        read_environment;
     // UI submission only, with no desktop acceptance/completion signal.
     base::RepeatingCallback<void(const GURL&)> open_external_url;
   };
@@ -59,7 +55,6 @@ class AppServicesLinux {
   const HostContext context_;
   const std::string locale_;
   Operations operations_;
-  base::DictValue environment_;
   base::DictValue snapshots_;
   bool preparing_ = false;
   bool ready_ = false;

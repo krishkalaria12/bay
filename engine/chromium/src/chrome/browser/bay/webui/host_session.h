@@ -84,8 +84,8 @@ class HostSession final {
   void SetDocument(base::WeakPtr<content::WebContents> document);
   content::WebContents* document_contents() const;
 
-  // Handles the shared browser/engine facades, generic engineCall and window
-  // operations. Document methods without a browser-owned backend return
+  // Handles the shared browser/engine facades, engineCall and window
+  // operations. Methods without a browser-owned backend return
   // unsupported_method here.
   void Invoke(const std::string& module,
               const std::string& method,
@@ -112,10 +112,6 @@ class HostSession final {
       base::RepeatingCallback<nncore::ShellMenuActions(const HostContext&)>;
   void SetMenuActionFactory(MenuActionFactory factory);
   void CancelMenu();
-  // Trusted browser/native-window drop ingress. Retains only this session's
-  // latest OS paths for a single acceptDrop within two minutes. No document is
-  // required; service JSON cannot create a grant. False for an expired parent.
-  bool RecordFileDrop(std::vector<base::FilePath> files);
   // Starts native snapshot reads without a document. Callers can wait before
   // publishing startup state; pending readiness callbacks cancel on teardown.
   void PrepareDesktopServices(base::OnceClosure ready = {});

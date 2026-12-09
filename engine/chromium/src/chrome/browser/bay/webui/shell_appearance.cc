@@ -98,9 +98,7 @@ void ShellAppearance::DeliverEvent() {
 
 // static
 base::ListValue ShellAppearance::SupportedMethods() {
-  return base::ListValue()
-      .Append("BayShell.setAppearance")
-      .Append("BayShell.isDarkAppearance");
+  return base::ListValue().Append("BayShell.setAppearance");
 }
 
 // static
@@ -109,15 +107,8 @@ bool ShellAppearance::Dispatch(const HostContext& context,
                                const std::string& method,
                                const base::ListValue& args,
                                Response& callback) {
-  if (module != "BayShell" ||
-      (method != "setAppearance" && method != "isDarkAppearance"))
+  if (module != "BayShell" || method != "setAppearance")
     return false;
-  if (method == "isDarkAppearance") {
-    std::move(callback).Run(Success(
-        base::Value(ThemeServiceFactory::GetForProfile(context.profile())
-                        ->BrowserUsesDarkColors())));
-    return true;
-  }
   const auto* mode = args.empty() ? nullptr : args[0].GetIfString();
   if (!mode || (*mode != "auto" && *mode != "light" && *mode != "dark")) {
     std::move(callback).Run(InvalidArguments());

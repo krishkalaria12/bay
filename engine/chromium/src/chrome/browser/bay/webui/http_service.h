@@ -26,8 +26,6 @@ class HttpService final {
   using Response = base::OnceCallback<void(const std::string&)>;
   static constexpr size_t kMaxBodyBytes = 5 * 1024 * 1024;
   static constexpr size_t kMaxWireBytes = 8 * 1024 * 1024;
-  static base::ListValue Modules();
-  static base::ListValue SupportedMethods();
   explicit HttpService(scoped_refptr<network::SharedURLLoaderFactory> factory);
   ~HttpService();
   HttpService(const HttpService&) = delete;

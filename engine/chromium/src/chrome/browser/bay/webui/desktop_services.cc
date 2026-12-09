@@ -4,6 +4,7 @@
 #include <array>
 #include <utility>
 
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
@@ -16,7 +17,6 @@
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/bay/data/data_services.h"
 #include "chrome/browser/bay/webui/data_bridge.h"
-#include "chrome/browser/bay/webui/keychain.h"
 #include "chrome/browser/bay/webui/local_files.h"
 #include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/shared_folders.h"
@@ -35,13 +35,10 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
-#include "base/files/file_path.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/bay/webui/app_services_linux.h"
 #include "chrome/browser/bay/webui/autostart_linux.h"
 #include "chrome/browser/bay/webui/default_browser.h"
-#include "chrome/browser/bay/webui/document_store.h"
-#include "chrome/browser/bay/webui/secret_storage_linux.h"
 #include "chrome/browser/bay/webui/shell_clipboard.h"
 #include "chrome/browser/bay/webui/shell_files.h"
 #include "chrome/browser/bay/webui/window_button_layout_linux.h"
@@ -114,11 +111,9 @@ DesktopServices::DesktopServices(HostContext context,
       events_(std::move(events)),
       changed_(std::move(changed)) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  keychain_ = std::make_unique<Keychain>(context_);
   accessibility_ = std::make_unique<ShellAccessibility>();
   appearance_ = std::make_unique<ShellAppearance>(context_);
   shell_ui_ = std::make_unique<ShellUI>();
-  file_drop_ = std::make_unique<LocalFileDrop>();
   shared_folders_ = std::make_unique<SharedFolders>(base::BindRepeating(
       [](base::WeakPtr<DesktopServices> owner, const std::string& path) {
         if (!owner || owner->closing_ || !owner->context_.profile() ||
@@ -131,7 +126,7 @@ DesktopServices::DesktopServices(HostContext context,
       weak_factory_.GetWeakPtr()));
 #endif
 #if BUILDFLAG(IS_WIN)
-  platform_services_ = std::make_unique<PlatformServices>(context_, changed_);
+  platform_services_ = std::make_unique<PlatformServices>(context_);
 #endif
 #if BUILDFLAG(IS_LINUX)
   button_layout_ = std::make_unique<WindowButtonLayoutLinux>(changed_);
@@ -140,9 +135,6 @@ DesktopServices::DesktopServices(HostContext context,
   app_services_ = std::make_unique<AppServicesLinux>(
       context_, g_browser_process->GetApplicationLocale());
   files_ = std::make_unique<ShellFiles>(context_);
-  secret_storage_ = std::make_unique<SecretStorage>();
-  documents_ = std::make_unique<DocumentStore>(
-      DocumentStore::DefaultDirectory(), changed_);
 #endif
 }
 DesktopServices::~DesktopServices() {
@@ -151,19 +143,15 @@ DesktopServices::~DesktopServices() {
   // canceling app-lifetime work that cannot be detached with this session.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   shared_folders_.reset();
-  file_drop_.reset();
   shell_ui_.reset();
   appearance_.reset();
   accessibility_.reset();
-  keychain_.reset();
 #endif
 #if BUILDFLAG(IS_WIN)
   platform_services_.reset();
 #endif
 #if BUILDFLAG(IS_LINUX)
   button_layout_.reset();
-  secret_storage_.reset();
-  documents_.reset();
   files_.reset();
   default_browser_.reset();
   autostart_.reset();
@@ -197,25 +185,15 @@ void DesktopServices::Prepare(base::OnceClosure ready) {
       base::BindOnce(&DesktopServices::Prepared, weak_factory_.GetWeakPtr()));
 #endif
 #if BUILDFLAG(IS_LINUX)
-  auto ready_callback = base::BindRepeating(&DesktopServices::Prepared,
-                                            weak_factory_.GetWeakPtr());
-  app_services_->Prepare(ready_callback);
-  files_->Prepare(ready_callback);
-  documents_->Prepare(base::BindOnce(
-      [](base::WeakPtr<DesktopServices> owner) {
-        if (!owner)
-          return;
-        owner->documents_ready_ = true;
-        owner->Prepared();
-      },
-      weak_factory_.GetWeakPtr()));
+  app_services_->Prepare(
+      base::BindOnce(&DesktopServices::Prepared, weak_factory_.GetWeakPtr()));
 #endif
 }
 bool DesktopServices::ready() const {
 #if BUILDFLAG(IS_WIN)
   return platform_services_->ready();
 #elif BUILDFLAG(IS_LINUX)
-  return documents_ready_ && files_->ready() && app_services_->ready();
+  return app_services_->ready();
 #else
   return true;
 #endif
@@ -289,16 +267,16 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
                                "BayShell.openTextFile", "BayShell.showMenu"})
       methods.Append(method);
   }
-  methods.Append("BayShell.fontFamilies");
   methods.Append("BaySystem.fileIcon");
   methods.Append("BayShell.windowButtonLayout");
-  for (auto& values : std::array{
-           Notifications::SupportedMethods(), SecretStorage::SupportedMethods(),
-           DocumentStore::SupportedMethods(),
-           ShellAppearance::SupportedMethods(),
-           ShellClipboard::SupportedMethods(), ShellFiles::SupportedMethods(),
-           DefaultBrowser::SupportedMethods(), Autostart::SupportedMethods(),
-           AppServicesLinux::SupportedMethods()}) {
+  for (auto& values :
+       std::array{Notifications::SupportedMethods(),
+                  ShellAppearance::SupportedMethods(),
+                  ShellClipboard::SupportedMethods(),
+                  ShellFiles::SupportedMethods(),
+                  DefaultBrowser::SupportedMethods(),
+                  Autostart::SupportedMethods(),
+                  AppServicesLinux::SupportedMethods()}) {
     for (auto& value : values)
       methods.Append(std::move(value));
   }
@@ -312,8 +290,6 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
     if (window || value.GetString() != "BaySharedFolders.pick")
       methods.Append(std::move(value));
   }
-  for (auto& value : Keychain::SupportedMethods())
-    methods.Append(std::move(value));
   for (auto& value : ShellAccessibility::SupportedMethods())
     methods.Append(std::move(value));
   for (const auto& module : data::ModuleNames())
@@ -330,23 +306,6 @@ bool DesktopServices::SupportsMethod(const std::string& module,
       return true;
   return false;
 }
-base::ListValue DesktopServices::Modules() const {
-  base::ListValue modules;
-#if BUILDFLAG(IS_WIN)
-  modules = platform_services_->Modules();
-#elif BUILDFLAG(IS_LINUX)
-  modules.Append("BayNotifications");
-  modules.Append("BaySystem");
-#endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  modules.Append("BayLocalFiles");
-  modules.Append("BaySharedFolders");
-  modules.Append("BayKeychain");
-  for (const auto& module : data::ModuleNames())
-    modules.Append(module);
-#endif
-  return modules;
-}
 base::DictValue DesktopServices::Snapshots() const {
   base::DictValue snapshots;
 #if BUILDFLAG(IS_WIN)
@@ -360,25 +319,10 @@ base::DictValue DesktopServices::Snapshots() const {
 #endif
 #if BUILDFLAG(IS_LINUX)
   snapshots.Set("BayApp", app_services_->snapshots());
-  snapshots.Set("BayShell",
-                base::DictValue()
-                    .Set("documents", documents_->documents())
-                    .Set("windowButtonLayout", button_layout_->Snapshot()));
-  snapshots.Set("BaySystem",
-                base::DictValue()
-                    .Set("files", base::DictValue())
-                    .Set("downloadsFolder", files_->downloads_folder()));
+  snapshots.Set("BayShell", base::DictValue().Set("windowButtonLayout",
+                                                  button_layout_->Snapshot()));
 #endif
   return snapshots;
-}
-std::string DesktopServices::initialization_error() const {
-#if BUILDFLAG(IS_WIN)
-  return platform_services_->initialization_error();
-#elif BUILDFLAG(IS_LINUX)
-  return documents_->error();
-#else
-  return {};
-#endif
 }
 bool DesktopServices::Dispatch(const std::string& module,
                                const std::string& method,
@@ -421,36 +365,12 @@ bool DesktopServices::DispatchImpl(const std::string& module,
       shell_ui_->PickSharedFolder(context_, std::move(response));
       return true;
     }
-    if (method == "reveal") {
-      const auto folder = base::FilePath::FromUTF8Unsafe(Text(args, 0));
-      base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&SharedFolders::Granted, folder),
-          base::BindOnce(
-              [](base::WeakPtr<DesktopServices> owner, base::FilePath folder,
-                 Response response, bool granted) {
-                if (!owner)
-                  return;
-                Profile* profile = owner->context_.profile();
-                const bool live = profile && (!owner->context_.is_window() ||
-                                              owner->context_.window());
-                if (granted && live)
-                  platform_util::ShowItemInFolder(profile, folder);
-                std::move(response).Run(Success(base::Value(granted && live)));
-              },
-              weak_factory_.GetWeakPtr(), folder, std::move(response)));
-      return true;
-    }
     return shared_folders_->Dispatch(module, method, args, response);
   }
-  if (keychain_->Dispatch(module, method, args, response))
-    return true;
   if (ShellAccessibility::Dispatch(module, method, args, response))
     return true;
 #endif
 #if BUILDFLAG(IS_LINUX)
-  if (secret_storage_->Dispatch(module, method, args, response))
-    return true;
   if (module == "BayShell" && method == "windowButtonLayout") {
     std::move(response).Run(Success(base::Value(button_layout_->Snapshot())));
     return true;
@@ -461,8 +381,7 @@ bool DesktopServices::DispatchImpl(const std::string& module,
       shell_ui_->Dispatch(context_, module, method, args, response) ||
       ShellAppearance::Dispatch(context_, module, method, args, response) ||
       ShellClipboard::Dispatch(module, method, args, response) ||
-      files_->Dispatch(module, method, args, response) ||
-      documents_->Dispatch(module, method, args, response))
+      files_->Dispatch(module, method, args, response))
     return true;
   if (module == "BayApp" &&
       Notifications::Get().Dispatch(context_, method, args, response))
@@ -479,11 +398,9 @@ bool DesktopServices::DispatchImpl(const std::string& module,
     if (AppUpdater().Dispatch(context_.window(), method, args, response))
       return true;
     if (method == "systemInfo") {
-      if (!ready() || !initialization_error().empty()) {
-        std::move(response).Run(Failure(
-            "initialization_failed", initialization_error().empty()
-                                         ? "Bay native services are not ready"
-                                         : initialization_error()));
+      if (!ready()) {
+        std::move(response).Run(Failure("initialization_failed",
+                                        "Bay native services are not ready"));
         return true;
       }
       const auto snapshots = Snapshots();
@@ -565,16 +482,6 @@ bool DesktopServices::DispatchImpl(const std::string& module,
 #endif
   return false;
 }
-bool DesktopServices::RecordFileDrop(std::vector<base::FilePath> files) {
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  if (!closing_ && context_.profile() && context_.is_window() &&
-      context_.window()) {
-    file_drop_->Record(std::move(files), base::TimeTicks::Now());
-    return true;
-  }
-#endif
-  return false;
-}
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 void DesktopServices::LocalFilesCall(const std::string& method,
                                      const base::ListValue& args,
@@ -631,52 +538,25 @@ void DesktopServices::LocalFilesCall(const std::string& method,
             weak_factory_.GetWeakPtr(), std::move(callback)));
     return;
   }
-  if (method != "acceptDrop" && method != "inspect" && method != "list") {
+  if (method != "inspect" && method != "list") {
     std::move(callback).Run(
         Failure("unsupported_method", "Unknown local file method"));
     return;
   }
-  auto reply = base::BindOnce(
-      [](Response callback, base::Value value) {
-        std::move(callback).Run(Success(std::move(value)));
-      },
-      std::move(callback));
-  if (method == "acceptDrop") {
-    auto files = file_drop_->Take(base::TimeTicks::Now());
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce(
-            [](std::vector<base::FilePath> files) {
-              base::ListValue pins;
-              base::ListValue errors;
-              for (const auto& file : files) {
-                if (auto pin = LocalFileGrants::Get().Grant(file, std::nullopt))
-                  pins.Append(std::move(*pin));
-                else
-                  errors.Append("Could not pin " +
-                                file.BaseName().AsUTF8Unsafe());
-              }
-              return base::Value(base::DictValue()
-                                     .Set("files", std::move(pins))
-                                     .Set("errors", std::move(errors)));
-            },
-            std::move(files)),
-        std::move(reply));
-    return;
-  }
-  if (method == "inspect" || method == "list") {
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, disk,
-        base::BindOnce(
-            [](bool list, std::string root, std::string relative) {
-              auto& grants = LocalFileGrants::Get();
-              return base::Value(list ? grants.List(root, relative)
-                                      : grants.Inspect(root, relative));
-            },
-            method == "list", root, relative),
-        std::move(reply));
-    return;
-  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, disk,
+      base::BindOnce(
+          [](bool list, std::string root, std::string relative) {
+            auto& grants = LocalFileGrants::Get();
+            return base::Value(list ? grants.List(root, relative)
+                                    : grants.Inspect(root, relative));
+          },
+          method == "list", root, relative),
+      base::BindOnce(
+          [](Response callback, base::Value value) {
+            std::move(callback).Run(Success(std::move(value)));
+          },
+          std::move(callback)));
 }
 
 void DesktopServices::DispatchData(const std::string& module,

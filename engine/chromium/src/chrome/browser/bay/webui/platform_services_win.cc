@@ -1,6 +1,5 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/webui/platform_services_win.h"
-#include "chrome/browser/bay/webui/document_store.h"
 #include "chrome/browser/bay/webui/notifications.h"
 #include "chrome/browser/bay/webui/shell_appearance.h"
 #include "chrome/browser/bay/webui/shell_clipboard.h"
@@ -60,10 +59,6 @@ const std::string* Text(const base::ListValue& args, size_t index) {
   const auto* value = At(args, index);
   return value && value->is_string() ? &value->GetString() : nullptr;
 }
-const base::DictValue* Object(const base::ListValue& args, size_t index) {
-  const auto* value = At(args, index);
-  return value && value->is_dict() ? &value->GetDict() : nullptr;
-}
 std::map<PlatformServices*, base::WeakPtr<PlatformServices>>& Services() {
   static base::NoDestructor<
       std::map<PlatformServices*, base::WeakPtr<PlatformServices>>>
@@ -104,26 +99,10 @@ base::DictValue SystemInfo(const std::string& locale) {
                !environment->GetVar("BAY_DATA_DIR").value_or("").empty());
   return info;
 }
-base::DictValue EnvironmentSnapshot() {
-  base::DictValue values;
-#if DCHECK_IS_ON()
-  auto environment = base::Environment::Create();
-  for (const char* key :
-       {"BAY_BACKGROUND", "BAY_CALENDAR_FIXTURE", "BAY_LIVE_MOCK",
-        "BAY_ONBOARDING", "BAY_WHATS_NEW", "BAY_TELEMETRY_DEV_SEND",
-        "BAY_PERF_PROBE", "BAY_DATA_DIR"}) {
-    if (auto value = environment->GetVar(key))
-      values.Set(key, *value);
-  }
-#endif
-  return values;
-}
-base::DictValue ReadInitialData(std::string locale,
-                                base::DictValue environment) {
+base::DictValue ReadInitialData(std::string locale) {
   base::DictValue snapshots;
-  snapshots.Set("BayApp", base::DictValue()
-                              .Set("systemInfo", SystemInfo(locale))
-                              .Set("environment", std::move(environment)));
+  snapshots.Set("BayApp",
+                base::DictValue().Set("systemInfo", SystemInfo(locale)));
   return snapshots;
 }
 
@@ -165,12 +144,9 @@ std::string LoginSetting(std::optional<bool> enabled) {
 }
 }  // namespace
 
-PlatformServices::PlatformServices(HostContext context,
-                                   base::RepeatingClosure changed)
+PlatformServices::PlatformServices(HostContext context)
     : context_(std::move(context)),
-      snapshots_changed_(std::move(changed)),
       disk_runner_(DiskRunner()),
-      documents_(DocumentStore::DefaultDirectory(), snapshots_changed_),
       default_browser_(context_),
       files_(context_) {
   Services()[this] = weak_factory_.GetWeakPtr();
@@ -190,21 +166,11 @@ void PlatformServices::Prepare(base::OnceClosure ready) {
   disk_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&ReadInitialData,
-                     g_browser_process->GetApplicationLocale(),
-                     EnvironmentSnapshot()),
+                     g_browser_process->GetApplicationLocale()),
       base::BindOnce(&PlatformServices::Prepared, weak_factory_.GetWeakPtr()));
 }
 void PlatformServices::Prepared(base::DictValue snapshots) {
   snapshots_ = std::move(snapshots);
-  files_.Prepare(base::BindOnce(&PlatformServices::FilesReady,
-                                weak_factory_.GetWeakPtr()));
-}
-void PlatformServices::FilesReady() {
-  documents_.Prepare(base::BindOnce(&PlatformServices::DocumentsReady,
-                                    weak_factory_.GetWeakPtr()));
-}
-void PlatformServices::DocumentsReady() {
-  initialization_error_ = documents_.error();
   ready_ = true;
   preparing_ = false;
   auto callbacks = std::move(ready_callbacks_);
@@ -212,20 +178,7 @@ void PlatformServices::DocumentsReady() {
     std::move(callback).Run();
 }
 base::DictValue PlatformServices::Snapshots() const {
-  auto snapshots = snapshots_.Clone();
-  snapshots.Set("BaySystem", base::DictValue().Set(
-      "downloadsFolder", files_.downloads_folder()));
-  snapshots.Set("BayShell",
-                base::DictValue().Set("documents", documents_.documents()));
-  return snapshots;
-}
-base::ListValue PlatformServices::Modules() const {
-  return base::ListValue()
-      .Append("BayApp")
-      .Append("BayShell")
-      .Append("BaySystem")
-      // Capability marker: notification methods live on BayApp's contract.
-      .Append("BayNotifications");
+  return snapshots_.Clone();
 }
 base::ListValue PlatformServices::SupportedMethods() {
   base::ListValue methods;
@@ -233,14 +186,12 @@ base::ListValue PlatformServices::SupportedMethods() {
                      "BayShell.pickFiles",
                      "BayShell.saveTextFile",
                      "BayShell.openTextFile",
-                     "BayShell.fontFamilies",
                      "BayShell.confirm",
                      "BayShell.prompt",
                      "BaySystem.fileIcon",
                      "BaySystem.launchAtLoginStatus",
                      "BaySystem.setLaunchAtLogin",
                      "BayApp.systemInfo",
-                     "BayApp.launchEnvironment",
                      "BayApp.openExternalURL",
                      "BayApp.updaterState"})
     methods.Append(name);
@@ -253,8 +204,6 @@ base::ListValue PlatformServices::SupportedMethods() {
   for (auto& method : ShellClipboard::SupportedMethods())
     methods.Append(std::move(method));
   for (auto& method : Notifications::SupportedMethods())
-    methods.Append(std::move(method));
-  for (auto& method : DocumentStore::SupportedMethods())
     methods.Append(std::move(method));
   return methods;
 }
@@ -282,11 +231,9 @@ bool PlatformServices::DispatchPlatformModule(const std::string& module,
         Failure("window_required", "This operation requires a window host"));
     return true;
   }
-  if (!ready_ || !initialization_error_.empty()) {
-    std::move(callback).Run(Failure("initialization_failed",
-                                    initialization_error_.empty()
-                                        ? "Bay native services are not ready"
-                                        : initialization_error_));
+  if (!ready_) {
+    std::move(callback).Run(
+        Failure("initialization_failed", "Bay native services are not ready"));
     return true;
   }
   if (!shell_ui_)
@@ -300,8 +247,6 @@ bool PlatformServices::DispatchPlatformModule(const std::string& module,
     std::move(callback).Run(
         Failure("invalid_args", "Invalid native method arguments"));
   };
-  if (documents_.Dispatch(module, method, args, callback))
-    return true;
   if (ShellClipboard::Dispatch(module, method, args, callback))
     return true;
   if (ShellAppearance::Dispatch(context_, module, method, args, callback))
@@ -329,17 +274,6 @@ bool PlatformServices::DispatchPlatformModule(const std::string& module,
   if (module == "BayApp" && method == "systemInfo") {
     std::move(callback).Run(
         Success(snapshots_.FindByDottedPath("BayApp.systemInfo")->Clone()));
-    return true;
-  }
-  if (module == "BayApp" && method == "launchEnvironment") {
-    const auto* name = Text(args, 0);
-    if (!name) {
-      invalid();
-      return true;
-    }
-    const auto* values = snapshots_.FindDictByDottedPath("BayApp.environment");
-    const auto* value = values->Find(*name);
-    std::move(callback).Run(Success(value ? value->Clone() : base::Value()));
     return true;
   }
   if (module == "BayApp" && method == "updaterState") {

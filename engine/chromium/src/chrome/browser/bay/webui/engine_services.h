@@ -37,7 +37,6 @@ class EngineServices {
                             const std::string& method,
                             const base::ListValue& args,
                             Response& response);
-  base::ListValue SupportedMethods() const;
   // Install before the first page interaction to observe the field Chrome's
   // autofill manager last focused. Safe to call again when adopting a tab.
   void TrackTab(content::WebContents* contents);

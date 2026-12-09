@@ -82,8 +82,8 @@ class HostSessionTest : public testing::Test {
   void EngineEvent(const char* topic, const char* json) {
     HostSession::EngineEvent(nullptr, topic, json);
   }
-  void ListPasswords(HostSession::Response response) {
-    session_->Invoke("BayCEF", "listPasswords", R"(["work"])",
+  void SaveAddress(HostSession::Response response) {
+    session_->Invoke("BayCEF", "saveAddress", R"(["work", {}])",
                      std::move(response));
   }
 
@@ -105,12 +105,7 @@ TEST_F(HostSessionTest, RegistersWithoutDocumentAndPreservesCoordinatorRole) {
   EXPECT_FALSE(session_->can_receive_events());
   ASSERT_EQ(WindowRegistry::Get().Sessions().size(), 1u);
   EXPECT_EQ(WindowRegistry::Get().Sessions()[0].get(), session_.get());
-  EXPECT_EQ(Invoke("BayShell", "windowIds", "[]"), R"({"value":[]})");
-  EXPECT_EQ(Invoke("BayShell", "windowFrame", R"(["missing"])"),
-            R"({"value":null})");
-  ExpectError(Invoke("BayShell", "windowState", R"(["missing"])"),
-              "window_error");
-  ExpectError(Invoke("BayWebView", "unmount", "[1]"), "unsupported_method");
+  ExpectError(Invoke("BayShell", "windowIds", "[]"), "unknown_method");
   auto weak = session_->GetWeakPtr();
   session_.reset();
   EXPECT_FALSE(weak);
@@ -131,37 +126,30 @@ TEST_F(HostSessionTest, CoordinatorCannotAcquirePagesAndCallbacksExpireWeakly) {
 }
 
 TEST_F(HostSessionTest, ValidatesContractsAndLogicalProfilesBeforeDispatch) {
-  ExpectError(Invoke("BayCEF", "engineCall", "{}"), "invalid_args");
-  ExpectError(Invoke("BayCEF", "engineCall", "[]"), "invalid_args");
+  ExpectError(Invoke("BayCEF", "saveAddress", "{}"), "invalid_args");
+  ExpectError(Invoke("BayCEF", "saveAddress", "[]"), "invalid_args");
   ExpectError(Invoke("BayCEF", "unknown", "[]"), "unknown_method");
-  ExpectError(Invoke("BayCEF", "engineCall", R"(["nn_unknown", "", "{}"])"),
-              "unsupported_engine_call");
-  ExpectError(Invoke("BayCEF", "engineCall",
-                     R"(["nn_history_query", "../Default", "{}"])"),
+  ExpectError(Invoke("BayCEF", "saveAddress", R"(["../Default", {}])"),
               "invalid_profile");
-  ExpectError(Invoke("BayCEF", "engineCall",
-                     R"(["nn_history_query", "incognito:w1", "{}"])"),
+  ExpectError(Invoke("BayCEF", "saveAddress", R"(["incognito:w1", {}])"),
               "invalid_profile");
-  ExpectError(
-      Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "[]"])"),
-      "invalid_args");
-  ExpectError(Invoke("BayCEF", "engineCall",
-                     R"(["nn_history_query", "", {"query":"keep me"}])"),
+  ExpectError(Invoke("BayCEF", "saveAddress", R"(["", "[]"])"),
               "invalid_args");
   EXPECT_TRUE(calls_.empty());
 }
 
 TEST_F(HostSessionTest, SerializedEngineArgumentsReachTheDispatcherUnchanged) {
   synchronous_reply_ = "{}";
-  Invoke("BayCEF", "engineCall",
-         R"(["nn_history_query", "", "{\"query\":\"keep me\",\"limit\":3,\"options\":{\"exact\":true}}"])");
+  Invoke("BayCEF", "saveAddress",
+         R"(["", {"name":"keep me","limit":3,"options":{"exact":true}}])");
   ASSERT_EQ(calls_.size(), 1u);
+  EXPECT_EQ(calls_[0].name, "nn_autofill_save_address");
   const auto arguments =
       base::JSONReader::ReadDict(calls_[0].args, base::JSON_PARSE_RFC);
   ASSERT_TRUE(arguments);
-  EXPECT_EQ(*arguments->FindString("query"), "keep me");
-  EXPECT_EQ(arguments->FindInt("limit"), 3);
-  EXPECT_EQ(arguments->FindBoolByDottedPath("options.exact"), true);
+  EXPECT_EQ(*arguments->FindStringByDottedPath("address.name"), "keep me");
+  EXPECT_EQ(arguments->FindIntByDottedPath("address.limit"), 3);
+  EXPECT_EQ(arguments->FindBoolByDottedPath("address.options.exact"), true);
 }
 
 TEST_F(HostSessionTest, EngineInfoDoesNotRequireADocument) {
@@ -181,7 +169,7 @@ TEST_F(HostSessionTest, UnhandledDesktopDispatchLeavesTheResponseUntouched) {
   base::test::TestFuture<const std::string&> result;
   HostSession::Response response = result.GetCallback();
   EXPECT_FALSE(
-      session_->DispatchDesktopModule("BayCEF", "engineCall", {}, response));
+      session_->DispatchDesktopModule("BayCEF", "engineInfo", {}, response));
   ASSERT_TRUE(response);
   std::move(response).Run("untouched");
   EXPECT_EQ(result.Get(), "untouched");
@@ -205,95 +193,18 @@ TEST_F(HostSessionTest, SharedFolderAndLocalFileBackendsNeedNoDocument) {
       Invoke("BayLocalFiles", "inspect", args->c_str()), base::JSON_PARSE_RFC);
   ASSERT_TRUE(result);
   EXPECT_EQ(*result->FindStringByDottedPath("value.status"), "available");
-  const auto write = base::WriteJson(base::ListValue()
-                                         .Append(folder.AsUTF8Unsafe())
-                                         .Append("link.url")
-                                         .Append("https://bay.test"));
-  ASSERT_TRUE(write);
-  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
-            R"({"value":false})");
-  ASSERT_TRUE(SharedFolders::Grant(folder));
-  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
-            R"({"value":true})");
-  const auto read =
-      base::WriteJson(base::ListValue().Append(folder.AsUTF8Unsafe()));
-  ASSERT_TRUE(read);
-  result = base::JSONReader::ReadDict(
-      Invoke("BaySharedFolders", "read", read->c_str()), base::JSON_PARSE_RFC);
-  ASSERT_TRUE(result);
-  const auto* entries = result->FindListByDottedPath("value.entries");
-  ASSERT_TRUE(entries);
-  ASSERT_EQ(entries->size(), 1u);
-  EXPECT_EQ(*(*entries)[0].GetDict().FindString("text"), "https://bay.test");
-  EXPECT_EQ(Invoke("BaySharedFolders", "forget", read->c_str()),
-            R"({"value":null})");
-  EXPECT_EQ(Invoke("BaySharedFolders", "write", write->c_str()),
-            R"({"value":false})");
   EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(calls_.empty());
 }
 
-TEST_F(HostSessionTest, FilePromptsAndDropsCannotBorrowAWindow) {
-  EXPECT_FALSE(session_->RecordFileDrop({}));
+TEST_F(HostSessionTest, FilePromptsCannotBorrowAWindow) {
   ExpectError(Invoke("BaySharedFolders", "pick", "[]"), "window_required");
   ExpectError(Invoke("BayLocalFiles", "reconnect", R"(["/old", "folder"])"),
               "window_required");
-  ExpectError(Invoke("BayLocalFiles", "acceptDrop", R"([["/untrusted"]])"),
-              "invalid_args");
-  EXPECT_EQ(Invoke("BayLocalFiles", "acceptDrop", "[]"),
-            R"({"value":{"errors":[],"files":[]}})");
   ExpectError(Invoke("BayLocalFiles", "startDrag", R"(["/untrusted", null])"),
               "unsupported_method");
   ExpectError(Invoke("BayLocalFiles", "devDrop", R"(["window", []])"),
               "unsupported_method");
-}
-
-TEST_F(HostSessionTest, NativeDropBelongsToItsLiveOriginatingSession) {
-  class Window : public MockBrowserWindowInterface {
-   public:
-    bool IsNormalBrowser() const override { return true; }
-  };
-  testing::NiceMock<Window> first;
-  testing::NiceMock<Window> second;
-  base::WeakPtrFactory<BrowserWindowInterface> first_weak(&first);
-  base::WeakPtrFactory<BrowserWindowInterface> second_weak(&second);
-  ON_CALL(first, GetProfile()).WillByDefault(testing::Return(&profile_));
-  ON_CALL(second, GetProfile()).WillByDefault(testing::Return(&profile_));
-  ON_CALL(first, GetWeakPtr())
-      .WillByDefault(testing::Return(first_weak.GetWeakPtr()));
-  ON_CALL(second, GetWeakPtr())
-      .WillByDefault(testing::Return(second_weak.GetWeakPtr()));
-  auto origin = std::make_unique<HostSession>(HostContext::ForWindow(first));
-  HostSession other(HostContext::ForWindow(second));
-  const auto file = base::PathService::CheckedGet(chrome::DIR_USER_DATA)
-                        .AppendASCII("drop.txt");
-  ASSERT_TRUE(base::WriteFile(file, "drop"));
-  ASSERT_TRUE(origin->RecordFileDrop({file}));
-  base::test::TestFuture<const std::string&> other_drop;
-  other.Invoke("BayLocalFiles", "acceptDrop", "[]", other_drop.GetCallback());
-  EXPECT_EQ(other_drop.Get(), R"({"value":{"errors":[],"files":[]}})");
-  base::test::TestFuture<const std::string&> accepted;
-  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", accepted.GetCallback());
-  const auto result =
-      base::JSONReader::ReadDict(accepted.Get(), base::JSON_PARSE_RFC);
-  ASSERT_TRUE(result);
-  const auto* files = result->FindListByDottedPath("value.files");
-  ASSERT_TRUE(files);
-  ASSERT_EQ(files->size(), 1u);
-  EXPECT_EQ(*(*files)[0].GetDict().FindString("name"), "drop.txt");
-  base::test::TestFuture<const std::string&> repeated;
-  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", repeated.GetCallback());
-  EXPECT_EQ(repeated.Get(), R"({"value":{"errors":[],"files":[]}})");
-  ASSERT_TRUE(origin->RecordFileDrop({file}));
-  first_weak.InvalidateWeakPtrs();
-  EXPECT_FALSE(origin->RecordFileDrop({file}));
-  base::test::TestFuture<const std::string&> closed;
-  origin->Invoke("BayLocalFiles", "acceptDrop", "[]", closed.GetCallback());
-  ExpectError(closed.Get(), "window_required");
-  origin.reset();
-  base::test::TestFuture<const std::string&> replacement;
-  other.Invoke("BayLocalFiles", "acceptDrop", "[]", replacement.GetCallback());
-  EXPECT_EQ(replacement.Get(), R"({"value":{"errors":[],"files":[]}})");
 }
 
 TEST_F(HostSessionTest, FolderAndFileRepliesCancelOnceOnSessionTeardown) {
@@ -304,20 +215,18 @@ TEST_F(HostSessionTest, FolderAndFileRepliesCancelOnceOnSessionTeardown) {
   });
   session_->Invoke("BayLocalFiles", "inspect", R"(["/missing", ""])",
                    cancelled);
-  session_->Invoke("BaySharedFolders", "read", R"(["/missing"])", cancelled);
   EXPECT_EQ(replies, 0);
   session_.reset();
-  EXPECT_EQ(replies, 2);
+  EXPECT_EQ(replies, 1);
   task_environment_.RunUntilIdle();
-  EXPECT_EQ(replies, 2);
+  EXPECT_EQ(replies, 1);
 }
 #endif
 
 #if BUILDFLAG(IS_LINUX)
 TEST_F(HostSessionTest, NativeAuthorityAndValidationWorkWithoutADocument) {
   ExpectError(Invoke("BayShell", "pickFiles", "[]"), "window_required");
-  ExpectError(Invoke("BayKeychain", "get", "[7]"), "invalid_args");
-  ExpectError(Invoke("BayShell", "copyText", "[7]"), "invalid_args");
+  ExpectError(Invoke("BayShell", "copyImage", "[7]"), "invalid_args");
   EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(calls_.empty());
 }
@@ -362,13 +271,13 @@ TEST_F(HostSessionTest, DesktopTeardownSettlesPendingRepliesOnce) {
 TEST_F(HostSessionTest, EngineRepliesStayWithTheirSessionAndCompleteOnce) {
   base::test::TestFuture<const std::string&> first;
   base::test::TestFuture<const std::string&> second;
-  session_->Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "{}"])",
+  session_->Invoke("BayCEF", "saveAddress", R"(["", {}])",
                    first.GetCallback());
   auto other = MakeSession();
-  other->Invoke("BayCEF", "engineCall", R"(["nn_history_query", "work", "{}"])",
+  other->Invoke("BayCEF", "saveAddress", R"(["work", {}])",
                 second.GetCallback());
   ASSERT_EQ(calls_.size(), 2u);
-  EXPECT_EQ(calls_[0].name, "nn_history_query");
+  EXPECT_EQ(calls_[0].name, "nn_autofill_save_address");
   EXPECT_EQ(calls_[0].profile,
             base::PathService::CheckedGet(chrome::DIR_USER_DATA)
                 .AppendASCII("Default")
@@ -378,58 +287,54 @@ TEST_F(HostSessionTest, EngineRepliesStayWithTheirSessionAndCompleteOnce) {
                 .AppendASCII("work")
                 .AsUTF8Unsafe());
   calls_[1].Complete(R"({"id":2})");
-  EXPECT_EQ(second.Get(), R"({"value":"{\"id\":2}"})");
+  EXPECT_EQ(second.Get(), R"({"value":{"id":2}})");
   EXPECT_FALSE(first.IsReady());
   calls_[0].Complete(R"({"id":1})");
-  EXPECT_EQ(first.Get(), R"({"value":"{\"id\":1}"})");
+  EXPECT_EQ(first.Get(), R"({"value":{"id":1}})");
   calls_[0].Complete(R"({"id":3})");
 }
 
 TEST_F(HostSessionTest, LateReplyCannotReachReplacementSession) {
   bool old_replied = false;
-  ListPasswords(base::BindLambdaForTesting(
+  SaveAddress(base::BindLambdaForTesting(
       [&](const std::string&) { old_replied = true; }));
   ASSERT_EQ(calls_.size(), 1u);
   const auto old = calls_[0];
   session_.reset();
   session_ = MakeSession();
   base::test::TestFuture<const std::string&> current;
-  ListPasswords(current.GetCallback());
+  SaveAddress(current.GetCallback());
   ASSERT_EQ(calls_.size(), 2u);
-  old.Complete(R"({"passwords":[]})");
+  old.Complete(R"({"ok":true})");
   EXPECT_FALSE(old_replied);
   EXPECT_FALSE(current.IsReady());
-  calls_[1].Complete(R"({"passwords":[]})");
-  EXPECT_EQ(current.Get(), R"({"value":{"passwords":[]}})");
+  calls_[1].Complete(R"({"ok":true})");
+  EXPECT_EQ(current.Get(), R"({"value":{"ok":true}})");
 }
 
-TEST_F(HostSessionTest, FacadeErrorsAndRawResultsKeepExistingEnvelopes) {
+TEST_F(HostSessionTest, FacadeErrorsKeepExistingEnvelopes) {
   base::test::TestFuture<const std::string&> invalid;
-  ListPasswords(invalid.GetCallback());
+  SaveAddress(invalid.GetCallback());
   calls_.back().Complete("invalid-json");
   ExpectError(invalid.Get(), "invalid_result");
   base::test::TestFuture<const std::string&> failed;
-  ListPasswords(failed.GetCallback());
+  SaveAddress(failed.GetCallback());
   calls_.back().Complete(R"({"error":"locked"})");
   EXPECT_EQ(failed.Get(), R"({"value":{"error":"locked"}})");
-  synchronous_reply_ = R"({"error":"locked"})";
-  EXPECT_EQ(Invoke("BayCEF", "engineCall", R"(["nn_history_query", "", "{}"])"),
-            R"({"value":"{\"error\":\"locked\"}"})");
-  synchronous_reply_ = nullptr;
   dispatch_available_ = false;
   base::test::TestFuture<const std::string&> unavailable;
-  ListPasswords(unavailable.GetCallback());
+  SaveAddress(unavailable.GetCallback());
   EXPECT_EQ(unavailable.Get(),
             R"({"value":{"error":"engine call unavailable"}})");
 }
 
 TEST_F(HostSessionTest,
        SynchronousReplyMayDestroySessionEvenOnDispatchFailure) {
-  synchronous_reply_ = R"({"passwords":[]})";
+  synchronous_reply_ = R"({"ok":true})";
   dispatch_available_ = false;
   bool replied = false;
-  ListPasswords(base::BindLambdaForTesting([&](const std::string& response) {
-    EXPECT_EQ(response, R"({"value":{"passwords":[]}})");
+  SaveAddress(base::BindLambdaForTesting([&](const std::string& response) {
+    EXPECT_EQ(response, R"({"value":{"ok":true}})");
     replied = true;
     session_.reset();
   }));
@@ -437,7 +342,7 @@ TEST_F(HostSessionTest,
   EXPECT_FALSE(session_);
   EXPECT_TRUE(WindowRegistry::Get().Sessions().empty());
   // A misbehaving engine cannot call the destroyed/replaced callback twice.
-  calls_.back().Complete(R"({"passwords":[]})");
+  calls_.back().Complete(R"({"ok":true})");
 }
 
 TEST_F(HostSessionTest, ExpiredProfileFailsWithoutBorrowingAnotherContext) {

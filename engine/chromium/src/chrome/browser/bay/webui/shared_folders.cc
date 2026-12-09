@@ -7,7 +7,6 @@
 #include <set>
 #include <utility>
 
-#include "base/files/file_enumerator.h"
 #include "base/files/file_path_watcher.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
@@ -16,7 +15,6 @@
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
-#include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
@@ -27,8 +25,6 @@ namespace bay {
 namespace {
 
 constexpr char kGrantsFile[] = "BaySharedFolders.json";
-constexpr int64_t kMaxLinkFile = 64 * 1024;
-constexpr size_t kMaxEntries = 2000;
 constexpr size_t kMaxGrants = 64;
 
 std::string Success(base::Value value = {}) {
@@ -41,16 +37,6 @@ std::string Failure(const char* code, const char* message) {
                  "error",
                  base::DictValue().Set("code", code).Set("message", message)))
       .value_or("{}");
-}
-
-bool IsLinkFile(std::string_view name) {
-  for (std::string_view extension : {".webloc", ".url", ".desktop"}) {
-    if (name.size() > extension.size() &&
-        base::EndsWith(name, extension, base::CompareCase::INSENSITIVE_ASCII)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 base::FilePath GrantsPath() {
@@ -84,14 +70,6 @@ class Grants {
     }
     paths_.insert(folder.AsUTF8Unsafe());
     return Save();
-  }
-
-  void Remove(const base::FilePath& folder) {
-    base::AutoLock hold(lock_);
-    Load();
-    if (paths_.erase(folder.AsUTF8Unsafe())) {
-      Save();
-    }
   }
 
  private:
@@ -177,7 +155,7 @@ class SharedFolders::Watchers {
 base::ListValue SharedFolders::SupportedMethods() {
   base::ListValue methods;
   for (const char* method :
-       {"pick", "read", "write", "remove", "watch", "reveal", "forget"}) {
+       {"pick", "watch"}) {
     methods.Append(std::string("BaySharedFolders.") + method);
   }
   return methods;
@@ -199,79 +177,6 @@ bool SharedFolders::Granted(const base::FilePath& folder) {
   return !folder.empty() && folder.IsAbsolute() && Grants::Get().Has(folder);
 }
 
-bool SharedFolders::ValidName(std::string_view name) {
-  if (name.empty() || name.size() > 255 || name.front() == '.' ||
-      !base::IsStringUTF8(name) || !IsLinkFile(name)) {
-    return false;
-  }
-  for (char c : name) {
-    if (static_cast<unsigned char>(c) < 0x20 ||
-        std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) {
-      return false;
-    }
-  }
-  return true;
-}
-
-base::DictValue SharedFolders::Read(const base::FilePath& folder) {
-  if (!Granted(folder)) {
-    return base::DictValue().Set("status", "inaccessible");
-  }
-  if (!base::DirectoryExists(folder)) {
-    return base::DictValue().Set("status", "missing");
-  }
-  base::ListValue entries;
-  base::FileEnumerator files(folder, false, base::FileEnumerator::FILES);
-  for (base::FilePath path = files.Next();
-       !path.empty() && entries.size() < kMaxEntries; path = files.Next()) {
-    const std::string name = path.BaseName().AsUTF8Unsafe();
-    const base::FileEnumerator::FileInfo info = files.GetInfo();
-    std::string text;
-    if (!ValidName(name) || base::IsLink(path) ||
-        info.GetSize() > kMaxLinkFile ||
-        !base::ReadFileToStringWithMaxSize(path, &text, kMaxLinkFile) ||
-        !base::IsStringUTF8AllowingNoncharacters(text)) {
-      continue;
-    }
-    entries.Append(
-        base::DictValue()
-            .Set("name", name)
-            .Set("text", std::move(text))
-            .Set("modified",
-                 info.GetLastModifiedTime().InMillisecondsFSinceUnixEpoch()));
-  }
-  return base::DictValue()
-      .Set("status", "available")
-      .Set("entries", std::move(entries));
-}
-
-bool SharedFolders::Write(const base::FilePath& folder,
-                          const std::string& name,
-                          const std::string& text) {
-  if (!Granted(folder) || !ValidName(name) ||
-      text.size() > static_cast<size_t>(kMaxLinkFile)) {
-    return false;
-  }
-  const base::FilePath path =
-      folder.Append(base::FilePath::FromUTF8Unsafe(name));
-  return !base::IsLink(path) &&
-         base::ImportantFileWriter::WriteFileAtomically(path, text);
-}
-
-bool SharedFolders::Remove(const base::FilePath& folder,
-                           const std::string& name) {
-  if (!Granted(folder) || !ValidName(name)) {
-    return false;
-  }
-  const base::FilePath path =
-      folder.Append(base::FilePath::FromUTF8Unsafe(name));
-  return !base::PathExists(path) || MoveToTrash(path) || base::DeleteFile(path);
-}
-
-void SharedFolders::Forget(const base::FilePath& folder) {
-  Grants::Get().Remove(folder);
-}
-
 SharedFolders::SharedFolders(
     base::RepeatingCallback<void(const std::string&)> changed)
     : disk_(base::ThreadPool::CreateSequencedTaskRunner(
@@ -288,55 +193,14 @@ bool SharedFolders::Dispatch(const std::string& module,
   if (module != "BaySharedFolders") {
     return false;
   }
-  const base::FilePath folder = FolderArg(args, 0);
-  auto text = [&](size_t index) {
-    return index < args.size() && args[index].is_string()
-               ? args[index].GetString()
-               : std::string();
-  };
-  auto answer = [](Response response, base::Value value) {
-    std::move(response).Run(Success(std::move(value)));
-  };
-  if (method == "read") {
-    disk_->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::FilePath folder) {
-              return base::Value(SharedFolders::Read(folder));
-            },
-            folder),
-        base::BindOnce(answer, std::move(response)));
-  } else if (method == "write" || method == "remove") {
-    disk_->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(
-            [](bool write, base::FilePath folder, std::string name,
-               std::string text) {
-              return base::Value(write
-                                     ? SharedFolders::Write(folder, name, text)
-                                     : SharedFolders::Remove(folder, name));
-            },
-            method == "write", folder, text(1), text(2)),
-        base::BindOnce(answer, std::move(response)));
-  } else if (method == "watch") {
-    const bool on = args.size() > 1 && args[1].is_bool() && args[1].GetBool();
-    watchers_.AsyncCall(&Watchers::Set).WithArgs(folder, on);
-    std::move(response).Run(Success());
-  } else if (method == "forget") {
-    watchers_.AsyncCall(&Watchers::Set).WithArgs(folder, false);
-    disk_->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::FilePath folder) {
-              SharedFolders::Forget(folder);
-              return base::Value();
-            },
-            folder),
-        base::BindOnce(answer, std::move(response)));
-  } else {
+  if (method != "watch") {
     std::move(response).Run(
         Failure("unsupported_method", "Unknown shared folder method"));
+    return true;
   }
+  const bool on = args.size() > 1 && args[1].is_bool() && args[1].GetBool();
+  watchers_.AsyncCall(&Watchers::Set).WithArgs(FolderArg(args, 0), on);
+  std::move(response).Run(Success());
   return true;
 }
 

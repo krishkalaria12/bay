@@ -6,9 +6,9 @@
 //
 // A folder is reachable only once the person picked it in the folder picker
 // (BaySharedFolders.pick, through ShellUI): the grants are kept in
-// <user data>/BaySharedFolders.json. Inside a granted folder the app reads,
-// writes and removes link files by name only (no paths, no other kinds of
-// file), and watches the folder for changes, which come back as
+// <user data>/BaySharedFolders.json. Inside a granted folder the app reads and
+// removes link files by name only (no paths, no other kinds of file), and
+// watches the folder for changes, which come back as
 // BaySharedFolders.onChange {path}.
 
 #ifndef CHROME_BROWSER_BAY_WEBUI_SHARED_FOLDERS_H_
@@ -30,12 +30,6 @@ class SequencedTaskRunner;
 
 namespace bay {
 
-// Moves a removed link to the Recycle Bin or the freedesktop.org Trash, as the
-// Mac's go to its Trash; false when there's nowhere to move it (a disk other
-// than the home folder's), when the caller deletes it. Blocks on the disk.
-// shared_folders_trash_win.cc and shared_folders_trash_linux.cc.
-bool MoveToTrash(const base::FilePath& path);
-
 class SharedFolders {
  public:
   using Response = base::OnceCallback<void(const std::string&)>;
@@ -52,24 +46,15 @@ class SharedFolders {
   SharedFolders(const SharedFolders&) = delete;
   SharedFolders& operator=(const SharedFolders&) = delete;
 
-  // read, write, remove, watch and forget (pick and reveal need a window and
-  // are the host's). False leaves `response` untouched.
+  // watch (pick needs a window and is the host's). False leaves `response`
+  // untouched.
   bool Dispatch(const std::string& module,
                 const std::string& method,
                 const base::ListValue& args,
                 Response& response);
 
-  // Blocking operations, exposed for tests.
+  // Whether the person granted `folder`. Blocks on the disk.
   static bool Granted(const base::FilePath& folder);
-  static bool ValidName(std::string_view name);
-  // {status: "available"|"missing"|"inaccessible", entries: [{name, text,
-  // modified}]}: the folder's link files, up to 64 KiB each.
-  static base::DictValue Read(const base::FilePath& folder);
-  static bool Write(const base::FilePath& folder,
-                    const std::string& name,
-                    const std::string& text);
-  static bool Remove(const base::FilePath& folder, const std::string& name);
-  static void Forget(const base::FilePath& folder);
 
  private:
   class Watchers;

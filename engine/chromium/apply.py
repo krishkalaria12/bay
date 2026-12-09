@@ -81,7 +81,6 @@ def layer_source(here: Path, owned: str):
         shutil.copy2(repository / "packages/adblock/include/bay_adblock.h", staged / "webui/bay_adblock.h")
         shutil.copy2(repository / "packages/adblock/include/bay_blocker_hooks.h", staged / "webui/bay_blocker_hooks.h")
         shutil.copy2(repository / "packages/rust/bay-lists/include/bay_lists.h", staged / "webui/bay_lists.h")
-        shutil.copy2(repository / "packages/rust/bay-switches/include/bay_switches.h", staged / "webui/bay_switches.h")
         shutil.copy2(repository / "packages/rust/bay-plugins/include/bay_plugins.h", staged / "webui/bay_plugins.h")
         # The import readers' C ABI (data/BUILD.gn include_dirs).
         (staged / "data/rust").mkdir(parents=True, exist_ok=True)

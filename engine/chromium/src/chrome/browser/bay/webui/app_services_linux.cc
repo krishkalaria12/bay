@@ -7,7 +7,6 @@
 #include "base/environment.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
-#include "base/strings/cstring_view.h"
 #include "base/strings/string_util.h"
 #include "base/system/sys_info.h"
 #include "base/task/thread_pool.h"
@@ -57,31 +56,11 @@ void CollectSystemInfo(AppServicesLinux::SystemInfoReply reply) {
       std::move(reply)));
 }
 // A test instance, as on macOS: its own data, or hidden. The dev harness runs
-// only in one. Not the launch environment's allowlist: that's debug builds only.
+// only in one.
 bool IsolatedInstance() {
   auto environment = base::Environment::Create();
   return environment->GetVar("BAY_BACKGROUND").value_or("") == "1" ||
          !environment->GetVar("BAY_DATA_DIR").value_or("").empty();
-}
-base::DictValue EnvironmentSnapshot(
-    const AppServicesLinux::Operations& operations) {
-  base::DictValue environment;
-#if DCHECK_IS_ON()
-  auto native =
-      operations.read_environment ? nullptr : base::Environment::Create();
-  constexpr base::cstring_view keys[] = {
-      "BAY_BACKGROUND", "BAY_CALENDAR_FIXTURE", "BAY_LIVE_MOCK",
-      "BAY_ONBOARDING", "BAY_WHATS_NEW",        "BAY_TELEMETRY_DEV_SEND",
-      "BAY_PERF_PROBE", "BAY_DATA_DIR"};
-  for (const auto key : keys) {
-    auto value = operations.read_environment
-                     ? operations.read_environment.Run(key.c_str())
-                     : native->GetVar(key);
-    if (value && base::IsStringUTF8(*value))
-      environment.Set(key, std::move(*value));
-  }
-#endif
-  return environment;
 }
 }  // namespace
 
@@ -108,7 +87,6 @@ AppServicesLinux::~AppServicesLinux() {
 base::ListValue AppServicesLinux::SupportedMethods() {
   return base::ListValue()
       .Append("BayApp.systemInfo")
-      .Append("BayApp.launchEnvironment")
       .Append("BayApp.openExternalURL")
       .Append("BayApp.updaterState");
 }
@@ -122,7 +100,6 @@ void AppServicesLinux::Prepare(base::OnceClosure ready) {
   if (preparing_)
     return;
   preparing_ = true;
-  environment_ = EnvironmentSnapshot(operations_);
   // A synchronous fake reply may run readiness closures that delete us.
   auto collect = operations_.collect_system_info;
   collect.Run(
@@ -143,7 +120,6 @@ void AppServicesLinux::Prepared(base::DictValue system_info) {
   system_info.Set("updates", false);
   system_info.Set("isolatedInstance", IsolatedInstance());
   snapshots_.Set("systemInfo", std::move(system_info));
-  snapshots_.Set("environment", std::move(environment_));
   snapshots_.Set("updaterState", UpdaterState());
   ready_ = true;
   preparing_ = false;
@@ -167,8 +143,8 @@ bool AppServicesLinux::Dispatch(const std::string& module,
                                 Response& callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (module != "BayApp" ||
-      (method != "systemInfo" && method != "launchEnvironment" &&
-       method != "openExternalURL" && method != "updaterState"))
+      (method != "systemInfo" && method != "openExternalURL" &&
+       method != "updaterState"))
     return false;
   if (!context_.profile()) {
     std::move(callback).Run(Failure("profile_unavailable",
@@ -180,8 +156,7 @@ bool AppServicesLinux::Dispatch(const std::string& module,
         Failure("initialization_failed", "Bay native services are not ready"));
     return true;
   }
-  const bool takes_text =
-      method == "launchEnvironment" || method == "openExternalURL";
+  const bool takes_text = method == "openExternalURL";
   const auto* text = args.size() == 1 ? args[0].GetIfString() : nullptr;
   if ((takes_text && (!text || !base::IsStringUTF8(*text) ||
                       text->find('\0') != std::string::npos)) ||
@@ -192,12 +167,6 @@ bool AppServicesLinux::Dispatch(const std::string& module,
   }
   if (method == "systemInfo" || method == "updaterState") {
     std::move(callback).Run(Success(snapshots_.Find(method)->Clone()));
-    return true;
-  }
-  if (method == "launchEnvironment") {
-    // This never queries the live environment, even for unknown names.
-    const auto* value = snapshots_.FindDict("environment")->Find(*text);
-    std::move(callback).Run(Success(value ? value->Clone() : base::Value()));
     return true;
   }
   GURL url(*text);

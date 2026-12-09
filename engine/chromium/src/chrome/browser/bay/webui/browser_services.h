@@ -37,8 +37,6 @@ class BrowserServices {
                              const std::string& method,
                              const base::ListValue& args,
                              Response& response);
-  base::ListValue Modules() const;
-  base::ListValue SupportedMethods() const;
 
  private:
   class FolderPicker;

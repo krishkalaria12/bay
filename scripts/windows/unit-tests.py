@@ -1,7 +1,7 @@
 """Build and run Bay's own Windows or Linux unit tests in the engine tree, within the time a CI stage has left.
 
-They catch what only those builds show: every Windows document was once saved empty because clang-cl, like MSVC,
-evaluates arguments right to left, which document_store_unittests catches by reading a file back.
+They catch what only those builds show, such as code that relies on clang-cl, like MSVC, evaluating arguments right
+to left.
 
     python scripts/windows/unit-tests.py --root D:\\be --minutes 40
     python scripts/windows/unit-tests.py --platform linux --root /engine/be --minutes 40
@@ -19,8 +19,6 @@ SHARED_TESTS = [
     "bay_core_unittests",
     "content_blocker_rules_unittests",
     "default_browser_unittests",
-    "document_store_unittests",
-    "keychain_unittests",
     "local_files_unittests",
     "native_host_unittests",
     "notifications_unittests",
@@ -40,7 +38,6 @@ TESTS = {
         "autostart_linux_unittests",
         "external_apps_linux_unittests",
         "frame_linux_unittests",
-        "secret_storage_linux_unittests",
         "shell_files_unittests",
         "window_button_layout_linux_unittests",
     ]),

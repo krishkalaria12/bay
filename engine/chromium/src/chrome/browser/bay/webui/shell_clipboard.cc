@@ -22,7 +22,7 @@
 namespace bay {
 namespace {
 
-std::string Success(base::Value value = {}) {
+std::string Success(base::Value value) {
   return base::WriteJson(base::DictValue().Set("value", std::move(value)))
       .value_or("{}");
 }
@@ -41,9 +41,7 @@ std::string InvalidArguments() {
 
 // static
 base::ListValue ShellClipboard::SupportedMethods() {
-  return base::ListValue()
-      .Append("BayShell.copyText")
-      .Append("BayShell.copyImage");
+  return base::ListValue().Append("BayShell.copyImage");
 }
 
 // static
@@ -51,22 +49,13 @@ bool ShellClipboard::Dispatch(const std::string& module,
                               const std::string& method,
                               const base::ListValue& args,
                               Response& callback) {
-  if (module != "BayShell" || (method != "copyText" && method != "copyImage"))
+  if (module != "BayShell" || method != "copyImage")
     return false;
   if (args.empty() || !args[0].is_string()) {
     std::move(callback).Run(InvalidArguments());
     return true;
   }
   const auto& text = args[0].GetString();
-  if (method == "copyText") {
-    {
-      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-      writer.WriteText(base::UTF8ToUTF16(text));
-    }
-    std::move(callback).Run(Success());
-    return true;
-  }
-
   // Quote cards carry their source passage beside the pixels in one clipboard
   // commit. Validate before decoding or replacing the previous clipboard.
   GURL source_url;

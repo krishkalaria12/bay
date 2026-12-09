@@ -94,17 +94,9 @@ class WindowRegistry final : public BrowserCollectionObserver {
   // profiles' Browsers, or null.
   content::WebContents* FindTab(BrowserWindowInterface* frame, int id) const;
   Result Close(const std::string& id);
-  Result Focus(const std::string& id);
   Result SetTitle(const std::string& id, const std::string& title);
-  Result SetFrame(const std::string& id, const gfx::Rect& frame);
-  Result Minimize(const std::string& id);
-  Result ToggleMaximize(const std::string& id);
   // The caption the UI draws on Windows: {maximize: Rect4 | null, dark}.
   Result SetCaption(const std::string& id, const base::Value* caption);
-  std::optional<gfx::Rect> Frame(const std::string& id) const;
-  // {maximized, fullscreen}; without global coordinates also restored size and
-  // minimized state. nullopt for an unknown window.
-  std::optional<base::DictValue> State(const std::string& id) const;
 
   // A normal window Chrome opens on its own (a relaunch, the taskbar, an
   // extension) has no Bay window id and is absorbed: it closes unshown.

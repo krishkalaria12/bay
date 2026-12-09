@@ -14,7 +14,6 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/bay/webui/default_browser.h"
-#include "chrome/browser/bay/webui/document_store.h"
 #include "chrome/browser/bay/webui/host_context.h"
 #include "chrome/browser/bay/webui/shell_files.h"
 
@@ -27,8 +26,7 @@ class ShellUI;
 class PlatformServices {
  public:
   using Response = base::OnceCallback<void(const std::string&)>;
-  PlatformServices(HostContext context,
-                   base::RepeatingClosure snapshots_changed);
+  explicit PlatformServices(HostContext context);
   ~PlatformServices();
   PlatformServices(const PlatformServices&) = delete;
   PlatformServices& operator=(const PlatformServices&) = delete;
@@ -40,25 +38,16 @@ class PlatformServices {
                               const base::ListValue& args,
                               Response& callback);
   base::DictValue Snapshots() const;
-  base::ListValue Modules() const;
   static base::ListValue SupportedMethods();
-  const std::string& initialization_error() const {
-    return initialization_error_;
-  }
 
  private:
   void Prepared(base::DictValue snapshots);
-  void FilesReady();
-  void DocumentsReady();
 
   const HostContext context_;
-  base::RepeatingClosure snapshots_changed_;
   scoped_refptr<base::SequencedTaskRunner> disk_runner_;
-  DocumentStore documents_;
   DefaultBrowser default_browser_;
   ShellFiles files_;
   base::DictValue snapshots_;
-  std::string initialization_error_;
   bool preparing_ = false;
   bool ready_ = false;
   std::vector<base::OnceClosure> ready_callbacks_;

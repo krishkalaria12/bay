@@ -64,10 +64,8 @@ class ShellAppearanceTest : public ChromeRenderViewHostTestHarness {
         R"({"value":null})");
   }
   bool Dark(const HostContext& context) {
-    auto result = base::JSONReader::ReadDict(
-        Invoke(context, "isDarkAppearance"), base::JSON_PARSE_RFC);
-    EXPECT_TRUE(result);
-    return result && result->FindBool("value").value_or(false);
+    return ThemeServiceFactory::GetForProfile(context.profile())
+        ->BrowserUsesDarkColors();
   }
   void Listen() {
     observer_->SetEventSink(base::BindRepeating(
@@ -83,20 +81,19 @@ class ShellAppearanceTest : public ChromeRenderViewHostTestHarness {
 TEST_F(ShellAppearanceTest,
        AdvertisesOnlyAppearanceAndPreservesUnhandledCallback) {
   auto methods = ShellAppearance::SupportedMethods();
-  EXPECT_EQ(methods.size(), 2u);
+  EXPECT_EQ(methods.size(), 1u);
   EXPECT_TRUE(methods.contains("BayShell.setAppearance"));
-  EXPECT_TRUE(methods.contains("BayShell.isDarkAppearance"));
   base::test::TestFuture<const std::string&> result;
   auto callback = result.GetCallback();
   EXPECT_FALSE(ShellAppearance::Dispatch(Context(), "BayApp", "setAppearance",
                                          {}, callback));
-  EXPECT_FALSE(ShellAppearance::Dispatch(Context(), "BayShell", "copyText", {},
-                                         callback));
+  EXPECT_FALSE(ShellAppearance::Dispatch(Context(), "BayShell",
+                                         "isDarkAppearance", {}, callback));
   EXPECT_TRUE(callback);
   EXPECT_FALSE(result.IsReady());
 }
 
-TEST_F(ShellAppearanceTest, QueryUsesSelectedSchemeAndAutoTracksSystem) {
+TEST_F(ShellAppearanceTest, SelectedSchemeSetsDarkColorsAndAutoTracksSystem) {
   for (auto system : {NativeScheme::kLight, NativeScheme::kDark,
                       NativeScheme::kNoPreference}) {
     os_->SetPreferredColorScheme(system);

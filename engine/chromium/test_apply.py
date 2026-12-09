@@ -51,9 +51,6 @@ class ChromiumLayerTests(unittest.TestCase):
             lists = checkout / "packages/rust/bay-lists/include"
             lists.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            switches = checkout / "packages/rust/bay-switches/include"
-            switches.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-switches/include/bay_switches.h", switches)
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
@@ -125,9 +122,6 @@ class ChromiumLayerTests(unittest.TestCase):
             lists = checkout / "packages/rust/bay-lists/include"
             lists.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            switches = checkout / "packages/rust/bay-switches/include"
-            switches.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-switches/include/bay_switches.h", switches)
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
@@ -174,9 +168,6 @@ class ChromiumLayerTests(unittest.TestCase):
             lists = checkout / "packages/rust/bay-lists/include"
             lists.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            switches = checkout / "packages/rust/bay-switches/include"
-            switches.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-switches/include/bay_switches.h", switches)
             plugins = checkout / "packages/rust/bay-plugins/include"
             plugins.mkdir(parents=True)
             shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)

@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -20,12 +19,8 @@ namespace bay {
 class AppServicesLinux;
 class Autostart;
 class DefaultBrowser;
-class DocumentStore;
-class Keychain;
-class LocalFileDrop;
 class SharedFolders;
 class PlatformServices;
-class SecretStorage;
 class ShellAccessibility;
 class ShellAppearance;
 class ShellFiles;
@@ -56,17 +51,12 @@ class DesktopServices final {
   // Forwarded to ShellUI, which may be created later, for its popups.
   void SetMenuActionFactory(MenuActionFactory factory);
   void CancelMenu();
-  // Browser-only ingress. The native window adapter supplies paths from its
-  // actual OS drop, never a renderer/service request or another window.
-  bool RecordFileDrop(std::vector<base::FilePath> files);
   static base::ListValue SupportedMethods(bool window);
   static bool SupportsMethod(const std::string& module,
                              const std::string& method);
-  base::ListValue Modules() const;
   base::DictValue Snapshots() const;
-  std::string initialization_error() const;
   // False leaves the response untouched. Runs before the generic engine
-  // facade so keychain/secret storage and data modules keep their precedence.
+  // facade so data modules keep their precedence.
   bool Dispatch(const std::string& module,
                 const std::string& method,
                 const base::ListValue& args,
@@ -104,12 +94,10 @@ class DesktopServices final {
   uint64_t next_request_ = 0;
   std::map<uint64_t, Response> pending_;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  std::unique_ptr<Keychain> keychain_;
   std::unique_ptr<ShellAccessibility> accessibility_;
   std::unique_ptr<ShellAppearance> appearance_;
   std::unique_ptr<ShellUI> shell_ui_;
   std::unique_ptr<SharedFolders> shared_folders_;
-  std::unique_ptr<LocalFileDrop> file_drop_;
 #endif
 #if BUILDFLAG(IS_WIN)
   std::unique_ptr<PlatformServices> platform_services_;
@@ -120,9 +108,6 @@ class DesktopServices final {
   std::unique_ptr<DefaultBrowser> default_browser_;
   std::unique_ptr<Autostart> autostart_;
   std::unique_ptr<AppServicesLinux> app_services_;
-  std::unique_ptr<SecretStorage> secret_storage_;
-  std::unique_ptr<DocumentStore> documents_;
-  bool documents_ready_ = false;
 #endif
   base::WeakPtrFactory<DesktopServices> weak_factory_{this};
 };

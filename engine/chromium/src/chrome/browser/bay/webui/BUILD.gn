@@ -3,10 +3,6 @@ import("//build/config/features.gni")
 import("//build/config/ui.gni")
 import("//testing/test.gni")
 
-if (is_linux) {
-  import("//build/config/linux/pkg_config.gni")
-}
-
 source_set("webui") {
   sources = [
     "bay_webui.h",
@@ -42,10 +38,6 @@ source_set("impl") {
     "context_search.h",
     "desktop_services.cc",
     "desktop_services.h",
-    "dev_window.cc",
-    "dev_window.h",
-    "dev_window_input.cc",
-    "dev_window_input.h",
     "device_choosers.cc",
     "device_choosers.h",
     "display_media_picker.cc",
@@ -64,8 +56,6 @@ source_set("impl") {
     "http_fetch.h",
     "http_service.cc",
     "http_service.h",
-    "icon_fetch.cc",
-    "icon_fetch.h",
     "install_prompts.cc",
     "install_prompts.h",
     "library_files.cc",
@@ -100,8 +90,6 @@ source_set("impl") {
     "tab_broker.cc",
     "tab_strip_mirror.cc",
     "tab_strip_mirror.h",
-    "tracing_session.cc",
-    "tracing_session.h",
     "window_registry.cc",
     "window_registry.h",
   ]
@@ -162,7 +150,6 @@ source_set("impl") {
     "//extensions/browser",
     "//extensions/common",
     "//net",
-    "//services/data_decoder/public/cpp",
     "//services/media_session/public/mojom",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
@@ -212,7 +199,6 @@ source_set("impl") {
     }
     deps += [
       "//chrome/browser/bay/gpui/app:rust_app",
-      ":keychain",
       ":notifications",
       ":shell_accessibility",
       ":shell_appearance",
@@ -234,22 +220,15 @@ source_set("impl") {
       "//ui/aura",
       "//ui/base/accelerators/global_accelerator_listener",
       "//ui/base/mojom:ui_base_types",
-      "//ui/compositor",
       "//ui/events",
       "//ui/menus",
-      "//ui/snapshot",
     ]
   }
   if (is_linux) {
-    sources += [
-      "shared_folders_trash_linux.cc",
-    ]
     deps += [
       ":app_services_linux",
       ":autostart_linux",
       ":default_browser",
-      ":document_store",
-      ":secret_storage_linux",
       ":shell_clipboard",
       ":window_button_layout_linux",
       "//components/input",
@@ -261,7 +240,6 @@ source_set("impl") {
     ]
   }
   if (is_win) {
-    sources += [ "shared_folders_trash_win.cc" ]
     deps += [
       ":platform_services_win",
       "//chrome/browser/win",
@@ -400,7 +378,6 @@ if (is_win || is_linux) {
     deps = [
       ":shell_clipboard",
       "//chrome/browser:primitives",
-      "//chrome/common:constants",
     ]
     if (is_linux) {
       assert(use_gio && use_glib, "Bay Linux trash requires GIO")
@@ -420,7 +397,6 @@ if (is_linux) {
       ":shell_files",
       "//base/test:test_support",
       "//chrome/browser/ui/browser_window",
-      "//chrome/common:constants",
       "//chrome/test:test_support_unit",
       "//content/test:test_support",
       "//testing/gtest",
@@ -506,6 +482,7 @@ if (is_win || is_linux) {
       "//base/test:test_support",
       "//skia",
       "//testing/gtest",
+      "//ui/base/clipboard",
       "//ui/base/clipboard:clipboard_test_support",
       "//ui/gfx/codec",
     ]
@@ -559,21 +536,6 @@ if (is_win || is_linux) {
   }
 }
 
-if (is_linux) {
-  source_set("secret_storage_linux") {
-    sources = [
-      "secret_storage_linux.cc",
-      "secret_storage_linux.h",
-    ]
-    deps = [
-      "//base",
-      "//chrome/browser:browser_process",
-      "//components/os_crypt/async/browser",
-      "//components/os_crypt/async/common",
-    ]
-  }
-}
-
 if (is_win) {
   source_set("platform_services_win") {
     sources = [
@@ -586,7 +548,6 @@ if (is_win) {
     ]
     deps = [
       ":default_browser",
-      ":document_store",
       ":notifications",
       ":shell_appearance",
       ":shell_clipboard",
@@ -803,7 +764,6 @@ if (is_linux) {
   test("native_host_unittests") {
     sources = [
       "../nn_scripts_policy_unittest.cc",
-      "dev_window_unittest.cc",
       "display_media_picker_unittest.cc",
       "form_prompts_unittest.cc",
       "host_session_unittest.cc",
@@ -813,7 +773,6 @@ if (is_linux) {
       "page_message_events_unittest.cc",
       "page_observer_unittest.cc",
       "tab_strip_mirror_unittest.cc",
-      "tracing_session_unittest.cc",
     ]
     deps = [
       ":impl",
@@ -850,78 +809,6 @@ if (is_linux) {
       "//ui/views",
       "//url",
     ]
-  }
-}
-
-if (is_linux) {
-  test("secret_storage_linux_unittests") {
-    sources = [ "secret_storage_linux_unittest.cc" ]
-    deps = [
-      ":secret_storage_linux",
-      "//base",
-      "//base/test:run_all_unittests",
-      "//base/test:test_support",
-      "//components/os_crypt/async/browser",
-      "//components/os_crypt/async/browser:key_provider_interface",
-      "//components/os_crypt/async/browser:posix_key_provider",
-      "//components/os_crypt/async/common",
-      "//testing/gtest",
-    ]
-  }
-}
-
-if (is_win || is_linux) {
-  test("document_store_unittests") {
-    sources = [ "document_store_unittest.cc" ]
-    deps = [
-      ":document_store",
-      "//base",
-      "//base/test:run_all_unittests",
-      "//base/test:test_support",
-      "//testing/gtest",
-    ]
-  }
-}
-
-if (is_win || is_linux) {
-  source_set("keychain") {
-    sources = [
-      "keychain.cc",
-      "keychain.h",
-    ]
-    public_deps = [
-      ":webui",
-      "//base",
-    ]
-    if (is_linux) {
-      sources += [ "keychain_linux.cc" ]
-      configs += [ ":keychain_libsecret" ]
-      deps = [ "//crypto" ]
-    } else {
-      sources += [ "keychain_win.cc" ]
-      libs = [ "advapi32.lib" ]
-    }
-  }
-
-  test("keychain_unittests") {
-    sources = [ "keychain_unittest.cc" ]
-    deps = [
-      ":impl",
-      ":keychain",
-      "//base/test:test_support",
-      "//chrome/browser/profiles:profile",
-      "//chrome/browser/ui/browser_window",
-      "//chrome/test:test_support_unit",
-      "//content/test:test_support",
-      "//testing/gmock",
-      "//testing/gtest",
-    ]
-  }
-}
-
-if (is_linux) {
-  pkg_config("keychain_libsecret") {
-    packages = [ "libsecret-1" ]
   }
 }
 

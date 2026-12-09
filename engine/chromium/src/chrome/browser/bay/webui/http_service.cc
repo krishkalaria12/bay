@@ -147,12 +147,6 @@ std::optional<std::string> Parse(const base::Value& value,
   return std::nullopt;
 }
 }  // namespace
-base::ListValue HttpService::Modules() {
-  return base::ListValue().Append("BayHttp");
-}
-base::ListValue HttpService::SupportedMethods() {
-  return base::ListValue().Append("BayHttp.request").Append("BayHttp.cancel");
-}
 HttpService::HttpService(scoped_refptr<network::SharedURLLoaderFactory> factory)
     : factory_(std::move(factory)) {}
 HttpService::~HttpService() {

@@ -32,20 +32,15 @@ class Plugins {
  public:
   using Response = base::OnceCallback<void(const std::string&)>;
 
-  static base::ListValue SupportedMethods();
   // <user data>/BayPlugins.
   static base::FilePath Root();
 
-  // list and remove (install needs a window's folder picker and reveal the
-  // host's profile: both are the host's). False leaves `response` untouched.
+  // fetch, a plugin's network request (the sandbox has none of its own).
+  // False leaves `response` untouched.
   static bool Dispatch(const std::string& module,
                        const std::string& method,
                        const base::ListValue& args,
                        Response& response);
-
-  // Copies the plugin folder the person picked into Root(); install's reply
-  // envelope with bay_plugins_install's JSON. Blocks on the disk.
-  static std::string Install(const base::FilePath& source);
 };
 
 // chrome-untrusted://bay-plugin/: plugins' sandboxes.
