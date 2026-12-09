@@ -34,6 +34,15 @@ enum Row {
     Icons(Vec<String>),
 }
 
+impl Row {
+    fn height(&self, cell: f32) -> f32 {
+        match self {
+            Row::Header(_) => HEADER,
+            Row::Icons(_) => cell,
+        }
+    }
+}
+
 pub struct IconGrid {
     shell: gpui::Entity<crate::app::Shell>,
     /// The window it shows in, for its colours (none: the app's own).
@@ -148,11 +157,7 @@ impl IconGrid {
             {
                 at.push((g.id.clone(), y));
             }
-            y += if matches!(row, Row::Header(_)) {
-                HEADER
-            } else {
-                self.cell
-            };
+            y += row.height(self.cell);
         }
         (rows, at)
     }
@@ -207,19 +212,13 @@ fn cell(
         .child(body)
 }
 
-/// Draws the grid with the window's colours and a cell's hover and chosen fill.
-pub struct GridLook {
-    pub theme: Theme,
-    pub highlight: gpui::Rgba,
-}
-
 impl Render for IconGrid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = window_look(&self.shell, self.window_id.as_deref(), window, cx);
-        let theme = look.theme.clone();
+        let (theme, highlight) = window_look(&self.shell, self.window_id.as_deref(), window, cx);
         let query = self.search.read(cx).text().to_owned();
         let browsing = self.tab == Tab::Emoji && query.trim().is_empty();
         let (rows, group_at) = self.data(&query);
+        let jumps = group_at.clone();
         let form = form_colors(theme.dark);
         let accent = color(form.accent);
         let segment = |tab: Tab, title: &'static str, cx: &mut Context<Self>| {
@@ -249,16 +248,7 @@ impl Render for IconGrid {
         let items: Vec<ListItem> = rows
             .iter()
             .enumerate()
-            .map(|(i, r)| {
-                ListItem::new(
-                    i.to_string(),
-                    if matches!(r, Row::Header(_)) {
-                        HEADER
-                    } else {
-                        self.cell
-                    },
-                )
-            })
+            .map(|(i, r)| ListItem::new(i.to_string(), r.height(self.cell)))
             .collect();
         let empty = rows.is_empty();
         let ctx = Rc::new((
@@ -267,7 +257,7 @@ impl Render for IconGrid {
             self.current.clone(),
             self.cell,
             self.bold,
-            look.highlight,
+            highlight,
             theme.clone(),
         ));
         let list = virtual_list("icon-grid", &items, &self.scroll, {
@@ -382,8 +372,6 @@ impl Render for IconGrid {
                     .when(!empty, |d| d.child(list)),
             )
             .when(browsing, |d| {
-                let (rows, at) = self.data("");
-                drop(rows);
                 d.child(
                     div()
                         .h(px(30.))
@@ -397,7 +385,8 @@ impl Render for IconGrid {
                             let on = g.id == self.group;
                             let (id, y) = (
                                 g.id.clone(),
-                                at.iter()
+                                jumps
+                                    .iter()
                                     .find(|(gid, _)| *gid == g.id)
                                     .map_or(0., |(_, y)| *y),
                             );
@@ -409,7 +398,7 @@ impl Render for IconGrid {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(7.))
-                                .when(on, |d| d.bg(look.highlight))
+                                .when(on, |d| d.bg(highlight))
                                 .tooltip(bay_widgets::tooltip(g.title.clone()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.group = id.clone();
@@ -433,7 +422,7 @@ fn window_look(
     window_id: Option<&str>,
     window: &Window,
     cx: &App,
-) -> GridLook {
+) -> (Theme, gpui::Rgba) {
     let dark = matches!(
         window.appearance(),
         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -449,8 +438,6 @@ fn window_look(
         None,
         &look,
     ));
-    GridLook {
-        highlight: color(form_colors(theme.dark).selected),
-        theme,
-    }
+    let highlight = color(form_colors(theme.dark).selected);
+    (theme, highlight)
 }
