@@ -431,7 +431,7 @@ pub fn auto_pip_on(b: &Browser) -> bool {
 
 /// Automatic Picture in Picture for a page: on in Settings, and not turned off for its site.
 pub fn auto_pip_at(b: &Browser, url: &str) -> bool {
-    let host = super::host_of(url);
+    let host = bay_core::input::url::host_of(url);
     auto_pip_on(b) && !(!host.is_empty() && no_auto_pip_sites(b).contains(&host))
 }
 
@@ -452,7 +452,7 @@ pub fn set_auto_pip_for_site(b: &mut Browser, tab_id: &str, on: bool) {
     let host = b
         .tabs
         .get(tab_id)
-        .map(|t| super::host_of(&t.url))
+        .map(|t| bay_core::input::url::host_of(&t.url))
         .unwrap_or_default();
     if host.is_empty() {
         return;

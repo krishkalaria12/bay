@@ -333,13 +333,7 @@ fn mark(
 }
 
 /// The end of the address field: what the page captures, and the casts of the window's profile.
-pub fn toolbar_marks(
-    shell: &Entity<Shell>,
-    _window_id: &str,
-    tab_id: &str,
-    _theme: &Theme,
-    cx: &App,
-) -> Option<AnyElement> {
+pub fn toolbar_marks(shell: &Entity<Shell>, tab_id: &str, cx: &App) -> Option<AnyElement> {
     let s = shell.read(cx);
     let a = s.media.state.access.get(tab_id).copied()?;
     let capture = {

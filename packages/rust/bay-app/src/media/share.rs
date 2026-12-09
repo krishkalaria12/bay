@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bay_runtime::media::share::{
-    DisplaySource, SourceKind, TAB_CHOICE, TabShare, origin_host, origin_site, picker_note,
-    shareable_tabs,
+    DisplaySource, SourceKind, TAB_CHOICE, TabShare, origin_host, picker_note, shareable_tabs,
 };
 use bay_runtime::media::{CAPTURE_RED, SHARE_BAR_HEIGHT, SHARE_PICKER_WIDTH};
 use bay_theme::Theme;
@@ -450,6 +449,8 @@ pub fn share_bar(
             .shares
             .share_for(&shell.store, tab_id, |id| media.state.capturing_screen(id))
             .map(|(capturer, share)| (capturer, share.clone()));
+        // The last share shown stays while the bar closes.
+        let gone = found.is_none();
         let bars = &mut shell.media.share_views.bars;
         if let Some((capturer, share)) = found {
             let bar = bars.entry(tab_id.to_owned()).or_insert_with(|| Bar {
@@ -461,13 +462,6 @@ pub fn share_bar(
             bar.share = share;
         }
         let bar = bars.get_mut(tab_id)?;
-        // The last share shown stays while the bar closes.
-        let shares = &shell.media.state.shares;
-        let gone = shares
-            .share_for(&shell.store, tab_id, |id| {
-                shell.media.state.capturing_screen(id)
-            })
-            .is_none();
         use bay_runtime::overlay_motion::{Curve, Presence};
         if reduced {
             bar.presence = Presence::at_rest(!gone);
@@ -486,7 +480,7 @@ pub fn share_bar(
         } else {
             &bar.share.origin
         };
-        let host = origin_site(origin);
+        let host = bay_runtime::prompts::host_of(origin);
         Some((
             bar.capturer.clone(),
             bar.share.clone(),

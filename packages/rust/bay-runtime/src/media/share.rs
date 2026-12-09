@@ -231,10 +231,7 @@ impl Shares {
 
     /// The tab's page went: its request and the share it captured go, unanswered.
     pub fn page_gone(&mut self, tab_id: &str) {
-        self.requests.remove(tab_id);
-        self.sources.remove(tab_id);
-        self.selected.remove(tab_id);
-        self.tab_shares.shift_remove(tab_id);
+        self.forget_gone(&|id| id != tab_id);
     }
 
     pub fn forget_gone(&mut self, exists: &impl Fn(&str) -> bool) {
@@ -303,18 +300,6 @@ pub fn origin_host(origin: &str) -> String {
             (Some(h), None) => h.to_owned(),
             _ => origin.to_owned(),
         },
-        Err(_) => origin.to_owned(),
-    }
-}
-
-/// An origin's site for the share bar ("Sharing this tab with meet.example").
-pub fn origin_site(origin: &str) -> String {
-    match url::Url::parse(origin) {
-        Ok(u) => u
-            .host_str()
-            .map(|h| h.strip_prefix("www.").unwrap_or(h).to_owned())
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| origin.to_owned()),
         Err(_) => origin.to_owned(),
     }
 }
@@ -461,6 +446,5 @@ mod tests {
             origin_host("https://meet.example:8443"),
             "meet.example:8443"
         );
-        assert_eq!(origin_site("https://www.meet.example"), "meet.example");
     }
 }

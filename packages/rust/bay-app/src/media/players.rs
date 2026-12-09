@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
+use bay_core::input::url::host_of;
 use bay_runtime::media::player::session_list_frame;
 use bay_runtime::media::state::SessionList;
 use bay_runtime::media::{
     MINI_PLAYER_ART, MINI_PLAYER_CONTROLS_WIDTH, MINI_PLAYER_HEIGHT, MINI_PLAYER_INSET,
     MINI_PLAYER_TEXT_X, MINI_PLAYER_WIDTH, MediaCommand, SIDEBAR_PLAYER_HEIGHT, SKIP_SECONDS,
-    Session, host_of, media_tokens,
+    Session, media_tokens,
 };
 use bay_state::model::Tab;
 use bay_theme::Theme;
@@ -631,6 +632,16 @@ pub fn toggle_session_list(shell: &mut Shell, window_id: &str) {
     }
 }
 
+/// Esc, a click beside it, or its close button: the list goes and the window's page takes the keyboard back.
+pub fn close_session_list(shell: &mut Shell, window_id: &str) {
+    shell.media.state.session_list = None;
+    if let Some(tab) = shell.store.active_tab_id(window_id, None)
+        && let Some(live) = shell.live(&tab)
+    {
+        live.page().command("focus");
+    }
+}
+
 /// The window's Media Tabs, over everything in it, while they're open.
 pub fn session_list(
     view: &BrowserWindow,
@@ -730,12 +741,7 @@ pub fn sessions_panel(
                         let (shell, window) = (shell.clone(), window_id.to_owned());
                         move |_, _, cx| {
                             shell.update(cx, |s, cx| {
-                                s.media.state.session_list = None;
-                                if let Some(tab) = s.store.active_tab_id(&window, None)
-                                    && let Some(live) = s.live(&tab)
-                                {
-                                    live.page().command("focus");
-                                }
+                                close_session_list(s, &window);
                                 s.changed(cx);
                             });
                         }

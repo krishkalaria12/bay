@@ -710,7 +710,7 @@ fn toolbar_bar(
         } else {
             0.
         };
-    let marks = crate::media::toolbar_marks(&view.shell, &view.id, &tab.id, theme, cx);
+    let marks = crate::media::toolbar_marks(&view.shell, &tab.id, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + end
         + crate::extensions::toolbar::width(view, cx)
