@@ -26,6 +26,9 @@
 //   {"reader": "firefoxCookies", "profile": "..."}             {"cookies": [...], "skipped": n}
 //   {"reader": "chromiumCookies", "profile": "..."}            {"cookies": [...], "blocked": n}
 //     Both cookie readers take "database" (the file) instead of "profile".
+//   {"reader": "enginePasswords", "profile": "...", "root": "..."}  Bay's own saved passwords for phone sync:
+//     [{origin, url, username, password, created}], [] with none, null when one won't open; "root" (Windows) holds
+//     Bay's Local State, and elsewhere the opener is the engine's OSCrypt
 //   {"reader": "chromiumLogins", "profile": "..."}             {"credentials": [...], "blocked": n}
 //   {"reader": "chromiumAutofill", "profile": "..."}           {"addresses": [...], "cards": [...], "blocked": n,
 //                                                              "locked": n}

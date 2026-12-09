@@ -225,6 +225,21 @@ fn read(
                 flag("chromiumCookies"),
             ))
         }
+        "enginePasswords" => {
+            let profile = path(request, "profile")?;
+            // Windows: Bay's own Local State key ("root"); Linux: the engine's OSCrypt, through the opener.
+            #[cfg(windows)]
+            {
+                let key = crate::desktop::windows_key(&path(request, "root")?)?;
+                let mut open = |value: &[u8]| crate::desktop::open_windows(value, Some(&key));
+                crate::desktop::engine_passwords(&profile, &mut open, cancel)
+            }
+            #[cfg(not(windows))]
+            match opener {
+                Some(open) => crate::desktop::engine_passwords(&profile, open, cancel),
+                None => Ok(Value::Null),
+            }
+        }
         "firefoxLogins" => {
             let password = request
                 .get("primaryPassword")

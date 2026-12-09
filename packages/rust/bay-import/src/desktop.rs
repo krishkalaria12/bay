@@ -545,6 +545,56 @@ pub fn linux_safe_storage(product: &str) -> Result<(&'static str, &'static str, 
     })
 }
 
+/// Bay's own saved passwords in an engine profile, for phone sync (BaySync.readPasswords): `[]` when it keeps none,
+/// null when one is sealed past opening, so sync never reads a locked store as deleted.
+pub fn engine_passwords(
+    profile: &Path,
+    open: crate::Opener<'_>,
+    cancel: Cancel<'_>,
+) -> Result<Value> {
+    if !["Login Data", "Login Data For Account"]
+        .iter()
+        .any(|name| profile.join(name).exists())
+    {
+        return Ok(json!([]));
+    }
+    let mut unlock = Unlock {
+        key: None,
+        unsealed_is_plain: false,
+        opener: Some(open),
+    };
+    let mut answer = crate::chromium_logins(profile, &mut unlock, cancel)?;
+    if answer["blocked"].as_i64().unwrap_or(0) > 0 {
+        crate::wipe(&mut answer);
+        return Ok(Value::Null);
+    }
+    let mut items = answer["credentials"].take();
+    let passwords = items
+        .as_array_mut()
+        .map(|items| {
+            items
+                .iter_mut()
+                .map(|item| {
+                    let origin = item
+                        .get("realm")
+                        .or_else(|| item.get("url"))
+                        .cloned()
+                        .unwrap_or(json!(""));
+                    json!({
+                        "origin": origin,
+                        "url": item["url"].take(),
+                        "username": item["username"].take(),
+                        "password": item["password"].take(),
+                        "created": item.get("created").and_then(Value::as_f64).unwrap_or(0.0),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    crate::wipe(&mut items);
+    Ok(Value::Array(passwords))
+}
+
 /// Cookie values, addresses and card numbers read for writing into the engine, wiped when they go.
 #[derive(Default)]
 pub struct Sensitive {
@@ -957,5 +1007,38 @@ mod tests {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let cancelled = read(&source, &profile, &kinds, None, None, Cancel(&stop));
         assert_eq!(cancelled.err().map(|e| e.code), Some("cancelled"));
+    }
+
+    #[test]
+    fn engine_passwords_are_none_saved_all_opened_or_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let mut open = |value: &[u8]| {
+            value
+                .strip_prefix(b"ok:")
+                .map(|p| Zeroizing::new(p.to_vec()))
+        };
+        assert_eq!(
+            engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap(),
+            json!([])
+        );
+        let db = rusqlite::Connection::open(dir.path().join("Login Data")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB,
+               date_created INTEGER, blacklisted_by_user INTEGER, blocked_by_user INTEGER);
+             INSERT INTO logins VALUES ('https://a.example/login', 'https://a.example/', 'me', CAST('ok:pw' AS BLOB),
+               0, 0, 0);",
+        )
+        .unwrap();
+        let passwords = engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap();
+        assert_eq!(passwords[0]["origin"], "https://a.example/");
+        assert_eq!(passwords[0]["url"], "https://a.example/login");
+        assert_eq!(passwords[0]["password"], "pw");
+        db.execute("INSERT INTO logins VALUES ('https://b.example/', '', 'me', CAST('v20' AS BLOB), 0, 0, 0)", [])
+            .unwrap();
+        assert_eq!(
+            engine_passwords(dir.path(), &mut open, Cancel(&stop)).unwrap(),
+            Value::Null
+        );
     }
 }
