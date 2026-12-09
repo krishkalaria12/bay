@@ -246,7 +246,7 @@ pub fn arc_sidebar(file: &Path) -> Result<Value> {
 }
 
 /// Arc's sidebar from the file's text.
-pub fn arc_sidebar_from_json(text: &str) -> Result<Value> {
+fn arc_sidebar_from_json(text: &str) -> Result<Value> {
     let not_arc = || Failure::new("unreadable", "StorableSidebar.json is not an Arc sidebar");
     let document: Value = serde_json::from_str(text).map_err(|_| not_arc())?;
     let containers = document

@@ -18,7 +18,7 @@ mod secrets;
 mod sessions;
 mod snapshot;
 
-pub use arc::{arc_sidebar, arc_sidebar_from_json};
+pub use arc::arc_sidebar;
 pub use discovery::{DiscoveryOptions, available, profiles};
 pub use failure::Failure;
 pub use firefox_logins::{firefox_logins, firefox_logins_from_json, firefox_master_key};
@@ -30,9 +30,7 @@ pub use secrets::{
     Opener, Plain, Secrets, Sink, Unlock, chromium_autofill, chromium_cookies, chromium_logins,
     firefox_cookies,
 };
-pub use sessions::{
-    chromium_tabs, firefox_tabs, firefox_tabs_from_json, zen_spaces, zen_spaces_from_json,
-};
+pub use sessions::{chromium_tabs, firefox_tabs, zen_spaces};
 pub use snapshot::Snapshot;
 
 /// Wipes what a value held (primary passwords, saved passwords, card numbers, cookies).

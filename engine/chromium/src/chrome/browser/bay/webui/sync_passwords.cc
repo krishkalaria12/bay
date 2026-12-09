@@ -9,7 +9,6 @@
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/task/thread_pool.h"
@@ -56,26 +55,21 @@ struct Request {
 #endif
 };
 base::Value Read(Request request) {
+  const std::string profile = request.profile.AsUTF8Unsafe();
+  const std::string root = request.user_data.AsUTF8Unsafe();
 #if BUILDFLAG(IS_LINUX)
   if (!request.encryptor)
     return base::Value();
-  BayImportHooks hooks{nullptr, &Open, nullptr, request.encryptor.get()};
+  char* answer = bay_import_engine_passwords(profile.c_str(), root.c_str(),
+                                             &Open, request.encryptor.get());
 #else
-  BayImportHooks hooks{nullptr, nullptr, nullptr, nullptr};
+  char* answer = bay_import_engine_passwords(profile.c_str(), root.c_str(),
+                                             nullptr, nullptr);
 #endif
-  const std::string text =
-      base::WriteJson(base::DictValue()
-                          .Set("reader", "enginePasswords")
-                          .Set("profile", request.profile.AsUTF8Unsafe())
-                          .Set("root", request.user_data.AsUTF8Unsafe()))
-          .value_or("{}");
-  char* answer = bay_import_read(text.c_str(), nullptr, &hooks);
-  auto parsed =
-      base::JSONReader::ReadDict(answer ? answer : "", base::JSON_PARSE_RFC);
+  auto parsed = base::JSONReader::Read(answer ? answer : "", base::JSON_PARSE_RFC);
   // Wipes the answer's passwords as it frees it.
   bay_import_string_free(answer);
-  base::Value* value = parsed ? parsed->Find("value") : nullptr;
-  return value && value->is_list() ? std::move(*value) : base::Value();
+  return parsed && parsed->is_list() ? std::move(*parsed) : base::Value();
 }
 }  // namespace
 
