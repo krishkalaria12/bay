@@ -875,7 +875,6 @@ dependencies = [
  "bay-import",
  "bay-lists",
  "bay-plugins",
- "bay-switches",
 ]
 
 [[package]]
@@ -903,7 +902,6 @@ dependencies = [
  "bay-engine-api",
  "bay-lists",
  "bay-plugins",
- "bay-switches",
  "cc",
  "serde_json",
 ]

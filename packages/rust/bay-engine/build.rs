@@ -130,7 +130,6 @@ fn main() {
         .include(repo.join("engine/nncore/src/bay/core/public"))
         .include(repo.join("packages/adblock/include"))
         .include(repo.join("packages/rust/bay-lists/include"))
-        .include(repo.join("packages/rust/bay-switches/include"))
         .include(repo.join("packages/rust/bay-plugins/include"))
         .flag("-fobjc-arc")
         .flag("-std=c++20")

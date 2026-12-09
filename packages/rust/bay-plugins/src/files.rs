@@ -7,7 +7,6 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
 
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 
@@ -50,20 +49,6 @@ pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
         .map_or_else(|| refuse("manifest.json is too big to read"), Ok)?;
     let text = String::from_utf8(bytes).map_err(|_| Refusal("manifest.json isn't UTF-8".into()))?;
     manifest::check(&text)
-}
-
-/// Every plugin in `root`, as JSON: `{"plugins":[manifest…],"problems":[{"folder","error"}]}`.
-pub fn list(root: &Path) -> Value {
-    let (plugins, problems) = manifests(root);
-    let plugins: Vec<Value> = plugins
-        .into_iter()
-        .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
-        .collect();
-    let problems: Vec<Value> = problems
-        .into_iter()
-        .map(|(folder, error)| json!({ "folder": folder, "error": error }))
-        .collect();
-    json!({ "plugins": plugins, "problems": problems })
 }
 
 /// Every plugin in `root`, checked, and the folders there that aren't plugins Bay reads, with why.
@@ -358,9 +343,9 @@ mod tests {
             "hidden files stay behind"
         );
 
-        let listed = list(root.path());
-        assert_eq!(listed["plugins"][0]["id"], "hello");
-        assert_eq!(listed["problems"].as_array().unwrap().len(), 0);
+        let (plugins, problems) = manifests(root.path());
+        assert_eq!(plugins[0].id, "hello");
+        assert!(problems.is_empty());
 
         // A second install replaces the first.
         write(source.path(), "main.js", "// new");
@@ -386,15 +371,10 @@ mod tests {
         plugin(&root.path().join("other"), "hello");
         fs::create_dir_all(root.path().join("empty")).unwrap();
 
-        let listed = list(root.path());
-        assert_eq!(listed["plugins"].as_array().unwrap().len(), 0);
-        let problems: Vec<_> = listed["problems"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["folder"].as_str().unwrap())
-            .collect();
-        assert_eq!(problems, vec!["empty", "other"]);
+        let (plugins, problems) = manifests(root.path());
+        assert!(plugins.is_empty());
+        let folders: Vec<_> = problems.iter().map(|(folder, _)| folder.as_str()).collect();
+        assert_eq!(folders, vec!["empty", "other"]);
     }
 
     #[test]

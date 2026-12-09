@@ -7,7 +7,6 @@
 //! feed issued before the one it kept is refused, so an old copy can't turn a fixed feature back off or a switched one
 //! back on.
 
-pub mod ffi;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;

@@ -6,12 +6,11 @@ use std::ffi::{CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
-// The host glue compiled into this crate calls these crates' C functions (bay_blocker_*, bay_lists_*, bay_plugins_*,
-// bay_switches_*): naming them keeps them linked.
+// The host glue compiled into this crate calls these crates' C functions (bay_blocker_*, bay_lists_*, bay_plugins_*):
+// naming them keeps them linked.
 use bay_adblock as _;
 use bay_lists as _;
 use bay_plugins as _;
-use bay_switches as _;
 
 use crate::host::decode_app_event;
 pub use crate::host::{AppEvent, HotKeyStatus, SystemState};
