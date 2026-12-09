@@ -2,17 +2,18 @@
 
 use bay_runtime::kill_switches::switch_title;
 use bay_theme::Theme;
-use bay_widgets::color;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
 };
 use serde_json::json;
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::controls::text_in;
+use crate::settings::controls::{
+    group, row, section_header, set_setting, setting_toggle, switch_row,
+};
 
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
 fn turned_off(theme: &Theme) -> Vec<AnyElement> {
@@ -76,26 +77,19 @@ pub(super) fn advanced(
                     Some("Some site data doesn't come along."),
                     cx,
                 ),
-                row(
+                switch_row(
                     theme,
+                    "setting-showBookmarksImport",
                     "Show the Import bookmarks button",
                     Some("On an empty bookmarks bar."),
-                    Some(
-                        toggle("setting-showBookmarksImport", show_import, false, theme)
-                            .aria_label("Show the Import bookmarks button")
-                            .on_click({
-                                let shell = shell.clone();
-                                move |_, _, cx| {
-                                    set_setting(
-                                        &shell,
-                                        "hideBookmarksBarImport",
-                                        json!(show_import),
-                                        cx,
-                                    )
-                                }
-                            })
-                            .into_any_element(),
-                    ),
+                    show_import,
+                    true,
+                    {
+                        let shell = shell.clone();
+                        move |_, _, cx| {
+                            set_setting(&shell, "hideBookmarksBarImport", json!(show_import), cx)
+                        }
+                    },
                 ),
             ],
         ),
@@ -136,9 +130,7 @@ pub(super) fn advanced(
                     "Chromium",
                     view.chromium_version.is_some().then_some("NNCore"),
                     Some(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color(&theme.text_secondary))
+                        text_in(13., &theme.text_secondary)
                             .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
                             .into_any_element(),
                     ),

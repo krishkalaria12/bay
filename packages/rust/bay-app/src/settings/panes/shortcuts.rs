@@ -12,11 +12,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
+use super::kit::{self, Choice, WARNING, description, push_button, rich_row};
 use super::pane_state::{RecordTarget, Recording};
-use super::parts::{self, Choice, WARNING, description, push_button, rich_row};
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, section_header, set_setting};
+use crate::settings::focus_ring::Focus;
 
 /// The person's shortcuts, as the store has them.
 pub(super) fn overrides(shell: &Entity<Shell>, cx: &App) -> Overrides {
@@ -135,10 +137,7 @@ pub(super) fn shortcut_field(
         .aria_label(SharedString::from(format!("Shortcut for {label}")))
         .aria_value(SharedString::from(text.clone()))
         .aria_description("Press to record a shortcut")
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+        .focus_ring(theme.dark)
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -178,10 +177,7 @@ pub(super) fn shortcut_field(
             d.child(
                 div()
                     .id(SharedString::from(format!("clear-{field_id}")))
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                    .focus_ring(theme.dark)
                     .size(px(14.))
                     .flex()
                     .items_center()
@@ -215,7 +211,7 @@ fn action_row(
     if overrides.contains_key(&item.id) {
         let (shell, id) = (shell.clone(), item.id.clone());
         controls.push(
-            parts::icon_button(
+            kit::icon_button(
                 format!("reset-{}", item.id),
                 "arrow.uturn.backward",
                 "Reset to Default",
@@ -273,7 +269,7 @@ pub(super) fn pane(
     let query = view
         .pane_state
         .shortcut_query
-        .get_or_insert_with(|| parts::text_field("Search actions", "", cx))
+        .get_or_insert_with(|| kit::text_field("Search actions", "", cx))
         .clone();
     let shell = view.shell.clone();
     let items = crate::menu_bar::shortcut_list(&shell.read(cx).store);
@@ -283,7 +279,7 @@ pub(super) fn pane(
     let shown = keys::shown(&items, &overrides, &typed, filter);
     let menus = keys::menus(&shown);
     let this = cx.entity().downgrade();
-    let filter_pop_up = parts::pop_up(
+    let filter_pop_up = kit::pop_up(
         "shortcut-filter",
         Filter::CHOICES
             .iter()
@@ -312,11 +308,9 @@ pub(super) fn pane(
         )
     };
     let mut out = vec![
-        div()
+        text_in(12.5, &theme.text_secondary)
             .mt(px(20.))
-            .text_size(px(12.5))
             .line_height(px(17.))
-            .text_color(color(&theme.text_secondary))
             .child("Perform common actions in Bay faster and from anywhere. Select an action to customize its keyboard shortcut.")
             .into_any_element(),
         div()
@@ -331,12 +325,10 @@ pub(super) fn pane(
     ];
     if shown.is_empty() {
         out.push(
-            div()
+            text_in(13., &theme.text_tertiary)
                 .mt(px(30.))
                 .flex()
                 .justify_center()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tertiary))
                 .child("No matching actions")
                 .into_any_element(),
         );

@@ -19,6 +19,9 @@ use gpui::{
 };
 
 use crate::app::Shell;
+use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
+use crate::settings::focus_ring::Focus;
 
 pub use panes::check_sync_sheet;
 pub use panes::open_sync_sheet;
@@ -348,18 +351,7 @@ impl SettingsWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
-            let value = value.to_owned();
-            let field = cx.new(|cx| {
-                let mut f = TextInput::new(placeholder, cx);
-                f.set_text_size(13., cx);
-                f.set_text(value, cx);
-                f.move_to_end(cx);
-                f
-            });
-            controls::remember_field(&field);
-            field
-        };
+        let field = panes::kit::text_field;
         let name = field("Wikipedia", values.0, cx);
         let keyword = field("w", values.1, cx);
         let url = field(
@@ -458,14 +450,7 @@ impl SettingsWindow {
                 .get(&id)
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
-            let field = cx.new(|cx| {
-                let mut f = TextInput::new("Name", cx);
-                f.set_text_size(13., cx);
-                f.set_text(name, cx);
-                f.move_to_end(cx);
-                f
-            });
-            controls::remember_field(&field);
+            let field = panes::kit::text_field("Name", &name, cx);
             let space = id.clone();
             cx.subscribe_in(
                 &field,
@@ -675,110 +660,84 @@ impl SettingsWindow {
     }
 
     fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use panes::kit;
         let sheet = self.engine_sheet.as_ref()?;
         let title = match (&sheet.editing, sheet.preset) {
             (Some(_), _) => "Edit Search Engine",
             (None, true) => "Customize Search Shortcut",
             (None, false) => "Add Search Engine",
         };
-        let field = |label: &str, input: &Entity<TextInput>| {
+        let label = |text: &str| {
+            text_in(11.5, &theme.text_secondary).child(SharedString::from(text.to_owned()))
+        };
+        let field = |text: &str, input: &Entity<TextInput>| {
             div()
                 .mt(px(12.))
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .mb(px(5.))
-                        .text_size(px(11.5))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(label.to_owned())),
-                )
+                .child(label(text).mb(px(5.)))
                 .child(controls::field_box(theme, input, None))
+                .into_any_element()
         };
         let editing = sheet.editing.is_some();
-        let panel = div()
-            .id("engine-sheet")
-            .relative()
-            .child(controls::probe("sheet-search-engine"))
-            .w(px(440.))
-            .max_h(gpui::relative(0.9))
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow(controls::sheet_shadow(theme))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(field("Name", &sheet.name))
-            .child(field("Shortcut", &sheet.keyword))
-            .child(
-                div()
-                    .mt(px(5.))
-                    .text_size(px(11.5))
-                    .text_color(color(&theme.text_secondary))
-                    .child("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode."),
-            )
-            .child(field("URL with %s in place of the query", &sheet.url))
-            .when_some(sheet.error.clone(), |d, error| {
-                d.child(
-                    div()
-                        .mt(px(10.))
-                        .text_size(px(12.))
-                        .text_color(color("#FF453A"))
-                        .child(SharedString::from(error)),
-                )
-            })
-            .child(
-                div()
-                    .mt(px(18.))
-                    .flex()
-                    .gap(px(8.))
-                    .when(editing, |d| {
-                        d.child(
-                            controls::button("engine-delete", "Delete", controls::ButtonKind::Destructive, None, true, theme)
-                                .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        crate::settings::controls::push_button("engine-cancel", "Cancel", false, theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
-                    )
-                    .child(
-                        crate::settings::controls::push_button("engine-save", if editing { "Save" } else { "Add" }, true, theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
-                    ),
+        let mut body = vec![
+            div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title).into_any_element(),
+            field("Name", &sheet.name),
+            field("Shortcut", &sheet.keyword),
+            label("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode.")
+                .mt(px(5.))
+                .into_any_element(),
+            field("URL with %s in place of the query", &sheet.url),
+        ];
+        if let Some(error) = sheet.error.clone() {
+            body.push(
+                text_in(12., "#FF453A")
+                    .mt(px(10.))
+                    .child(SharedString::from(error))
+                    .into_any_element(),
             );
-        Some(
+        }
+        body.push(
             div()
-                .absolute()
-                .inset_0()
+                .mt(px(18.))
+                .flex()
+                .gap(px(8.))
+                .when(editing, |d| {
+                    d.child(
+                        kit::button(
+                            "engine-delete",
+                            "Delete",
+                            kit::Kind::Destructive,
+                            true,
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
+                    )
+                })
+                .child(div().flex_1())
                 .child(
-                    div()
-                        .id("engine-sheet-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(color(if theme.dark {
-                            "rgba(0,0,0,0.35)"
-                        } else {
-                            "rgba(0,0,0,0.15)"
-                        }))
+                    controls::push_button("engine-cancel", "Cancel", false, theme)
                         .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
                 )
                 .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(panel),
+                    controls::push_button(
+                        "engine-save",
+                        if editing { "Save" } else { "Add" },
+                        true,
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
                 )
                 .into_any_element(),
-        )
+        );
+        let panel = kit::sheet_panel("engine-sheet", "search-engine", 440., theme, body);
+        Some(kit::sheet_over(
+            "engine-sheet",
+            theme,
+            panel,
+            |this, _| this.engine_sheet = None,
+            cx,
+        ))
     }
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
@@ -878,17 +837,11 @@ impl SettingsWindow {
                             "rgba(0,0,0,0.06)"
                         }))
                         .child(
-                            div()
-                                .size(px(14.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new("magnifyingglass")
-                                        .size(12.)
-                                        .color(color(&theme.text_secondary)),
-                                ),
+                            centered().size(px(14.)).flex_none().child(
+                                Icon::new("magnifyingglass")
+                                    .size(12.)
+                                    .color(color(&theme.text_secondary)),
+                            ),
                         )
                         .child(
                             div()
@@ -930,31 +883,12 @@ impl SettingsWindow {
                                     .when(selected, |d| d.bg(selected_fill))
                                     .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
                                     .role(gpui::Role::Button)
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .keyboard_click_on_key_down()
-                                    .on_focus_visible_paint(crate::settings::focus_ring::painter(
-                                        theme.dark,
-                                    ))
+                                    .focus_ring(theme.dark)
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
                                     )
-                                    .child(
-                                        div()
-                                            .size(px(22.))
-                                            .rounded(px(6.))
-                                            .bg(color(item.color))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                Icon::new(item.icon)
-                                                    .size(12.)
-                                                    .weight(600)
-                                                    .color(gpui::white().into()),
-                                            ),
-                                    )
+                                    .child(pane_tile(&item))
                                     .child(
                                         div()
                                             .flex_1()
@@ -987,7 +921,7 @@ impl SettingsWindow {
                                 .children(found.iter().map(|entry| {
                                     let pane = item_of(&entry.pane);
                                     let entry = (*entry).clone();
-                                    let title = entry_title(&entry);
+                                    let title = entry.title.clone();
                                     div()
                                         .id(SharedString::from(format!("found-{}", entry.id)))
                                         .px(px(6.))
@@ -998,32 +932,11 @@ impl SettingsWindow {
                                         .rounded(px(8.))
                                         .hover(move |d| d.bg(hover_fill))
                                         .role(gpui::Role::Button)
-                                        .focusable()
-                                        .tab_stop(true)
-                                        .keyboard_click_on_key_down()
-                                        .on_focus_visible_paint(
-                                            crate::settings::focus_ring::painter(theme.dark),
-                                        )
+                                        .focus_ring(theme.dark)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
-                                        .child(
-                                            div()
-                                                .size(px(22.))
-                                                .flex_none()
-                                                .rounded(px(6.))
-                                                .bg(color(pane.color))
-                                                .opacity(0.85)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    Icon::new(pane.icon)
-                                                        .size(12.)
-                                                        .weight(600)
-                                                        .color(gpui::white().into()),
-                                                ),
-                                        )
+                                        .child(pane_tile(&pane).flex_none().opacity(0.85))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -1031,15 +944,11 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .child(
-                                                    div()
-                                                        .text_size(px(12.5))
-                                                        .text_color(color(&theme.text_primary))
+                                                    text_in(12.5, &theme.text_primary)
                                                         .child(SharedString::from(title)),
                                                 )
                                                 .child(
-                                                    div()
-                                                        .text_size(px(11.))
-                                                        .text_color(color(&theme.text_tertiary))
+                                                    text_in(11., &theme.text_tertiary)
                                                         .child(pane.title),
                                                 ),
                                         )
@@ -1048,10 +957,8 @@ impl SettingsWindow {
                     })
                     .when(empty && found.is_empty(), |d| {
                         d.child(
-                            div()
+                            text_in(12., &theme.text_tertiary)
                                 .p(px(8.))
-                                .text_size(px(12.))
-                                .text_color(color(&theme.text_tertiary))
                                 .child("No Results"),
                         )
                     }),
@@ -1074,11 +981,7 @@ impl SettingsWindow {
                 .justify_center()
                 .role(gpui::Role::Button)
                 .when(enabled, |d| {
-                    d.focusable()
-                        .tab_stop(true)
-                        .keyboard_click_on_key_down()
-                        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-                        .active(|d| d.opacity(0.6))
+                    d.focus_ring(theme.dark).active(|d| d.opacity(0.6))
                 })
                 .child(
                     Icon::new(icon)
@@ -1360,8 +1263,21 @@ impl Render for SettingsWindow {
     }
 }
 
-fn entry_title(entry: &bay_runtime::settings_nav::SettingEntry) -> String {
-    entry.title.clone()
+/// A pane's symbol in white on its colour, as the sidebar lists it.
+fn pane_tile(item: &bay_runtime::settings_nav::PaneItem) -> gpui::Div {
+    div()
+        .size(px(22.))
+        .rounded(px(6.))
+        .bg(color(item.color))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(item.icon)
+                .size(12.)
+                .weight(600)
+                .color(gpui::white().into()),
+        )
 }
 
 fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {

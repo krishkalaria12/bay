@@ -11,6 +11,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::app::{Shell, update_store};
+use crate::settings::focus_ring::{Focus, toggled};
 
 thread_local! {
     /// The setting the sidebar's search chose, by title, and where its row was last drawn (useSearchHighlight).
@@ -100,6 +101,16 @@ fn mark_probe() -> AnyElement {
     .into_any_element()
 }
 
+/// Text `size` points tall in `ink`.
+pub fn text_in(size: f32, ink: &str) -> Div {
+    div().text_size(px(size)).text_color(color(ink))
+}
+
+/// A box that centres what it holds.
+pub fn centered() -> Div {
+    div().flex().items_center().justify_center()
+}
+
 /// A section's title over its group, with what it's for under it (SectionHeader).
 pub fn section_header(theme: &Theme, title: &str, description: Option<&str>) -> AnyElement {
     let text = description.map(|text| SharedString::from(text.to_owned()).into_any_element());
@@ -151,11 +162,9 @@ pub fn section_header_action(
                 )
                 .when_some(description, |d, text| {
                     d.child(
-                        div()
+                        text_in(12., &theme.text_secondary)
                             .mt(px(3.))
-                            .text_size(px(12.))
                             .line_height(px(16.))
-                            .text_color(color(&theme.text_secondary))
                             .child(text),
                     )
                 }),
@@ -215,18 +224,13 @@ pub fn row(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(title.to_owned())),
+                    text_in(13., &theme.text_primary).child(SharedString::from(title.to_owned())),
                 )
                 .when_some(description, |d, text| {
                     d.child(
-                        div()
+                        text_in(11.5, &theme.text_secondary)
                             .mt(px(2.))
-                            .text_size(px(11.5))
                             .line_height(px(15.))
-                            .text_color(color(&theme.text_secondary))
                             .child(SharedString::from(text.to_owned())),
                     )
                 }),
@@ -243,26 +247,22 @@ pub fn icon_row(
     description: Option<&str>,
     control: Option<AnyElement>,
 ) -> AnyElement {
+    let lead = centered()
+        .flex_none()
+        .min_w(px(16.))
+        .min_h(px(16.))
+        .child(icon);
+    row_after(lead, row(theme, title, description, control))
+}
+
+/// A row after something at its start, inset as the row's own content.
+pub fn row_after(lead: Div, row: AnyElement) -> AnyElement {
     div()
         .flex()
         .items_center()
         .pl(px(12.))
-        .child(
-            div()
-                .flex_none()
-                .min_w(px(16.))
-                .min_h(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(row(theme, title, description, control)),
-        )
+        .child(lead)
+        .child(div().flex_1().min_w_0().child(row))
         .into_any_element()
 }
 
@@ -357,20 +357,28 @@ pub fn toggle(
         .w(px(32.))
         .h(px(18.))
         .when(disabled, |d| d.opacity(0.45))
-        .when(!disabled, |d| {
-            d.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-        })
+        .when(!disabled, |d| d.focus_ring(theme.dark))
         .role(gpui::Role::Switch)
         .aria_disabled(disabled)
-        .aria_toggled(if on {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_toggled(toggled(on))
         .child(body)
+}
+
+/// A row whose switch, labelled with the row's title, hears clicks while it's on.
+pub fn switch_row(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    title: &str,
+    description: Option<&str>,
+    on: bool,
+    enabled: bool,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    let switch = toggle(id, on, !enabled, theme)
+        .aria_label(SharedString::from(title.to_owned()))
+        .when(enabled, |d| d.on_click(click))
+        .into_any_element();
+    row(theme, title, description, Some(switch))
 }
 
 /// A setting's value as a switch reads it.
@@ -448,52 +456,88 @@ pub fn pop_up_row(
     min_width: f32,
     chosen: impl Fn(&str, &mut App) + 'static,
 ) -> AnyElement {
-    let chosen = std::rc::Rc::new(chosen);
     let shown = options
         .iter()
         .find(|(v, _)| *v == current)
         .map_or("", |(_, t)| *t);
-    let current = current.to_owned();
-    let control = pop_up(
-        SharedString::from(format!("popup-{title}")),
-        shown,
+    let options = options
+        .iter()
+        .map(|(v, t)| Choice::Option((*v).to_owned(), (*t).to_owned()))
+        .collect();
+    let control = pop_up_control(
+        format!("popup-{title}"),
+        options,
+        current,
         min_width,
+        false,
         theme,
+        chosen,
     )
     .aria_label(SharedString::from(title.to_owned()))
     .aria_value(shown)
     .when_some(description, |d, hint| {
         d.aria_description(SharedString::from(hint.to_owned()))
     })
-    .on_click(move |_, window, cx| {
-        let items: Vec<MenuItem> = options
-            .iter()
-            .map(|(v, t)| MenuItem::action(*v, *t).checked(*v == current))
-            .collect();
-        let (chosen, current) = (chosen.clone(), current.clone());
-        crate::platform::menus::show(window, items, cx, move |answer, cx| {
-            if let Ok(Some(choice)) = answer
-                && choice != current
-            {
-                chosen(&choice, cx);
-            }
-        });
-    })
     .into_any_element();
     row(theme, title, description, Some(control))
 }
 
-/// The native form's intrinsic minimum resolves to this width; keep that constraint local to Settings.
-pub fn pop_up(
-    id: impl Into<gpui::ElementId>,
-    title: &str,
-    width: f32,
-    theme: &Theme,
-) -> Stateful<Div> {
-    pop_up_enabled(id, title, width, true, theme)
+/// An option of a pop-up made at run time: (value, title), or a line between options.
+pub enum Choice {
+    Option(String, String),
+    Separator,
 }
 
-pub fn pop_up_enabled(
+impl From<(String, String)> for Choice {
+    fn from((value, title): (String, String)) -> Self {
+        Self::Option(value, title)
+    }
+}
+
+/// A pop-up (PopUp) of `options`, `current` chosen; `chosen` hears a different one. Dimmed and deaf when off.
+pub fn pop_up_control(
+    id: impl Into<SharedString>,
+    options: Vec<Choice>,
+    current: &str,
+    min_width: f32,
+    disabled: bool,
+    theme: &Theme,
+    chosen: impl Fn(&str, &mut App) + 'static,
+) -> Stateful<Div> {
+    let chosen = std::rc::Rc::new(chosen);
+    let shown = options
+        .iter()
+        .find_map(|c| match c {
+            Choice::Option(v, t) if v == current => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let current = current.to_owned();
+    pop_up(id.into(), &shown, min_width, !disabled, theme).when(!disabled, |d| {
+        d.on_click(move |_, window, cx| {
+            let items: Vec<MenuItem> = options
+                .iter()
+                .map(|c| match c {
+                    Choice::Option(v, t) => {
+                        MenuItem::action(v.clone(), t.clone()).checked(*v == current)
+                    }
+                    Choice::Separator => MenuItem::separator(),
+                })
+                .collect();
+            let (chosen, current) = (chosen.clone(), current.clone());
+            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                if let Ok(Some(choice)) = answer
+                    && choice != current
+                {
+                    chosen(&choice, cx);
+                }
+            });
+        })
+    })
+}
+
+/// The pop-up's button; the native form's intrinsic minimum resolves to this width, kept local to Settings.
+pub fn pop_up(
     id: impl Into<gpui::ElementId>,
     title: &str,
     width: f32,
@@ -507,14 +551,11 @@ pub fn pop_up_enabled(
         .child(probe)
         .flex_none()
         .w(px(width))
-        .when(enabled, |d| {
-            d.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-        })
+        .when(enabled, |d| d.focus_ring(theme.dark))
         .aria_disabled(!enabled)
-        .when(!enabled, |d| d.tab_stop(false).active(|style| style))
+        .when(!enabled, |d| {
+            d.tab_stop(false).active(|style| style).opacity(0.45)
+        })
 }
 
 /// The earlier panes' push button, with the same keyboard access as Button.
@@ -529,18 +570,11 @@ pub fn push_button(
     crate::pages::button(id, title, primary, theme)
         .relative()
         .child(bounds)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+        .focus_ring(theme.dark)
 }
 
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
-    crate::pages::checkbox(id, on, theme)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+    crate::pages::checkbox(id, on, theme).focus_ring(theme.dark)
 }
 
 /// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.
@@ -586,19 +620,11 @@ pub fn button(
         .aria_label(SharedString::from(title.to_owned()))
         .aria_disabled(!enabled)
         .when(!enabled, |d| d.opacity(0.45))
-        .when(enabled, |d| {
-            d.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-        })
+        .when(enabled, |d| d.focus_ring(theme.dark))
         .when_some(icon, |d, icon| {
             d.child(
-                div()
+                centered()
                     .size(px(13.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .child(Icon::new(icon).size(11.).color(ink)),
             )
         });
@@ -684,17 +710,11 @@ pub fn search_field(
             }
         })
         .child(
-            div()
-                .size(px(14.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("magnifyingglass")
-                        .size(12.)
-                        .color(color(&theme.text_secondary)),
-                ),
+            centered().size(px(14.)).flex_none().child(
+                Icon::new("magnifyingglass")
+                    .size(12.)
+                    .color(color(&theme.text_secondary)),
+            ),
         )
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(nonempty, |d| {
@@ -710,10 +730,7 @@ pub fn search_field(
                     .items_center()
                     .justify_center()
                     .tooltip(bay_widgets::tooltip("Clear"))
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                    .focus_ring(theme.dark)
                     .on_click(move |_, _, cx| clear.update(cx, |field, cx| field.set_text("", cx)))
                     .child(
                         Icon::new("xmark.circle.fill")
@@ -753,9 +770,7 @@ pub fn not_yet(theme: &Theme, icon: &str, title: &str) -> AnyElement {
                 .child(SharedString::from(title.to_owned())),
         )
         .child(
-            div()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tertiary))
+            text_in(13., &theme.text_tertiary)
                 .child("This pane comes with a later part of the GPUI app."),
         )
         .into_any_element()

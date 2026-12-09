@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
 
-use super::parts::push_button;
+use super::kit::push_button;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, setting_toggle, toggle};
 

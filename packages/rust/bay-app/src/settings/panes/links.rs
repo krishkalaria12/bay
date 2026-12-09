@@ -10,8 +10,8 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use super::kit::{self, Choice, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
-use super::parts::{self, Choice, rich_row};
 use crate::app::{Shell, update_store};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
@@ -81,8 +81,8 @@ fn open_rule_sheet(
             format!("space:{default_space}")
         }
     };
-    let pattern = parts::text_field("example.com/work?view=board", &text("pattern"), cx);
-    let source_app = parts::text_field("Any app", &text("sourceApp"), cx);
+    let pattern = kit::text_field("example.com/work?view=board", &text("pattern"), cx);
+    let source_app = kit::text_field("Any app", &text("sourceApp"), cx);
     window.focus(&gpui::Focusable::focus_handle(pattern.read(cx), cx), cx);
     view.pane_state.rule_sheet = Some(RuleSheet {
         editing,
@@ -192,7 +192,7 @@ pub(super) fn rule_sheet(
     }
     let kind_pop_up = {
         let set = set.clone();
-        parts::pop_up_control(
+        kit::pop_up_control(
             "rule-match",
             kinds,
             &sheet.match_type,
@@ -227,7 +227,7 @@ pub(super) fn rule_sheet(
         Choice::Option("littleBay".into(), "Little Bay".into()),
         Choice::Option("newWindow".into(), "New window".into()),
     ]);
-    let target_pop_up = parts::pop_up_control(
+    let target_pop_up = kit::pop_up_control(
         "rule-destination",
         targets,
         &sheet.destination,
@@ -263,31 +263,36 @@ pub(super) fn rule_sheet(
     });
     let form = bay_theme::form::form_colors(theme.dark);
     let body = vec![
-        parts::sheet_title(if editing {
+        kit::sheet_title(if editing {
             "Edit Link Rule"
         } else {
             "Add Link Rule"
         }),
-        parts::labelled(theme, "When URL", kind_pop_up, None),
-        parts::labelled(
+        kit::labelled(theme, "When URL", kind_pop_up, None),
+        kit::labelled(
             theme,
             label,
-            parts::field_box(theme, &sheet.pattern),
+            crate::settings::controls::field_box(theme, &sheet.pattern, None),
             Some(help),
         ),
-        parts::labelled(
+        kit::labelled(
             theme,
             "From app, optional",
-            parts::field_box(theme, &sheet.source_app),
+            crate::settings::controls::field_box(theme, &sheet.source_app, None),
             Some(
                 "Use the app's bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
             ),
         ),
-        parts::labelled(theme, "Open in", target_pop_up, None),
+        kit::labelled(theme, "Open in", target_pop_up, None),
     ];
     let mut body = body;
     if let Some(error) = &sheet.error {
-        body.push(parts::note(theme, error.clone(), Some(form.destructive)));
+        body.push(
+            kit::note(error, 12., form.destructive)
+                .mt(px(10.))
+                .line_height(px(16.))
+                .into_any_element(),
+        );
     }
     body.push(
         div()
@@ -296,7 +301,7 @@ pub(super) fn rule_sheet(
             .gap(px(8.))
             .when(editing, |d| {
                 let this = cx.entity().downgrade();
-                d.child(parts::destructive_button(
+                d.child(kit::destructive_button(
                     "rule-delete",
                     "Delete",
                     theme,
@@ -324,7 +329,7 @@ pub(super) fn rule_sheet(
             )
             .into_any_element(),
     );
-    Some(parts::sheet(
+    Some(kit::sheet(
         "rule-sheet",
         460.,
         theme,
@@ -367,7 +372,7 @@ fn link_rules(
     }
     let default_pop_up = {
         let shell = shell.clone();
-        parts::pop_up(
+        kit::pop_up(
             "link-default",
             options,
             &selected,
@@ -398,7 +403,7 @@ fn link_rules(
         });
         let mover = |dir: i32, icon: &str, tip: &str, off: bool| {
             let (shell, id) = (shell.clone(), rule.id.clone());
-            parts::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, theme)
+            kit::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, theme)
                 .when(!off, |d| {
                     d.on_click(move |_, _, cx| {
                         update_store(&shell, cx, |b| {
@@ -422,7 +427,7 @@ fn link_rules(
         rows.push(rich_row(
             theme,
             SharedString::from(title),
-            Some(parts::description(theme, text, None)),
+            Some(kit::description(theme, text, None)),
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
@@ -450,7 +455,7 @@ fn link_rules(
     .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
     .into_any_element();
     vec![
-        parts::header_with_action(
+        kit::header_with_action(
             theme,
             "Link rules",
             Some(
@@ -544,7 +549,7 @@ fn little_bay(
     let (value, choices) = links::put_away_choices(hours);
     let put_away = {
         let shell = shell.clone();
-        parts::pop_up(
+        kit::pop_up(
             "little-bay-put-away",
             choices
                 .into_iter()
@@ -568,7 +573,7 @@ fn little_bay(
                 rich_row(
                     theme,
                     "Open Little Bay from any app",
-                    Some(parts::description(theme, text, None)),
+                    Some(kit::description(theme, text, None)),
                     controls,
                 ),
                 setting_toggle(

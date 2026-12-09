@@ -18,9 +18,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::parts::{self, Choice, push_button, rich_row};
+use super::kit::{self, Choice, push_button, rich_row};
 use crate::plugins::{self, Entry};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
 
 /// A plugin's details while they show: its text and secret settings' fields, by key.
@@ -43,13 +44,13 @@ fn open_sheet(
         match setting.kind.as_str() {
             "text" => {
                 let value = setting_value(&id, setting);
-                let field = parts::text_field("", value.as_str().unwrap_or_default(), cx);
+                let field = kit::text_field("", value.as_str().unwrap_or_default(), cx);
                 let focus = field.focus_handle(cx);
                 blurs.push(cx.on_blur(&focus, window, |view, _, cx| save_texts(view, cx)));
                 fields.insert(setting.key.clone(), field);
             }
             "secret" => {
-                let field = parts::text_field("", "", cx);
+                let field = kit::text_field("", "", cx);
                 field.update(cx, |field, cx| field.set_masked(true, cx));
                 fields.insert(setting.key.clone(), field);
             }
@@ -153,11 +154,8 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     .aria_label(SharedString::from(manifest.name.clone()))
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
-    let icon = div()
+    let icon = centered()
         .size(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
         .child(
             Icon::new("puzzlepiece.extension")
                 .size(14.)
@@ -202,7 +200,7 @@ fn setting_field(
                 save(view, cx);
             }
         }))
-        .child(parts::field_box(theme, field))
+        .child(crate::settings::controls::field_box(theme, field, None))
         .into_any_element()
 }
 
@@ -233,7 +231,7 @@ fn setting_row(
             .on_click(move |_, _, cx| set(&pid, &key, json!(!on), cx))
             .into_any_element()
         }
-        ("choice", _) => parts::pop_up(
+        ("choice", _) => kit::pop_up(
             format!("plugin-choice-{id}-{key}"),
             setting
                 .options
@@ -345,7 +343,7 @@ pub(super) fn plugin_sheet(
             .into_any_element()
     };
     let mut body = vec![
-        parts::sheet_title(format!("{} {}", manifest.name, manifest.version)),
+        kit::sheet_title(format!("{} {}", manifest.name, manifest.version)),
         small(byline, &theme.text_secondary, 4.),
         div()
             .mt(px(12.))
@@ -374,7 +372,7 @@ pub(super) fn plugin_sheet(
     }
     let remove = {
         let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
-        parts::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
+        kit::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
             let _ = this.update(cx, |view, cx| {
                 view.pane_state.plugin_sheet = None;
                 cx.notify();
@@ -395,7 +393,7 @@ pub(super) fn plugin_sheet(
             )
             .into_any_element(),
     );
-    Some(parts::sheet(
+    Some(kit::sheet(
         "plugin-sheet",
         460.,
         theme,
@@ -436,7 +434,7 @@ pub(super) fn pane(
             |_, cx| plugins::add::choose(cx),
         ),
     ];
-    let mut out = vec![parts::header_with_action(
+    let mut out = vec![kit::header_with_action(
         theme,
         "Plugins",
         Some(
@@ -483,7 +481,7 @@ pub(super) fn pane(
             ))
             .on_click(|_, _, cx| plugins::reload(cx))
             .into_any_element();
-        out.push(parts::header_with_action(
+        out.push(kit::header_with_action(
             theme,
             "Folders Bay Can't Run",
             Some("These folders in the plugins folder aren't plugins this Bay reads."),
@@ -497,7 +495,7 @@ pub(super) fn pane(
                     rich_row(
                         theme,
                         SharedString::from(folder.clone()),
-                        Some(parts::description(theme, error.clone(), None)),
+                        Some(kit::description(theme, error.clone(), None)),
                         Vec::new(),
                     )
                 })

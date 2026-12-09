@@ -11,7 +11,9 @@ use serde_json::json;
 
 use super::{choice_card, mini_window};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, section_header, set_setting, setting_toggle};
+use crate::settings::focus_ring::{Focus, toggled};
 
 /// Settings › Appearance (AppearancePane): the light or dark mode, density, the window's material, the sidebar's
 /// side and the address bar's place.
@@ -84,29 +86,11 @@ pub(super) fn appearance(
             .role(gpui::Role::RadioButton)
             .aria_label(title)
             .aria_description(detail)
-            .aria_toggled(if selected {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .focusable()
-            .tab_stop(true)
-            .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+            .aria_toggled(toggled(selected))
+            .focus_ring(theme.dark)
             .on_click(move |_, _, cx| chosen(cx))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(color(&theme.text_primary))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(detail),
-            )
+            .child(text_in(13., &theme.text_primary).child(title))
+            .child(text_in(12., &theme.text_secondary).mt(px(4.)).child(detail))
             .into_any_element()
     });
     let materials =

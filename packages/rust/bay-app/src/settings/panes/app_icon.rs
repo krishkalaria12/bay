@@ -13,7 +13,10 @@ use gpui::{
 };
 
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::section_header;
+use crate::settings::controls::text_in;
+use crate::settings::focus_ring::{Focus, toggled};
 
 const DEFAULTS_KEY: &str = "NNAppIcon";
 /// The picture's side in a choice (APP_ICON_CHOICE_SIZE).
@@ -115,15 +118,8 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .gap(px(5.))
             .role(gpui::Role::RadioButton)
             .aria_label(*name)
-            .aria_toggled(if selected {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .focusable()
-            .tab_stop(true)
-            .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+            .aria_toggled(toggled(selected))
+            .focus_ring(theme.dark)
             .tooltip(bay_widgets::tooltip(*name))
             .on_click(cx.listener(move |_, _, _, cx| {
                 desktop::set_default_string(DEFAULTS_KEY, &id);
@@ -136,12 +132,9 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                 cx.notify();
             }))
             .child(
-                div()
+                centered()
                     .size(px(70.))
                     .rounded(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .border(px(2.5))
                     .border_color(if selected {
                         color(form.accent)
@@ -160,28 +153,23 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     .gap(px(4.))
                     .when(selected, |d| {
                         d.child(
-                            div()
-                                .size(px(13.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new("checkmark.circle.fill")
-                                        .size(11.)
-                                        .color(color(form.accent)),
-                                ),
+                            centered().size(px(13.)).flex_none().child(
+                                Icon::new("checkmark.circle.fill")
+                                    .size(11.)
+                                    .color(color(form.accent)),
+                            ),
                         )
                     })
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(if selected {
+                        text_in(
+                            12.,
+                            if selected {
                                 &theme.text_primary
                             } else {
                                 &theme.text_secondary
-                            }))
-                            .child(SharedString::from(*name)),
+                            },
+                        )
+                        .child(SharedString::from(*name)),
                     ),
             )
             .into_any_element()

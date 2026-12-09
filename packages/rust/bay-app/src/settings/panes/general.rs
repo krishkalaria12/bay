@@ -10,9 +10,11 @@ use gpui::{
 use serde_json::Value;
 
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
-    group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, toggle,
+    group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, switch_row,
 };
 
 fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
@@ -29,31 +31,23 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
         .border(px(1.))
         .border_color(color(form.group_border))
         .child(
-            div()
-                .flex_none()
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(if is_default {
-                        "checkmark.seal.fill"
-                    } else {
-                        "safari"
-                    })
-                    .size(20.)
-                    .color(if is_default {
-                        color("#34C759")
-                    } else {
-                        color(&theme.icon)
-                    }),
-                ),
+            centered().flex_none().size(px(28.)).child(
+                Icon::new(if is_default {
+                    "checkmark.seal.fill"
+                } else {
+                    "safari"
+                })
+                .size(20.)
+                .color(if is_default {
+                    color("#34C759")
+                } else {
+                    color(&theme.icon)
+                }),
+            ),
         )
         .child(
-            div()
+            text_in(13., &theme.text_primary)
                 .flex_1()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_primary))
                 .child(if is_default {
                     "Bay is your default browser"
                 } else {
@@ -93,20 +87,18 @@ pub(super) fn general(
     let shell = &view.shell.clone();
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
-    let login_row = row(
+    let login_row = switch_row(
         theme,
+        "setting-launchAtLogin",
         "Open Bay at login",
         (login == LoginItem::NeedsApproval)
             .then_some("Allow it in System Settings › General › Login Items."),
-        Some(
-            toggle("setting-launchAtLogin", on, false, theme)
-                .aria_label("Open Bay at login")
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    set_login_item(!on);
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ),
+        on,
+        true,
+        cx.listener(move |_, _, _, cx| {
+            set_login_item(!on);
+            cx.notify();
+        }),
     );
     let mut out = vec![
         default_browser_banner(theme, cx),

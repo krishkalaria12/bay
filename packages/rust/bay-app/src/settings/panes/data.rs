@@ -135,6 +135,25 @@ pub fn ask(
     answer_with(rx, cx, then);
 }
 
+/// Reads `slot`'s value for `profile` from the engine (`name`), unless it's already read or being read.
+pub fn fetch<T: 'static>(
+    view: &mut SettingsWindow,
+    slot: fn(&mut PaneData) -> &mut Slot<T>,
+    name: &str,
+    profile: &str,
+    args: Value,
+    parse: impl FnOnce(&Value) -> T + 'static,
+    cx: &mut Context<SettingsWindow>,
+) {
+    if !slot(&mut view.data).want(profile) {
+        return;
+    }
+    let key = profile.to_owned();
+    ask(view, name, profile, args, cx, move |this, answer, _| {
+        slot(&mut this.data).answer(&key, parse(&answer))
+    });
+}
+
 /// A content blocker command (shell::content_blocker); `then` gets its answer in the window.
 pub fn blocker(
     command: &str,

@@ -16,6 +16,7 @@ use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
 
 /// Add Address, or a saved one edited (AddressSheet).
@@ -67,21 +68,16 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
             },
         );
     }
-    if view.data.cards.want(profile) {
-        let key = profile.to_owned();
-        ask(
-            view,
-            "nn_autofill_cards",
-            profile,
-            json!({}),
-            cx,
-            move |this, a, _| {
-                this.data
-                    .cards
-                    .answer(&key, Card::parse_list(&a).unwrap_or_default());
-            },
-        );
-    }
+    let cards = |a: &Value| Card::parse_list(a).unwrap_or_default();
+    super::data::fetch(
+        view,
+        |d| &mut d.cards,
+        "nn_autofill_cards",
+        profile,
+        json!({}),
+        cards,
+        cx,
+    );
 }
 
 fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -246,11 +242,14 @@ pub(super) fn pane(
     ];
     let add_address = {
         let p = profile.clone();
-        kit::button("add-address", "Add Address…", Kind::Plain, true, theme)
-            .on_click(
-                cx.listener(move |this, _, window, cx| open_address(this, &p, None, window, cx)),
-            )
-            .into_any_element()
+        kit::action(
+            "add-address",
+            "Add Address…",
+            Kind::Default,
+            true,
+            theme,
+            cx.listener(move |this, _, window, cx| open_address(this, &p, None, window, cx)),
+        )
     };
     out.push(kit::header(theme, "Addresses", None, Some(add_address)));
     let addresses = view.data.addresses.value.clone();
@@ -268,12 +267,9 @@ pub(super) fn pane(
                 .into_iter()
                 .map(|a| {
                     let p = profile.clone();
-                    let icon = div()
+                    let icon = centered()
                         .size(px(22.))
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
                         .child(
                             Icon::new("person.crop.circle")
                                 .size(15.)
@@ -296,9 +292,14 @@ pub(super) fn pane(
     ));
     let add_card = {
         let p = profile.clone();
-        kit::button("add-card", "Add Card…", Kind::Plain, true, theme)
-            .on_click(cx.listener(move |this, _, window, cx| open_card(this, &p, None, window, cx)))
-            .into_any_element()
+        kit::action(
+            "add-card",
+            "Add Card…",
+            Kind::Default,
+            true,
+            theme,
+            cx.listener(move |this, _, window, cx| open_card(this, &p, None, window, cx)),
+        )
     };
     out.push(kit::header(theme, "Credit Cards", None, Some(add_card)));
     let cards = view.data.cards.value.clone();
@@ -345,7 +346,7 @@ fn open_address(
     let values = saved.clone().unwrap_or_default().field_values();
     let fields: Vec<_> = values
         .iter()
-        .map(|(key, value)| (*key, kit::new_field("", value, cx)))
+        .map(|(key, value)| (*key, kit::text_field("", value, cx)))
         .collect();
     if saved.is_none()
         && let Some((_, first)) = fields.first()
@@ -362,7 +363,7 @@ fn open_address(
 
 /// A number field that keeps what's typed in its groups.
 fn number_field(text: &str, cx: &mut Context<SettingsWindow>) -> Entity<TextInput> {
-    let field = kit::new_field("1234 5678 9012 3456", text, cx);
+    let field = kit::text_field("1234 5678 9012 3456", text, cx);
     cx.subscribe(&field, |this, field, _: &TextChanged, cx| {
         let typed = field.read(cx).text().to_owned();
         let formatted = model::typed_card_number(&typed);
@@ -391,7 +392,7 @@ fn open_card(
     if let Some(n) = &number {
         gpui::Focusable::focus_handle(n.read(cx), cx).focus(window, cx);
     }
-    let name = kit::new_field(
+    let name = kit::text_field(
         "",
         saved.as_ref().and_then(|c| c.name.as_deref()).unwrap_or(""),
         cx,
@@ -541,18 +542,21 @@ fn sheet_buttons(
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let left = if can_delete {
-        vec![
-            kit::button("autofill-delete", "Delete", Kind::Destructive, true, theme)
-                .on_click(cx.listener(move |this, _, _, cx| on_delete(this, cx)))
-                .into_any_element(),
-        ]
+        vec![kit::action(
+            "autofill-delete",
+            "Delete",
+            Kind::Destructive,
+            true,
+            theme,
+            cx.listener(move |this, _, _, cx| on_delete(this, cx)),
+        )]
     } else {
         Vec::new()
     };
     kit::buttons(
         left,
         vec![
-            kit::close_button("autofill-cancel", "Cancel", Kind::Plain, theme, cx),
+            kit::close_button("autofill-cancel", "Cancel", Kind::Default, theme, cx),
             kit::button("autofill-save", "Save", Kind::Primary, save_enabled, theme)
                 .when(save_enabled, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| on_save(this, cx)))
@@ -590,7 +594,11 @@ fn address_sheet(
                 theme,
                 title,
                 None,
-                Some(kit::field(field, Some(250.), theme)),
+                Some(crate::settings::controls::field_box(
+                    theme,
+                    field,
+                    Some(250.),
+                )),
             )
         })
         .collect();
@@ -649,8 +657,8 @@ fn card_sheet(
                         .child(SharedString::from(format!("•••• •••• •••• {last4}"))),
                 )
                 .child(
-                    kit::icon_button("card-reveal", "eye", "Show Card Number", theme).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    kit::icon_button("card-reveal", "eye", "Show Card Number", false, theme)
+                        .on_click(cx.listener(|this, _, _, cx| {
                             let Some(Sheet::Card(CardSheet {
                                 profile,
                                 saved: Some(card),
@@ -680,8 +688,7 @@ fn card_sheet(
                                     }
                                 },
                             );
-                        }),
-                    ),
+                        })),
                 )
                 .into_any_element()
         }
@@ -691,15 +698,21 @@ fn card_sheet(
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(kit::field(
+                .child(crate::settings::controls::field_box(
+                    theme,
                     field,
                     Some(if saved.is_some() { 222. } else { 250. }),
-                    theme,
                 ))
                 .when(saved.is_some(), |d| {
                     d.child(
-                        kit::icon_button("card-copy", "doc.on.doc", "Copy Card Number", theme)
-                            .on_click(move |_, _, cx| bay_widgets::copy_text(&copy, cx)),
+                        kit::icon_button(
+                            "card-copy",
+                            "doc.on.doc",
+                            "Copy Card Number",
+                            false,
+                            theme,
+                        )
+                        .on_click(move |_, _, cx| bay_widgets::copy_text(&copy, cx)),
                     )
                 })
                 .into_any_element()
@@ -709,9 +722,10 @@ fn card_sheet(
         let this = cx.entity().downgrade();
         kit::pop_up(
             "card-month",
-            model::month_options(),
+            kit::choices(model::month_options()),
             &sheet.month,
             90.,
+            false,
             theme,
             move |m, cx| {
                 let m = m.to_owned();
@@ -732,9 +746,10 @@ fn card_sheet(
         );
         kit::pop_up(
             "card-year",
-            options,
+            kit::choices(options),
             &sheet.year,
             90.,
+            false,
             theme,
             move |y, cx| {
                 let y = y.to_owned();
@@ -770,7 +785,11 @@ fn card_sheet(
                         theme,
                         "Name on Card",
                         None,
-                        Some(kit::field(&sheet.name, Some(250.), theme)),
+                        Some(crate::settings::controls::field_box(
+                            theme,
+                            &sheet.name,
+                            Some(250.),
+                        )),
                     ),
                     row(
                         theme,

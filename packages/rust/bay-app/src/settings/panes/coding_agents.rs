@@ -10,10 +10,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use super::parts::{self, push_button};
+use super::kit::{self, push_button};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, row};
+use crate::settings::focus_ring::{Focus, toggled};
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
     div()
@@ -106,11 +108,7 @@ fn check(
         .id(SharedString::from(id.clone()))
         .role(gpui::Role::CheckBox)
         .aria_label(SharedString::from(label.to_owned()))
-        .aria_toggled(if on {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_toggled(toggled(on))
         .aria_disabled(disabled)
         .flex()
         .items_center()
@@ -118,10 +116,7 @@ fn check(
         .text_size(px(13.))
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
-            d.focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+            d.focus_ring(theme.dark)
                 .on_click(move |_, _, cx| pressed(cx))
         })
         .child(crate::pages::checkbox_mark(
@@ -142,13 +137,11 @@ pub(super) fn spaces_sheet(
     let sheet = crate::cli::sheet(cx)?;
     let spaces = agents::spaces(&view.shell.read(cx).store);
     let mut body = vec![
-        parts::sheet_title(format!("Spaces {} Can Use", sheet.name)),
-        div()
+        kit::sheet_title(format!("Spaces {} Can Use", sheet.name)),
+        text_in(12., &theme.text_secondary)
             .mt(px(4.))
             .mb(px(12.))
-            .text_size(px(12.))
             .line_height(px(16.))
-            .text_color(color(&theme.text_secondary))
             .child("It can open, read and use web pages in these spaces. Private windows are never reachable.")
             .into_any_element(),
         check(
@@ -211,7 +204,7 @@ pub(super) fn spaces_sheet(
             ))
             .into_any_element(),
     );
-    Some(parts::sheet(
+    Some(kit::sheet(
         "agent-spaces-sheet",
         420.,
         theme,

@@ -13,11 +13,10 @@ mod engines;
 mod extensions;
 mod general;
 mod general_rows;
-mod kit;
+pub(super) mod kit;
 mod links;
 mod live_folders;
 mod pane_state;
-mod parts;
 mod passwords;
 mod plugins;
 mod privacy;
@@ -38,6 +37,9 @@ use gpui::{
 
 use super::SettingsWindow;
 use super::controls::not_yet;
+use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
+use crate::settings::focus_ring::{Focus, toggled};
 
 pub use app_icon::restore as restore_app_icon;
 pub use live_folders::open_sheet as open_live_sheet;
@@ -104,15 +106,8 @@ pub(super) fn choice_card(
         .gap(px(7.))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(title.to_owned()))
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .focus_ring(theme.dark)
+        .aria_toggled(toggled(selected))
         .on_click(move |_, _, cx| chosen(cx))
         .child(
             picture
@@ -134,24 +129,22 @@ pub(super) fn choice_card(
                 .gap(px(5.))
                 .when(selected, |d| {
                     d.child(
-                        div()
+                        centered()
                             .size(px(14.))
                             .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
                     )
                 })
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(if selected {
+                    text_in(
+                        12.,
+                        if selected {
                             &theme.text_primary
                         } else {
                             &theme.text_secondary
-                        }))
-                        .child(SharedString::from(title.to_owned())),
+                        },
+                    )
+                    .child(SharedString::from(title.to_owned())),
                 ),
         )
         .into_any_element()

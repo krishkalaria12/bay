@@ -11,7 +11,12 @@ use serde_json::{Value, json};
 
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::settings::controls::centered;
+use crate::settings::controls::text_in;
+use crate::settings::controls::{
+    group, row, section_header, set_setting, setting_toggle, switch_row,
+};
+use crate::settings::focus_ring::toggled;
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
     ("12", "12 hours"),
@@ -76,23 +81,13 @@ pub(super) fn tabs(
         group(
             theme,
             vec![
-                row(
-                    theme,
-                    new_tab_title,
-                    None,
-                    Some(
-                        toggle("setting-newTabPosition", new_tabs_on_top, false, theme)
-                            .aria_label(new_tab_title)
-                            .on_click({
-                                let shell = shell.clone();
-                                move |_, _, cx| {
-                                    let next = if new_tabs_on_top { "bottom" } else { "top" };
-                                    set_setting(&shell, "newTabPosition", json!(next), cx);
-                                }
-                            })
-                            .into_any_element(),
-                    ),
-                ),
+                switch_row(theme, "setting-newTabPosition", new_tab_title, None, new_tabs_on_top, true, {
+                    let shell = shell.clone();
+                    move |_, _, cx| {
+                        let next = if new_tabs_on_top { "bottom" } else { "top" };
+                        set_setting(&shell, "newTabPosition", json!(next), cx);
+                    }
+                }),
                 setting_toggle(&shell, theme, "warnBeforeClosingLastTab", "Warn before closing last tab in a Space", None, cx),
                 setting_toggle(&shell, theme, "tabReorderHaptics", "Haptic feedback when reordering tabs", None, cx),
                 setting_toggle(&shell, theme, "extendWebsiteColor", "Extend website color into tab bar", None, cx),
@@ -228,10 +223,8 @@ pub(super) fn tabs(
     out.push(group(theme, rows));
     if let Some(error) = &view.awake_error {
         out.push(
-            div()
+            text_in(12., &theme.text_secondary)
                 .mt(px(6.))
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(error.clone()))
                 .into_any_element(),
         );
@@ -280,27 +273,25 @@ pub(super) fn tabs(
                 })
                 .role(gpui::Role::CheckBox)
                 .aria_label("Clean up tabs I haven't used in:")
-                .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                .aria_toggled(toggled(on))
                 .focusable().tab_stop(true).keyboard_click_on_key_down()
                 .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
                 .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
+                    text_in(13., &theme.text_primary)
                         .child("Clean up tabs I haven't used in:"),
                 );
             let shell = shell.clone();
             let choices = CLEAN_UP_CHOICES
                 .iter()
-                .map(|(v, t)| super::parts::Choice::Option((*v).to_owned(), (*t).to_owned()))
+                .map(|(v, t)| super::kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
                 .collect();
-            let picker = super::parts::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
+            let picker = super::kit::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
                 if let Ok(n) = v.parse::<u32>() {
                     set_setting(&shell, "cleanUpInactiveTabsAfterHours", json!(n), cx);
                 }
             });
-            super::parts::rich_row(theme, check, None, vec![picker])
+            super::kit::rich_row(theme, check, None, vec![picker])
         }]),
     ]);
     out
@@ -373,11 +364,7 @@ fn layout_choice(
         .id(SharedString::from(format!("layout-{layout}")))
         .role(gpui::Role::RadioButton)
         .aria_label(SharedString::from(title.to_owned()))
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_toggled(toggled(selected))
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
@@ -410,24 +397,22 @@ fn layout_choice(
                 .gap(px(5.))
                 .when(selected, |d| {
                     d.child(
-                        div()
+                        centered()
                             .size(px(14.))
                             .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .child(Icon::new("checkmark.circle.fill").size(12.).color(accent)),
                     )
                 })
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(if selected {
+                    text_in(
+                        12.,
+                        if selected {
                             &theme.text_primary
                         } else {
                             &theme.text_secondary
-                        }))
-                        .child(SharedString::from(title.to_owned())),
+                        },
+                    )
+                    .child(SharedString::from(title.to_owned())),
                 ),
         )
         .into_any_element()

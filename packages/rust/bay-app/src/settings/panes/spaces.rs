@@ -11,8 +11,11 @@ use gpui::{
 use crate::app::update_store;
 use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
+use crate::settings::focus_ring::Focus;
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
@@ -77,7 +80,7 @@ pub(super) fn spaces(
         .to_owned();
     let picker = {
         let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
-        crate::settings::controls::pop_up("default-space", &default_name, 160., theme)
+        crate::settings::controls::pop_up("default-space", &default_name, 160., true, theme)
             .on_click(move |_, window, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
@@ -117,10 +120,7 @@ pub(super) fn spaces(
             );
             let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                .focus_ring(theme.dark)
                 .relative()
                 .top(px(offset))
                 .child(crate::settings::controls::probe(format!("space-row-{id}")))
@@ -225,34 +225,24 @@ pub(super) fn spaces(
                         .flex()
                         .flex_col()
                         .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
+                            text_in(13., &theme.text_primary)
                                 .child(SharedString::from(name.clone())),
                         )
                         .when(is_default, |d| {
                             d.child(
-                                div()
+                                text_in(11.5, &theme.text_secondary)
                                     .mt(px(2.))
-                                    .text_size(px(11.5))
-                                    .text_color(color(&theme.text_secondary))
                                     .child("Default"),
                             )
                         }),
                 )
                 .child(
-                    div()
-                        .w(px(12.))
-                        .h(px(14.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("chevron.right")
-                                .size(11.)
-                                .weight(600)
-                                .color(color(&theme.text_tertiary)),
-                        ),
+                    centered().w(px(12.)).h(px(14.)).child(
+                        Icon::new("chevron.right")
+                            .size(11.)
+                            .weight(600)
+                            .color(color(&theme.text_tertiary)),
+                    ),
                 )
                 .into_any_element();
             (
@@ -266,16 +256,14 @@ pub(super) fn spaces(
         })
         .collect();
     vec![
-        div()
+        text_in(12.5, &theme.text_secondary)
             .mt(px(20.))
-            .text_size(px(12.5))
             .line_height(px(17.))
-            .text_color(color(&theme.text_secondary))
             .child("Each space has its own browsing profile, with separate tabs, pinned tabs, history, logins, cookies, passwords, extensions and bookmarks. Its icon and theme help you tell it apart.")
             .into_any_element(),
         section_header(theme, "New windows open with", None),
         group(theme, vec![row(theme, "Default space", Some("Used for new windows."), Some(picker))]),
-        super::parts::header_with_action(
+        super::kit::header_with_action(
             theme,
             "Spaces",
             Some(crate::tokens::hint(
@@ -334,10 +322,7 @@ pub(super) fn space_details(
             let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());
             div()
                 .id(SharedString::from(format!("swatch-{id}")))
-                .focusable()
-                .tab_stop(true)
-                .keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                .focus_ring(theme.dark)
                 .size(px(20.))
                 .rounded(px(10.))
                 .p(px(2.))
@@ -412,10 +397,7 @@ pub(super) fn space_details(
             .child(
                 div()
                     .id("space-detail-icon")
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(crate::settings::focus_ring::painter(theme.dark))
+                    .focus_ring(theme.dark)
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();
@@ -433,13 +415,10 @@ pub(super) fn space_details(
                     )),
             )
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(space_stats(
-                        &shell.read(cx).store,
-                        space,
-                    ))),
+                text_in(12., &theme.text_secondary).child(SharedString::from(space_stats(
+                    &shell.read(cx).store,
+                    space,
+                ))),
             )
             .into_any_element(),
         section_header(theme, "Space", None),

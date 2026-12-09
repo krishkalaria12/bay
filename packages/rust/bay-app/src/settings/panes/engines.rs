@@ -10,8 +10,8 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use super::kit::{self, Choice};
 use super::pane_state::EngineRuleSheet;
-use super::parts::{self, Choice};
 use crate::app::{Shell, update_store};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{
@@ -47,7 +47,7 @@ fn setting(
     theme: &Theme,
 ) -> AnyElement {
     let shell = shell.clone();
-    parts::pop_up(
+    kit::pop_up(
         format!("setting-{key}"),
         choices(options),
         current,
@@ -77,7 +77,7 @@ fn open_rule(
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| WEBKIT.into());
-    let site = parts::text_field("figma.com", editing.as_deref().unwrap_or_default(), cx);
+    let site = kit::text_field("figma.com", editing.as_deref().unwrap_or_default(), cx);
     view.pane_state.engine_rule = Some(EngineRuleSheet {
         editing,
         site,
@@ -195,7 +195,7 @@ pub(super) fn pane(
         d.on_click(cx.listener(|view, _, window, cx| open_rule(view, None, window, cx)))
     })
     .into_any_element();
-    out.push(parts::header_with_action(
+    out.push(kit::header_with_action(
         theme,
         "Site rules",
         Some(if automatic {
@@ -229,7 +229,7 @@ pub(super) fn pane(
     for (site, engine) in sites {
         let current = engine.as_str().unwrap_or(WEBKIT);
         let (s, name) = (shell.clone(), site.clone());
-        let picker = parts::pop_up(
+        let picker = kit::pop_up(
             format!("engine-site-{site}"),
             choices(ENGINES),
             current,
@@ -239,7 +239,7 @@ pub(super) fn pane(
             move |value, cx| update_store(&s, cx, |b| b.set_site_rule(&name, Some(value), None)),
         );
         let edit_site = site.clone();
-        let edit = parts::icon_button(
+        let edit = kit::icon_button(
             format!("engine-edit-{site}"),
             "pencil",
             "Edit",
@@ -251,7 +251,7 @@ pub(super) fn pane(
         }))
         .into_any_element();
         let (s, name) = (shell.clone(), site.clone());
-        let remove = parts::icon_button(
+        let remove = kit::icon_button(
             format!("engine-remove-{site}"),
             "trash",
             "Remove",
@@ -346,7 +346,7 @@ pub(super) fn passkeys(
     };
     let button = if status == "notDetermined" {
         let this = cx.entity().downgrade();
-        Some(parts::push_button(
+        Some(kit::push_button(
             "engine-passkeys-allow",
             "Allow Passkeys…",
             false,
@@ -376,7 +376,7 @@ pub(super) fn passkeys(
             },
         ))
     } else if status == "denied" {
-        Some(parts::push_button(
+        Some(kit::push_button(
             "engine-passkeys-settings",
             "Open System Settings",
             false,
@@ -415,12 +415,12 @@ pub(super) fn sheet(
                     cx.notify();
                 }))
                 .into_any_element();
-        return Some(parts::sheet(
+        return Some(kit::sheet(
             "engine-differences-sheet",
             460.,
             theme,
             vec![
-                parts::sheet_title("How Engines Differ"),
+                kit::sheet_title("How Engines Differ"),
                 div()
                     .mt(px(14.))
                     .child(group(theme, rows))
@@ -439,7 +439,7 @@ pub(super) fn sheet(
     let rule = view.pane_state.engine_rule.as_ref()?;
     let engine = rule.engine.clone();
     let this = cx.entity().downgrade();
-    let picker = parts::pop_up(
+    let picker = kit::pop_up(
         "engine-rule-engine",
         choices(ENGINES),
         &engine,
@@ -457,12 +457,17 @@ pub(super) fn sheet(
     );
     let error = rule.error.clone();
     let mut body = vec![
-        parts::sheet_title(if rule.editing.is_some() {
+        kit::sheet_title(if rule.editing.is_some() {
             "Edit Site Rule"
         } else {
             "Add Site Rule"
         }),
-        parts::labelled(theme, "Site", parts::field_box(theme, &rule.site), None),
+        kit::labelled(
+            theme,
+            "Site",
+            crate::settings::controls::field_box(theme, &rule.site, None),
+            None,
+        ),
         div()
             .mt(px(12.))
             .flex()
@@ -508,7 +513,7 @@ pub(super) fn sheet(
             .on_click(cx.listener(|view, _, _, cx| save_rule(view, cx))),
         );
     body.push(actions.into_any_element());
-    let sheet = parts::sheet(
+    let sheet = kit::sheet(
         "engine-rule-sheet",
         400.,
         theme,

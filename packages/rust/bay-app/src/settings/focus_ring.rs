@@ -11,6 +11,27 @@ thread_local! {
     static RINGS: RefCell<HashMap<Key, Option<Arc<RenderImage>>>> = RefCell::default();
 }
 
+/// A keyboard stop that clicks on Return or Space and paints the focus mask (an enabled Pressable).
+pub trait Focus: gpui::StatefulInteractiveElement {
+    fn focus_ring(self, dark: bool) -> Self {
+        self.focusable()
+            .tab_stop(true)
+            .keyboard_click_on_key_down()
+            .on_focus_visible_paint(painter(dark))
+    }
+}
+
+impl<E: gpui::StatefulInteractiveElement> Focus for E {}
+
+/// A switch's, checkbox's or radio button's state for accessibility.
+pub fn toggled(on: bool) -> gpui::Toggled {
+    if on {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
+}
+
 pub fn invalidate() {
     RINGS.with_borrow_mut(HashMap::clear);
 }

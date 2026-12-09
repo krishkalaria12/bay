@@ -12,7 +12,9 @@ use serde_json::Value;
 use super::engine_icons::render as site_icon;
 use crate::app::update_store;
 use crate::settings::SettingsWindow;
+use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
+use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, pop_up_row, row, section_header, set_setting, setting_toggle,
 };
@@ -82,7 +84,7 @@ pub(super) fn search(
                 e.url.clone(),
             );
             controls = controls.child(
-                super::parts::icon_button(
+                super::kit::icon_button(
                     format!("engine-edit-{}", e.id),
                     "pencil",
                     "Edit",
@@ -109,25 +111,14 @@ pub(super) fn search(
                     .justify_end()
                     .gap(px(5.))
                     .child(
-                        div()
-                            .size(px(14.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new("checkmark")
-                                    .size(11.)
-                                    .weight(600)
-                                    .color(color(form.accent)),
-                            ),
+                        centered().size(px(14.)).flex_none().child(
+                            Icon::new("checkmark")
+                                .size(11.)
+                                .weight(600)
+                                .color(color(form.accent)),
+                        ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_secondary))
-                            .child("Default"),
-                    ),
+                    .child(text_in(12., &theme.text_secondary).child("Default")),
             )
         } else {
             let (shell, id) = (shell.clone(), e.id.clone());
@@ -202,7 +193,7 @@ pub(super) fn search(
         .on_click(move |_, _, cx| crate::extensions::set_enabled(&profile, &id, false, cx));
         built_in.insert(0, crate::settings::controls::icon_row(
             theme,
-            div().size(px(18.)).flex_none().flex().items_center().justify_center()
+            centered().size(px(18.)).flex_none()
                 .child(Icon::new("puzzlepiece.extension").size(13.).color(color(form.accent))).into_any_element(),
             &format!("{} is controlling this setting", if name.is_empty() { "An extension" } else { &name }),
             Some("To change your default search engine, disable the extension or manage its settings."),
@@ -293,7 +284,7 @@ pub(super) fn search(
             Some("Used by the command bar and the New Tab page."),
         ),
         group(theme, built_in),
-        super::parts::header_with_action(
+        super::kit::header_with_action(
             theme,
             "Other search engines",
             Some(if ddg {
