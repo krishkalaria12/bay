@@ -333,7 +333,10 @@ impl Harness {
             .ok()
             .and_then(|s| request_id(&s).map(str::to_owned))
             .is_some_and(|id| self.last.as_deref() != Some(id.as_str()));
-        self.seen = (!fresh).then(|| (modified, meta.len(), std::time::Instant::now()));
+        // A file written within a tick of the clock can be rewritten with the same time and length (Windows' clock is
+        // coarse), so it's trusted unread only once it's older than that.
+        let settled = modified.elapsed().is_ok_and(|age| age >= RECHECK);
+        self.seen = (!fresh && settled).then(|| (modified, meta.len(), std::time::Instant::now()));
         fresh
     }
 
