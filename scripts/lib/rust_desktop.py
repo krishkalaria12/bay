@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -30,8 +31,8 @@ def link_flags() -> tuple[pathlib.Path, list[str], list[pathlib.Path]]:
     if windows:
         env["RUSTFLAGS"] = "-C target-feature=+crt-static"
     built = subprocess.run(
-        ["cargo", "rustc", "--locked", "--package", "bay-desktop", "--lib", "--crate-type", "staticlib", "--",
-         "--print", "native-static-libs"],
+        ["cargo", "rustc", "--locked", "--color", "never", "--package", "bay-desktop", "--lib", "--crate-type",
+         "staticlib", "--", "--print", "native-static-libs"],
         cwd=WORKSPACE, env=env, capture_output=True, text=True)
     if built.returncode:
         sys.stderr.write(built.stderr)
@@ -44,7 +45,8 @@ def link_flags() -> tuple[pathlib.Path, list[str], list[pathlib.Path]]:
             remembered.write_text(line.split("native-static-libs:", 1)[1].strip())
     if not remembered.exists():
         raise RuntimeError(f"no native library list for {archive}; remove {directory} and run again")
-    libraries = shlex.split(remembered.read_text(), posix=not windows)
+    # A list kept by a coloured build (CI forces CARGO_TERM_COLOR) ends in an escape code that would reach the linker.
+    libraries = shlex.split(re.sub(r"\x1b\[[0-9;]*m", "", remembered.read_text()), posix=not windows)
     return archive, libraries, HEADERS
 
 

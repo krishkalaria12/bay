@@ -76,9 +76,12 @@ fn cover() -> gpui::Div {
 /// The window's backdrop for a theme: fills its parent, behind the window's content.
 #[derive(IntoElement)]
 pub struct WindowBackdrop {
+    #[cfg(target_os = "macos")]
     dark: bool,
+    #[cfg(target_os = "macos")]
     glass: bool,
     grain: f32,
+    #[cfg(target_os = "macos")]
     backdrop: bay_theme::BackdropTint,
     window_tint: [gpui::Rgba; 2],
     /// Points to a grain cell.
@@ -88,9 +91,12 @@ pub struct WindowBackdrop {
 impl WindowBackdrop {
     pub fn new(theme: &Theme) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
             dark: theme.dark,
+            #[cfg(target_os = "macos")]
             glass: theme.glass,
             grain: theme.grain as f32,
+            #[cfg(target_os = "macos")]
             backdrop: theme.backdrop.clone(),
             window_tint: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
             grain_scale: 1.0,
