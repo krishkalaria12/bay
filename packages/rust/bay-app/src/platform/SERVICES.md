@@ -55,9 +55,7 @@ routed verbs use `call`/`services::answer`.
 | translate.* | none (BayTranslate is in the contracts, not implemented) | same | unsupported (`on_device_translation`): `translate::available()` is false |
 | tidyTabs.*, tidyNames.*, askPage.* | none | none | unsupported (`on_device_model`): status parses as unavailable |
 | import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
-| import.chooseFile | BayImport.chooseImportFile [bookmarksHTML / passwordsCSV] → native path or null on cancel | same | parent; shared import::choose_file helper feeds bookmarks and Settings password CSV reads |
-| import.list / begin / read / write / unlock / forget / extensions / extension / debug | import/backend.rs owns jobs; BayImport.listBrowsers / importData / writeImported / unlockBrowser + isBrowserUnlocked / cancelImport + discardImported + forgetUnlockedKeys / listExtensions / writeExtension | same | adapted; native-session data dispatch is supplied by DesktopServices |
-| import.progress (event) | BayImport.onImportEvent → import.progress, with native read jobId | same | adapted; native event fanout is supplied by DesktopServices |
+| import.list / begin / read / write / unlock / forget / extensions / extension / debug | import/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting, feedback draft) | none | none | unsupported (`mac_integration`) |
 | accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
@@ -256,18 +254,18 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `engine.tabStrip` | `chrome_tabs.rs:17` | BayCEF.onTabStrip, wired event |
 | `engine.tabStripCommand` | `chrome_tabs.rs:33` | BayCEF.tabStripCommand, wired |
 | `engine.tabStrips` | `chrome_tabs.rs:22` | BayCEF.tabStrips, wired |
-| `import.begin` | `import/flow.rs:427` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.begin` | `import/flow.rs:427` | in process (import/native.rs) |
 | `import.diaStatus` | `import/flow/run.rs:448`, `import/flow/run.rs:481` | unsupported; see capability/UI policy above |
 | `import.diaTabs` | `import/flow/run.rs:494` | unsupported; see capability/UI policy above |
-| `import.extension` | `import/flow/run.rs:108` | adapted by import/backend.rs to the existing BayImport contract |
-| `import.forget` | `import/flow.rs:417`, `import/flow/run.rs:134`, `import/flow/run.rs:329`, `import/flow/run.rs:386`, `import/flow/run.rs:410`, `import/flow/run.rs:579` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.extension` | `import/flow/run.rs:108` | in process (import/native.rs) |
+| `import.forget` | `import/flow.rs:417`, `import/flow/run.rs:134`, `import/flow/run.rs:329`, `import/flow/run.rs:386`, `import/flow/run.rs:410`, `import/flow/run.rs:579` | in process (import/native.rs) |
 | `import.openDia` | `import/flow.rs:291` | unsupported; see capability/UI policy above |
-| `import.read` | `import/flow/run.rs:302`, `import/flow/run.rs:69` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.read` | `import/flow/run.rs:302`, `import/flow/run.rs:69` | in process (import/native.rs) |
 | `import.safari` | `import/flow/run.rs:367` | unsupported; see capability/UI policy above |
 | `import.safariAccess` | `import/flow.rs:136`, `import/flow.rs:255`, `import/flow/run.rs:350` | unsupported; see capability/UI policy above |
 | `import.settings` | `import/window.rs:1507` | unsupported; Safari/Dia privacy controls are capability-disabled |
-| `import.unlock` | `import/flow.rs:215`, `import/flow/run.rs:292`, `import/flow/run.rs:63` | adapted by import/backend.rs to the existing BayImport contract |
-| `import.write` | `import/flow/run.rs:394`, `import/flow/run.rs:88` | adapted by import/backend.rs to the existing BayImport contract |
+| `import.unlock` | `import/flow.rs:215`, `import/flow/run.rs:292`, `import/flow/run.rs:63` | in process (import/native.rs) |
+| `import.write` | `import/flow/run.rs:394`, `import/flow/run.rs:88` | in process (import/native.rs) |
 | `integration.command` | `mac/integration.rs:24` | unsupported; see capability/UI policy above |
 | `integration.feedbackDraft` | `feedback.rs:18` | unsupported; see capability/UI policy above |
 | `integration.iconChanged` | `settings/panes/app_icon.rs:132` | unsupported; see capability/UI policy above |

@@ -110,10 +110,7 @@ pub fn retain(paths: &[String]) -> Vec<RetainedImage> {
     paths
         .iter()
         .filter_map(|path| {
-            let path = path.strip_prefix("file://").map_or_else(
-                || path.clone(),
-                |p| bay_core::js::decode_uri_component(p).unwrap_or_else(|| p.to_owned()),
-            );
+            let path = crate::platform::files::local_path(path);
             let (kept, width, height) = crate::library::retain_image(&path)?;
             Some(RetainedImage {
                 path: kept,

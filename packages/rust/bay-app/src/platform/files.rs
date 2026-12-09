@@ -65,6 +65,26 @@ pub(crate) fn reconnect(
     );
 }
 
+/// A picked file's file:// address as a path on this desktop (a path stays as it is).
+pub(crate) fn local_path(file: &str) -> String {
+    let Some(rest) = file.strip_prefix("file://") else {
+        return file.to_owned();
+    };
+    let path = bay_core::js::decode_uri_component(rest).unwrap_or_else(|| rest.to_owned());
+    // file:///C:/x on Windows.
+    match path.strip_prefix('/') {
+        Some(drive) if cfg!(windows) && drive.as_bytes().get(1) == Some(&b':') => drive.to_owned(),
+        _ => path,
+    }
+}
+
+/// One file the person picks, as a path (None when cancelled).
+pub(crate) fn choose_file(parent: ServiceParent, done: impl FnOnce(Option<String>) + 'static) {
+    choose_files(parent, move |files| {
+        done(files.first().map(|file| local_path(file)))
+    });
+}
+
 /// Opens a local file and reports a failed host operation after it completes.
 pub(crate) fn open_with_feedback(
     path: &str,

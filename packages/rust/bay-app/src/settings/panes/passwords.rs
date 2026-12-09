@@ -109,41 +109,21 @@ fn in_applications() -> bool {
 /// Import CSV…: a file the person picks, each of its logins saved in turn; a failure ends it there.
 fn import_csv(profile: &str, window: &gpui::Window, cx: &mut Context<SettingsWindow>) {
     let parent = crate::platform::services::ServiceParent::from_window(window);
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    {
-        let profile = profile.to_owned();
-        let picked = crate::import::choose_file(parent, "passwordsCSV");
-        cx.spawn(async move |this, cx| {
-            let picked = picked.await;
-            let _ = this.update(cx, |this, cx| match picked {
-                Ok(Some(path)) => import_csv_file(this, &profile, &path, cx),
-                Ok(None) => {}
-                Err(error) => {
-                    this.data.import_status = format!("Couldn't import that file: {error}");
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let (sender, picked) = futures::channel::oneshot::channel();
-        crate::platform::files::choose_files(parent, move |files| {
-            let _ = sender.send(files);
-        });
-        let profile = profile.to_owned();
-        cx.spawn(async move |this, cx| {
-            let Some(path) = picked.await.ok().and_then(|files| files.into_iter().next()) else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| import_csv_file(this, &profile, &path, cx));
-        })
-        .detach();
-    }
+    let (sender, picked) = futures::channel::oneshot::channel();
+    crate::platform::files::choose_file(parent, move |path| {
+        let _ = sender.send(path);
+    });
+    let profile = profile.to_owned();
+    cx.spawn(async move |this, cx| {
+        let Some(path) = picked.await.ok().flatten() else {
+            return;
+        };
+        let _ = this.update(cx, |this, cx| import_csv_file(this, &profile, &path, cx));
+    })
+    .detach();
 }
 
-/// The CSV the person picked (a path or a file:// address), imported.
+/// The CSV the person picked, imported.
 fn import_csv_file(
     this: &mut SettingsWindow,
     profile: &str,

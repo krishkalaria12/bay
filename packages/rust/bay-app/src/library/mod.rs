@@ -460,10 +460,7 @@ fn import_media_files(
     }
     let mut failed = 0;
     for file in files {
-        let path = file.strip_prefix("file://").map_or_else(
-            || file.clone(),
-            |p| bay_core::js::decode_uri_component(p).unwrap_or_else(|| p.to_owned()),
-        );
+        let path = crate::platform::files::local_path(&file);
         let Some((kept, width, height)) = retain_image(&path) else {
             failed += 1;
             continue;

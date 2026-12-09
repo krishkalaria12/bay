@@ -404,20 +404,17 @@ impl ImportFlow {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
             let parent = crate::platform::services::ServiceParent::from_window(window);
-            let picked = super::choose_file(parent, "bookmarksHTML");
+            let (sender, picked) = futures::channel::oneshot::channel();
+            crate::platform::files::choose_file(parent, move |path| {
+                let _ = sender.send(path);
+            });
             cx.spawn(async move |this, cx| {
-                let picked = picked.await;
+                let Some(path) = picked.await.ok().flatten() else {
+                    return;
+                };
                 let _ = this.update(cx, |flow, cx| {
-                    if !cx.windows().contains(&owner) {
-                        return;
-                    }
-                    match picked {
-                        Ok(Some(path)) => flow.import_html(std::path::Path::new(&path), cx),
-                        Ok(None) => {}
-                        Err(error) => {
-                            flow.error = Some(error);
-                            cx.notify();
-                        }
+                    if cx.windows().contains(&owner) {
+                        flow.import_html(std::path::Path::new(&path), cx);
                     }
                 });
             })

@@ -189,7 +189,10 @@ impl bay_engine_api::Engine for NativeEngine {
                 .unwrap_or_else(|_| serde_json::json!({"error":"invalid engine reply"}));
             defer(move || reply(value));
         }
-        let args = call.args.to_string();
+        // Arguments may carry passwords, cookies and card numbers: neither copy outlives the call.
+        let mut call = call;
+        let args = zeroize::Zeroizing::new(call.args.to_string());
+        wipe(&mut call.args);
         unsafe {
             host.engine_call.unwrap()(
                 host.host,
@@ -203,6 +206,15 @@ impl bay_engine_api::Engine for NativeEngine {
     }
     fn set_sink(&self, sink: bay_engine_api::Sink) {
         ENGINE_SINK.with_borrow_mut(|slot| *slot = Some(sink));
+    }
+}
+fn wipe(value: &mut serde_json::Value) {
+    use zeroize::Zeroize;
+    match value {
+        serde_json::Value::String(text) => text.zeroize(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => {}
     }
 }
 pub(crate) fn engine_event(topic: String, payload: serde_json::Value) {
