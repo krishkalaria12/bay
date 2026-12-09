@@ -38,11 +38,6 @@ pub fn host_of(origin: &str) -> String {
         .unwrap_or_else(|| origin.to_owned())
 }
 
-/// An address without its fragment: a change of it is a new page (TabPageCard's pageKey).
-fn page_key(url: &str) -> &str {
-    url.split('#').next().unwrap_or(url)
-}
-
 /// An address's host as written, lowercased; empty without one (TabPageCard's hostOf).
 fn raw_host(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
@@ -265,7 +260,7 @@ impl PagePrompts {
     /// The tab's page reported its address: a new page (not a fragment) dismisses its permission requests and drops
     /// its pop-ups and password offer; an open-app prompt from another site is answered no.
     pub fn navigated(&mut self, tab_id: &str, url: &str) -> Navigated {
-        let key = page_key(url).to_owned();
+        let key = crate::capture::page_key(url).to_owned();
         let Some(last) = self.last_page.insert(tab_id.to_owned(), key.clone()) else {
             return Navigated::default();
         };
