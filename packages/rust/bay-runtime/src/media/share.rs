@@ -9,6 +9,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::capture::{page_key, url_host};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
@@ -78,10 +80,6 @@ pub struct Shares {
 
 /// A picker's choice of a tab, as its id ("tab:<id>").
 pub const TAB_CHOICE: &str = "tab:";
-
-fn page(url: &str) -> &str {
-    url.split('#').next().unwrap_or(url)
-}
 
 impl Shares {
     pub fn request_of(&self, tab_id: &str) -> Option<&DisplayRequest> {
@@ -169,7 +167,7 @@ impl Shares {
     /// The tab's page moved on: the picker was for the page that asked.
     pub fn navigated(&mut self, tab_id: &str, url: &str) -> Option<Answer> {
         let pending = self.requests.get(tab_id)?;
-        if page(url) == page(&pending.page_url) {
+        if page_key(url) == page_key(&pending.page_url) {
             return None;
         }
         let id = pending.request.id.clone();
@@ -231,10 +229,7 @@ impl Shares {
 
     /// The tab's page went: its request and the share it captured go, unanswered.
     pub fn page_gone(&mut self, tab_id: &str) {
-        self.requests.remove(tab_id);
-        self.sources.remove(tab_id);
-        self.selected.remove(tab_id);
-        self.tab_shares.shift_remove(tab_id);
+        self.forget_gone(&|id| id != tab_id);
     }
 
     pub fn forget_gone(&mut self, exists: &impl Fn(&str) -> bool) {
@@ -297,25 +292,9 @@ pub fn picker_note(audio: bool, tab_chosen: bool) -> &'static str {
 
 /// An origin's host and port for the picker's title ("Share your screen with meet.example:8443").
 pub fn origin_host(origin: &str) -> String {
-    match url::Url::parse(origin) {
-        Ok(u) => match (u.host_str(), u.port()) {
-            (Some(h), Some(p)) => format!("{h}:{p}"),
-            (Some(h), None) => h.to_owned(),
-            _ => origin.to_owned(),
-        },
-        Err(_) => origin.to_owned(),
-    }
-}
-
-/// An origin's site for the share bar ("Sharing this tab with meet.example").
-pub fn origin_site(origin: &str) -> String {
-    match url::Url::parse(origin) {
-        Ok(u) => u
-            .host_str()
-            .map(|h| h.strip_prefix("www.").unwrap_or(h).to_owned())
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| origin.to_owned()),
-        Err(_) => origin.to_owned(),
+    match url_host(origin) {
+        host if host.is_empty() => origin.to_owned(),
+        host => host,
     }
 }
 
@@ -461,6 +440,5 @@ mod tests {
             origin_host("https://meet.example:8443"),
             "meet.example:8443"
         );
-        assert_eq!(origin_site("https://www.meet.example"), "meet.example");
     }
 }

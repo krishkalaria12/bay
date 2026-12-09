@@ -82,13 +82,9 @@ impl MediaPopover {
             match &kind {
                 Kind::Share { tab_id } => super::answer_share(shell, tab_id, None),
                 Kind::Cast { tab_id } => super::close_cast(shell, tab_id),
-                Kind::Sessions { .. } => shell.media.state.session_list = None,
-            }
-            if let Kind::Sessions { window_id } = &kind
-                && let Some(tab) = shell.store.active_tab_id(window_id, None)
-                && let Some(live) = shell.live(&tab)
-            {
-                live.page().command("focus");
+                Kind::Sessions { window_id } => {
+                    super::players::close_session_list(shell, window_id)
+                }
             }
             shell.changed(cx);
         });

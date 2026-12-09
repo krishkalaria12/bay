@@ -71,6 +71,13 @@ fn folder(
     Ok((title, children))
 }
 
+fn links(b: &Browser, ids: &[String]) -> Result<Vec<SharedItem>, String> {
+    if ids.is_empty() {
+        return Err("There are no tabs to share.".into());
+    }
+    ids.iter().map(|t| link(b, t)).collect()
+}
+
 /// The collection as it is now (collectionSnapshot): titles and addresses only.
 pub fn collection_snapshot(
     b: &Browser,
@@ -82,40 +89,19 @@ pub fn collection_snapshot(
             (CollectionKind::Folder, title, children)
         }
         CollectionSource::Split(id) => {
-            let ids = b
-                .splits
-                .get(id)
-                .map(|s| s.tab_ids.clone())
-                .unwrap_or_default();
-            if ids.is_empty() {
-                return Err("There are no tabs to share.".into());
-            }
-            let children = ids.iter().map(|t| link(b, t)).collect::<Result<_, _>>()?;
-            (
-                CollectionKind::Split,
-                "Shared Split View".to_owned(),
-                children,
-            )
+            let ids = b.splits.get(id).map(|s| s.tab_ids.clone());
+            let children = links(b, &ids.unwrap_or_default())?;
+            (CollectionKind::Split, "Shared Split View".into(), children)
         }
         CollectionSource::Selection(ids) => {
-            let mut unique: Vec<&String> = Vec::new();
+            let mut unique: Vec<String> = Vec::new();
             for id in ids {
-                if !unique.contains(&id) {
-                    unique.push(id);
+                if !unique.contains(id) {
+                    unique.push(id.clone());
                 }
             }
-            if unique.is_empty() {
-                return Err("There are no tabs to share.".into());
-            }
-            let children = unique
-                .iter()
-                .map(|t| link(b, t))
-                .collect::<Result<_, _>>()?;
-            (
-                CollectionKind::Selection,
-                "Shared Tabs".to_owned(),
-                children,
-            )
+            let children = links(b, &unique)?;
+            (CollectionKind::Selection, "Shared Tabs".into(), children)
         }
     };
     Ok(SharedCollection {
@@ -202,13 +188,17 @@ pub struct ImportPlan {
     pub message: String,
 }
 
+fn too_deep() -> String {
+    format!(
+        "Bay supports folders up to {} levels deep.",
+        bay_state::store::MAX_FOLDER_DEPTH
+    )
+}
+
 /// Bay supports folders this deep (checkSharedFolderDepth).
 fn check_depth(items: &[SharedItem], depth: usize) -> Result<(), String> {
     if depth > bay_state::store::MAX_FOLDER_DEPTH {
-        return Err(format!(
-            "Bay supports folders up to {} levels deep.",
-            bay_state::store::MAX_FOLDER_DEPTH
-        ));
+        return Err(too_deep());
     }
     for item in items {
         if let SharedItem::Folder { children, .. } = item {
@@ -289,10 +279,7 @@ pub fn finish_import(b: &mut Browser, plan: &ImportPlan) -> Result<(String, Stri
             space,
         )
         .map_err(|e| match e {
-            bay_state::store::ShareRefused::TooDeep => format!(
-                "Bay supports folders up to {} levels deep.",
-                bay_state::store::MAX_FOLDER_DEPTH
-            ),
+            bay_state::store::ShareRefused::TooDeep => too_deep(),
             bay_state::store::ShareRefused::NoRegularWindow => {
                 "Choose a regular Bay window to add this folder.".to_owned()
             }

@@ -372,22 +372,28 @@ fn save_to_downloads(path: &str, name: &str) -> Option<String> {
 
 /// The picture on the clipboard. A check sets `BAY_DEV_CLIPBOARD` to a file, and the copy is noted there instead.
 pub(crate) fn copy_to_clipboard(path: &str, link: Option<&str>, done: impl FnOnce(bool) + 'static) {
-    if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
-        use std::io::Write;
-        let line = format!("{path}\t{}\n", link.unwrap_or_default());
-        return done(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log)
-                .and_then(|mut f| f.write_all(line.as_bytes()))
-                .is_ok(),
-        );
+    if let Some(noted) = note_dev_clipboard(&format!("{path}\t{}", link.unwrap_or_default())) {
+        return done(noted);
     }
     match link {
         Some(link) => engine::copy_quote(path, link, done),
         None => engine::copy_image(path, done),
     }
+}
+
+/// A check's copy, noted as a line in `BAY_DEV_CLIPBOARD`'s file in place of the clipboard: whether it was, or None
+/// outside a check.
+fn note_dev_clipboard(line: &str) -> Option<bool> {
+    use std::io::Write;
+    let log = std::env::var_os("BAY_DEV_CLIPBOARD")?;
+    Some(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| writeln!(f, "{line}"))
+            .is_ok(),
+    )
 }
 
 fn saved_toast(cx: &mut App, window: &str, saved: Option<String>, title: &str) {
@@ -468,18 +474,9 @@ fn screenshot_taken(shell: &Shell, tab_id: &str, png: Option<String>, cx: &mut A
             let Some(png) = png else {
                 return done(false);
             };
-            if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
-                use std::io::Write;
-                done(
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(log)
-                        .and_then(|mut f| writeln!(f, "screenshot\t{} bytes of base64", png.len()))
-                        .is_ok(),
-                );
-            } else {
-                engine::copy_png(&png, done);
+            match note_dev_clipboard(&format!("screenshot\t{} bytes of base64", png.len())) {
+                Some(noted) => done(noted),
+                None => engine::copy_png(&png, done),
             }
         },
         move |copied, cx| {
@@ -630,60 +627,50 @@ pub fn to_library(shell: &Entity<Shell>, tab_id: &str, to_easel: bool, cx: &mut 
     }
 }
 
-/// Capture Full Page: the whole page, top to bottom, saved to Downloads at once.
-fn full_page(shell: &Shell, tab_id: &str, cx: &mut App) {
+/// A picture of the whole page, a sticky toast saying so until it comes back as `reply`.
+fn page_shot(
+    shell: &Shell,
+    tab_id: &str,
+    title: &str,
+    options: Value,
+    reply: fn(String, Option<Value>) -> Reply,
+    cx: &mut App,
+) {
     let Some(_) = capturable(shell, tab_id, cx) else {
         return;
     };
     let (Some(live), Some(window)) = (shell.live(tab_id), window_of(shell, tab_id)) else {
         return;
     };
-    toast::show(
-        cx,
-        &window,
-        toast::Toast::new(ICON, "Capturing Full Page…").sticky(),
-    );
+    toast::show(cx, &window, toast::Toast::new(ICON, title).sticky());
+    let (queue, tab) = (shell.queue(), tab_id.to_owned());
+    engine::page_image(live.page(), &options, move |image| {
+        let _ = queue.unbounded_send(Inbound::Capture(reply(tab, image)));
+    });
+}
+
+/// Capture Full Page: the whole page, top to bottom, saved to Downloads at once.
+fn full_page(shell: &Shell, tab_id: &str, cx: &mut App) {
     let shot = Shot {
         full_page: true,
         ..Default::default()
     };
-    let (queue, tab) = (shell.queue(), tab_id.to_owned());
-    engine::page_image(
-        live.page(),
-        &shot.options(pixel_ratio(shell, tab_id)),
-        move |image| {
-            let _ = queue.unbounded_send(Inbound::Capture(Reply::FullPage { tab_id: tab, image }));
-        },
-    );
+    let options = shot.options(pixel_ratio(shell, tab_id));
+    let reply = |tab_id, image| Reply::FullPage { tab_id, image };
+    page_shot(shell, tab_id, "Capturing Full Page…", options, reply, cx);
 }
 
 /// Capture in Portrait (Arc's Portrait Mode): the page as it's shown, at 2×, framed on its space's colours.
 fn portrait(shell: &Shell, tab_id: &str, cx: &mut App) {
-    let Some(_) = capturable(shell, tab_id, cx) else {
-        return;
-    };
-    let (Some(live), Some(window)) = (shell.live(tab_id), window_of(shell, tab_id)) else {
-        return;
-    };
-    toast::show(
-        cx,
-        &window,
-        toast::Toast::new(ICON, "Capturing in Portrait…").sticky(),
-    );
     let zoom = shell
         .store
         .tabs
         .get(tab_id)
         .map_or(1., |t| t.zoom.0)
         .max(0.25);
-    let (queue, tab) = (shell.queue(), tab_id.to_owned());
-    engine::page_image(
-        live.page(),
-        &Shot::default().options(PORTRAIT_SCALE * zoom),
-        move |image| {
-            let _ = queue.unbounded_send(Inbound::Capture(Reply::Portrait { tab_id: tab, image }));
-        },
-    );
+    let options = Shot::default().options(PORTRAIT_SCALE * zoom);
+    let reply = |tab_id, image| Reply::Portrait { tab_id, image };
+    page_shot(shell, tab_id, "Capturing in Portrait…", options, reply, cx);
 }
 
 /// The theme a tab's window shows its space in, as the app's appearance is now.
@@ -768,14 +755,13 @@ pub fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut A
 
 /// What the dev harness reads: each tab's capture and each window's toast.
 pub fn describe(cx: &App) -> Value {
-    let Some(s) = cx.try_global::<CaptureState>() else {
-        return serde_json::json!({ "sessions": {}, "toasts": toast::describe(cx), "motionTrace":crate::motion::probe::describe() });
-    };
+    let s = cx.try_global::<CaptureState>();
     let sessions: serde_json::Map<String, Value> = s
-        .captures
-        .tabs()
+        .map(|s| s.captures.tabs())
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|tab| {
+            let s = s?;
             let session = s.captures.session(&tab)?;
             let editor = s.layers.get(&tab).and_then(|layer| layer.read(cx).describe_editor(cx));
             let controls = s.layers.get(&tab).map(|layer| layer.read(cx).describe_controls());

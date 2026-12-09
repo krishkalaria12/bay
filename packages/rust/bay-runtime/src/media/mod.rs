@@ -82,8 +82,3 @@ pub fn media_tokens(dark: bool) -> MediaTokens {
         }
     }
 }
-
-/// A page's site for the players: its host without "www.".
-pub fn host_of(url: &str) -> String {
-    bay_core::input::url::host_of(url)
-}

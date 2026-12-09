@@ -264,56 +264,47 @@ impl Captures {
         }
         match data.get("type").and_then(Value::as_str) {
             Some("cancel") => {
-                self.advance(tab_id);
-                self.sessions.remove(tab_id);
+                self.cancel(tab_id);
                 Message::Cancelled
             }
             Some("fullPage") => {
-                self.advance(tab_id);
-                self.sessions.remove(tab_id);
+                self.cancel(tab_id);
                 Message::FullPage {
                     portrait: data.get("portrait") == Some(&Value::Bool(true)),
                 }
             }
             Some("capture") => {
                 let read = |k| finite(data, k);
-                let (Some(x), Some(y), Some(width), Some(height)) =
-                    (read("x"), read("y"), read("width"), read("height"))
+                let area = (|| {
+                    Some(CaptureArea {
+                        x: Some(read("x")?),
+                        y: Some(read("y")?),
+                        left: read("left")?,
+                        top: read("top")?,
+                        width: read("width")?,
+                        height: read("height")?,
+                        viewport_width: read("viewportWidth")?,
+                        viewport_height: read("viewportHeight")?,
+                    })
+                })();
+                let Some(area) =
+                    area.filter(|a| a.width >= 1. && a.height >= 1. && a.viewport_width >= 1.)
                 else {
                     self.sessions.remove(tab_id);
                     return Message::Dropped;
                 };
-                let (Some(left), Some(top), Some(viewport_width), Some(viewport_height)) = (
-                    read("left"),
-                    read("top"),
-                    read("viewportWidth"),
-                    read("viewportHeight"),
-                ) else {
-                    self.sessions.remove(tab_id);
-                    return Message::Dropped;
-                };
-                if width < 1. || height < 1. || viewport_width < 1. {
-                    self.sessions.remove(tab_id);
-                    return Message::Dropped;
-                }
                 self.shooting(tab_id);
                 Message::Shoot {
                     generation: self.generation(tab_id),
                     shot: Shot {
-                        clip: Some([x, y, width, height]),
+                        clip: area
+                            .x
+                            .zip(area.y)
+                            .map(|(x, y)| [x, y, area.width, area.height]),
                         beyond: data.get("beyond") == Some(&Value::Bool(true)),
                         full_page: false,
                     },
-                    area: CaptureArea {
-                        x: Some(x),
-                        y: Some(y),
-                        left,
-                        top,
-                        width,
-                        height,
-                        viewport_width,
-                        viewport_height,
-                    },
+                    area,
                 }
             }
             _ => Message::Ignored,
@@ -369,8 +360,7 @@ impl Captures {
             Some(url) if super::page_key(url) == super::page_key(&session.url) => PageChange::Kept,
             Some(_) => PageChange::Left,
             None => {
-                self.advance(tab_id);
-                self.sessions.remove(tab_id);
+                self.cancel(tab_id);
                 PageChange::Closed
             }
         }

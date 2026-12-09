@@ -201,33 +201,22 @@ pub fn before_delete(
     cx: &mut App,
     done: impl FnOnce(bool, &mut App) + 'static,
 ) {
-    if let Err(message) = cx.default_global::<Sharing>().0.before_delete() {
-        crate::toast::show(
-            cx,
-            window,
-            crate::toast::Toast::plain("Couldn't Delete Easel").message(message),
-        );
-        return done(false, cx);
-    }
-    let saved = data().map(|d| d.read(model::RECORDS)).transpose();
-    match saved {
-        Ok(saved) => match model::parse_records(saved.flatten().as_deref()) {
-            Ok(records) if !records.contains_key(id) => done(true, cx),
-            Ok(_) => run(id.to_owned(), None, window.to_owned(), cx, done),
-            Err(message) => {
-                crate::toast::show(
-                    cx,
-                    window,
-                    crate::toast::Toast::plain("Couldn't Delete Easel").message(message),
-                );
-                done(false, cx);
-            }
-        },
-        Err(e) => {
+    let records = cx
+        .default_global::<Sharing>()
+        .0
+        .before_delete()
+        .and_then(|()| {
+            let saved = data().map(|d| d.read(model::RECORDS)).transpose();
+            model::parse_records(saved.map_err(|e| e.to_string())?.flatten().as_deref())
+        });
+    match records {
+        Ok(records) if !records.contains_key(id) => done(true, cx),
+        Ok(_) => run(id.to_owned(), None, window.to_owned(), cx, done),
+        Err(message) => {
             crate::toast::show(
                 cx,
                 window,
-                crate::toast::Toast::plain("Couldn't Delete Easel").message(e.to_string()),
+                crate::toast::Toast::plain("Couldn't Delete Easel").message(message),
             );
             done(false, cx);
         }

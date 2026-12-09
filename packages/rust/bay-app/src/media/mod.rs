@@ -461,12 +461,7 @@ fn start(shell: &mut Shell) {
 /// Chrome's automatic Picture in Picture goes with the app's setting, and each page's with its site and sound
 /// (pip.ts useAutoPictureInPicture). A test instance never lets a page float its video out.
 fn follow_auto_pip(shell: &mut Shell) {
-    let on = shell
-        .store
-        .settings
-        .value("autoPictureInPicture")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let on = bay_runtime::media::state::auto_pip_on(&shell.store);
     if shell.media.auto_pip_global != Some(on) {
         shell.media.auto_pip_global = Some(on);
         shell.media.record(json!({ "autoPictureInPicture": on }));

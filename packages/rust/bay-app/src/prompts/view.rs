@@ -596,7 +596,6 @@ fn external_prompt(
                     .flex_1()
                     .min_w_0()
                     .text_size(px(12.))
-                    .line_height(px(15.))
                     .line_height(px(16.))
                     .text_color(color(&theme.text_primary))
                     .child(SharedString::from(label.clone())),

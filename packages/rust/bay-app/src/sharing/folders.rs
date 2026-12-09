@@ -89,6 +89,13 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         .detach();
 }
 
+/// The folders bound now.
+fn bound_ids(cx: &App) -> Vec<String> {
+    cx.try_global::<SharedFolders>()
+        .map(|s| s.bindings.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 fn modified(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -140,10 +147,7 @@ fn directory_changed(shell: &Entity<Shell>, path: &str, cx: &mut App) {
 
 /// The store changed: a folder gone is unbound, one whose tabs changed since its last sync syncs soon.
 fn tabs_changed(shell: &Entity<Shell>, cx: &mut App) {
-    let ids: Vec<String> = cx
-        .try_global::<SharedFolders>()
-        .map(|s| s.bindings.keys().cloned().collect())
-        .unwrap_or_default();
+    let ids = bound_ids(cx);
     for id in ids {
         let (tabs, exists) = {
             let b = &shell.read(cx).store;
@@ -206,10 +210,7 @@ fn read_dir(path: &str) -> Result<Vec<DirectoryLink>, FolderStatus> {
 
 /// Syncs every bound folder now, or pauses them while Bay's kill switch has them off.
 pub fn sync_all(shell: &Entity<Shell>, cx: &mut App) {
-    let ids: Vec<String> = cx
-        .try_global::<SharedFolders>()
-        .map(|s| s.bindings.keys().cloned().collect())
-        .unwrap_or_default();
+    let ids = bound_ids(cx);
     for id in ids {
         sync(shell, &id, cx);
     }

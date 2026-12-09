@@ -156,16 +156,10 @@ impl Shown {
 
     /// The Notification Center ids to take down when the page closes its notification.
     pub fn close(&mut self, engine_id: &str) -> Vec<String> {
-        let ids: Vec<String> = self
-            .shown
-            .iter()
-            .filter(|(_, e)| *e == engine_id)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in &ids {
-            self.shown.remove(id);
-        }
-        ids
+        self.shown
+            .extract_if(|_, e| e == engine_id)
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// What the user's click or close does (handleWebNotificationResponse, and the app's own notifications').
@@ -207,18 +201,11 @@ impl Shown {
 
 /// The notification's options for the native side (postNotification): `icon` an address to fetch, if any.
 pub fn post_options(n: &WebNotification, id: &str, tab_id: &str, window_id: &str) -> Value {
-    let site = url::Url::parse(&n.origin)
-        .ok()
-        .and_then(|u| {
-            u.host_str()
-                .map(|h| u.port().map_or(h.to_owned(), |p| format!("{h}:{p}")))
-        })
-        .unwrap_or_else(|| n.origin.clone());
     json!({
         "id": id,
         "title": n.title,
         "body": n.body,
-        "subtitle": site,
+        "subtitle": crate::media::share::origin_host(&n.origin),
         "silent": n.silent,
         "icon": n.icon.as_deref().filter(|i| !i.is_empty()),
         "tabId": tab_id,

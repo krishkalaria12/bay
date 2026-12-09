@@ -584,7 +584,12 @@ impl Editor {
                         self.controls
                             .track(
                                 "markup-cancel",
-                                prompt_button("markup-cancel", "Cancel", false, theme),
+                                crate::media::prompt_button(
+                                    "markup-cancel",
+                                    "Cancel",
+                                    false,
+                                    theme,
+                                ),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 super::set_markup(&this.tab_id, false, cx)
@@ -594,7 +599,7 @@ impl Editor {
                         self.controls
                             .track(
                                 "markup-done",
-                                prompt_button("markup-done", "Done", true, theme),
+                                crate::media::prompt_button("markup-done", "Done", true, theme),
                             )
                             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                     ),
@@ -602,51 +607,16 @@ impl Editor {
     }
 }
 
-/// Cancel and Done (toolbar/buttons.tsx PromptButton).
-fn prompt_button(
-    id: &'static str,
-    title: &'static str,
-    primary: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let plain = |a: f32| {
-        if theme.dark {
-            gpui::hsla(0., 0., 1., a)
-        } else {
-            gpui::hsla(0., 0., 0., a * 0.6)
-        }
-    };
-    div()
-        .id(id)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .role(Role::Button)
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .when(primary, |b| {
-            b.bg(color(&theme.go_button))
-                .text_color(color(&theme.go_button_text))
-                .hover(|b| b.bg(color(if theme.dark { "#E6D8E2" } else { "#1B2640" })))
-                .active(|b| b.bg(color(if theme.dark { "#C9B8C5" } else { "#26314A" })))
-        })
-        .when(!primary, |b| {
-            b.bg(plain(0.1))
-                .text_color(color(&theme.text_primary))
-                .hover(|b| b.bg(plain(if theme.dark { 0.14 } else { 0.15 })))
-                .active(|b| b.bg(plain(if theme.dark { 0.18 } else { 0.2 })))
-        })
-        .child(title)
-}
-
 /// Paints one mark, from image pixels to the canvas at `origin` (`ppp` image pixels per point).
 fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp: f64) {
     let at = |p: Point| origin + point(px((p.0 / ppp) as f32), px((p.1 / ppp) as f32));
     let width = (mark.width / ppp) as f32;
     let fill = hsla(&mark.color, if mark.highlighter { 0.38 } else { 1. });
+    let mut paint = |path: PathBuilder| {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, fill);
+        }
+    };
     let stroked = || {
         PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
             line_width: width,
@@ -670,9 +640,7 @@ fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp
         Shape::Stroke { points } if points.len() == 1 => {
             let mut path = PathBuilder::fill();
             path.add_polygon(&circle(at(points[0]), width / 2., width / 2.), true);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, fill);
-            }
+            paint(path);
         }
         Shape::Stroke { points } => {
             let mut path = stroked();
@@ -685,23 +653,17 @@ fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp
             if let Some(last) = points.last() {
                 path.line_to(at(*last));
             }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, fill);
-            }
+            paint(path);
         }
         Shape::Arrow { from, to } => {
             let (base, left, right) = arrow_head(*from, *to, mark.width, ppp);
             let mut shaft = stroked();
             shaft.move_to(at(*from));
             shaft.line_to(at(base));
-            if let Ok(path) = shaft.build() {
-                window.paint_path(path, fill);
-            }
+            paint(shaft);
             let mut head = PathBuilder::fill();
             head.add_polygon(&[at(*to), at(left), at(right)], true);
-            if let Ok(path) = head.build() {
-                window.paint_path(path, fill);
-            }
+            paint(head);
         }
         Shape::Rect { from, to } => {
             let (a, b) = (at(*from), at(*to));
@@ -719,9 +681,7 @@ fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp
             path.line_to(point(left, top + radius));
             path.curve_to(point(left + radius, top), point(left, top));
             path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, fill);
-            }
+            paint(path);
         }
         Shape::Oval { from, to } => {
             let (a, b) = (at(*from), at(*to));
@@ -732,9 +692,7 @@ fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp
             );
             let mut path = stroked();
             path.add_polygon(&circle(center, rx, ry), true);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, fill);
-            }
+            paint(path);
         }
         Shape::Text { .. } => {}
     }
