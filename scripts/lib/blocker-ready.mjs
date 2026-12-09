@@ -74,12 +74,18 @@ async function blocks() {
 // The blocker loads its engine a moment after launch: until then the request goes through.
 async function blocksSoon() {
   let last;
+  let attempts = 0;
 
   while (Date.now() < deadline) {
     try {
       return await bounded(blocks(), "the blocking check");
     } catch (e) {
       last = e;
+      attempts++;
+      // "fetch failed" hides the network error the app's port answered with (ECONNREFUSED, ECONNRESET): the last
+      // one is printed when the check gives up, and each attempt when the release log is watched.
+      const cause = e.cause?.code ?? e.cause?.message;
+      console.error(`attempt ${attempts}: ${e.message}${cause ? ` (${cause})` : ""}`);
       await sleep(Math.min(1000, left()));
     }
   }
