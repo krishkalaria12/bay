@@ -20,7 +20,7 @@ use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use super::{
@@ -451,15 +451,7 @@ impl BookmarksPage {
 impl Render for BookmarksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        super::style_search(&self.search, &theme, cx);
         let form = form_colors(theme.dark);
         let query = self.search.read(cx).text().to_owned();
         let searching = !query.trim().is_empty();
@@ -589,14 +581,7 @@ impl Render for BookmarksPage {
             ]
         } else {
             vec![
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(format!(
-                        "{} selected",
-                        self.selected.len()
-                    )))
-                    .into_any_element(),
+                super::selected_count(&theme, self.selected.len()),
                 button("bookmarks-delete", "Delete", true, &theme)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let picked = this.selected.clone();
@@ -946,12 +931,7 @@ fn bookmark_row(
             .into_any_element()
     } else {
         let url = url.unwrap_or_default();
-        match ctx.shell.update(cx, |shell, _| {
-            shell.engine.favicon(&ctx.profile, url, favicon)
-        }) {
-            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => crate::pages::favicon_fallback(url, theme),
-        }
+        super::page_favicon(&ctx.shell, &ctx.profile, url, favicon, theme, cx)
     };
     let bg = if selected {
         Some(color(&format!(

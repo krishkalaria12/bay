@@ -106,22 +106,7 @@ impl ClearData {
 
 impl Render for ClearData {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = {
-            let look = bay_theme::LookInputs {
-                contrast: crate::a11y::increase_contrast(),
-                app_dark: matches!(
-                    window.appearance(),
-                    gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-                ),
-                ..Default::default()
-            };
-            bay_theme::theme_for(&bay_theme::theme_key(
-                &self.shell.read(cx).store,
-                self.window_id.as_deref(),
-                None,
-                &look,
-            ))
-        };
+        let theme = super::window_theme(&self.shell, self.window_id.as_deref(), window, cx);
         let space_name = self
             .shell
             .read(cx)

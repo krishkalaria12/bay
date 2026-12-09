@@ -14,7 +14,8 @@ use std::collections::HashMap;
 
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
-use bay_widgets::{Icon, color};
+use bay_widgets::text_input::TextInput;
+use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, AnyView, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
@@ -91,6 +92,16 @@ pub fn page_theme(
     window: &Window,
     cx: &App,
 ) -> std::rc::Rc<Theme> {
+    window_theme(shell, Some(window_id), window, cx)
+}
+
+/// The colours of a window's chrome, or of the default space's with no window.
+pub fn window_theme(
+    shell: &Entity<Shell>,
+    window_id: Option<&str>,
+    window: &Window,
+    cx: &App,
+) -> std::rc::Rc<Theme> {
     let look = bay_theme::LookInputs {
         contrast: crate::a11y::increase_contrast(),
         app_dark: matches!(
@@ -101,7 +112,7 @@ pub fn page_theme(
     };
     bay_theme::theme_for_rc(&bay_theme::theme_key(
         &shell.read(cx).store,
-        Some(window_id),
+        window_id,
         None,
         &look,
     ))
@@ -147,6 +158,33 @@ pub fn page_header(
         )
 }
 
+/// A page's icon from the engine (Favicon), else its host's initial tile.
+pub fn page_favicon(
+    shell: &Entity<Shell>,
+    profile: &str,
+    url: &str,
+    icon: Option<&str>,
+    theme: &Theme,
+    cx: &mut App,
+) -> AnyElement {
+    match shell.update(cx, |shell, _| shell.engine.favicon(profile, url, icon)) {
+        Some(image) => gpui::img(image)
+            .size(px(16.))
+            .rounded(px(3.))
+            .into_any_element(),
+        None => favicon_fallback(url, theme),
+    }
+}
+
+/// "N selected", beside a page's actions while rows are picked.
+pub fn selected_count(theme: &Theme, count: usize) -> AnyElement {
+    div()
+        .text_size(px(12.))
+        .text_color(color(&theme.text_secondary))
+        .child(SharedString::from(format!("{count} selected")))
+        .into_any_element()
+}
+
 /// FaviconFallback's host initial tile, while the engine has no icon for the page.
 pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
     if let Some(image) = crate::engine::bundled::site_icon(url, theme.dark) {
@@ -180,6 +218,19 @@ pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
                 .child(SharedString::from(initial)),
         )
         .into_any_element()
+}
+
+/// A page's search field in the window's colours (SearchField).
+pub fn style_search(field: &Entity<TextInput>, theme: &Theme, cx: &mut App) {
+    field.update(cx, |field, cx| {
+        field.style(color(&theme.text_tertiary).into(), 13., cx);
+        field.set_metrics(16., 0., cx);
+        field.set_ink(
+            color(&theme.text_primary).into(),
+            color(&theme.selection).into(),
+            cx,
+        );
+    });
 }
 
 /// The search field's frame (SearchField): a magnifier and the field in a rounded box.
@@ -474,6 +525,28 @@ pub fn checkbox_mark(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) ->
                     .color(gpui::white().into()),
             )
         })
+}
+
+/// Shows a menu in the window; its choice comes back while the shell and the window are still there.
+pub fn window_menu(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    items: Vec<MenuItem>,
+    cx: &mut App,
+    chosen: impl FnOnce(&Entity<Shell>, &str, Option<&str>, &mut App) + 'static,
+) {
+    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
+    else {
+        return;
+    };
+    let (weak, window_id) = (shell.downgrade(), window_id.to_owned());
+    origin.show(items, cx, move |answer, cx| {
+        let Ok(choice) = answer else { return };
+        let Some(shell) = weak.upgrade() else { return };
+        if shell.read(cx).store.windows.contains_key(&window_id) {
+            chosen(&shell, &window_id, choice.as_deref(), cx);
+        }
+    });
 }
 
 /// Opens `url` from a page as the click's modifiers ask (bookmarks/actions.ts openModeFor, openUrl).

@@ -14,7 +14,7 @@ use bay_widgets::{ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, img, prelude::FluentBuilder, px,
+    div, prelude::FluentBuilder, px,
 };
 
 use super::{button, checkbox, empty_state, open_from_page, page_header, page_theme, search_box};
@@ -236,15 +236,7 @@ impl HistoryPage {
 impl Render for HistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        super::style_search(&self.search, &theme, cx);
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
         let (items, entries, profile) = {
@@ -277,14 +269,7 @@ impl Render for HistoryPage {
             ]
         } else {
             vec![
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(format!(
-                        "{} selected",
-                        self.selected.len()
-                    )))
-                    .into_any_element(),
+                super::selected_count(&theme, self.selected.len()),
                 button("history-cancel", "Cancel", false, &theme)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.selected.clear();
@@ -424,15 +409,14 @@ fn history_row(
     let url = entry.url.clone();
     let selected = row.selected.contains(&url);
     let selecting = !row.selected.is_empty();
-    let favicon = row.shell.update(cx, |shell, _| {
-        shell
-            .engine
-            .favicon(&row.profile, &url, entry.favicon.as_deref())
-    });
-    let icon = match favicon {
-        Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-        None => crate::pages::favicon_fallback(&url, theme),
-    };
+    let icon = super::page_favicon(
+        &row.shell,
+        &row.profile,
+        &url,
+        entry.favicon.as_deref(),
+        theme,
+        cx,
+    );
     let title = if entry.title.is_empty() {
         entry.url.clone()
     } else {

@@ -115,23 +115,8 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         items.push(MenuItem::action("trash", "Move to Trash"));
     }
     items.push(MenuItem::action("remove", "Remove from List").enabled(d.state != "downloading"));
-    let (id, path, url, w) = (
-        d.id.clone(),
-        d.path.clone(),
-        d.url.clone(),
-        window_id.to_owned(),
-    );
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
-        return;
-    };
-    let weak = shell.downgrade();
-    origin.show(items, cx, move |answer, cx| {
-        let Ok(choice) = answer else { return };
-        let Some(shell) = weak.upgrade() else { return };
-        if !shell.read(cx).store.windows.contains_key(&w) {
-            return;
-        };
+    let (id, path, url) = (d.id.clone(), d.path.clone(), d.url.clone());
+    super::window_menu(shell, window_id, items, cx, move |shell, w, choice, cx| {
         let Some(d) = shell
             .read(cx)
             .store
@@ -142,9 +127,8 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
         else {
             return;
         };
-        let shell = &shell;
         let d = &d;
-        match choice.as_deref() {
+        match choice {
             Some(command @ ("pause" | "resume" | "cancel")) => {
                 shell.update(cx, |shell, _| {
                     shell.engine.download_command(&shell.store, command, &id)
@@ -167,7 +151,7 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
             Some("copyPath") => bay_widgets::copy_text(&path, cx),
             Some("copy") => bay_widgets::copy_text(&url, cx),
             Some("page") => update_store(shell, cx, |b| {
-                crate::commands::open_internal_page(b, &w, "downloads")
+                crate::commands::open_internal_page(b, w, "downloads")
             }),
             Some("trash") => {
                 let shell = shell.clone();
@@ -184,7 +168,7 @@ pub fn download_menu(shell: &Entity<Shell>, window_id: &str, d: &Download, cx: &
             Some("remove") => update_store(shell, cx, |b| b.remove_download(&id)),
             Some("tidy") => {
                 if let Some(t) = &tidy {
-                    crate::tidy::downloads::rename_by_hand(shell, d, t, &w, cx);
+                    crate::tidy::downloads::rename_by_hand(shell, d, t, w, cx);
                 }
             }
             _ => {}
@@ -223,15 +207,7 @@ impl DownloadsPage {
 impl Render for DownloadsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.window_id, window, cx);
-        self.search.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_metrics(16., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
+        super::style_search(&self.search, &theme, cx);
         let query = self.search.read(cx).text().to_owned();
         let (downloads, all_running) = {
             let b = &self.shell.read(cx).store;
