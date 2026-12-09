@@ -22,7 +22,6 @@ struct Target {
     key: String,
     after: bool,
     before: Option<String>,
-    pinned: bool,
 }
 thread_local! {static RUNS:RefCell<HashMap<String,Incoming>>=RefCell::default();}
 thread_local! {static SOURCES:RefCell<HashMap<String,String>>=RefCell::default();}
@@ -65,14 +64,12 @@ pub fn pointer(
                     .unwrap_or_default()
             });
         }
-        let entries = s
+        let mut row = s
             .basis
             .iter()
-            .filter(|e| !e.item.ids.iter().any(|id| ids.contains(id)))
-            .collect::<Vec<_>>();
-        let mut row = entries
-            .into_iter()
-            .filter(|e| e.item.row.ends_with(":main"))
+            .filter(|e| {
+                !e.item.ids.iter().any(|id| ids.contains(id)) && e.item.row.ends_with(":main")
+            })
             .collect::<Vec<_>>();
         row.sort_by(|a, b| a.left.total_cmp(&b.left));
         let geometry = row
@@ -83,21 +80,10 @@ pub fn pointer(
             bay_runtime::tab_strip::drag::incoming_index(&geometry, x, y).unwrap_or(row.len());
         let entry = row.get(index).or_else(|| row.last());
         let allowed = top && drag.window_id != view.id && (0. ..=66.).contains(&y) && x >= 78.;
-        let target = allowed.then(|| {
-            entry.map_or_else(
-                || Target {
-                    key: "tail:empty".into(),
-                    after: false,
-                    before: None,
-                    pinned: false,
-                },
-                |entry| Target {
-                    key: entry.item.key.clone(),
-                    after: index == row.len(),
-                    before: row.get(index).and_then(|e| e.item.ids.first()).cloned(),
-                    pinned: false,
-                },
-            )
+        let target = allowed.then(|| Target {
+            key: entry.map_or_else(|| "tail:empty".into(), |entry| entry.item.key.clone()),
+            after: entry.is_some() && index == row.len(),
+            before: row.get(index).and_then(|e| e.item.ids.first()).cloned(),
         });
         let gap = target.as_ref().map(|t| {
             if t.after {
@@ -179,7 +165,6 @@ fn commit(
         b.place_tabs(
             &ids,
             TabPlacement {
-                pinned: target.pinned,
                 before_id: target.before,
                 row: Some(false),
                 ..Default::default()
@@ -224,12 +209,7 @@ pub fn external(
     }
     let x = f64::from(f32::from(event.position.x));
     let y = f64::from(f32::from(event.position.y));
-    let size = window.viewport_size();
-    let outside = x < 0.
-        || y < 0.
-        || x > f64::from(f32::from(size.width))
-        || y > f64::from(f32::from(size.height));
-    let target = outside
+    let target = super::outside(window, x, y)
         .then(|| {
             bay_runtime::windows::window_under_pointer(&view.shell.read(cx).store, &view.id, x, y)
         })

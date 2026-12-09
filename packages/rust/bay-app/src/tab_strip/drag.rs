@@ -58,6 +58,48 @@ struct State {
     suppress: bool,
     last_rev: u64,
 }
+impl State {
+    /// Ends the press and any run.
+    fn reset(&mut self) {
+        self.run = None;
+        self.press = None;
+        self.pane_press = None;
+    }
+}
+
+impl Press {
+    fn at(item: Item, event: &gpui::MouseDownEvent) -> Self {
+        Self {
+            item,
+            x: f64::from(f32::from(event.position.x)),
+            y: f64::from(f32::from(event.position.y)),
+        }
+    }
+}
+
+/// Measures the item where it's drawn (less its run's `offset`), for the run's slots.
+fn probe(window_id: String, item: Item, offset: f64) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, _, _| {
+            WINDOWS.with_borrow_mut(|windows| {
+                windows.entry(window_id).or_default().entries.insert(
+                    item.key.clone(),
+                    Entry {
+                        item,
+                        left: f64::from(f32::from(bounds.origin.x)) - offset,
+                        width: f64::from(f32::from(bounds.size.width)),
+                        top: f64::from(f32::from(bounds.origin.y)),
+                        height: f64::from(f32::from(bounds.size.height)),
+                    },
+                );
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 thread_local! { static PREVIEW: Cell<bool> = const {Cell::new(false)}; }
 thread_local! { static WINDOWS: RefCell<HashMap<String,State>> = RefCell::default(); }
 
@@ -120,25 +162,18 @@ pub fn group(
     body: AnyElement,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let ids = view
+    let (ids, pinned) = view
         .shell
         .read(cx)
         .store
         .groups
         .get(id)
-        .map(|g| g.tab_ids.clone())
-        .unwrap_or_default();
+        .map_or((Vec::new(), false), |g| (g.tab_ids.clone(), g.pinned));
     let item = Item {
         key: format!("group:{id}"),
         row: row(view, false, None, cx),
         ids,
-        pinned: view
-            .shell
-            .read(cx)
-            .store
-            .groups
-            .get(id)
-            .is_some_and(|g| g.pinned),
+        pinned,
         group: Some(id.to_owned()),
         local: true,
         pane: false,
@@ -163,8 +198,6 @@ fn wrap(
             |run| run.motion.frame(&item.key, now),
         )
     });
-    let window_id = view.id.clone();
-    let probe = item.clone();
     let press = item.clone();
     let width = WINDOWS.with_borrow(|windows| {
         windows
@@ -185,27 +218,7 @@ fn wrap(
                 - (width + if item.pinned { 2. } else { 4. }) as f32 * frame.lift as f32,
         ))
         .child(body)
-        .child(
-            gpui::canvas(
-                move |bounds, _, _| {
-                    WINDOWS.with_borrow_mut(|windows| {
-                        windows.entry(window_id).or_default().entries.insert(
-                            probe.key.clone(),
-                            Entry {
-                                item: probe,
-                                left: f64::from(f32::from(bounds.origin.x)) - frame.offset,
-                                width: f64::from(f32::from(bounds.size.width)),
-                                top: f64::from(f32::from(bounds.origin.y)),
-                                height: f64::from(f32::from(bounds.size.height)),
-                            },
-                        );
-                    });
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .child(probe(view.id.clone(), item.clone(), frame.offset))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
@@ -214,11 +227,7 @@ fn wrap(
                 WINDOWS.with_borrow_mut(|windows| {
                     let state = windows.entry(view.id.clone()).or_default();
                     state.suppress = false;
-                    state.press = Some(Press {
-                        item: press.clone(),
-                        x: f64::from(f32::from(event.position.x)),
-                        y: f64::from(f32::from(event.position.y)),
-                    });
+                    state.press = Some(Press::at(press.clone(), event));
                 });
             }),
         );
@@ -349,17 +358,16 @@ pub fn pointer_move(
             && run.item.ids.len() == 1
             && source.is_some_and(|s| y > s.top + 42. + 12.);
         let range = (!run.item.local && !run.item.pane && run.item.group.is_none()).then(|| {
-            let left = state
+            let strip = state
                 .entries
                 .values()
-                .filter(|e| e.item.row.ends_with(":dock") || e.item.row.ends_with(":main"))
+                .filter(|e| e.item.row.ends_with(":dock") || e.item.row.ends_with(":main"));
+            let left = strip
+                .clone()
                 .map(|e| e.left)
                 .min_by(f64::total_cmp)
                 .unwrap_or(0.);
-            let right = state
-                .entries
-                .values()
-                .filter(|e| e.item.row.ends_with(":dock") || e.item.row.ends_with(":main"))
+            let right = strip
                 .map(|e| e.left + e.width)
                 .max_by(f64::total_cmp)
                 .unwrap_or(left + 173.);
@@ -370,11 +378,7 @@ pub fn pointer_move(
         true
     });
     if changed {
-        let size = window.viewport_size();
-        let outside = x < 0.
-            || y < 0.
-            || x > f64::from(f32::from(size.width))
-            || y > f64::from(f32::from(size.height));
+        let outside = outside(window, x, y);
         let transfer = WINDOWS.with_borrow_mut(|windows| {
             let state = windows.get_mut(&view.id)?;
             let run = state.run.as_mut()?;
@@ -428,12 +432,19 @@ pub fn pointer_move(
     }
 }
 
-pub fn release(view: &mut BrowserWindow, event: &MouseUpEvent, cx: &mut Context<BrowserWindow>) {
+/// Whether (`x`, `y`) is past the window's edges.
+fn outside(window: &Window, x: f64, y: f64) -> bool {
+    let size = window.viewport_size();
+    x < 0.
+        || y < 0.
+        || x > f64::from(f32::from(size.width))
+        || y > f64::from(f32::from(size.height))
+}
+
+pub fn release(view: &mut BrowserWindow, _: &MouseUpEvent, cx: &mut Context<BrowserWindow>) {
     if transfer_dock(view, cx) {
         return;
     }
-
-    let _ = event;
     let had_any = WINDOWS.with_borrow_mut(|windows| {
         let Some(state) = windows.get_mut(&view.id) else {
             return false;
@@ -515,7 +526,7 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
     WINDOWS.with_borrow_mut(|windows| {
         let Some(state) = windows.get_mut(&view.id) else { return };
         if state.run.as_ref().is_some_and(|run|run.native && !cx.has_active_drag()) {
-            state.run=None;state.press=None;state.pane_press=None;
+            state.reset();
         }
         let shell = view.shell.read(cx);
         let rev = shell.revision();
@@ -538,9 +549,7 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
             });
         }
         if state.run.as_ref().is_some_and(|run| run.item.ids.iter().all(|id| !b.tabs.contains_key(id))) {
-            state.run = None;
-            state.press = None;
-            state.pane_press = None;
+            state.reset();
         }
         crate::sidebar::dev::record(|| serde_json::json!({"kind":"stripSlots","window":view.id,"at":crate::motion::now(),"slots":state.entries.values().map(|e|serde_json::json!({"key":e.item.key,"row":e.item.row,"left":e.left,"top":e.top,"width":e.width,"height":e.height})).collect::<Vec<_>>()}));
     });
@@ -752,9 +761,7 @@ fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> b
             )
         };
         let ids = run.item.ids.clone();
-        state.run = None;
-        state.press = None;
-        state.pane_press = None;
+        state.reset();
         Some((
             ids,
             TabPlacement {
@@ -783,18 +790,15 @@ pub fn pane(
         return body;
     }
     let key = format!("pane:{id}");
-    let window_id = view.id.clone();
     let item = Item {
         key: key.clone(),
-        row: format!("pane:{id}"),
+        row: key.clone(),
         ids: vec![id.to_owned()],
         pinned: false,
         group: None,
         local: false,
         pane: true,
     };
-    let probe = item.clone();
-    let press = item;
     let lift = WINDOWS.with_borrow(|windows| {
         windows
             .get(&view.id)
@@ -810,36 +814,13 @@ pub fn pane(
         .min_w_0()
         .opacity((1. - lift) as f32)
         .child(body)
-        .child(
-            gpui::canvas(
-                move |bounds, _, _| {
-                    WINDOWS.with_borrow_mut(|windows| {
-                        windows.entry(window_id).or_default().entries.insert(
-                            probe.key.clone(),
-                            Entry {
-                                item: probe,
-                                left: f64::from(f32::from(bounds.origin.x)),
-                                width: f64::from(f32::from(bounds.size.width)),
-                                top: f64::from(f32::from(bounds.origin.y)),
-                                height: f64::from(f32::from(bounds.size.height)),
-                            },
-                        );
-                    });
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .child(probe(view.id.clone(), item.clone(), 0.))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
                 WINDOWS.with_borrow_mut(|windows| {
-                    windows.entry(view.id.clone()).or_default().pane_press = Some(Press {
-                        item: press.clone(),
-                        x: f64::from(f32::from(event.position.x)),
-                        y: f64::from(f32::from(event.position.y)),
-                    })
+                    windows.entry(view.id.clone()).or_default().pane_press =
+                        Some(Press::at(item.clone(), event))
                 });
             }),
         )
