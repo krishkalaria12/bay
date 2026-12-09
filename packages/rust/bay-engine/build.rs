@@ -187,9 +187,6 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
     let page = manifest.join("include/bay_page.h");
     let mut sources = files(&manifest.join("swift"), "swift");
     sources.extend(SHARED_SWIFT.iter().map(|path| packages.join(path)));
-    sources.extend(files(&packages.join("import/ios/Core"), "swift"));
-    sources.push(packages.join("import/ios/ImportWriter.swift"));
-    sources.push(packages.join("import/ios/ExtensionImportWriter.swift"));
     for file in sources.iter().chain([&bridging, &page]) {
         println!("cargo:rerun-if-changed={}", file.display());
     }
@@ -212,8 +209,6 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
         .arg(&bridging)
         .arg("-I")
         .arg(glue)
-        .arg("-I")
-        .arg(packages.join("import/ffi"))
         .arg("-emit-objc-header-path")
         .arg(out.join("BayMac-Swift.h"))
         .arg("-o")

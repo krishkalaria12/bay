@@ -1,4 +1,4 @@
-# The Swift packages' tests and the Metal shaders' offline compile, on macOS (runner minutes cost more there), only
+# The engine's standalone Swift and Objective-C++ checks and the Metal shaders' offline compile, on macOS (runner minutes cost more there), only
 # when they change.
 name: Swift and Metal
 
@@ -6,21 +6,17 @@ on:
   push:
     branches: [main]
     paths:
-      - "packages/import/**"
+      - "packages/import/fixtures/dia/**"
       - "packages/sync/**"
       - "packages/shaders/**"
       - "packages/rust/**"
-      - "scripts/swift-test.sh"
-      - "scripts/test-native.mjs"
       - ".github/workflows/swift.yml"
   pull_request:
     paths:
-      - "packages/import/**"
+      - "packages/import/fixtures/dia/**"
       - "packages/sync/**"
       - "packages/shaders/**"
       - "packages/rust/**"
-      - "scripts/swift-test.sh"
-      - "scripts/test-native.mjs"
       - ".github/workflows/swift.yml"
   workflow_dispatch:
 
@@ -42,8 +38,10 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Import tests
-        run: node scripts/test-native.mjs import
+      - name: Dia tabs
+        run: |
+          swiftc -parse-as-library packages/rust/bay-engine/swift/Dia.swift packages/rust/bay-engine/tests/dia_tabs.swift -o "$RUNNER_TEMP/bay-dia-tabs"
+          "$RUNNER_TEMP/bay-dia-tabs" packages/import/fixtures/dia/applescript-windows.json
       - name: Shared folder watcher recovery
         run: |
           swiftc -parse-as-library packages/rust/bay-engine/swift/SharedFolderWatch.swift packages/rust/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"

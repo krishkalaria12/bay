@@ -1,5 +1,4 @@
-//! The browsers the GPUI app imports from on macOS (packages/import/ios/Core/Discovery.swift and Importer.swift, and
-//! the onboarding's app list in apps/browser/src/components/onboarding/browsers.ts): where each keeps its data and
+//! The browsers the GPUI app imports from on macOS: where each keeps its data and
 //! Keychain item, and the profiles found there. Finding an app is a look in the Applications folders, not
 //! LaunchServices.
 

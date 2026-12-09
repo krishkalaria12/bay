@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The Metal compiler comes with Xcode, not the Command Line Tools: use Xcode's without changing xcode-select (as
-// scripts/swift-test.sh does for XCTest).
+// The Metal compiler comes with Xcode, not the Command Line Tools: use Xcode's without changing xcode-select.
 const XCODE = "/Applications/Xcode.app/Contents/Developer";
 
 const hasMetal = () => {

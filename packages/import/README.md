@@ -26,17 +26,16 @@ Converted add-ons do not receive automatic Firefox updates. Firefox's extension 
 
 The engine requires `engine/patches/chromium-extension-import.patch` and the owned `nn_extension_import` source. Rebuild the Chromium framework before testing the complete install and settings path. The native bridge checks the export and reports a clear error on older engines.
 
-Focused validation:
+The import itself runs in the app on every desktop: the readers and the extension preparation are in `packages/rust/bay-import`, and the writer (the engine calls, the owned copies and their clean-up) is `packages/rust/bay-app/src/import/native.rs`. The fixtures here are the synthetic profiles their tests read (`python3 packages/import/fixtures/generate.py` rebuilds them).
+
+Focused validation, from `packages/rust`:
 
 ```sh
-pnpm --filter @bay/import test
-bash packages/import/scripts/native-writer-tests/run.sh
-pnpm --filter @bay/browser test
-pnpm --filter @bay/import typecheck
-pnpm --filter @bay/browser typecheck
+cargo test -p bay-import
+cargo test -p bay-app --lib import::native
 ```
 
-The native writer test compiles real import sources against the bridge headers with mocked engine callbacks. It verifies orchestration and file ownership. Live engine tests are needed to verify package rejection, hydration before execution, updates, and recovery after interruption.
+The writer tests run without an engine. Live engine tests are needed to verify package rejection, hydration before execution, updates, and recovery after interruption.
 
 After rebuilding and embedding the engine framework, run the isolated
 [engine runtime regression](../../engine/chromium/tests/extension-import/README.md):
