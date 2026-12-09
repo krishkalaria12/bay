@@ -14,6 +14,7 @@ use crate::session::{SessionSyncKeys, SyncKeyBackend};
 use crate::{SecretError, sync_key_namespace, wipe};
 
 const SECRET_SCHEMA_NONE: c_int = 0;
+const SECRET_SCHEMA_DONT_MATCH_NAME: c_int = 1 << 1;
 const SECRET_SCHEMA_ATTRIBUTE_STRING: c_int = 0;
 const SECRET_SEARCH_ALL: c_int = 1 << 1;
 const SECRET_SEARCH_UNLOCK: c_int = 1 << 2;
@@ -235,55 +236,64 @@ impl Query {
         }
     }
 
-    /// Runs `f` on the matching items, unlocking them first (the user may be asked); locked ones that stay locked are
-    /// [`SecretError::Locked`], never "missing" or "deleted". The items are freed after.
+    /// Runs `f` on the matching items (see [`search`]).
     fn with_items<T>(
         &self,
         api: &Api,
         f: impl FnOnce(&[*mut c_void]) -> Result<T, SecretError>,
     ) -> Result<T, SecretError> {
-        let attributes = self.attributes(api);
-        if attributes.is_null() {
-            return Err(SecretError::Invalid);
-        }
-        let mut error = std::ptr::null_mut();
-        // SAFETY: the default service, this schema and its attributes; the list and table are freed below.
-        let list = unsafe {
-            let list = (api.service_search_sync)(
-                std::ptr::null_mut(),
-                &self.schema,
-                attributes,
-                SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK,
-                std::ptr::null_mut(),
-                &mut error,
-            );
-            (api.hash_table_unref)(attributes);
-            list
-        };
-        let mut items = Vec::new();
-        let mut node = list;
-        while !node.is_null() {
-            // SAFETY: a GList node libsecret returned.
-            unsafe {
-                items.push((*node).data);
-                node = (*node).next;
-            }
-        }
-        let result = match api.take_error(error) {
-            Some(e) => Err(e),
-            // SAFETY: the SecretItems the search returned.
-            None if items
-                .iter()
-                .any(|&item| unsafe { (api.item_get_locked)(item) } != 0) =>
-            {
-                Err(SecretError::Locked)
-            }
-            None => f(&items),
-        };
-        // SAFETY: the list and its item references are the caller's to free.
-        unsafe { (api.list_free_full)(list, api.object_unref) };
-        result
+        search(api, &self.schema, self.attributes(api), f)
     }
+}
+
+/// Runs `f` on the items matching `attributes` (a table this frees), unlocking them first (the user may be asked);
+/// locked ones that stay locked are [`SecretError::Locked`], never "missing" or "deleted". The items are freed after.
+fn search<T>(
+    api: &Api,
+    schema: &Schema,
+    attributes: *mut c_void,
+    f: impl FnOnce(&[*mut c_void]) -> Result<T, SecretError>,
+) -> Result<T, SecretError> {
+    if attributes.is_null() {
+        return Err(SecretError::Invalid);
+    }
+    let mut error = std::ptr::null_mut();
+    // SAFETY: the default service, this schema and its attributes; the list and table are freed below.
+    let list = unsafe {
+        let list = (api.service_search_sync)(
+            std::ptr::null_mut(),
+            schema,
+            attributes,
+            SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK,
+            std::ptr::null_mut(),
+            &mut error,
+        );
+        (api.hash_table_unref)(attributes);
+        list
+    };
+    let mut items = Vec::new();
+    let mut node = list;
+    while !node.is_null() {
+        // SAFETY: a GList node libsecret returned.
+        unsafe {
+            items.push((*node).data);
+            node = (*node).next;
+        }
+    }
+    let result = match api.take_error(error) {
+        Some(e) => Err(e),
+        // SAFETY: the SecretItems the search returned.
+        None if items
+            .iter()
+            .any(|&item| unsafe { (api.item_get_locked)(item) } != 0) =>
+        {
+            Err(SecretError::Locked)
+        }
+        None => f(&items),
+    };
+    // SAFETY: the list and its item references are the caller's to free.
+    unsafe { (api.list_free_full)(list, api.object_unref) };
+    result
 }
 
 static SESSION_SYNC_KEYS: SessionSyncKeys = SessionSyncKeys::new();
@@ -315,6 +325,17 @@ fn get_with_query(api: &Api, item: Kind, query: &Query) -> Result<Option<Vec<u8>
         let Some(&first) = items.first() else {
             return Ok(None);
         };
+        text_of(api, first, |text| names::linux_decode(item, text)).map(Some)
+    })
+}
+
+/// An unlocked item's text value, through `decode`.
+fn text_of<T>(
+    api: &Api,
+    first: *mut c_void,
+    decode: impl FnOnce(&str) -> Result<T, SecretError>,
+) -> Result<T, SecretError> {
+    {
         let mut error = std::ptr::null_mut();
         // SAFETY: an unlocked SecretItem from the search.
         let loaded =
@@ -331,7 +352,7 @@ fn get_with_query(api: &Api, item: Kind, query: &Query) -> Result<Option<Vec<u8>
             return Err(SecretError::Unavailable);
         }
         // SAFETY: the value's text, NULL when it isn't text, valid until the value is released.
-        let decoded = unsafe {
+        unsafe {
             let text = (api.value_get_text)(value);
             let decoded = if text.is_null() {
                 Err(SecretError::Invalid)
@@ -339,13 +360,114 @@ fn get_with_query(api: &Api, item: Kind, query: &Query) -> Result<Option<Vec<u8>
                 CStr::from_ptr(text)
                     .to_str()
                     .map_err(|_| SecretError::Invalid)
-                    .and_then(|text| names::linux_decode(item, text))
+                    .and_then(decode)
             };
             (api.value_unref)(value);
             decoded
-        };
-        decoded.map(Some)
+        }
+    }
+}
+
+/// Another browser's Safe Storage password, for importing what it sealed: read, never created or moved. KDE keeps it
+/// in KWallet, other desktops in the Secret Service (Chromium's FreedesktopSecretKeyProvider).
+pub fn browser_safe_storage(
+    application: &str,
+    folder: &str,
+    entry: &str,
+) -> Result<Vec<u8>, SecretError> {
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE")) {
+        return kwallet(
+            std::env::var("KDE_SESSION_VERSION").ok().as_deref(),
+            folder,
+            entry,
+        );
+    }
+    let api = Api::get()?;
+    let mut attributes = [SchemaAttribute {
+        name: std::ptr::null(),
+        kind: SECRET_SCHEMA_ATTRIBUTE_STRING,
+    }; 32];
+    attributes[0].name = c"application".as_ptr();
+    // Chromium also matches older items by application alone, without an xdg:schema attribute.
+    let schema = Schema {
+        name: c"chrome_libsecret_os_crypt_password_v2".as_ptr(),
+        flags: SECRET_SCHEMA_DONT_MATCH_NAME,
+        attributes,
+        reserved: 0,
+        reserved1: [std::ptr::null(); 7],
+    };
+    let application = CString::new(application).map_err(|_| SecretError::Invalid)?;
+    // SAFETY: NUL-terminated name and value matching the schema, and a NULL ending the list.
+    let table = unsafe {
+        (api.attributes_build)(
+            &schema,
+            c"application".as_ptr(),
+            application.as_ptr(),
+            std::ptr::null::<c_char>(),
+        )
+    };
+    if table.is_null() {
+        return Err(SecretError::Invalid);
+    }
+    search(api, &schema, table, |items| {
+        let &first = items.first().ok_or(SecretError::Unavailable)?;
+        text_of(api, first, |text| Ok(text.as_bytes().to_vec()))
     })
+    .and_then(|password| {
+        if password.is_empty() {
+            Err(SecretError::Unavailable)
+        } else {
+            Ok(password)
+        }
+    })
+}
+
+/// KWallet's entry over D-Bus, from the network wallet only if it exists (opening one may create it).
+fn kwallet(version: Option<&str>, folder: &str, entry: &str) -> Result<Vec<u8>, SecretError> {
+    let (service, path) = match version {
+        Some("6") => ("org.kde.kwalletd6", "/modules/kwalletd6"),
+        Some("5") => ("org.kde.kwalletd5", "/modules/kwalletd5"),
+        _ => ("org.kde.kwalletd", "/modules/kwalletd"),
+    };
+    // The requester shown in KWallet's prompts and remembered grants.
+    const CALLER: &str = "Bay";
+    let locked = |_| SecretError::Locked;
+    let bus = zbus::blocking::Connection::session().map_err(|_| SecretError::Unavailable)?;
+    let wallet =
+        zbus::blocking::Proxy::new(&bus, service, path, "org.kde.KWallet").map_err(locked)?;
+    let name: String = wallet.call("networkWallet", &()).map_err(locked)?;
+    let wallets: Vec<String> = wallet.call("wallets", &()).map_err(locked)?;
+    if name.is_empty() || !wallets.contains(&name) {
+        return Err(SecretError::Locked);
+    }
+    let handle: i32 = wallet
+        .call("open", &(name.as_str(), 0i64, CALLER))
+        .map_err(locked)?;
+    if handle < 0 {
+        return Err(SecretError::Locked);
+    }
+    let read = || -> Result<Vec<u8>, SecretError> {
+        let has_folder: bool = wallet
+            .call("hasFolder", &(handle, folder, CALLER))
+            .map_err(locked)?;
+        let has_entry: bool = has_folder
+            && wallet
+                .call("hasEntry", &(handle, folder, entry, CALLER))
+                .map_err(locked)?;
+        if !has_entry {
+            return Err(SecretError::Locked);
+        }
+        let password: String = wallet
+            .call("readPassword", &(handle, folder, entry, CALLER))
+            .map_err(locked)?;
+        if password.is_empty() {
+            return Err(SecretError::Locked);
+        }
+        Ok(password.into_bytes())
+    };
+    let password = read();
+    let _: Result<i32, _> = wallet.call("close", &(handle, false, CALLER));
+    password
 }
 
 fn set_with_query(api: &Api, item: Kind, query: &Query, secret: &[u8]) -> Result<(), SecretError> {

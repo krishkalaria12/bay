@@ -1,6 +1,6 @@
 //! Bay's browser import readers, one copy for every desktop: each takes another browser's profile (or an exported
 //! file) and gives the JSON the app's import reads, the same shape on macOS (`packages/import/ios`) and on Windows and
-//! Linux (`packages/import/portable`).
+//! Linux (`desktop`).
 //!
 //! The hosts keep what differs: finding browsers, unlocking their secrets (Keychain, DPAPI, Secret Service), writing
 //! into Bay's own profile, and the macOS-only sources (Safari, Dia). Every reader is checked against what the C++
@@ -9,6 +9,7 @@
 mod arc;
 pub mod browsers;
 mod crypto;
+pub mod desktop;
 mod discovery;
 mod failure;
 pub mod ffi;
@@ -34,3 +35,14 @@ pub use sessions::{
     chromium_tabs, firefox_tabs, firefox_tabs_from_json, zen_spaces, zen_spaces_from_json,
 };
 pub use snapshot::Snapshot;
+
+/// Wipes what a value held (primary passwords, saved passwords, card numbers, cookies).
+pub fn wipe(value: &mut serde_json::Value) {
+    use zeroize::Zeroize;
+    match value {
+        serde_json::Value::String(text) => text.zeroize(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => {}
+    }
+}

@@ -10,6 +10,7 @@ license.workspace = true
 base64 = "0.22"
 percent-encoding = "2"
 aes = "0.9"
+aes-gcm = "0.11"
 des = "0.9"
 getrandom = "0.4"
 hmac = "0.13"
@@ -20,6 +21,9 @@ serde_json.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"
 zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 tempfile.workspace = true

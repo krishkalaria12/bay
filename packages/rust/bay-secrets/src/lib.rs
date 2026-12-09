@@ -20,6 +20,8 @@ mod keychain;
 pub mod names;
 #[cfg(target_os = "linux")]
 mod secret_service;
+#[cfg(target_os = "linux")]
+pub use secret_service::browser_safe_storage;
 #[cfg(any(target_os = "linux", test))]
 mod session;
 

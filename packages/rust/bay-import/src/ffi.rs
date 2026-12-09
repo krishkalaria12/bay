@@ -7,11 +7,11 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::readers::Cancel;
 use crate::secrets::{Opener, Plain, Secrets, Sink, Unlock};
-use crate::{Failure, HistoryOptions};
+use crate::{Failure, HistoryOptions, wipe};
 
 /// Hears a reader's events (history progress and chunks) as JSON, on the reading thread.
 pub type BayImportObserver =
@@ -45,16 +45,6 @@ pub struct BayImportHooks {
     pub opener: BayImportOpener,
     pub secret: BayImportSecret,
     pub context: *mut c_void,
-}
-
-/// Wipes what a request or an answer held (primary passwords, saved passwords, card numbers, cookies).
-fn wipe(value: &mut Value) {
-    match value {
-        Value::String(text) => text.zeroize(),
-        Value::Array(items) => items.iter_mut().for_each(wipe),
-        Value::Object(fields) => fields.values_mut().for_each(wipe),
-        _ => {}
-    }
 }
 
 fn give(text: &str) -> *mut c_char {
