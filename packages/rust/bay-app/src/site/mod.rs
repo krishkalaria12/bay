@@ -28,6 +28,7 @@ use crate::window::BrowserWindow;
 
 pub(crate) use address::{copy_page_url, url_menu};
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub use bay_widgets::copy_text;
 pub use controls::sidebar_controls;
 pub use fade::{fade_text, fade_text_over};
 pub use selection::{copy_link_to_selection, quoted};
@@ -399,12 +400,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT || profile.starts_with("incognito") {
         let (to, answer) = futures::channel::oneshot::channel();
         if let Some(live) = s.live(tab_id) {
-            live.page().clear_site_data(move |a| {
-                let _ = to.send(
-                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
-                        .unwrap_or(Value::Null),
-                );
-            });
+            live.page().clear_site_data(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a.unwrap_or(Value::Null)));
@@ -452,31 +448,10 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         let (to, answer) = futures::channel::oneshot::channel();
         let (shell, id) = (shell.clone(), tab_id.to_owned());
         if let Some(live) = s.live(tab_id) {
-            live.page().clear_site_data_and_cache(move |a| {
-                let _ = to.send(
-                    a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
-                        .unwrap_or(Value::Null),
-                );
-            });
+            live.page().clear_site_data_and_cache(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
-            let (done, title, message) = model::clear_cache_toast(&host, &a.unwrap_or(Value::Null));
-            show(
-                cx,
-                &window,
-                Toast::new(
-                    if done {
-                        "trash"
-                    } else {
-                        "exclamationmark.triangle"
-                    },
-                    title,
-                )
-                .message(message),
-            );
-            if done {
-                shell.read(cx).tab_command(&id, "reload");
-            }
+            cache_cleared(&shell, &id, &window, &host, &a.unwrap_or(Value::Null), cx);
         });
         return;
     }
@@ -498,33 +473,43 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
                 if let Some(fields) = answer.as_object_mut() {
                     fields.insert("cache".to_owned(), json!(cache_done == Some(true)));
                 }
-                let (done, title, message) = model::clear_cache_toast(&host, &answer);
-                let icon = if done {
-                    "trash"
-                } else {
-                    "exclamationmark.triangle"
-                };
-                show(cx, &window, Toast::new(icon, title).message(message));
-                if done {
-                    shell2.read(cx).tab_command(&id, "reload");
-                }
+                cache_cleared(&shell2, &id, &window, &host, &answer, cx);
             });
         },
     );
 }
 
-/// Copies text, or notes it in `BAY_DEV_CLIPBOARD`'s file while a check runs.
-pub fn copy_text(text: &str, cx: &mut App) {
-    if let Some(log) = std::env::var_os("BAY_DEV_CLIPBOARD") {
-        use std::io::Write;
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .and_then(|mut f| writeln!(f, "text\t{text}"));
-        return;
+/// The engine's JSON answer, sent on: null when there's none or it doesn't parse.
+fn json_reply(
+    to: futures::channel::oneshot::Sender<Value>,
+) -> impl FnOnce(Option<String>) + 'static {
+    move |a| {
+        let _ = to.send(
+            a.and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                .unwrap_or(Value::Null),
+        );
     }
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// Clear Cookies and Cache's toast for the answer, and the page loaded again when it worked.
+fn cache_cleared(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    window: &str,
+    host: &str,
+    answer: &Value,
+    cx: &mut App,
+) {
+    let (done, title, message) = model::clear_cache_toast(host, answer);
+    let icon = if done {
+        "trash"
+    } else {
+        "exclamationmark.triangle"
+    };
+    show(cx, window, Toast::new(icon, title).message(message));
+    if done {
+        shell.read(cx).tab_command(tab_id, "reload");
+    }
 }
 
 /// Redraws after `ms`, promoting what has waited (a selection) on the way.
