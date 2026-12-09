@@ -73,6 +73,7 @@ struct Landing {
     ghost: Entity<Ghost>,
     position: Position,
 }
+#[derive(Clone)]
 struct Picture {
     view: WeakEntity<BrowserWindow>,
     theme: std::rc::Rc<Theme>,
@@ -235,7 +236,6 @@ pub fn begin(
         (
             keys,
             frame,
-            metrics,
             Picture {
                 view: view.downgrade(),
                 theme,
@@ -252,23 +252,14 @@ pub fn begin(
             },
         )
     });
-    let picture = setup.as_ref().map(|(_, _, _, p)| Picture {
-        view: p.view.clone(),
-        theme: p.theme.clone(),
-        source: p.source.clone(),
-        count: p.count,
-        tile: p.tile,
-        width: p.width,
-        height: p.height,
-        icon: p.icon,
-    });
+    let picture = setup.as_ref().map(|(_, _, p)| p.clone());
     let ghost = cx.new(|_| Ghost {
         title,
         fill,
         text,
         picture,
     });
-    if let (Some(view), Some((keys, frame, _, p))) = (view, setup) {
+    if let (Some(view), Some((keys, frame, p))) = (view, setup) {
         let now = crate::motion::now();
         let reduced = cx.reduce_motion();
         let source = drag.source.clone();
@@ -297,13 +288,7 @@ pub fn begin(
                 source,
                 scroll: None,
                 scrolled_at: now,
-                layout: super::sidebar_layout(
-                    &view.shell.read(cx).store,
-                    window_id,
-                    None,
-                    super::inner_width(view.sidebar_width(cx)) as f64,
-                    super::field_shown(&view.shell.read(cx).store, window_id),
-                ),
+                layout: current_layout(view, window_id, cx),
             });
             view.sidebar.drag.landing = None;
             cx.notify();
@@ -391,13 +376,7 @@ pub fn end(
     };
     if let Some(target) = target.and_then(|t| t.gap_before.as_deref()) {
         let (anchor, after) = if target.starts_with("tail:") {
-            let layout = super::sidebar_layout(
-                &view.shell.read(cx).store,
-                &view.id,
-                None,
-                super::inner_width(width as f32) as f64,
-                super::field_shown(&view.shell.read(cx).store, &view.id),
-            );
+            let layout = current_layout(view, &view.id, cx);
             (super::rows::tail_row(&layout.rows, target), true)
         } else {
             (Some(target.to_owned()), false)
@@ -555,12 +534,20 @@ pub fn retarget_scroll(
     }
 }
 
+/// The window's rows as they stand, at its sidebar's width.
+fn current_layout(view: &BrowserWindow, window_id: &str, cx: &App) -> SidebarLayout {
+    let b = &view.shell.read(cx).store;
+    let width = super::inner_width(view.sidebar_width(cx)) as f64;
+    super::sidebar_layout(b, window_id, None, width, super::field_shown(b, window_id))
+}
+
 pub fn landing(view: &BrowserWindow) -> Option<AnyElement> {
     view.sidebar.drag.landing.as_ref().map(|l| {
+        let (x, y) = l.position.value(crate::motion::now());
         div()
             .absolute()
-            .left(px(l.position.value(crate::motion::now()).0 as f32))
-            .top(px(l.position.value(crate::motion::now()).1 as f32))
+            .left(px(x as f32))
+            .top(px(y as f32))
             .pointer_events_none()
             .child(l.ghost.clone())
             .into_any_element()
