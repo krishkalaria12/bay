@@ -349,18 +349,7 @@ impl SettingsWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
-            let value = value.to_owned();
-            let field = cx.new(|cx| {
-                let mut f = TextInput::new(placeholder, cx);
-                f.set_text_size(13., cx);
-                f.set_text(value, cx);
-                f.move_to_end(cx);
-                f
-            });
-            controls::remember_field(&field);
-            field
-        };
+        let field = panes::kit::text_field;
         let name = field("Wikipedia", values.0, cx);
         let keyword = field("w", values.1, cx);
         let url = field(
@@ -459,14 +448,7 @@ impl SettingsWindow {
                 .get(&id)
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
-            let field = cx.new(|cx| {
-                let mut f = TextInput::new("Name", cx);
-                f.set_text_size(13., cx);
-                f.set_text(name, cx);
-                f.move_to_end(cx);
-                f
-            });
-            controls::remember_field(&field);
+            let field = panes::kit::text_field("Name", &name, cx);
             let space = id.clone();
             cx.subscribe_in(
                 &field,
@@ -910,31 +892,12 @@ impl SettingsWindow {
                                     .when(selected, |d| d.bg(selected_fill))
                                     .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
                                     .role(gpui::Role::Button)
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .keyboard_click_on_key_down()
-                                    .on_focus_visible_paint(crate::settings::focus_ring::painter(
-                                        theme.dark,
-                                    ))
+                                    .focus_ring(theme.dark)
                                     .aria_label(item.title)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
                                     )
-                                    .child(
-                                        div()
-                                            .size(px(22.))
-                                            .rounded(px(6.))
-                                            .bg(color(item.color))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                Icon::new(item.icon)
-                                                    .size(12.)
-                                                    .weight(600)
-                                                    .color(gpui::white().into()),
-                                            ),
-                                    )
+                                    .child(pane_tile(&item))
                                     .child(
                                         div()
                                             .flex_1()
@@ -967,7 +930,7 @@ impl SettingsWindow {
                                 .children(found.iter().map(|entry| {
                                     let pane = item_of(&entry.pane);
                                     let entry = (*entry).clone();
-                                    let title = entry_title(&entry);
+                                    let title = entry.title.clone();
                                     div()
                                         .id(SharedString::from(format!("found-{}", entry.id)))
                                         .px(px(6.))
@@ -978,32 +941,11 @@ impl SettingsWindow {
                                         .rounded(px(8.))
                                         .hover(move |d| d.bg(hover_fill))
                                         .role(gpui::Role::Button)
-                                        .focusable()
-                                        .tab_stop(true)
-                                        .keyboard_click_on_key_down()
-                                        .on_focus_visible_paint(
-                                            crate::settings::focus_ring::painter(theme.dark),
-                                        )
+                                        .focus_ring(theme.dark)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_setting(&entry, cx)
                                         }))
-                                        .child(
-                                            div()
-                                                .size(px(22.))
-                                                .flex_none()
-                                                .rounded(px(6.))
-                                                .bg(color(pane.color))
-                                                .opacity(0.85)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    Icon::new(pane.icon)
-                                                        .size(12.)
-                                                        .weight(600)
-                                                        .color(gpui::white().into()),
-                                                ),
-                                        )
+                                        .child(pane_tile(&pane).flex_none().opacity(0.85))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -1336,8 +1278,21 @@ impl Render for SettingsWindow {
     }
 }
 
-fn entry_title(entry: &bay_runtime::settings_nav::SettingEntry) -> String {
-    entry.title.clone()
+/// A pane's symbol in white on its colour, as the sidebar lists it.
+fn pane_tile(item: &bay_runtime::settings_nav::PaneItem) -> gpui::Div {
+    div()
+        .size(px(22.))
+        .rounded(px(6.))
+        .bg(color(item.color))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(item.icon)
+                .size(12.)
+                .weight(600)
+                .color(gpui::white().into()),
+        )
 }
 
 fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
