@@ -364,6 +364,13 @@ fn offer_alerts(cx: &mut App) {
     });
 }
 
+/// The clock's time now, in milliseconds since the epoch.
+fn wall_now() -> f64 {
+    SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_millis() as f64)
+}
+
 /// Asks the Mac for Calendar access (connectCalendar; macOS shows its prompt), then reads the calendar.
 pub fn connect(cx: &mut App) {
     let (tx, rx) = futures::channel::oneshot::channel::<bool>();
@@ -373,10 +380,7 @@ pub fn connect(cx: &mut App) {
     cx.spawn(async move |cx| {
         let _ = rx.await;
         cx.update(|cx| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0., |d| d.as_millis() as f64);
-            refresh(now, cx);
+            refresh(wall_now(), cx);
         });
     })
     .detach();
@@ -385,15 +389,17 @@ pub fn connect(cx: &mut App) {
 /// The window a call opens in (frontWindow): the focused main window, else the frontmost; never a private window or a
 /// Little Bay.
 fn front_window(b: &Browser) -> Option<String> {
-    let main = |id: &str| {
-        b.windows
-            .get(id)
-            .is_some_and(|w| !w.incognito && !w.is_small())
-    };
     b.ui.focused_window_id
         .clone()
-        .filter(|w| main(w))
-        .or_else(|| b.window_order.iter().find(|w| main(w)).cloned())
+        .filter(|w| is_main(b, w))
+        .or_else(|| b.window_order.iter().find(|w| is_main(b, w)).cloned())
+}
+
+/// A main window: neither private nor a Little Bay.
+fn is_main(b: &Browser, window_id: &str) -> bool {
+    b.windows
+        .get(window_id)
+        .is_some_and(|w| !w.incognito && !w.is_small())
 }
 
 /// Joins a meeting (joinEvent): its call in `window` (else the front main window), grouped, with the invitation's
@@ -440,21 +446,14 @@ pub fn join_now(b: &mut Browser, cx: &mut App) -> bool {
 /// Joins in an exact main window. A missing, private or Little Bay origin opens a new main window, never the front
 /// one.
 pub fn join_now_in(b: &mut Browser, window: Option<String>, cx: &mut App) -> bool {
-    let now = b.now();
-    let Some(event) = with(|cal| {
-        meetings::joinable_meeting(&cal.events, now, meetings::JOINABLE_BEFORE_MS).cloned()
-    }) else {
+    let Some(event) = meeting_to_join(b.now()) else {
         return false;
     };
     let Some((url, _)) = meetings::join_link(&event) else {
         return false;
     };
     let window = window
-        .filter(|id| {
-            b.windows
-                .get(id)
-                .is_some_and(|w| !w.incognito && !w.is_small())
-        })
+        .filter(|id| is_main(b, id))
         .unwrap_or_else(|| b.create_window(CreateWindow::default()));
     join_in(b, &window, &event, &url, false);
     dismiss(&event, cx);
@@ -465,9 +464,7 @@ pub fn join_now_in(b: &mut Browser, window: Option<String>, cx: &mut App) -> boo
 pub fn dismiss(event: &CalendarEvent, cx: &mut App) {
     let doc = live_doc::with_dismissed_alert(live_text().as_deref(), &event.occurrence);
     write_live(&doc);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0., |d| d.as_millis() as f64);
+    let now = wall_now();
     CALENDAR.with_borrow_mut(|cal| cal.alert = alert_event(&cal.events, now, Some(&doc)));
     cx.refresh_windows();
 }
