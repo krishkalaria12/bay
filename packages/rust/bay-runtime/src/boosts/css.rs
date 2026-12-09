@@ -10,7 +10,7 @@ const MEDIA: &str =
 const KEEP_FONT: &str = "i, code, pre, kbd, samp, tt, var, svg, svg *, mat-icon, [class*=\"icon\" i], [class*=\"symbol\" i], [class^=\"fa-\"], [class*=\" fa-\"], .fa, .fas, .far, .fab, .material-icons, .google-material-icons, .google-symbols";
 const KEEP_CASE: &str = "input, textarea, code, pre, kbd, samp";
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Palette {
     pub background: String,
     pub background_extra: String,

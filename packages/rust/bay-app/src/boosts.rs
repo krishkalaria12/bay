@@ -104,12 +104,17 @@ pub fn open(
         Some(b)
     });
     let Some(selected) = selected else { return };
-    crate::site::close(&tab, cx);
-    let editor = cx.new(|cx| Editor::new(shell.clone(), window_id, &tab, &selected, cx));
+    show(shell, window_id, &tab, &selected, cx);
+    cx.refresh_windows();
+}
+
+/// The editor for `b` over the tab's page, in place of its site controls.
+fn show(shell: &Entity<Shell>, window: &str, tab: &str, b: &Boost, cx: &mut App) {
+    crate::site::close(tab, cx);
+    let editor = cx.new(|cx| Editor::new(shell.clone(), window, tab, b, cx));
     cx.default_global::<Editors>()
         .0
-        .insert(window_id.to_owned(), editor);
-    cx.refresh_windows();
+        .insert(window.to_owned(), editor);
 }
 
 /// The editor over its tab's page (TabPageCard's BoostEditor): at the top right, 10 from the edges.
@@ -130,7 +135,6 @@ pub fn overlay(view: &BrowserWindow, tab_id: &str, cx: &App) -> Option<AnyElemen
 /// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
 pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
     use std::cell::RefCell;
-    use std::collections::HashMap;
     use std::hash::{Hash, Hasher};
 
     thread_local! {
@@ -159,66 +163,6 @@ pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
         .and_then(|w| shell.store.spaces.get(&w.space_id))
         .and_then(|s| s.theme.as_ref().and_then(Option::as_ref))
         .map(|t| t.colors.as_slice());
-    let colors_slice = space_colors.unwrap_or(&theme.window_tint);
-    let fingerprint = {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        theme.panel.hash(&mut h);
-        theme.card.hash(&mut h);
-        theme.text_primary.hash(&mut h);
-        theme.text_secondary.hash(&mut h);
-        theme.text_tertiary.hash(&mut h);
-        theme.accent.hash(&mut h);
-        theme.row_hover.hash(&mut h);
-        colors_slice.hash(&mut h);
-        fn hash_value(v: &Value, h: &mut impl Hasher) {
-            std::mem::discriminant(v).hash(h);
-            match v {
-                Value::Null => {}
-                Value::Bool(b) => b.hash(h),
-                Value::Number(n) => {
-                    if let Some(u) = n.as_u64() {
-                        u.hash(h);
-                    } else if let Some(i) = n.as_i64() {
-                        i.hash(h);
-                    } else if let Some(f) = n.as_f64() {
-                        f.to_bits().hash(h);
-                    }
-                }
-                Value::String(s) => s.hash(h),
-                Value::Array(a) => {
-                    a.len().hash(h);
-                    for item in a {
-                        hash_value(item, h);
-                    }
-                }
-                Value::Object(m) => {
-                    m.len().hash(h);
-                    for (k, val) in m {
-                        k.hash(h);
-                        hash_value(val, h);
-                    }
-                }
-            }
-        }
-        library.boosts.0.len().hash(&mut h);
-        for (k, v) in &library.boosts.0 {
-            k.hash(&mut h);
-            hash_value(v, &mut h);
-        }
-        h.finish()
-    };
-    let mut needs_apply = false;
-    for tab in &shown {
-        if let Some(live) = shell.live(tab)
-            && APPLIED.with_borrow(|m| m.get(&live.token()) != Some(&fingerprint))
-        {
-            needs_apply = true;
-            break;
-        }
-    }
-    if !needs_apply {
-        return;
-    }
     let palette = model::Palette {
         background: theme.panel.clone(),
         background_extra: theme.card.clone(),
@@ -227,8 +171,26 @@ pub fn follow(view: &BrowserWindow, theme: &Theme, cx: &mut App) {
         foreground_tertiary: theme.text_tertiary.clone(),
         accent: theme.accent.clone(),
         hover: theme.row_hover.clone(),
-        colors: colors_slice.to_vec(),
+        colors: space_colors.unwrap_or(&theme.window_tint).to_vec(),
     };
+    let fingerprint = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        palette.hash(&mut h);
+        library.boosts.0.len().hash(&mut h);
+        for (k, v) in &library.boosts.0 {
+            k.hash(&mut h);
+            v.to_string().hash(&mut h);
+        }
+        h.finish()
+    };
+    let applied = |tab: &String| {
+        shell
+            .live(tab)
+            .is_none_or(|live| APPLIED.with_borrow(|m| m.get(&live.token()) == Some(&fingerprint)))
+    };
+    if shown.iter().all(applied) {
+        return;
+    }
     let style = model::tab_style(&palette, &library.boosts.0).to_string();
     APPLIED.with_borrow_mut(|m| {
         if m.len() > 256 {
@@ -256,16 +218,25 @@ fn close(window: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub fn escape(shell: &Shell, tab: &str, cx: &mut App) -> bool {
-    let window = cx.try_global::<Editors>().and_then(|s| {
-        s.0.iter()
-            .find(|(_, e)| e.read(cx).tab == tab)
-            .map(|(w, _)| w.clone())
-    });
-    let Some(window) = window else { return false };
-    cx.default_global::<Editors>().0.remove(&window);
+/// The editor over a tab's page, if one is open.
+fn editor_on(tab: &str, cx: &App) -> Option<Entity<Editor>> {
+    cx.try_global::<Editors>()
+        .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned())
+}
+
+/// Closes the editor in `window` over `tab`, its picker gone from the page.
+fn close_on(shell: &Shell, window: &str, tab: &str, cx: &mut App) {
+    cx.default_global::<Editors>().0.remove(window);
     shell.evaluate_in(tab, &model::picker::picker(None, None), |_| {});
     cx.refresh_windows();
+}
+
+pub fn escape(shell: &Shell, tab: &str, cx: &mut App) -> bool {
+    let Some(editor) = editor_on(tab, cx) else {
+        return false;
+    };
+    let window = editor.read(cx).window.clone();
+    close_on(shell, &window, tab, cx);
     true
 }
 
@@ -274,10 +245,9 @@ pub fn page_event(shell: &Shell, tab: &str, name: &str, payload: &Value, cx: &mu
     if name != "navigation" {
         return;
     }
-    let editor = cx
-        .try_global::<Editors>()
-        .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned());
-    let Some(editor) = editor else { return };
+    let Some(editor) = editor_on(tab, cx) else {
+        return;
+    };
     let e = editor.read(cx);
     let url = payload["url"]
         .as_str()
@@ -286,9 +256,7 @@ pub fn page_event(shell: &Shell, tab: &str, name: &str, payload: &Value, cx: &mu
         crate::library::state(cx).is_some_and(|s| model::editor_matches(&s.boosts.0, &e.id, url));
     let window = e.window.clone();
     if !valid {
-        cx.default_global::<Editors>().0.remove(&window);
-        shell.evaluate_in(tab, &model::picker::picker(None, None), |_| {});
-        cx.refresh_windows();
+        close_on(shell, &window, tab, cx);
     } else if payload["isLoading"] == true {
         editor.update(cx, |e, cx| {
             e.picking = None;
@@ -308,10 +276,9 @@ pub fn page_message(shell: &Shell, tab: &str, payload: &Value, cx: &mut App) {
         .as_str()
         .and_then(|s| serde_json::from_str::<Value>(s).ok())
         .unwrap_or_else(|| payload["data"].clone());
-    let editor = cx
-        .try_global::<Editors>()
-        .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned());
-    let Some(editor) = editor else { return };
+    let Some(editor) = editor_on(tab, cx) else {
+        return;
+    };
     editor.update(cx, |e, cx| {
         let allowed = crate::library::state(cx).is_some_and(|s| {
             model::picker_message_allowed(
@@ -385,17 +352,11 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
     let name = name.trim();
     let name = format!("{}.json", if name.is_empty() { "Boost" } else { name });
     let text = model::export_boost(&boost, script.as_ref());
-    let (tx, rx) = futures::channel::oneshot::channel();
-    crate::platform::services::call(
-        "sharing.saveText",
-        &json!({"name":name,"text":text}),
-        move |value| {
-            let _ = tx.send(value);
-        },
-    );
+    let saved =
+        crate::platform::services::answer("sharing.saveText", json!({"name":name,"text":text}));
     let window = window.to_owned();
     cx.spawn(async move |cx| {
-        if rx.await == Ok(Value::Bool(false)) {
+        if saved.await == Value::Bool(false) {
             cx.update(|cx| {
                 crate::toast::show(
                     cx,
@@ -415,16 +376,10 @@ fn import_file(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) {
         return;
     };
     let (shell, window, tab) = (shell.clone(), window.to_owned(), tab.to_owned());
-    let (tx, rx) = futures::channel::oneshot::channel();
-    crate::platform::services::call(
-        "sharing.openText",
-        &json!({"extensions":["json"]}),
-        move |value| {
-            let _ = tx.send(value);
-        },
-    );
+    let picked =
+        crate::platform::services::answer("sharing.openText", json!({"extensions":["json"]}));
     cx.spawn(async move |cx| {
-        if let Ok(Value::String(contents)) = rx.await {
+        if let Value::String(contents) = picked.await {
             cx.update(|cx| finish_import(&shell, &window, &tab, &host, &contents, cx));
         }
     })
@@ -472,11 +427,7 @@ fn finish_import(
         );
         return;
     }
-    crate::site::close(tab, cx);
-    let editor = cx.new(|cx| Editor::new(shell.clone(), window, tab, &imported, cx));
-    cx.default_global::<Editors>()
-        .0
-        .insert(window.to_owned(), editor);
+    show(shell, window, tab, &imported, cx);
     if !script.is_empty() {
         crate::toast::show(
             cx,
