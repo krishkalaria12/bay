@@ -276,6 +276,27 @@ impl Render for DownloadsPage {
     }
 }
 
+/// A running download's bar, its share filled: the accent, or grey while paused.
+pub fn progress_bar(theme: &Theme, d: &Download, top: f32) -> gpui::Div {
+    let fill = if d.paused == Some(true) {
+        &theme.text_tertiary
+    } else {
+        &theme.accent
+    };
+    div()
+        .h(px(3.))
+        .mt(px(top))
+        .rounded(px(1.5))
+        .bg(color(&theme.row_hover))
+        .child(
+            div()
+                .h_full()
+                .w(relative(progress(d).max(0.03) as f32))
+                .rounded(px(1.5))
+                .bg(color(fill)),
+        )
+}
+
 fn card_height(download: &Download) -> f32 {
     // Progress adds a 3 pt track, its 3 pt top margin and a third 3 pt gap.
     CARD + if download.state == "downloading" {
@@ -479,26 +500,7 @@ fn download_card(
                         })
                         .child(SharedString::from(host_label(&d.url))),
                 )
-                .when(running, |el| {
-                    el.child(
-                        div()
-                            .h(px(3.))
-                            .mt(px(3.))
-                            .rounded(px(1.5))
-                            .bg(color(&theme.row_hover))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(progress(d).max(0.03) as f32))
-                                    .rounded(px(1.5))
-                                    .bg(color(if paused {
-                                        &theme.text_tertiary
-                                    } else {
-                                        &theme.accent
-                                    })),
-                            ),
-                    )
-                })
+                .when(running, |el| el.child(progress_bar(theme, d, 3.)))
                 .child(
                     div()
                         .truncate()

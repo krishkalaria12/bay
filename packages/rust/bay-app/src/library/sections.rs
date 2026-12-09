@@ -85,34 +85,22 @@ impl Body {
 
 /// Nothing to list (PageLayout.tsx EmptyState, without an icon).
 pub fn empty(theme: &Theme, title: &str, subtitle: Option<&str>) -> AnyElement {
-    div()
-        .flex_1()
-        .min_h(px(160.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .pb(px(80.))
-        .px(px(16.))
-        .gap(px(8.))
-        .child(
-            div()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(title.to_owned())),
-        )
-        .when_some(subtitle, |d, subtitle| {
-            d.child(
-                div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .text_color(color(&theme.text_tertiary))
-                    .child(SharedString::from(subtitle.to_owned())),
-            )
-        })
-        .into_any_element()
+    crate::pages::empty_lines(
+        div()
+            .flex_1()
+            .min_h(px(160.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(80.))
+            .px(px(16.))
+            .gap(px(8.)),
+        theme,
+        title,
+        subtitle,
+    )
+    .into_any_element()
 }
 
 /// A small icon button (ui/primitives IconButton).

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::platform::files::FileAction;
 use crate::platform::files::file_action;
-use bay_runtime::downloads::{download_status, is_finished, matching, progress};
+use bay_runtime::downloads::{download_status, is_finished, matching};
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::lists::{
     LIBRARY_RAIL, SPACE_COLUMN, SPACE_COLUMN_GAP, SPACES_PAD, file_kind, library_width,
@@ -545,7 +545,6 @@ fn downloads(
                 download_status(d, exists)
             };
             let running = d.state == "downloading";
-            let paused = d.paused == Some(true);
             let (s, w, item) = (shell.clone(), window_id.to_owned(), d.clone());
             let path = d.path.clone();
             div()
@@ -623,24 +622,7 @@ fn downloads(
                                 .child(SharedString::from(detail)),
                         )
                         .when(running, |el| {
-                            el.child(
-                                div()
-                                    .h(px(3.))
-                                    .mt(px(2.))
-                                    .rounded(px(1.5))
-                                    .bg(color(&theme.row_hover))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(progress(d).max(0.03) as f32))
-                                            .rounded(px(1.5))
-                                            .bg(color(if paused {
-                                                &theme.text_tertiary
-                                            } else {
-                                                &theme.accent
-                                            })),
-                                    ),
-                            )
+                            el.child(crate::pages::downloads::progress_bar(theme, d, 2.))
                         }),
                 )
                 .into_any_element()

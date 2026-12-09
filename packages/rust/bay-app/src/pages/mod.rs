@@ -276,45 +276,54 @@ pub fn empty_state_sized(
     title: &str,
     subtitle: Option<&str>,
 ) -> AnyElement {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .pb(px(80.))
-        .gap(px(8.))
-        .line_height(gpui::relative(1.2))
-        .child(
-            div()
-                .size(px(frame))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(icon)
-                        .size(size)
-                        .color(color(&theme.text_tertiary)),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(title.to_owned())),
-        )
-        .when_some(subtitle, |d, subtitle| {
-            d.child(
+    empty_lines(
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(80.))
+            .gap(px(8.))
+            .line_height(gpui::relative(1.2))
+            .child(
                 div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .text_color(color(&theme.text_tertiary))
-                    .child(SharedString::from(subtitle.to_owned())),
-            )
-        })
-        .into_any_element()
+                    .size(px(frame))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(icon)
+                            .size(size)
+                            .color(color(&theme.text_tertiary)),
+                    ),
+            ),
+        theme,
+        title,
+        subtitle,
+    )
+    .into_any_element()
+}
+
+/// EmptyState's title, and its subtitle under it.
+pub fn empty_lines(d: Div, theme: &Theme, title: &str, subtitle: Option<&str>) -> Div {
+    d.child(
+        div()
+            .text_size(px(15.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(color(&theme.text_secondary))
+            .child(SharedString::from(title.to_owned())),
+    )
+    .when_some(subtitle, |d, subtitle| {
+        d.child(
+            div()
+                .max_w(px(360.))
+                .text_center()
+                .text_size(px(13.))
+                .text_color(color(&theme.text_tertiary))
+                .child(SharedString::from(subtitle.to_owned())),
+        )
+    })
 }
 
 /// A push button (settings/controls.tsx Button): plain, or the accent's for the primary action.

@@ -11,8 +11,8 @@ use bay_runtime::bookmarks_page::{expanded_for, folder_rows};
 use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
-use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::color;
+use bay_widgets::text_input::{TextChanged, TextInput};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement,
