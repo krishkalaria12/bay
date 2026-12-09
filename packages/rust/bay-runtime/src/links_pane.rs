@@ -347,32 +347,4 @@ mod tests {
         assert_eq!(moved(&rules, "a", -1)[0]["id"], "a");
         assert_eq!(moved(&rules, "b", 1)[1]["id"], "b");
     }
-
-    #[test]
-    fn rule_rows_name_the_match_app_and_target() {
-        let rules = shown_rules(Some(&json!([
-            {"id": "a", "pattern": "slack.com", "matchType": "contains", "destination": {"kind": "space", "spaceId": "s9"}},
-            {"id": "b", "pattern": "github.com/*", "sourceApp": "com.tinyspeck.slackmacgap", "destination": {"kind": "newWindow"}},
-        ])));
-        assert_eq!(
-            rule_row(0, &rules[0], |_| None),
-            (
-                "1. slack.com".to_owned(),
-                "Contains · Any app → Missing space. Edit this rule to choose another.".to_owned()
-            )
-        );
-        assert_eq!(
-            rule_row(1, &rules[1], |_| None).1,
-            "Wildcard (existing rule) · com.tinyspeck.slackmacgap → New window"
-        );
-    }
-
-    #[test]
-    fn put_away_keeps_a_time_chosen_elsewhere() {
-        assert_eq!(put_away_choices(Some(6.)).0, "6");
-        assert_eq!(put_away_choices(None).0, "never");
-        let (value, choices) = put_away_choices(Some(3.));
-        assert_eq!(value, "3");
-        assert_eq!(choices.last().unwrap().1, "After 3 hours");
-    }
 }

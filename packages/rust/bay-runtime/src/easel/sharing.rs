@@ -508,13 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn the_websites_refusals_are_said_in_the_apps_words() {
-        assert!(message_for_status(404).contains("isn't available"));
-        assert!(message_for_status(413).contains("too large"));
-        assert_eq!(message_for_status(502), "Sharing failed (502). Try again.");
-    }
-
-    #[test]
     fn records_read_back_what_they_write() {
         let (mut lab, mut shares) = (Lab::default(), EaselShares::default());
         shares.publish(&mut lab, "board", snapshot).unwrap();

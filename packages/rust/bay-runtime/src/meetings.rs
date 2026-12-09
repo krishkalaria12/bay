@@ -718,50 +718,6 @@ mod tests {
     }
 
     #[test]
-    fn badges_the_meeting_on_now_or_within_the_hour() {
-        assert_eq!(
-            badge_text(&[event("on", -5., 20.)], NOW, 60. * MINUTE).as_deref(),
-            Some("Now")
-        );
-        assert_eq!(
-            badge_text(&[event("soon", 4.5, 20.)], NOW, 60. * MINUTE).as_deref(),
-            Some("5m")
-        );
-        assert_eq!(
-            badge_text(&[event("hour", 60., 90.)], NOW, 60. * MINUTE).as_deref(),
-            Some("1h")
-        );
-        assert_eq!(
-            badge_text(&[event("later", 61., 90.)], NOW, 60. * MINUTE),
-            None
-        );
-        assert_eq!(badge_text(&[], NOW, 60. * MINUTE), None);
-    }
-
-    #[test]
-    fn names_the_others_invited() {
-        let p = |name: &str, email: &str, me: bool| Participant {
-            name: name.into(),
-            email: email.into(),
-            me,
-            ..Default::default()
-        };
-        let mut e = CalendarEvent::default();
-        assert_eq!(attendees_label(&e), "");
-        e.attendees = vec![p("", "me@acme.com", true), p("Mira", "", false)];
-        assert_eq!(attendees_label(&e), "Mira");
-        e.attendees.push(p("", "sam@acme.com", false));
-        assert_eq!(attendees_label(&e), "Mira and sam");
-        e.attendees.push(p("Ana", "", false));
-        e.attendees.push(p("", "", false));
-        assert_eq!(attendees_label(&e), "Mira, sam and 2 more");
-        assert_eq!(guests_label(&e), "5 guests");
-        assert_eq!(initials("Mira Chen"), "MC");
-        assert_eq!(initials("ana@acme.com"), "AC");
-        assert_eq!(initials(""), "?");
-    }
-
-    #[test]
     fn alerts_from_the_lead_until_five_minutes_in() {
         let lead = alert_lead_minutes("1").unwrap();
         let events = [

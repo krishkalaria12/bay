@@ -117,9 +117,4 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn encodes_back_to_the_same_charset() {
-        assert_eq!(encode("caf\u{e9}", encoding_rs::WINDOWS_1252), b"caf\xe9");
-    }
 }

@@ -71,7 +71,7 @@ final class AccessibilityAuditTests: XCTestCase {
     let pixels = ScreenPixels(XCUIScreen.main.screenshot().image, width: app.windows.firstMatch.frame.width)
     let window = app.windows.firstMatch.frame
     try XCTContext.runActivity(named: "Audit the \(screen)") { _ in
-      // Clipping is checked by eye from ScreenTourTests at the largest text size: the audit flags every one-line label
+      // Clipping is not audited here: the audit flags every one-line label
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
         if Self.ignored(issue, pixels: pixels, window: window) { return true }

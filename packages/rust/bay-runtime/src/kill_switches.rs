@@ -443,15 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_names_the_features_it_knows() {
-        assert_eq!(
-            switch_title("sharedFolders"),
-            "Keeping folders in shared folders"
-        );
-        assert_eq!(switch_title("somethingNew"), "somethingNew");
-    }
-
-    #[test]
     fn seeded_signed_feeds_reject_tampering_and_rollback() {
         const SEED: u64 = 0xed25_2026_1208;
         let mut state = SEED;

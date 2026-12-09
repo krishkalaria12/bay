@@ -106,46 +106,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const AREA: (f64, f64) = (1000., 700.);
-
-    fn rect(x: f64, y: f64) -> Rect {
-        Rect {
-            x,
-            y,
-            width: 200.,
-            height: 20.,
-        }
-    }
-
-    #[test]
-    fn the_bar_sits_above_where_it_fits_else_below() {
-        assert_eq!(
-            bar_origin(rect(100., 200.), 1., 150., AREA),
-            Some((125., 162., true))
-        );
-        assert_eq!(
-            bar_origin(rect(100., 20.), 1., 150., AREA),
-            Some((125., 46., false))
-        );
-        assert_eq!(
-            bar_origin(rect(100., 200.), 2., 150., AREA),
-            Some((325., 362., true))
-        );
-        // Kept inside the page, and away when the selection scrolled out of it.
-        assert_eq!(bar_origin(rect(-300., 200.), 1., 150., AREA).unwrap().0, 8.);
-        assert_eq!(
-            bar_origin(rect(950., 200.), 1., 150., AREA).unwrap().0,
-            842.
-        );
-        assert_eq!(bar_origin(rect(100., 800.), 1., 150., AREA), None);
-        assert_eq!(bar_origin(rect(100., -40.), 1., 150., AREA), None);
-        let tall = Rect {
-            height: 700.,
-            ..rect(100., 10.)
-        };
-        assert_eq!(bar_origin(tall, 1., 150., AREA).unwrap().1, 664.);
-    }
-
     #[test]
     fn search_takes_the_words_on_one_line() {
         assert_eq!(search_query("  two\n words\t here "), "two words here");

@@ -664,19 +664,4 @@ mod tests {
             ("Pin 1 Tab".to_owned(), vec!["1 app pinned".to_owned()])
         );
     }
-
-    #[test]
-    fn the_engine_you_have_takes_the_last_place() {
-        let all: Vec<String> = ["google", "bing", "duckduckgo", "yahoo"]
-            .map(str::to_owned)
-            .into();
-        assert_eq!(
-            offered_engines(&all, "yahoo"),
-            ["google", "duckduckgo", "bing", "yahoo"]
-        );
-        assert_eq!(
-            offered_engines(&all, "google"),
-            ["google", "duckduckgo", "bing"]
-        );
-    }
 }

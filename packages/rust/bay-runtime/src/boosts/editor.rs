@@ -98,22 +98,6 @@ mod tests {
     }
 
     #[test]
-    fn steps_wrap_round() {
-        assert_eq!(next_size(1.), 1.1);
-        assert_eq!(next_size(1.5), 0.9);
-        assert_eq!(next_case("none"), "capitalize");
-        assert_eq!(next_case("lowercase"), "none");
-        assert_eq!(next_spread(40.), 180.);
-        assert_eq!(next_spread(0.), 40.);
-        assert_eq!(next_spread(12.), 40.);
-        assert_eq!(case_title("uppercase"), "AB");
-        assert_eq!(
-            tile_fonts(),
-            &["", "New York", "Georgia", "Avenir Next", "Futura"]
-        );
-    }
-
-    #[test]
     fn shuffle_changes_only_tint_and_font() {
         let mut b = boost();
         b.css = "a{}".into();

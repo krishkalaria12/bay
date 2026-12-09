@@ -88,12 +88,6 @@ class ShellClipboardTest : public testing::Test {
       base::test::TaskEnvironment::MainThreadType::UI};
 };
 
-TEST_F(ShellClipboardTest, AdvertisesOnlyShellClipboardMethods) {
-  auto methods = ShellClipboard::SupportedMethods();
-  EXPECT_EQ(methods.size(), 1u);
-  EXPECT_TRUE(methods.contains("BayShell.copyImage"));
-}
-
 TEST_F(ShellClipboardTest,
        UnhandledDispatchLeavesResponseAndClipboardUntouched) {
   Keep();

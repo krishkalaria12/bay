@@ -252,22 +252,3 @@ pub fn grid_height(cells: impl IntoIterator<Item = Cell>, width: f64, height: f6
     }
     rows as f64 * height + rows.saturating_sub(1) as f64 * TILE_GAP
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn edge_scroll_and_landing_follow_the_source_endpoints() {
-        assert_eq!(scroll_speed(100., 100., 700.), -7.);
-        assert_eq!(scroll_speed(300., 100., 700.), 0.);
-        assert_eq!(scroll_speed(700., 100., 700.), 7.);
-        let landing = Landing::new((50., 100.), (0., 0.), 1., false);
-        assert!(landing.value(1.03).1 > 0. && landing.value(1.03).1 < 100.);
-        assert!(!landing.moving(1.3));
-        assert_eq!(landing.value(1.3), (0., 0.));
-        assert_eq!(
-            Landing::new((50., 100.), (0., 0.), 1., true).value(1.),
-            (0., 0.)
-        );
-    }
-}

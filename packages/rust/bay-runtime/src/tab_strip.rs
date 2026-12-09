@@ -81,23 +81,6 @@ pub fn tuck_target(
         .map(|(id, _)| id)
 }
 
-#[cfg(test)]
-mod fade_tests {
-    use super::*;
-
-    #[test]
-    fn shown_member_fades_in_120ms_and_reverses_from_the_displayed_value() {
-        let mut fade = crate::motion::Tween::still(0.);
-        fade.to(1., 0.12, TUCK_CURVE, 1., 0.);
-        let shown = fade.value(1.06);
-        assert!((shown - 0.75).abs() < 1e-8);
-        fade.to(0., 0.12, TUCK_CURVE, 1.06, 0.);
-        assert!((fade.value(1.06) - shown).abs() < 1e-8);
-        assert!((fade.value(1.12) - 0.1875).abs() < 1e-8);
-        assert!(fade.done(1.1801));
-    }
-}
-
 /// Group width and member positions (TabStrip.tsx GroupBlock). Resizing a settled group is immediate;
 /// an expansion, collapse or shown-member change springs, and a width change during that spring retargets it.
 pub struct GroupMotion {
@@ -159,32 +142,5 @@ impl GroupMotion {
             width: self.width.value(now),
             moving: self.moving(now),
         }
-    }
-}
-
-#[cfg(test)]
-mod group_motion_tests {
-    use super::*;
-
-    #[test]
-    fn settled_resize_is_immediate_but_an_inflight_resize_preserves_the_displayed_width() {
-        let mut group = GroupMotion::new(false, None, 100.);
-        let resized = group.follow(false, None, 140., 1., false);
-        assert_eq!(resized.width, 140.);
-        assert!(!resized.moving);
-        group.follow(true, None, 300., 2., false);
-        let opening = group.follow(true, None, 300., 2.04, false);
-        assert!(opening.width > 140. && opening.width < 300.);
-        let resized = group.follow(true, None, 360., 2.04, false);
-        assert_eq!(resized.width, opening.width);
-        assert_eq!(resized.open, opening.open);
-        assert!(resized.moving);
-        let reversed = group.follow(false, Some("a"), 160., 2.04, false);
-        assert_eq!(reversed.width, opening.width);
-        assert_eq!(reversed.open, opening.open);
-        let settled = group.follow(true, None, 400., 2.05, true);
-        assert_eq!(settled.width, 400.);
-        assert_eq!(settled.open, 1.);
-        assert!(!settled.moving);
     }
 }

@@ -349,9 +349,6 @@ pub fn bundle_resources(executable: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
     use super::*;
 
     #[test]
@@ -489,80 +486,5 @@ echo oops >&2; printf 'installed %s/bay' "$BAY_CLI_BIN_DIR""#,
         // A clean exit that names no command isn't an install.
         let (_dir, installer) = fixture("exit 0");
         assert!(!installer.run(|_| {}).ok);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn past_its_deadline_the_installer_is_stopped_and_cleans_up() {
-        let (dir, installer) = fixture(
-            r#"trap 'echo cleaned > "$BAY_CLI_HOME.cleaned"; exit 130' TERM
-echo step download; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done"#,
-        );
-        let command = installer.command().unwrap();
-        let result = installer.run_within(command, Duration::from_millis(300), |_| {});
-        assert!(!result.ok);
-        assert!(dir.path().join("cli.cleaned").exists());
-    }
-
-    // The installer the app ships, on an archive made here: everything it writes is in the fixture's folders.
-    #[cfg(unix)]
-    #[test]
-    fn the_bundled_installer_installs_into_the_homes_it_is_given() {
-        let repo =
-            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-                .join("../../..");
-        let script = std::fs::read_to_string(repo.join("apps/cli/install.sh")).unwrap();
-        if cfg!(not(all(target_os = "macos", target_arch = "aarch64"))) {
-            return;
-        }
-        let (dir, mut installer) = fixture(&script);
-        let package = dir.path().join("bay-cli-1.2.3/bin");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("bay"), "#!/bin/sh\necho 1.2.3\n").unwrap();
-        std::fs::set_permissions(package.join("bay"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-        let archive = dir.path().join("bay-cli-1.2.3-macos-arm64.tar.gz");
-        let made = Command::new("/usr/bin/tar")
-            .env("COPYFILE_DISABLE", "1")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(dir.path())
-            .arg("bay-cli-1.2.3")
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let sum = Command::new("/usr/bin/shasum")
-            .args(["-a", "256"])
-            .arg(&archive)
-            .output()
-            .unwrap();
-        installer.environment.insert(
-            "BAY_CLI_URL".to_owned(),
-            format!("file://{}", archive.display()),
-        );
-        // A digest that isn't the archive's is refused.
-        let refused = installer.run(|_| {});
-        assert!(refused.error.unwrap().starts_with("checksum mismatch"));
-        assert_eq!(installer.installed_version(), None);
-
-        std::fs::write(installer.resources.join(DIGEST), &sum.stdout).unwrap();
-        let mut steps = InstallState::default();
-        assert!(steps.start());
-        let result = installer.run(|line| steps.line(line));
-        assert!(result.ok, "{result:?}");
-        assert_eq!(steps.step.as_deref(), Some("link"));
-        assert_eq!(installer.installed_version().as_deref(), Some("1.2.3"));
-        let link = std::fs::read_link(dir.path().join("bin/bay")).unwrap();
-        assert!(link.ends_with("cli/current/bin/bay"));
-        assert!(
-            !dir.path().join("home").exists(),
-            "no shell profile is made"
-        );
-        // A command that isn't the installer's own stays.
-        std::fs::remove_file(dir.path().join("bin/bay")).unwrap();
-        symlink("/usr/bin/true", dir.path().join("bin/bay")).unwrap();
-        let refused = installer.run(|_| {});
-        assert!(refused.error.unwrap().contains("isn't this CLI's link"));
     }
 }

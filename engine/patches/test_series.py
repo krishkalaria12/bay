@@ -1,6 +1,7 @@
 """Portable patch routing and Linux layer installation regressions."""
 import importlib.util
 from pathlib import Path
+import re
 import tempfile
 import subprocess
 from types import SimpleNamespace
@@ -167,6 +168,20 @@ class PlatformRoutingTests(unittest.TestCase):
         self.assertFalse(series.selects("all", "android"))
         self.assertTrue(series.selects("mac,android", "android"))
         self.assertFalse(series.selects("win,linux", "mac"))
+
+    def test_every_desktop_engine_defines_the_content_hooks(self):
+        # Bay's code for every desktop uses these variables, and Chromium's patches define them: one left to a single
+        # platform's patch fails the others at their last link, hours into the build.
+        header = (HERE.parent / "nncore/src/bay/core/nn_content_hooks.h").read_text(encoding="utf-8")
+        hooks = re.findall(r"^extern [^;]*?\b(g_bay_\w+)", header, re.M)
+        self.assertIn("g_bay_devtools_target_context", hooks)
+        for platform in series.DESKTOP:
+            patches = "\n".join(Path(step.patch).read_text(encoding="utf-8", errors="surrogateescape")
+                                for step in series.read_series(platform) if step.kind == "chromium")
+            for hook in hooks:
+                with self.subTest(platform=platform, hook=hook):
+                    # At the start of an added line, so not a use inside a function.
+                    self.assertRegex(patches, rf"(?m)^\+\w[^\n]*\b{hook}( =|\)\()")
 
     def test_shared_filter_survives_the_nncore_copy(self):
         # engine/shared puts //bay/filter in first; NNCore's web host copy owns only //bay/core.

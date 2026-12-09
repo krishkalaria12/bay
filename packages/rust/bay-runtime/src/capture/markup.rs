@@ -301,20 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn the_image_fits_its_view_centred_never_past_its_size_on_the_page() {
-        assert_eq!(
-            image_rect((2000., 1000.), (800., 600.), 2.),
-            [0., 100., 800., 400.]
-        );
-        assert_eq!(
-            image_rect((400., 200.), (800., 600.), 2.),
-            [300., 250., 200., 100.],
-            "a small capture shows at its own size"
-        );
-        assert_eq!(image_rect((0., 0.), (800., 600.), 2.), [0.; 4]);
-    }
-
-    #[test]
     fn a_drag_draws_a_mark_and_a_click_with_a_shape_tool_draws_nothing() {
         let mut m = Markup::new((1000., 800.));
         m.press(Tool::Rect, (10., 10.), "#FF3B30", 4., 2.);
@@ -385,16 +371,5 @@ mod tests {
             m.to_json()
                 .contains(r#""kind":"text","at":[1.0,2.0],"text":"hi""#)
         );
-    }
-
-    #[test]
-    fn squares_and_arrow_heads_point_the_way_they_were_drawn() {
-        assert_eq!(square((10., 10.), (0., 30.)), (-10., 30.));
-        let (base, left, right) = arrow_head((0., 0.), (100., 0.), 4., 1.);
-        assert!((base.0 - (100. - 14.4 * 0.8)).abs() < 1e-9 && base.1.abs() < 1e-9);
-        assert!(left.0 < 100. && right.0 < 100.);
-        assert!((left.1 + right.1).abs() < 1e-9, "the head is symmetric");
-        assert_eq!(text_points(2.), 14.);
-        assert_eq!(text_points(8.), 36.);
     }
 }

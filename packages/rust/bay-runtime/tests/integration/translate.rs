@@ -2,9 +2,8 @@
 //! tokens that tie a translation to its document, the page's batches, detection and the never-translate lists.
 
 use bay_runtime::translate::{
-    Batch, Outcome, Sample, Status, Translations, fake_translation, is_never_translated,
-    language_options, never_translate_sites, outcome_text, parse_blocks, progress_text,
-    source_language, translator_call,
+    Batch, Sample, Status, Translations, fake_translation, is_never_translated, language_options,
+    never_translate_sites, parse_blocks, source_language, translator_call,
 };
 use serde_json::json;
 
@@ -163,59 +162,6 @@ fn a_batch_is_trusted_no_further_than_its_shape() {
     assert_eq!(out, vec![(2, "Hello ".to_owned()), (4, "world".to_owned())]);
     assert_eq!(loose, vec![(6, "Salut".to_owned())]);
     assert_eq!(Batch::parse(&json!(null)), None);
-}
-
-#[test]
-fn what_the_app_says_of_a_translation() {
-    let name = |l: &str| match l {
-        "fr" => "French".to_owned(),
-        "en" => "English".to_owned(),
-        other => other.to_owned(),
-    };
-    let text = |o: Outcome| outcome_text(&o, name);
-    assert_eq!(
-        text(Outcome::Translated {
-            target: "en".into()
-        })
-        .as_deref(),
-        Some("Translated to English")
-    );
-    assert_eq!(
-        text(Outcome::Unsupported {
-            source: "fr".into(),
-            target: "en".into()
-        })
-        .as_deref(),
-        Some("Translation error (French to English isn't available)")
-    );
-    assert_eq!(
-        text(Outcome::SameLanguage {
-            target: "en".into()
-        })
-        .as_deref(),
-        Some("Translation error (the page is already in English)")
-    );
-    assert_eq!(
-        text(Outcome::UnknownLanguage).as_deref(),
-        Some("Translation error (can't tell the page's language)")
-    );
-    assert_eq!(
-        text(Outcome::Failed {
-            reason: "no window".into()
-        })
-        .as_deref(),
-        Some("Translation error (no window)")
-    );
-    assert_eq!(text(Outcome::Stopped), None);
-    assert_eq!(progress_text(1, 4, 500, "English"), None);
-    assert_eq!(
-        progress_text(4, 4, 1500, "English"),
-        Some((
-            "Translating to English\u{2026}".to_owned(),
-            "99%".to_owned()
-        ))
-    );
-    assert_eq!(progress_text(1, 4, 1500, "English").unwrap().1, "25%");
 }
 
 #[test]

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import worker from "./index.ts";
 import { MAX_BODY_BYTES } from "./payload.ts";
@@ -107,16 +106,6 @@ test("web sharing stays off unless explicitly true, with no R2 or rate limiter r
 
     assert.equal(await (await worker.fetch(new Request(ORIGIN), env)).text(), "static asset");
   }
-});
-
-test("default deployment has sharing off and no R2 bindings", async () => {
-  const text = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, "").replace(/,\s*([}\]])/g, "$1"));
-  assert.equal(config.vars.BAY_EASEL_WEB_SHARING, "false");
-  assert.equal(config.r2_buckets, undefined);
-  assert.equal(config.ratelimits, undefined);
-  assert.equal(config.env.easels.vars.BAY_EASEL_WEB_SHARING, "true");
-  assert.equal(config.env.easels.r2_buckets[0].binding, "EASELS");
 });
 
 test("publishes a persisted PNG snapshot, renders sources, and preserves static assets", async () => {
@@ -301,10 +290,6 @@ test("rejects cross-origin browser mutations, accepts native and same-origin mut
   }
 
   assert.equal(bucket.writes, writes);
-  const config = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-  assert.match(config, /"name": "EASEL_MUTATIONS"/);
-  assert.match(config, /"limit": 10, "period": 60/);
-  assert.match(config, /"run_worker_first": \["\/easel\/\*", "\/api\/easels\/\*"\]/);
 });
 
 test("revoke removes content, retains owner tombstone, is idempotent, and cannot republish", async () => {

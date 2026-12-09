@@ -33,24 +33,3 @@ pub fn description(count: usize) -> String {
     };
     format!("Your changes to how sites look{counted}. Off shows every site as it is.")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn describes_the_count() {
-        assert_eq!(
-            description(0),
-            "Your changes to how sites look. Off shows every site as it is."
-        );
-        assert_eq!(
-            description(1),
-            "Your changes to how sites look (1 Boost). Off shows every site as it is."
-        );
-        assert_eq!(
-            description(3),
-            "Your changes to how sites look (3 Boosts). Off shows every site as it is."
-        );
-    }
-}

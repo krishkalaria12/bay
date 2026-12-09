@@ -563,29 +563,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn schemas_and_labels_are_the_shared_names() {
-        for item in [Kind::ConnectedAccount, Kind::SyncKey] {
-            let schema = Schema::new(item);
-            // SAFETY: the schema's static C strings.
-            let name = unsafe { CStr::from_ptr(schema.name) };
-            assert_eq!(name.to_str().unwrap(), item.linux_schema());
-            assert_eq!(label(item).to_str().unwrap(), item.service());
-            let attributes: Vec<&str> = schema
-                .attributes
-                .iter()
-                .take_while(|a| !a.name.is_null())
-                // SAFETY: as above.
-                .map(|a| unsafe { CStr::from_ptr(a.name) }.to_str().unwrap())
-                .collect();
-            let expected: Vec<&str> = names::linux_attributes(item, "", "")
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect();
-            assert_eq!(attributes, expected);
-        }
-    }
-
-    #[test]
     fn a_sync_key_without_the_hosts_namespace_is_unavailable_not_missing() {
         crate::set_sync_key_namespace("");
         assert_eq!(

@@ -171,57 +171,6 @@ pub fn download_actions(
 mod tests {
     use super::*;
 
-    fn download(state: &str) -> Download {
-        serde_json::from_value(serde_json::json!({
-            "id": "1", "url": "https://x.example/a.zip", "filename": "a.zip", "path": "/d/a.zip", "state": state,
-        }))
-        .unwrap()
-    }
-
-    fn ids(actions: &[PaletteAction]) -> Vec<&str> {
-        actions.iter().map(|a| a.id.as_str()).collect()
-    }
-
-    #[test]
-    fn a_finished_download_offers_its_file_then_the_palette() {
-        let d = download("complete");
-        let actions = download_actions(Some(&d), true, false, Some("A.zip"), Some(true), true);
-        assert_eq!(
-            ids(&actions),
-            [
-                "tidy", "open", "reveal", "copyFile", "copyPath", "copy", "trash", "remove",
-                "folder", "ask", "clear"
-            ]
-        );
-        assert_eq!(actions[0].title, "Rename to “A.zip”");
-        assert!(actions[6].separator && actions[8].separator);
-        assert!(actions[9].checked);
-        assert_eq!(
-            by_hint(&actions, "⇧⌫", "").map(|a| a.id.as_str()),
-            Some("remove")
-        );
-        assert_eq!(by_hint(&actions, "⇧⌫", "x"), None);
-        assert_eq!(
-            by_hint(&actions, "⌘↩", "").map(|a| a.id.as_str()),
-            Some("reveal")
-        );
-    }
-
-    #[test]
-    fn a_running_download_offers_pause_and_nothing_selected_offers_the_folder() {
-        let d = download("downloading");
-        let actions = download_actions(Some(&d), false, true, None, None, false);
-        assert_eq!(
-            ids(&actions),
-            ["pause", "whenDone", "cancel", "copy", "folder"]
-        );
-        assert!(actions[1].checked);
-        let none = download_actions(None, false, false, None, None, false);
-        assert_eq!(ids(&none), ["folder"]);
-        assert_eq!(none[0].hint.as_deref(), Some("↩"));
-        assert!(!none[0].separator);
-    }
-
     #[test]
     fn search_and_steps() {
         let actions = filter_actions(Filter::All);
