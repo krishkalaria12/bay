@@ -10,7 +10,6 @@ func registerTidyServices() {
   }
   MacServices.on("tidyTabs.status") { _, reply in reply(TidyTabs.status()) }
   MacServices.onAsync("tidyTabs.group") { args in await TidyTabs.group(args["prompt"] as? String ?? "") }
-  MacServices.on("tidyTabs.reduceMotion") { _, reply in reply(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
   MacServices.on("askPage.status") { _, reply in reply(AskPage.status()) }
   MacServices.onAsync("askPage.ask") { args in
     await AskPage.ask(

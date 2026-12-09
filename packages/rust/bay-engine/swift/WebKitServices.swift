@@ -47,7 +47,6 @@ func registerWebKitServices() {
       reply(nil)
     }
   }
-  MacServices.on("webkit.deleteProfileData") { args, reply in hub.deleteProfileData(text(args, "profile")) { reply($0) } }
   MacServices.on("webkit.setFraudWarnings") { args, reply in
     hub.setFraudWarnings(args["on"] as? Bool ?? true)
     reply(nil)
