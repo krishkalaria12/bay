@@ -1,6 +1,6 @@
 //! The JSON service bus: verbs asked by name ("area.method") with JSON in and out, and the events each area sends.
 //!
-//! On macOS the Swift services answer (bay_engine::macos::swift). A failed or unknown verb answers null, and callers
+//! On macOS the Swift services answer (bay_engine::macos::swift), but import, which runs in process. A failed or unknown verb answers null, and callers
 //! treat null as failure. Main thread only.
 
 /// The native parent captured when a UI request is created. Never resolves a window later.
@@ -88,7 +88,30 @@ impl ServiceParent {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use bay_engine::macos::swift::{ask, call, subscribe};
+pub(crate) use bay_engine::macos::swift::subscribe;
+
+/// Import runs in process (import::native); Swift answers the rest, Dia's tabs among them.
+#[cfg(target_os = "macos")]
+pub(crate) fn call(
+    name: &str,
+    args: &serde_json::Value,
+    done: impl FnOnce(serde_json::Value) + 'static,
+) {
+    if crate::import::native::handles(name) {
+        crate::import::native::call(name, args, done)
+    } else {
+        bay_engine::macos::swift::call(name, args, done)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn ask(name: &str, args: &serde_json::Value) -> serde_json::Value {
+    if crate::import::native::handles(name) {
+        crate::import::native::ask(name, args)
+    } else {
+        bay_engine::macos::swift::ask(name, args)
+    }
+}
 
 #[cfg(any(
     target_os = "windows",

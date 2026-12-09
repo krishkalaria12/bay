@@ -70,6 +70,14 @@ int bay_engine_abi_version(void);
 void bay_engine_service_call(const char *name, const char *profile, const char *args, BayEngineReply reply, void *context);
 // Sends every engine event to `handler` from now on (NULL stops them).
 void bay_engine_set_event_handler(BayEngineEvent handler, void *context);
+// As bay_engine_service_call, for arguments that hold secrets: `args` is `length` bytes ending in a NUL, copied once
+// into a buffer the bridge wipes when the call has parsed it.
+void bay_engine_secret_call(const char *name, const char *profile, const char *args, size_t length, BayEngineReply reply,
+                            void *context);
+// Bay's own engine data folder (malloc'd; free it), "" before the engine starts.
+char *bay_engine_data_directory(void);
+// Whether the engine seals its secrets with the stand-in Keychain item ("mock_password"), as a test instance does.
+bool bay_engine_uses_mock_keychain(void);
 
 // MARK: Shell (src/macos/shell.mm): the app's windows and page views.
 

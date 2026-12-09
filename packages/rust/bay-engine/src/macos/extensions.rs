@@ -109,12 +109,17 @@ fn owned(raw: *mut c_char) -> Option<String> {
 }
 
 unsafe extern "C" fn event(name: *const c_char, json: *const c_char) {
-    let (name, json) = (text(name), text(json));
+    report(&text(name), &text(json));
+}
+
+/// Tells the app's extension handler what the app itself changed (an extension the importer installed), as the
+/// engine's own reports do.
+pub fn report(name: &str, json: &str) {
     SINK.with(|sink| {
         if let Ok(sink) = sink.try_borrow()
             && let Some(sink) = sink.as_ref()
         {
-            let _ = catch_unwind(AssertUnwindSafe(|| sink(&name, &json)));
+            let _ = catch_unwind(AssertUnwindSafe(|| sink(name, json)));
         }
     });
 }

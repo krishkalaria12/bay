@@ -381,6 +381,21 @@ extern "C" void bay_engine_service_call(const char *name, const char *profile, c
                 }];
 }
 
+extern "C" void bay_engine_secret_call(const char *name, const char *profile, const char *args, size_t length,
+                                       BayEngineReply reply, void *context) {
+  NSMutableData *data = [NSMutableData dataWithBytes:args length:args ? length : 0];
+  [NNCoreEngineBridge callWithSecret:@(name ?: "")
+                             profile:@(profile ?: "")
+                                args:data
+                          completion:^(NSString *json) {
+                            reply(context, json.UTF8String);
+                          }];
+}
+
+extern "C" char *bay_engine_data_directory(void) { return strdup(NNCoreHost.dataDirectory.UTF8String ?: ""); }
+
+extern "C" bool bay_engine_uses_mock_keychain(void) { return NNCoreHost.usesMockKeychain; }
+
 // Every engine event from now on: its topic and JSON payload (its "profile" the app's name).
 extern "C" void bay_engine_set_event_handler(BayEngineEvent handler, void *context) {
   if (!handler) return [NNCoreEngineBridge setEventHandler:nil];

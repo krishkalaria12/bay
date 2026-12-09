@@ -226,7 +226,6 @@ pub(crate) fn launch() {
         bay_widgets::text_input::bind_keys(cx);
         crate::a11y::start(cx);
         crate::caption::start(cx);
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);

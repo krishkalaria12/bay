@@ -59,6 +59,17 @@ unsafe extern "C" {
         context: *mut c_void,
     );
     fn bay_engine_set_event_handler(handler: Option<EventHandler>, context: *mut c_void);
+    fn bay_engine_secret_call(
+        name: *const c_char,
+        profile: *const c_char,
+        args: *const c_char,
+        length: usize,
+        reply: ServiceReply,
+        context: *mut c_void,
+    );
+    fn bay_engine_data_directory() -> *mut c_char;
+    fn bay_engine_uses_mock_keychain() -> bool;
+    fn free(pointer: *mut c_void);
     fn bay_engine_set_app_handler(handler: Option<AppHandler>);
     fn bay_engine_reply_terminate(quit: bool);
     fn bay_engine_system_state(memory: *mut u64, low_power: *mut bool, on_battery: *mut bool);
@@ -138,6 +149,23 @@ mod stub {
         _: *mut c_void,
     ) {
     }
+    pub(super) unsafe fn bay_engine_secret_call(
+        name: *const c_char,
+        profile: *const c_char,
+        args: *const c_char,
+        _: usize,
+        reply: super::ServiceReply,
+        context: *mut c_void,
+    ) {
+        unsafe { bay_engine_service_call(name, profile, args, reply, context) };
+    }
+    pub(super) unsafe fn bay_engine_data_directory() -> *mut c_char {
+        ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_engine_uses_mock_keychain() -> bool {
+        true
+    }
+    pub(super) unsafe fn free(_: *mut c_void) {}
     pub(super) unsafe fn bay_engine_set_app_handler(_: Option<super::AppHandler>) {}
     pub(super) unsafe fn bay_engine_reply_terminate(_: bool) {}
     pub(super) unsafe fn bay_engine_system_state(_: *mut u64, _: *mut bool, _: *mut bool) {}
@@ -524,6 +552,37 @@ unsafe extern "C" fn event_arrived(_: *mut c_void, topic: *const c_char, json: *
     }
 }
 
+/// The calls whose arguments hold cookies or card numbers.
+const SECRET_CALLS: [&str; 2] = ["nn_cookies_import", "nn_autofill_import"];
+
+fn wipe(value: &mut serde_json::Value) {
+    use zeroize::Zeroize;
+    match value {
+        serde_json::Value::String(text) => text.zeroize(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => {}
+    }
+}
+
+/// Bay's own engine data folder, once the engine has started.
+pub fn data_directory() -> Option<std::path::PathBuf> {
+    // SAFETY: a malloc'd string (or null from the stand-in), freed once.
+    let raw = unsafe { bay_engine_data_directory() };
+    if raw.is_null() {
+        return None;
+    }
+    let dir = text(raw);
+    unsafe { free(raw.cast()) };
+    (!dir.is_empty()).then(|| dir.into())
+}
+
+/// Whether the engine seals its secrets with the stand-in Keychain item ("mock_password").
+pub fn uses_mock_keychain() -> bool {
+    // SAFETY: a plain C call with no arguments.
+    unsafe { bay_engine_uses_mock_keychain() }
+}
+
 /// NNCore's services, through the host glue's bridge. Main thread only.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeEngine;
@@ -534,24 +593,38 @@ impl bay_engine_api::Engine for NativeEngine {
         unsafe { bay_engine_abi_version() }
     }
 
-    fn send(&self, call: bay_engine_api::Call, reply: bay_engine_api::Reply) {
-        let (Ok(name), Ok(profile), Ok(args)) = (
-            CString::new(call.name),
-            CString::new(call.profile),
-            CString::new(call.args.to_string()),
-        ) else {
+    fn send(&self, mut call: bay_engine_api::Call, reply: bay_engine_api::Reply) {
+        // Cookies and card numbers: neither the bridge's copy nor these outlive the call.
+        let secret = SECRET_CALLS.contains(&call.name.as_str());
+        // JSON escapes a NUL in a string, so only the name and profile can hold one.
+        let mut args = zeroize::Zeroizing::new(call.args.to_string().into_bytes());
+        wipe(&mut call.args);
+        let (Ok(name), Ok(profile)) = (CString::new(call.name), CString::new(call.profile)) else {
             return reply(serde_json::json!({ "error": "a call can't hold a NUL" }));
         };
+        // The bridge wants the NUL inside the length.
+        args.push(0);
         let context = Box::into_raw(Box::new(reply)).cast::<c_void>();
         // SAFETY: the strings outlive the call (the bridge copies them), and `context` goes back to `service_replied`.
         unsafe {
-            bay_engine_service_call(
-                name.as_ptr(),
-                profile.as_ptr(),
-                args.as_ptr(),
-                service_replied,
-                context,
-            )
+            if secret {
+                bay_engine_secret_call(
+                    name.as_ptr(),
+                    profile.as_ptr(),
+                    args.as_ptr().cast(),
+                    args.len(),
+                    service_replied,
+                    context,
+                )
+            } else {
+                bay_engine_service_call(
+                    name.as_ptr(),
+                    profile.as_ptr(),
+                    args.as_ptr().cast(),
+                    service_replied,
+                    context,
+                )
+            }
         };
     }
 

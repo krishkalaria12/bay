@@ -2,15 +2,6 @@
 //! and the rest from their data folders (bay_import::browsers), and onboarding's handoff on the same flow.
 
 pub mod flow;
-#[cfg(any(
-    target_os = "windows",
-    target_os = "linux",
-    feature = "chromium-host-tests"
-))]
-#[cfg_attr(
-    all(target_os = "macos", feature = "chromium-host-tests"),
-    allow(dead_code)
-)]
 pub(crate) mod native;
 mod window;
 
