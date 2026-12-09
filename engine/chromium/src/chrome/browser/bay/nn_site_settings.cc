@@ -2,12 +2,15 @@
 
 #include "chrome/browser/bay/nn_site_settings.h"
 
+#include <algorithm>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/barrier_callback.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -23,8 +26,10 @@
 #include "components/content_settings/core/common/content_settings_pattern.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "content/public/browser/storage_partition.h"
+#include "net/base/schemeful_site.h"
+#include "net/cookies/canonical_cookie.h"
+#include "net/cookies/cookie_partition_key.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
-#include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -225,6 +230,83 @@ GURL SiteFor(Call& call) {
   return site;
 }
 
+// What the partition keeps per origin, as DevTools' Storage.clearDataForOrigin
+// "all", less the cookies (gone by then) and what it only clears whole: the GPU
+// shader cache and keepalive retries.
+constexpr uint32_t kSiteStorage =
+    content::StoragePartition::REMOVE_DATA_MASK_ALL &
+    ~(content::StoragePartition::REMOVE_DATA_MASK_COOKIES |
+      content::StoragePartition::REMOVE_DATA_MASK_SHADER_CACHE |
+      content::StoragePartition::REMOVE_KEEPALIVE_LOADS_ATTEMPTING_RETRY);
+
+// A cookie of the site: one its host receives (its own or a parent domain's),
+// or one kept under it for a page it embeds.
+bool OfSite(const net::CanonicalCookie& cookie, const GURL& site) {
+  if (cookie.IsDomainMatch(std::string(site.host()))) {
+    return true;
+  }
+  const std::optional<net::CookiePartitionKey>& key = cookie.PartitionKey();
+  return key && key->site() == net::SchemefulSite(site);
+}
+
+// The origin's storage, through an origin filter: with a storage key alone the
+// partition filters only some kinds, and ends every device-bound session in the
+// profile (Google's sign-in among them) whatever the site.
+void ClearSiteStorage(Reply reply,
+                      base::WeakPtr<Profile> profile,
+                      const GURL& site,
+                      int cookies) {
+  if (!profile) {
+    return reply.Send(
+        base::DictValue().Set("cookies", cookies).Set("storage", false));
+  }
+  profile->GetDefaultStoragePartition()->ClearDataForOrigin(
+      kSiteStorage, site,
+      base::BindOnce(
+          [](Reply reply, int cookies) {
+            reply.Send(
+                base::DictValue().Set("cookies", cookies).Set("storage", true));
+          },
+          std::move(reply), cookies));
+}
+
+// Deletes the site's cookies one by one: Chrome's deletion filters take a
+// host's own cookies only (host_name) or those of one path (url).
+void ClearSiteCookies(Reply reply,
+                      base::WeakPtr<Profile> profile,
+                      const GURL& site,
+                      const std::vector<net::CanonicalCookie>& cookies) {
+  if (!profile) {
+    return reply.Send(
+        base::DictValue().Set("cookies", false).Set("storage", false));
+  }
+  std::vector<const net::CanonicalCookie*> doomed;
+  for (const net::CanonicalCookie& cookie : cookies) {
+    if (OfSite(cookie, site)) {
+      doomed.push_back(&cookie);
+    }
+  }
+  if (doomed.empty()) {
+    return ClearSiteStorage(std::move(reply), profile, site, 0);
+  }
+  base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
+      doomed.size(),
+      base::BindOnce(
+          [](Reply reply, base::WeakPtr<Profile> profile, const GURL& site,
+             std::vector<bool> deleted) {
+            const auto count = std::ranges::count(deleted, true);
+            ClearSiteStorage(std::move(reply), profile, site,
+                             static_cast<int>(count));
+          },
+          std::move(reply), profile, site));
+  network::mojom::CookieManager* manager =
+      profile->GetDefaultStoragePartition()
+          ->GetCookieManagerForBrowserProcess();
+  for (const net::CanonicalCookie* cookie : doomed) {
+    manager->DeleteCanonicalCookie(*cookie, barrier);
+  }
+}
+
 }  // namespace
 }  // namespace bay
 
@@ -338,33 +420,10 @@ NN_ENGINE_CALL(nn_site_data_clear) {
     return call.TakeReply().Send(
         base::DictValue().Set("cookies", false).Set("storage", false));
   }
-  content::StoragePartition* partition =
-      call.profile()->GetDefaultStoragePartition();
-  // As CEF: the host's cookies (CefCookieManager::DeleteCookies(url, "")),
-  // then the origin's storage (DevTools' Storage.clearDataForOrigin "all").
-  auto filter = network::mojom::CookieDeletionFilter::New();
-  filter->host_name = site.host();
-  partition->GetCookieManagerForBrowserProcess()->DeleteCookies(
-      std::move(filter),
-      base::BindOnce(
-          [](bay::Reply reply, base::WeakPtr<Profile> profile, GURL site,
-             uint32_t deleted) {
-            if (!profile) {
-              return reply.Send(base::DictValue()
-                                    .Set("cookies", static_cast<int>(deleted))
-                                    .Set("storage", false));
-            }
-            profile->GetDefaultStoragePartition()->ClearData(
-                content::StoragePartition::REMOVE_DATA_MASK_ALL,
-                blink::StorageKey::CreateFirstParty(url::Origin::Create(site)),
-                base::Time(), base::Time::Max(),
-                base::BindOnce(
-                    [](bay::Reply reply, uint32_t deleted) {
-                      reply.Send(base::DictValue()
-                                     .Set("cookies", static_cast<int>(deleted))
-                                     .Set("storage", true));
-                    },
-                    std::move(reply), deleted));
-          },
-          call.TakeReply(), call.profile()->GetWeakPtr(), site));
+  // The site's cookies, then the origin's storage; nothing of another site's.
+  call.profile()
+      ->GetDefaultStoragePartition()
+      ->GetCookieManagerForBrowserProcess()
+      ->GetAllCookies(base::BindOnce(&bay::ClearSiteCookies, call.TakeReply(),
+                                     call.profile()->GetWeakPtr(), site));
 }
