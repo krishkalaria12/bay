@@ -815,7 +815,7 @@ fn footer(
                     .rotated(angle)
                     .color(color(&theme.icon)),
             )
-            .on_click(move |_, _, cx| menus::new_menu(&shell, &w, cx))
+            .on_click(move |_, _, cx| new_menu::toggle(&shell, &w, cx))
     };
     div()
         .size_full()
