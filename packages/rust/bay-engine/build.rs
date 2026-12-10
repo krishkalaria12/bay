@@ -200,7 +200,10 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
         _ => "arm64",
     };
     let mut compile = Command::new("xcrun");
+    // swiftc leaves module files (BayMac-1.swiftmodule and the rest) in its working directory: keep them out of the
+    // source tree.
     compile
+        .current_dir(&out)
         .args(["swiftc", "-emit-library", "-static", "-parse-as-library"])
         .args(["-whole-module-optimization", "-swift-version", "5"])
         .args(["-module-name", "BayMac", "-suppress-warnings"])
