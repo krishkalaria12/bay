@@ -197,6 +197,8 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         open(shell, Some("privacy"), None, cx);
         if let Some(handle) = shell.read(cx).settings_window {
             let _ = handle.update(cx, |view, window, cx| {
+                // The pane's data settles first: a pane drawn for the first time forgets any sheet set before.
+                view.data.follow("privacy");
                 panes::open_dns_sheet(view, kind == "dnsNextdns", String::new(), window, cx);
             });
         }
@@ -206,6 +208,7 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         open(shell, Some("privacy"), None, cx);
         if let Some(handle) = shell.read(cx).settings_window {
             let _ = handle.update(cx, |view, _, cx| {
+                view.data.follow("privacy");
                 view.data.sheet = Some(panes::data::Sheet::WhatsSent);
                 cx.notify();
             });

@@ -95,7 +95,7 @@ pub struct PaneData {
 
 impl PaneData {
     /// Forgets what was read when Settings moves to another pane.
-    fn follow(&mut self, pane: &str) {
+    pub(crate) fn follow(&mut self, pane: &str) {
         if self.shown == pane {
             return;
         }
