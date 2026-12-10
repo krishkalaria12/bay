@@ -667,6 +667,9 @@ struct MacWindowState {
     renderer: renderer::Renderer,
     instance_buffer_pool: renderer::Context,
     drawable_parking: drawable_parking::DrawableParking,
+    // Whether a layout-only frame for this covered window is already queued, and when the last one ran.
+    hidden_frame_scheduled: bool,
+    hidden_frame_at: Option<std::time::Instant>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     input_latency_callback: Option<Box<dyn FnMut(InputLatencySample)>>,
     input_latency_delivery: Option<InputLatencyDelivery>,
@@ -1266,6 +1269,8 @@ impl MacWindow {
                 renderer,
                 instance_buffer_pool: renderer_context,
                 drawable_parking: drawable_parking::DrawableParking::from_env(),
+                hidden_frame_scheduled: false,
+                hidden_frame_at: None,
                 request_frame_callback: None,
                 input_latency_callback: None,
                 input_latency_delivery: None,
@@ -2486,13 +2491,18 @@ impl PlatformWindow for MacWindow {
         if let Some(metal_frames) = &self.2 {
             metal_frames.wake();
         }
+        schedule_hidden_frame(&self.0);
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
-        let metal_frames = Rc::downgrade(self.2.as_ref()?);
+        let metal_frames = self.2.as_ref().map(Rc::downgrade);
+        let window_state = Rc::downgrade(&self.0);
         Some(Rc::new(move || {
-            if let Some(metal_frames) = metal_frames.upgrade() {
+            if let Some(metal_frames) = metal_frames.as_ref().and_then(|frames| frames.upgrade()) {
                 metal_frames.wake();
+            }
+            if let Some(window_state) = window_state.upgrade() {
+                schedule_hidden_frame(&window_state);
             }
         }))
     }
@@ -3622,6 +3632,52 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
     // The only visibility source: AppKit posts this for covering, minimizing,
     // hiding, Space switches, and display sleep alike.
     report_visibility(&window_state);
+}
+
+/// A covered window gets no display link frames, yet its native views (a page among them) still need laying out
+/// when it changes, or a page opened behind other windows keeps a zero-size viewport. Queues one frame per change;
+/// with the drawables parked, `draw` only lays out and never touches the GPU, so an idle covered window stays idle.
+/// An animating one gets at most one such frame per `HIDDEN_FRAME_INTERVAL`.
+fn schedule_hidden_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+    const HIDDEN_FRAME_INTERVAL: Duration = Duration::from_millis(100);
+    let mut lock = window_state.lock();
+    if lock.hidden_frame_scheduled || lock.is_occlusion_visible() {
+        return;
+    }
+    lock.hidden_frame_scheduled = true;
+    let wait = lock.hidden_frame_at.map_or(Duration::ZERO, |at| {
+        HIDDEN_FRAME_INTERVAL.saturating_sub(at.elapsed())
+    });
+    let foreground = lock.foreground_executor.clone();
+    let background = lock.background_executor.clone();
+    drop(lock);
+    let window_state = Rc::downgrade(window_state);
+    foreground
+        .spawn(async move {
+            background.timer(wait).await;
+            let Some(window_state) = window_state.upgrade() else {
+                return;
+            };
+            let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+            let mut lock = window_state.lock();
+            lock.hidden_frame_scheduled = false;
+            lock.hidden_frame_at = Some(std::time::Instant::now());
+            if lock.is_occlusion_visible() {
+                return;
+            }
+            lock.park_drawables();
+            let Some(mut callback) = lock.request_frame_callback.take() else {
+                return;
+            };
+            drop(lock);
+            callback(RequestFrameOptions {
+                signal_at,
+                signal_source: FrameRequestSource::NativeCallback,
+                ..Default::default()
+            });
+            window_state.lock().request_frame_callback = Some(callback);
+        })
+        .detach();
 }
 
 /// Draws a frame at the restored drawable size and presents it with the
