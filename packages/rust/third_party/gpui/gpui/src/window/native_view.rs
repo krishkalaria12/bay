@@ -152,7 +152,7 @@ impl NativeViewHitSnapshot {
                 .iter()
                 .find(|(view, _)| view.hitbox_id == hitbox.id)
             else {
-                if see_through == Some(hitbox.id) {
+                if see_through == Some(hitbox.id) || !blocks_native_view(hitbox) {
                     continue;
                 }
                 return None;
@@ -482,10 +482,11 @@ impl Window {
             .map(|view| view.id)
     }
 
-    /// The native view that a mouse event at this position reaches, if no
-    /// GPUI hitbox is above it there. A native view's rounded corners are
-    /// see-through, so a position in one reaches whatever is beneath the view
-    /// and the element that holds it.
+    /// The native view that a mouse event at this position reaches, which is
+    /// the one whose hitbox is hovered there, as [`Hitbox::is_hovered`] has it:
+    /// only an element above it that blocks the mouse covers it. A native
+    /// view's rounded corners are see-through, so a position in one reaches
+    /// whatever is beneath the view and the element that holds it.
     pub(super) fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
         if let Some(snapshot) = &self.accepted_native_hit_test {
             return snapshot.hit_test(position);
@@ -502,7 +503,7 @@ impl Window {
                 .attached_native_views()
                 .find(|native_view| native_view.hitbox_id == hitbox.id);
             let Some(native_view) = native_view else {
-                if see_through == Some(hitbox.id) {
+                if see_through == Some(hitbox.id) || !blocks_native_view(hitbox) {
                     continue;
                 }
                 return None;
@@ -681,6 +682,12 @@ fn untransformed(
         px(center.y + (position.y.0 - center.y) / scale_y),
     );
     (frame, position)
+}
+
+/// Whether `hitbox`, above a native view, keeps the mouse from the view, as it
+/// keeps hover from every element behind it.
+fn blocks_native_view(hitbox: &Hitbox) -> bool {
+    hitbox.pointer_events_enabled && hitbox.behavior != HitboxBehavior::Normal
 }
 
 fn rounded_bounds_contain(

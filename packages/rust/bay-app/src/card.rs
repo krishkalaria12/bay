@@ -327,6 +327,8 @@ fn divider(
     div()
         .id(("divider", i))
         .absolute()
+        // It overlaps the panes' pages, which mustn't take its press or show their cursor.
+        .occlude()
         .left(px(d.rect.x as f32 - 2.))
         .top(px(d.rect.y as f32 - 2.))
         .w(px(d.rect.width as f32 + 4.))
@@ -945,10 +947,12 @@ fn toolbar_bar(
 
 // MARK: What sits on a page
 
+/// A full cover over the page, which keeps the mouse from it.
 fn overlay_page(theme: &Theme) -> Div {
     div()
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .flex_col()
         .items_center()
@@ -1055,6 +1059,7 @@ fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement
     div()
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
