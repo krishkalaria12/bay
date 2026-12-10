@@ -1,0 +1,20 @@
+--- a/content/browser/compositor/viz_process_transport_factory.cc
++++ b/content/browser/compositor/viz_process_transport_factory.cc
+@@ -215,8 +215,15 @@
+   if (!main_context_provider_) {
+     auto context_result = gpu::ContextResult::kTransientFailure;
+     while (context_result == gpu::ContextResult::kTransientFailure) {
+-      context_result = TryCreateContextsForGpuCompositing(
+-          gpu_channel_establish_factory_->EstablishGpuChannelSync());
++      auto gpu_channel_host =
++          gpu_channel_establish_factory_->EstablishGpuChannelSync();
++      // Bay: establishing the channel can fall back to software compositing
++      // (a GPU process that can't start). There is no context to make then.
++      if (is_gpu_compositing_disabled_) {
++        return nullptr;
++      }
++      context_result =
++          TryCreateContextsForGpuCompositing(std::move(gpu_channel_host));
+ 
+       if (gpu::IsFatalOrSurfaceFailure(context_result))
+         DisableGpuCompositing(nullptr);

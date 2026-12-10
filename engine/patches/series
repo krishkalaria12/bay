@@ -99,6 +99,9 @@ chromium win,linux chromium-bay-native-widget.patch
 chromium linux chromium-bay-window-identity-linux.patch
 # A Bay window whose UI GPUI draws loads no document: no shell renderer, and the window runs without its WebUI controller.
 chromium win,linux chromium-bay-gpui-window.patch
+# GPUI's composition host asks for the shared GPU context. With no usable GPU, Chrome switches to software
+# compositing while that context is being made; stop then rather than trip Chrome's check.
+chromium win,linux chromium-gpu-compositing-fallback.patch
 chromium all chromium-injected-author-sheet-order.patch
 
 chromium all chromium-devtools-control-token.patch
