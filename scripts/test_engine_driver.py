@@ -753,9 +753,11 @@ class BuildTests(unittest.TestCase):
                 env = engine.environment(root, platform)
                 engine.build(root, env, [], 4, platform)
                 self.assertEqual(run.call_args.args[0], ["autoninja", "-C", "out/Release_GN_x64", "-j", "4", *targets])
-                # A resumed tree records the files a newly added step touches before applying it.
+                # A resumed tree records the files a newly added step touches, and catches up with changed
+                # steps, before applying the series.
                 self.assertEqual(series.call_args_list, [
                     mock.call(root, env, "capture-base", "--phase", "chromium"),
+                    mock.call(root, env, "refresh"),
                     mock.call(root, env, "apply", "--phase", "chromium"),
                     mock.call(root, env, "check"),
                 ])
