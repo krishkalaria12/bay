@@ -4,7 +4,7 @@
 // once through the request's id. A site asking again for files it kept handles
 // to is asked the same way, as a "fileSystem" request. Both desktop hosts keep
 // their prompts here: macOS (nn_permissions.mm) and Windows and Linux
-// (webui/permission_prompts.cc).
+// (desktop/permission_prompts.cc).
 #ifndef BAY_CORE_NN_PERMISSION_PROMPTS_H_
 #define BAY_CORE_NN_PERMISSION_PROMPTS_H_
 

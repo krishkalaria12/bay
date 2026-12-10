@@ -306,7 +306,7 @@ if (is_mac) {
       "//chrome/app:generated_resources",
       "//chrome/browser",
       "//chrome/browser/bay",
-      "//chrome/browser/bay/webui:impl",
+      "//chrome/browser/bay/desktop:impl",
       "//chrome/common",
       "//chrome/common/profiler",
       "//chrome/renderer",
@@ -321,19 +321,19 @@ if (is_mac) {
     if (is_win || is_linux) {
       deps += [
         "//chrome/browser/bay/gpui:host",
-        "//chrome/browser/bay/webui:notifications",
+        "//chrome/browser/bay/desktop:notifications",
         "//chrome/browser/notifications",
       ]
     }
     if (is_win) {
       deps += [
-        "//chrome/browser/bay/webui:platform_services_win",
+        "//chrome/browser/bay/desktop:platform_services_win",
         "//chrome/browser/ui/webui_browser",
       ]
     }
     if (is_linux) {
       deps += [
-        "//chrome/browser/bay/webui:frame_linux",
+        "//chrome/browser/bay/desktop:frame_linux",
         "//chrome/browser/ui/webui_browser",
       ]
     }

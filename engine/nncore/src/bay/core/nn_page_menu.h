@@ -1,6 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 // Chrome's page context menu as both desktop hosts show it: macOS (nn_context_menu.mm) and Windows and Linux
-// (webui/page_menu.cc).
+// (desktop/page_menu.cc).
 #ifndef BAY_CORE_NN_PAGE_MENU_H_
 #define BAY_CORE_NN_PAGE_MENU_H_
 

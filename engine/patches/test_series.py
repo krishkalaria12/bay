@@ -71,7 +71,7 @@ class PlatformRoutingTests(unittest.TestCase):
             build.write_text(original)
             self.assertIsNone(series.apply_step(step, directory))
             text = build.read_text()
-            for dependency in ("//bay/core", "//chrome/browser/bay:exports", "//chrome/browser/bay/webui:impl"):
+            for dependency in ("//bay/core", "//chrome/browser/bay:exports", "//chrome/browser/bay/desktop:impl"):
                 self.assertIn(f'"{dependency}"', text)
             self.assertTrue(text.endswith('group("chrome_sandbox") {}\ngroup("chrome_crashpad_handler") {}\n'))
             self.assertTrue(series.is_applied(step, directory))
@@ -123,7 +123,7 @@ class PlatformRoutingTests(unittest.TestCase):
             build = chrome / "BUILD.gn"
             build.write_text(original)
             self.assertIsNone(series.apply_step(steps[names[0]], directory))
-            self.assertIn('"//chrome/browser/bay/webui:impl"', build.read_text())
+            self.assertIn('"//chrome/browser/bay/desktop:impl"', build.read_text())
             self.assertIn('"//bay/core"', build.read_text())
             self.assertNotIn(("chrome/BUILD.gn", False), steps[names[1]].paths())
 

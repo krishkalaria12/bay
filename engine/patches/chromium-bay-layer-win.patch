@@ -6,7 +6,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser:chrome_process_singleton",
        "//chrome/browser:process_singleton",
 +      "//chrome/browser/bay:exports",  # Bay: engine/chromium (Windows DLL)
-+      "//chrome/browser/bay/webui:impl",
++      "//chrome/browser/bay/desktop:impl",
 +      "//bay/core",
        "//chrome/browser:startup_data",
        "//chrome/browser/lifetime",

@@ -1,5 +1,5 @@
 //! The app's service verbs ("area.method", as the Swift services name them) on the Chromium host: the host module,
-//! method and positional arguments each verb becomes (engine/chromium/src/chrome/browser/bay/webui/
+//! method and positional arguments each verb becomes (engine/chromium/src/chrome/browser/bay/desktop/
 //! native_contracts.g.h), and the host events each area hears back. Portable, so macOS tests check the table.
 //!
 //! A verb with no Windows/Linux backend is [`Route::Unsupported`]: its caller gets null, which every caller already

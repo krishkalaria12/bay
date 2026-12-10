@@ -54,9 +54,9 @@ class ChromiumLayerTests(unittest.TestCase):
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="mac")
             command = [sys.executable, str(here / "apply.py")]
             subprocess.run(command, env=environment, check=True, capture_output=True)
-            embedded = root / "chrome/browser/bay/webui/page_script.g.h"
+            embedded = root / "chrome/browser/bay/desktop/page_script.g.h"
             self.assertIn(page_script.read_text(encoding="utf-8"), embedded.read_text(encoding="utf-8"))
-            header = root / "chrome/browser/bay/webui/bay_import.h"
+            header = root / "chrome/browser/bay/desktop/bay_import.h"
             self.assertEqual(header.read_bytes(), (imports / "bay_import.h").read_bytes())
             self.assertFalse((root / "chrome/browser/bay/data").exists())
             subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)

@@ -21,7 +21,7 @@
 #include "bay/core/nn_strings.h"
 #include "bay/core/renderer/nn_content_renderer_client.h"
 #include "build/build_config.h"
-#include "chrome/browser/bay/webui/bay_webui.h"
+#include "chrome/browser/bay/desktop/browser_window.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
 #include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
@@ -44,11 +44,11 @@
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/bay/pip/nn_pip_platform.h"
-#include "chrome/browser/bay/webui/frame_linux.h"
+#include "chrome/browser/bay/desktop/frame_linux.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/bay/webui/notifications.h"
+#include "chrome/browser/bay/desktop/notifications.h"
 #include "chrome/browser/notifications/notification_display_service_factory.h"
 #endif
 #if BUILDFLAG(IS_WIN)
@@ -56,7 +56,7 @@
 
 #include "base/base_paths_win.h"
 #include "chrome/chrome_elf/chrome_elf_main.h"  // nogncheck
-#include "chrome/browser/bay/webui/frame_win.h"
+#include "chrome/browser/bay/desktop/frame_win.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
 #endif
 

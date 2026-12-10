@@ -3,7 +3,7 @@
 // Chrome's MediaRouterUI finds the sinks and casts, and the app shows them.
 // Chrome's toolbar-anchored bubble has nothing to anchor to in Bay's windows.
 // Both desktop hosts keep their dialogs here: macOS (nn_cast_dialog.mm) and
-// Windows and Linux (webui/cast_dialogs.cc).
+// Windows and Linux (desktop/cast_dialogs.cc).
 #ifndef BAY_CORE_NN_CAST_DIALOGS_H_
 #define BAY_CORE_NN_CAST_DIALOGS_H_
 

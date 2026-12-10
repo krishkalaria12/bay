@@ -4,7 +4,7 @@ Every native operation the shared app uses, by `crate::platform` capability modu
 Windows/Linux backend it is routed to. macOS adapters retain `bay_engine::macos` operations. Pickers, clipboard writes, external links and native dialogs use callback wrappers on every desktop.
 Windows/Linux items call the Chromium host's service bus (`bay_engine::chromium::services::{call, ask, subscribe}`),
 whose module/method names and positional arguments are the WebUI contracts in
-`engine/chromium/src/chrome/browser/bay/webui/native_contracts.g.h`.
+`engine/chromium/src/chrome/browser/bay/desktop/native_contracts.g.h`.
 
 Status:
 

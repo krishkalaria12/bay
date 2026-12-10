@@ -1,5 +1,5 @@
 // Plugins: the plugins folder and the files a plugin's sandbox may read, by bay-plugins (packages/rust/bay-plugins),
-// which Windows and Linux share (engine webui/plugins.cc). PluginsModule.swift runs the sandboxes.
+// which Windows and Linux share (engine desktop/plugins.cc). PluginsModule.swift runs the sandboxes.
 
 #import "NNCoreServices.h"
 

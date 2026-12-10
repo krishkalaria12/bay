@@ -5,7 +5,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_window_factory.cc b/chrome/br
  #include <memory>
  
  #include "build/build_config.h"
-+#include "chrome/browser/bay/webui/bay_webui.h"
++#include "chrome/browser/bay/desktop/browser_window.h"
  #include "chrome/browser/ui/browser_window_deleter.h"
  #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
  #include "chrome/browser/ui/views/frame/browser_native_widget_factory.h"
@@ -14,7 +14,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_window_factory.cc b/chrome/br
        browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
      return std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(
 -        new WebUIBrowserWindow(browser));
-+        new bay::BayWebUIBrowserWindow(browser));
++        new bay::BayBrowserWindow(browser));
    }
  
  #if defined(USE_AURA)
@@ -59,7 +59,7 @@ diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/u
  #include "chrome/browser/ui/tabs/tab_group_home/tab_group_home_ui.h"
  #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
  #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
-+#include "chrome/browser/bay/webui/plugins.h"
++#include "chrome/browser/bay/desktop/plugins.h"
  #if !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/ui/webui/app_home/app_home_ui.h"
  #endif  // !BUILDFLAG(IS_CHROMEOS)
@@ -122,7 +122,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
        "//chrome/browser/ui/webui/webnn_internals",
        "//chrome/browser/ui/webui/whats_new",
        "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/webui:webui",
++      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/web_applications",
        "//chrome/browser/web_applications:features",
        "//chrome/browser/web_applications:sub_apps_service",
@@ -130,7 +130,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
        "//chrome/browser/ui/webui/whats_new",
        "//chrome/browser/ui/webui/whats_new:impl",
        "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/webui:webui",
++      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/ui/webui_browser:impl",
        "//chrome/browser/upgrade_detector",
        "//chrome/browser/upgrade_detector:impl",
@@ -141,7 +141,7 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
        "//chrome/browser/ui/webui/whats_new",
        "//chrome/browser/ui/webui/whats_new:impl",
        "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/webui:webui",
++      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/ui/webui_browser:impl",
        "//chrome/browser/ui/window_sizer",
        "//chrome/browser/ui/window_sizer:impl",
@@ -149,7 +149,7 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
        "//chrome/browser/ui/webui/searchbox",
        "//chrome/browser/ui/webui/top_chrome:impl",
        "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/webui:webui",
++      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/ui/webui_browser:impl",
  
        # TODO(crbug.com/382237520): Remove this once NTP code is modularized.
@@ -160,7 +160,7 @@ diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_
    }
  
    deps = [
-+    "//chrome/browser/bay/webui:webui",
++    "//chrome/browser/bay/desktop:headers",
      ":browser_mojo_bindings",
      ":webui_browser",
      "//base",
