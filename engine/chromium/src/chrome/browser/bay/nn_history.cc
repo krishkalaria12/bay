@@ -21,6 +21,9 @@
 //        {kind: "deleted", all, urls}. Changes within kBatchDelay go together:
 //        an add of many visits (the old history.json's move, sync) reported
 //        each one as its own event, ~88,000 bridge events at one launch.
+//        Topic "favicons.changed": {pages: [url…], icon}: Chrome stored or
+//        dropped the icons of these pages, or the icon at this address (it
+//        saves a page's icon a moment after the page names it).
 //
 // Deleting a time range stays with Clear Browsing Data (BrowsingDataRemover).
 
@@ -33,6 +36,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
@@ -112,6 +117,9 @@ class Watcher : public history::HistoryServiceObserver {
   Watcher(Profile* profile, history::HistoryService* service)
       : profile_(profile) {
     observation_.Observe(service);
+    // Owned: dropped with the watcher, before the service goes.
+    favicons_changed_ = service->AddFaviconsChangedCallback(base::BindRepeating(
+        &Watcher::OnFaviconsChanged, base::Unretained(this)));
   }
 
   void OnURLVisited(history::HistoryService*,
@@ -154,6 +162,20 @@ class Watcher : public history::HistoryServiceObserver {
   void HistoryServiceBeingDeleted(history::HistoryService*) override;
 
  private:
+  void OnFaviconsChanged(const std::set<GURL>& page_urls,
+                         const GURL& icon_url) {
+    base::ListValue pages;
+    for (const GURL& page : page_urls) {
+      pages.Append(page.spec());
+    }
+    base::DictValue payload;
+    payload.Set("pages", std::move(pages));
+    if (icon_url.is_valid()) {
+      payload.Set("icon", icon_url.spec());
+    }
+    Emit("favicons.changed", profile_, std::move(payload));
+  }
+
   void Add(base::DictValue change) {
     pending_.Append(std::move(change));
     if (pending_.size() >= kBatchMax) {
@@ -182,6 +204,7 @@ class Watcher : public history::HistoryServiceObserver {
   base::ScopedObservation<history::HistoryService,
                           history::HistoryServiceObserver>
       observation_{this};
+  base::CallbackListSubscription favicons_changed_;
 };
 
 std::map<Profile*, std::unique_ptr<Watcher>>& Watchers() {
@@ -193,6 +216,7 @@ std::map<Profile*, std::unique_ptr<Watcher>>& Watchers() {
 void Watcher::HistoryServiceBeingDeleted(history::HistoryService*) {
   Flush();
   observation_.Reset();
+  favicons_changed_ = {};
   // Deletes this.
   Watchers().erase(profile_);
 }

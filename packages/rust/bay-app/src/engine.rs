@@ -449,6 +449,10 @@ impl EngineLink {
             }
             return;
         }
+        if event.topic == "favicons.changed" {
+            self.favicons_changed(&event.payload);
+            return;
+        }
         if event.topic != "history.changed" {
             return;
         }
@@ -473,6 +477,9 @@ impl EngineLink {
             let Some(change) = history_change(change) else {
                 continue;
             };
+            if let HistoryChange::Deleted { all, urls } = &change {
+                self.forget_favicons(&profile, *all, urls.iter().map(|u| page_key(u)));
+            }
             if !b.apply_history_change(&profile, &change) {
                 read_again = true;
             }
@@ -514,6 +521,43 @@ impl EngineLink {
             self.wanted.push((profile.to_owned(), url.to_owned(), page));
         }
         None
+    }
+
+    /// Chrome stored or dropped icons (it saves a page's icon a moment after the page names it): their answers,
+    /// misses included, are asked again at the next draw.
+    fn favicons_changed(&mut self, payload: &Value) {
+        let profile = payload
+            .get("profile")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let pages = payload
+            .get("pages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(page_key);
+        let icon = payload.get("icon").and_then(Value::as_str);
+        self.forget_favicons(profile, false, pages.chain(icon));
+    }
+
+    /// Forgets the icons kept by these keys (a page without its fragment, or an icon address), or all of the profile's.
+    fn forget_favicons<'a>(
+        &mut self,
+        profile: &str,
+        all: bool,
+        urls: impl Iterator<Item = &'a str>,
+    ) {
+        if all {
+            let gone = self.favicons.remove_profile(profile);
+            self.let_go.extend(gone.into_iter().flatten());
+            return;
+        }
+        for url in urls {
+            if let Some(Some(icon)) = self.favicons.remove(profile, url) {
+                self.let_go.push(icon);
+            }
+        }
     }
 
     fn keep_favicon(&mut self, profile: &str, url: &str, icon: Option<Favicon>) {
