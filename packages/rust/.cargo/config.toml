@@ -2,3 +2,6 @@
 # with the host glue and the engine framework the GPUI app compiles in. docs/gpui-desktop-plan.html, D14.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "14.0"
+# Test and dev binaries that link the staged engine (bay-engine/build.rs) find it here: its install name points into an
+# app bundle's Frameworks, and dyld looks in this fallback only when that fails. The app bundle carries its own.
+DYLD_FALLBACK_FRAMEWORK_PATH = { value = "../../apps/browser/build-nncore/NNCoreFramework", relative = true }
