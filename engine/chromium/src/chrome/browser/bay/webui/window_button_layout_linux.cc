@@ -30,18 +30,15 @@ base::ListValue Buttons(const std::vector<views::FrameButton>& buttons) {
 }
 }  // namespace
 
-WindowButtonLayoutLinux::WindowButtonLayoutLinux(base::RepeatingClosure changed)
-    : WindowButtonLayoutLinux(std::move(changed),
-                              views::WindowButtonOrderProvider::GetInstance(),
+WindowButtonLayoutLinux::WindowButtonLayoutLinux()
+    : WindowButtonLayoutLinux(views::WindowButtonOrderProvider::GetInstance(),
                               ui::LinuxUi::instance()) {}
 
 WindowButtonLayoutLinux::WindowButtonLayoutLinux(
-    base::RepeatingClosure changed,
     views::WindowButtonOrderProvider* order,
     ui::LinuxUi* linux_ui)
-    : order_(order), changed_(std::move(changed)) {
+    : order_(order) {
   CHECK(order_);
-  last_snapshot_ = Snapshot();
   if (linux_ui)
     observation_.Observe(linux_ui);
 }
@@ -76,21 +73,6 @@ void WindowButtonLayoutLinux::ScheduleUpdate() {
 void WindowButtonLayoutLinux::DeliverUpdate() {
   update_pending_ = false;
   auto layout = Snapshot();
-  if (last_snapshot_ != layout) {
-    last_snapshot_ = layout.Clone();
-    auto weak = weak_factory_.GetWeakPtr();
-    auto changed = changed_;
-    if (changed)
-      changed.Run();
-    // A consumer may destroy the owner or replace the event connection.
-    if (!weak)
-      return;
-    // A reentrant consumer may have changed the source again.
-    if (Snapshot() != layout) {
-      ScheduleUpdate();
-      return;
-    }
-  }
   if (!event_sink_ || (last_event_ && *last_event_ == layout))
     return;
   last_event_ = layout.Clone();

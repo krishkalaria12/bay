@@ -15,7 +15,6 @@
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/profile_window.h"
 #include "chrome/browser/bay/webui/tab_broker.h"
-#include "chrome/browser/bay/webui/window_key_watch.h"
 #include "chrome/browser/bay/webui/window_placement.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -203,14 +202,6 @@ bool WindowRegistry::HoldsTab(content::WebContents* contents) const {
           ? GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents)
           : nullptr;
   return browser && !IdFor(browser).empty();
-}
-content::WebContents* WindowRegistry::DocumentOf(
-    BrowserWindowInterface* frame) const {
-  for (const auto& session : Sessions()) {
-    if (session && session->browser() == frame && session->document_contents())
-      return session->document_contents();
-  }
-  return nullptr;
 }
 BrowserWindowInterface* WindowRegistry::FrameOf(
     BrowserWindowInterface* browser) const {
@@ -404,7 +395,6 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
       }
       if (const auto* title = options.FindString("title"))
         SetTitle(id, *title);
-      PublishHostInfo();
       if (focus)
         requester->GetWindow()->Activate();
       return Success();
@@ -442,7 +432,6 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
       ReleasePrivateProfile(profile->GetWeakPtr());
     return Failure("Chrome could not create the requested window");
   }
-  PublishHostInfo();
   if (focus)
     created->GetWindow()->Show();
   else
@@ -643,16 +632,6 @@ base::DictValue WindowRegistry::StateValue(
   return state;
 }
 
-void WindowRegistry::PublishHostInfo() {
-  auto coordinator = CoordinatorSession();
-  auto sessions = Sessions();
-  if (coordinator)
-    coordinator->PublishHostInfo();
-  for (const auto& session : sessions) {
-    if (session && !session->is_coordinator())
-      session->PublishHostInfo();
-  }
-}
 void WindowRegistry::Broadcast(base::DictValue event) {
   // The active coordinator hears every window; a window its own events.
   if (const auto* id = event.FindString("id"))
@@ -813,10 +792,8 @@ void WindowRegistry::OnBrowserClosed(BrowserWindowInterface* browser) {
   }
   const auto id = IdFor(browser);
   entries_.erase(browser);
-  if (!id.empty()) {
-    PublishHostInfo();
+  if (!id.empty())
     Broadcast(base::DictValue().Set("type", "close").Set("id", id));
-  }
   auto private_profile = private_profiles_.find(browser->GetProfile());
   if (private_profile != private_profiles_.end() && private_profile->second) {
     // Chrome destroys primary incognito profiles automatically. These are
@@ -857,9 +834,6 @@ void WindowRegistry::OnBrowserDeactivated(BrowserWindowInterface* browser) {
       FROM_HERE,
       base::BindOnce([] {
         if (!WindowRegistry::Get().AnyWindowActive()) {
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-          WindowKeyWatch::Get().AppResigned();
-#endif
           HostSession::EmitAppEvent("resignActive");
         }
       }),

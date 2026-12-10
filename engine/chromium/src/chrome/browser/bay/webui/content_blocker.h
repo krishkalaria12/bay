@@ -44,8 +44,6 @@ using BuiltEngine = std::unique_ptr<BayListsBuilt, BuiltEngineFree>;
 class ContentBlocker {
  public:
   using Done = base::OnceCallback<void(std::optional<std::string> error)>;
-  // The app's onContentBlocker event, with its stats.
-  using Sink = base::RepeatingCallback<void(base::DictValue stats)>;
 
   static ContentBlocker& Get();
   ContentBlocker(const ContentBlocker&) = delete;
@@ -53,7 +51,6 @@ class ContentBlocker {
 
   // Reads settings, installs the request filter and builds the engine. Once.
   void Prepare();
-  void SetSink(Sink sink);
   // Runs `ready` once settings are in; the methods below need them.
   void WhenLoaded(base::OnceClosure ready);
   bool loaded() const { return loaded_; }
@@ -106,8 +103,6 @@ class ContentBlocker {
   void SaveSettings();
   void PublishLive();
   void Changed();
-  void Emit();
-  base::DictValue Stats() const;
   void Rebuild(bool use_cache, Rebuilt done);
   // `ids` and `lists`: bay_lists_selected_ids and bay_lists_selected, as JSON.
   void Seeded(uint64_t generation,
@@ -157,7 +152,6 @@ class ContentBlocker {
   std::vector<base::OnceClosure> waiting_;
   uint64_t generation_ = 0;
   std::shared_ptr<void> engine_;
-  Sink sink_;
   base::OneShotTimer updates_;
   SEQUENCE_CHECKER(sequence_checker_);
 };

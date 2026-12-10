@@ -40,12 +40,8 @@ class LayoutLinuxUi : public ui::FakeLinuxUi {
 class WindowButtonLayoutLinuxTest : public testing::Test {
  protected:
   WindowButtonLayoutLinuxTest() {
-    provider_ = std::make_unique<WindowButtonLayoutLinux>(
-        base::BindLambdaForTesting([&] {
-          EXPECT_FALSE(linux_ui_.notifying);
-          ++updates_;
-        }),
-        &order_, &linux_ui_);
+    provider_ =
+        std::make_unique<WindowButtonLayoutLinux>(&order_, &linux_ui_);
   }
   void Connect() {
     provider_->SetEventSink(base::BindLambdaForTesting([&](base::DictValue v) {
@@ -60,7 +56,6 @@ class WindowButtonLayoutLinuxTest : public testing::Test {
   base::test::TaskEnvironment tasks_;
   FakeOrder order_;
   LayoutLinuxUi linux_ui_;
-  int updates_ = 0;
   std::vector<base::DictValue> events_;
   std::unique_ptr<WindowButtonLayoutLinux> provider_;
 };
@@ -75,7 +70,6 @@ TEST_F(WindowButtonLayoutLinuxTest, InitialDefaultAndCurrentEvent) {
   tasks_.RunUntilIdle();
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0], snapshot);
-  EXPECT_EQ(updates_, 0);
 }
 TEST_F(WindowButtonLayoutLinuxTest, PreservesBothSidesOrderingAndOmissions) {
   Set({Button::kClose, Button::kMaximize}, {Button::kMinimize});
@@ -93,19 +87,15 @@ TEST_F(WindowButtonLayoutLinuxTest, CoalescesAndDeduplicatesOutsideObserver) {
   Set({Button::kClose}, {});
   Set({Button::kClose}, {Button::kMinimize});
   EXPECT_EQ(events_.size(), 1u);
-  EXPECT_EQ(updates_, 0);
   tasks_.RunUntilIdle();
-  EXPECT_EQ(updates_, 1);
   EXPECT_EQ(events_.size(), 2u);
   linux_ui_.Notify();
   tasks_.RunUntilIdle();
-  EXPECT_EQ(updates_, 1);
   EXPECT_EQ(events_.size(), 2u);
 }
 TEST_F(WindowButtonLayoutLinuxTest, SnapshotUpdatesWithoutConnectedClient) {
   Set({Button::kClose}, {});
   tasks_.RunUntilIdle();
-  EXPECT_EQ(updates_, 1);
   EXPECT_TRUE(events_.empty());
   Connect();
   tasks_.RunUntilIdle();
@@ -126,7 +116,6 @@ TEST_F(WindowButtonLayoutLinuxTest,
   provider_->SetEventSink({});
   tasks_.RunUntilIdle();
   EXPECT_EQ(events_.size(), 1u);
-  EXPECT_EQ(updates_, 2);
   Connect();
   tasks_.RunUntilIdle();
   ASSERT_EQ(events_.size(), 2u);
@@ -140,7 +129,6 @@ TEST_F(WindowButtonLayoutLinuxTest, TeardownRemovesObserverAndCancelsTasks) {
   linux_ui_.Notify();
   tasks_.RunUntilIdle();
   EXPECT_TRUE(events_.empty());
-  EXPECT_EQ(updates_, 0);
 }
 TEST_F(WindowButtonLayoutLinuxTest, SinkCanDestroyOwner) {
   provider_->SetEventSink(
@@ -149,20 +137,8 @@ TEST_F(WindowButtonLayoutLinuxTest, SinkCanDestroyOwner) {
   EXPECT_FALSE(provider_);
   EXPECT_TRUE(linux_ui_.observers.empty());
 }
-TEST_F(WindowButtonLayoutLinuxTest, ChangedCallbackCanReplaceSink) {
-  provider_ = std::make_unique<WindowButtonLayoutLinux>(
-      base::BindLambdaForTesting([&] { Connect(); }), &order_, &linux_ui_);
-  int old_events = 0;
-  provider_->SetEventSink(
-      base::BindLambdaForTesting([&](base::DictValue) { ++old_events; }));
-  Set({Button::kClose}, {});
-  tasks_.RunUntilIdle();
-  EXPECT_EQ(old_events, 0);
-  ASSERT_EQ(events_.size(), 1u);
-  EXPECT_EQ(events_[0], provider_->Snapshot());
-}
 TEST_F(WindowButtonLayoutLinuxTest, MissingToolkitStillProvidesDefault) {
-  WindowButtonLayoutLinux provider(base::RepeatingClosure(), &order_, nullptr);
+  WindowButtonLayoutLinux provider(&order_, nullptr);
   EXPECT_EQ(provider.Snapshot(), provider_->Snapshot());
 }
 }  // namespace

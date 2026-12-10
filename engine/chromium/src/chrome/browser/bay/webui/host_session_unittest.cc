@@ -78,7 +78,6 @@ class HostSessionTest : public testing::Test {
   void BroadcastWindowEvent() {
     WindowRegistry::Get().Broadcast(base::DictValue().Set("type", "test"));
   }
-  void PublishHostInfo() { WindowRegistry::Get().PublishHostInfo(); }
   void EngineEvent(const char* topic, const char* json) {
     HostSession::EngineEvent(nullptr, topic, json);
   }
@@ -100,7 +99,6 @@ TEST_F(HostSessionTest, RegistersWithoutDocumentAndPreservesCoordinatorRole) {
   EXPECT_TRUE(session_->is_coordinator());
   EXPECT_EQ(session_->context().profile(), &profile_);
   EXPECT_FALSE(session_->browser());
-  EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(session_->window_id().empty());
   EXPECT_FALSE(session_->can_receive_events());
   ASSERT_EQ(WindowRegistry::Get().Sessions().size(), 1u);
@@ -161,7 +159,6 @@ TEST_F(HostSessionTest, EngineInfoDoesNotRequireADocument) {
   EXPECT_EQ(
       *reply->FindStringByDottedPath("value.dataDirectory"),
       base::PathService::CheckedGet(chrome::DIR_USER_DATA).AsUTF8Unsafe());
-  EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(calls_.empty());
 }
 
@@ -193,7 +190,6 @@ TEST_F(HostSessionTest, SharedFolderAndLocalFileBackendsNeedNoDocument) {
       Invoke("BayLocalFiles", "inspect", args->c_str()), base::JSON_PARSE_RFC);
   ASSERT_TRUE(result);
   EXPECT_EQ(*result->FindStringByDottedPath("value.status"), "available");
-  EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(calls_.empty());
 }
 
@@ -227,7 +223,6 @@ TEST_F(HostSessionTest, FolderAndFileRepliesCancelOnceOnSessionTeardown) {
 TEST_F(HostSessionTest, NativeAuthorityAndValidationWorkWithoutADocument) {
   ExpectError(Invoke("BayShell", "pickFiles", "[]"), "window_required");
   ExpectError(Invoke("BayShell", "copyImage", "[7]"), "invalid_args");
-  EXPECT_FALSE(session_->document_contents());
   EXPECT_TRUE(calls_.empty());
 }
 
@@ -242,7 +237,6 @@ TEST_F(HostSessionTest, DesktopPreparationPublishesTheExistingSystemSnapshot) {
   EXPECT_EQ(
       Invoke("BayApp", "systemInfo", "[]"),
       base::WriteJson(base::DictValue().Set("value", system->Clone())).value());
-  EXPECT_FALSE(session_->document_contents());
 }
 
 TEST_F(HostSessionTest, DesktopTeardownSettlesPendingRepliesOnce) {
@@ -381,36 +375,22 @@ TEST_F(HostSessionTest, RegistryUsesOnlyTheRuntimeSelectedCoordinator) {
   auto other = MakeSession();
   int selected_events = 0;
   int other_events = 0;
-  int selected_info = 0;
-  int other_info = 0;
   session_->SetEventSink(base::BindLambdaForTesting(
       [&](const char*, const char*, base::Value) { ++selected_events; }));
   other->SetEventSink(base::BindLambdaForTesting(
       [&](const char*, const char*, base::Value) { ++other_events; }));
-  session_->SetHostInfoChangedCallback(
-      base::BindLambdaForTesting([&] { ++selected_info; }));
-  other->SetHostInfoChangedCallback(
-      base::BindLambdaForTesting([&] { ++other_info; }));
   BroadcastWindowEvent();
-  PublishHostInfo();
   EXPECT_EQ(selected_events, 0);
   EXPECT_EQ(other_events, 0);
-  EXPECT_EQ(selected_info, 0);
-  EXPECT_EQ(other_info, 0);
   auto selected = session_->GetWeakPtr();
   WindowRegistry::Get().SetCoordinatorSessionProvider(
       base::BindLambdaForTesting([selected] { return selected; }));
   BroadcastWindowEvent();
-  PublishHostInfo();
   EXPECT_EQ(selected_events, 1);
   EXPECT_EQ(other_events, 0);
-  EXPECT_EQ(selected_info, 1);
-  EXPECT_EQ(other_info, 0);
   session_.reset();
   BroadcastWindowEvent();
-  PublishHostInfo();
   EXPECT_EQ(other_events, 0);
-  EXPECT_EQ(other_info, 0);
 }
 
 TEST_F(HostSessionTest, WindowRoleCannotBecomeTheRegistryCoordinator) {
@@ -464,15 +444,10 @@ TEST_F(HostSessionTest, EventSinkCanDestroyAnotherSessionDuringBroadcast) {
   EXPECT_EQ(delivered, before);
 }
 
-TEST_F(HostSessionTest, EventAndHostInfoCallbacksMayDestroyTheirSession) {
+TEST_F(HostSessionTest, EventSinkMayDestroyItsSession) {
   session_->SetEventSink(base::BindLambdaForTesting(
       [&](const char*, const char*, base::Value) { session_.reset(); }));
   session_->Emit("BayCEF", "onEngineEvent", base::Value());
-  EXPECT_FALSE(session_);
-  session_ = MakeSession();
-  session_->SetHostInfoChangedCallback(
-      base::BindLambdaForTesting([&] { session_.reset(); }));
-  session_->PublishHostInfo();
   EXPECT_FALSE(session_);
 }
 

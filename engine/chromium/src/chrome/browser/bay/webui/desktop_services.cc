@@ -9,7 +9,6 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
-#include "base/task/bind_post_task.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/bay/webui/host_session.h"
 #include "chrome/browser/bay/webui/window_registry.h"
@@ -90,12 +89,8 @@ void DesktopServices::CancelMenu() {
 #endif
 }
 
-DesktopServices::DesktopServices(HostContext context,
-                                 EventSink events,
-                                 base::RepeatingClosure changed)
-    : context_(std::move(context)),
-      events_(std::move(events)),
-      changed_(std::move(changed)) {
+DesktopServices::DesktopServices(HostContext context, EventSink events)
+    : context_(std::move(context)), events_(std::move(events)) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   accessibility_ = std::make_unique<ShellAccessibility>();
   appearance_ = std::make_unique<ShellAppearance>(context_);
@@ -115,7 +110,7 @@ DesktopServices::DesktopServices(HostContext context,
   platform_services_ = std::make_unique<PlatformServices>(context_);
 #endif
 #if BUILDFLAG(IS_LINUX)
-  button_layout_ = std::make_unique<WindowButtonLayoutLinux>(changed_);
+  button_layout_ = std::make_unique<WindowButtonLayoutLinux>();
   default_browser_ = std::make_unique<DefaultBrowser>(context_);
   autostart_ = std::make_unique<Autostart>(context_);
   app_services_ = std::make_unique<AppServicesLinux>(
@@ -164,8 +159,7 @@ void DesktopServices::Prepare(base::OnceClosure ready) {
   PrepareSyncPasswords();
 #endif
 #if BUILDFLAG(IS_WIN)
-  AppUpdater().Prepare(base::BindPostTaskToCurrentDefault(base::BindOnce(
-      [](base::RepeatingClosure changed) { changed.Run(); }, changed_)));
+  AppUpdater().Prepare(base::DoNothing());
   platform_services_->Prepare(
       base::BindOnce(&DesktopServices::Prepared, weak_factory_.GetWeakPtr()));
 #endif
@@ -519,10 +513,6 @@ UpdaterService& DesktopServices::AppUpdater() {
   static base::NoDestructor<UpdaterService> updater(
       base::BindRepeating([](base::DictValue state) {
         for (const auto& session : WindowRegistry::Get().Sessions()) {
-          if (!session)
-            continue;
-          session->PublishHostInfo();
-          // Publishing host info can synchronously destroy a native session.
           if (session && session->is_coordinator()) {
             const auto* pending = state.Find("pending");
             session->Emit(

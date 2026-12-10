@@ -28,7 +28,6 @@ SHARED_TESTS = [
     "shell_clipboard_unittests",
     "shell_menu_keys_unittests",
     "shell_ui_options_unittests",
-    "window_key_watch_unittests",
     "window_placement_unittests",
 ]
 TESTS = {

@@ -54,13 +54,8 @@ class TabBroker final {
   bool UnmountForSession(const HostSession& session, uint64_t lease);
   std::optional<std::string> PrepareTransfer(const std::string& key);
   void ReleaseTransfer(const std::string& key);
-  // Parks every page whose accepted window changes, so neither window's
-  // unmount closes it before the destination mounts it.
-  void PreserveTransfers(const base::DictValue* previous,
-                         const base::DictValue& next);
   void Unmount(content::WebContents* contents, uint64_t lease);
   bool IsCurrent(content::WebContents* contents, uint64_t lease) const;
-  bool IsLastLease(content::WebContents* contents, uint64_t lease) const;
   bool UsesProfile(Profile* profile) const;
   // Reattach parked pages before Chrome runs every beforeunload handler. A
   // cancelled quit leaves those pages available for their next mount.

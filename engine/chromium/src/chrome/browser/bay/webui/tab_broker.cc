@@ -488,40 +488,6 @@ void TabBroker::ReleaseTransfer(const std::string& key) {
       Close(*entry);
   }
 }
-void TabBroker::PreserveTransfers(const base::DictValue* previous,
-                                  const base::DictValue& next) {
-  TabStripMirror::AppChange strip_change;
-  PruneDestroyed();
-  if (!previous)
-    return;
-  const auto* before = previous->FindDict("tabs");
-  const auto* after = next.FindDict("tabs");
-  std::vector<std::string> release;
-  for (const auto& [contents, entry] : entries_) {
-    if (entry->key.empty())
-      continue;
-    const auto* prior = before ? before->FindDict(entry->key) : nullptr;
-    const auto* target = after ? after->FindDict(entry->key) : nullptr;
-    if (!target) {
-      if (entry->prepared)
-        release.push_back(entry->key);
-      continue;
-    }
-    const auto* from = prior ? prior->FindString("windowId") : nullptr;
-    const auto* to = target->FindString("windowId");
-    if (!from || !to || *from == *to)
-      continue;
-    // Best effort: a page that cannot be parked loads its URL afresh in the
-    // destination, which is better than refusing the user's accepted move.
-    if (auto error = Park(*entry)) {
-      LOG(WARNING) << "Bay could not keep a moved page live: " << *error;
-      continue;
-    }
-    entry->prepared = true;
-  }
-  for (const auto& key : release)
-    ReleaseTransfer(key);
-}
 void TabBroker::Unmount(content::WebContents* contents, uint64_t lease) {
   TabStripMirror::AppChange strip_change;
   PruneDestroyed();
@@ -573,11 +539,6 @@ bool TabBroker::IsCurrent(content::WebContents* contents,
   auto it = entries_.find(contents);
   return lease && it != entries_.end() && it->second->contents &&
          it->second->lease == lease && !it->second->parked;
-}
-bool TabBroker::IsLastLease(content::WebContents* contents,
-                            uint64_t lease) const {
-  auto it = entries_.find(contents);
-  return lease && it != entries_.end() && it->second->lease == lease;
 }
 bool TabBroker::UsesProfile(Profile* profile) const {
   for (const auto& [contents, entry] : entries_) {

@@ -74,8 +74,6 @@ class WindowRegistry final : public BrowserCollectionObserver {
                    base::OnceCallback<void(Profile*)> done);
   // Whether a Bay window holds the tab; a window Chrome made itself doesn't.
   bool HoldsTab(content::WebContents* contents) const;
-  // The document of Bay window `frame`, while a host shows it.
-  content::WebContents* DocumentOf(BrowserWindowInterface* frame) const;
   // Regular profile `name` ("" is Default's) if it is loaded, else null.
   Profile* LoadedProfile(const std::string& name) const;
   // An existing private session held by a registered frame. No profile is
@@ -120,7 +118,6 @@ class WindowRegistry final : public BrowserCollectionObserver {
                                  base::DictValue options,
                                  BrowserWindowCreateParams params);
   base::WeakPtr<HostSession> CoordinatorSession() const;
-  void PublishHostInfo();
   void Broadcast(base::DictValue event);
   void EmitToWindow(const std::string& id, base::DictValue event);
   void BoundsChanged(BrowserWindowInterface* browser, const gfx::Rect& bounds);

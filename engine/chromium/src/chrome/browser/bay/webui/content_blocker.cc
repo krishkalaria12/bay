@@ -171,9 +171,6 @@ ContentBlocker::ContentBlocker()
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})) {}
 ContentBlocker::~ContentBlocker() = default;
 
-void ContentBlocker::SetSink(Sink sink) {
-  sink_ = std::move(sink);
-}
 void ContentBlocker::Prepare() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!directory_.empty())
@@ -258,21 +255,9 @@ void ContentBlocker::PublishLive() {
   nncore::SetCnameFilter(filtering ? CnameBlocked : nullptr);
   Publish(std::move(live));
 }
-void ContentBlocker::Emit() {
-  if (sink_)
-    sink_.Run(Stats());
-}
 void ContentBlocker::Changed() {
   SaveSettings();
   PublishLive();
-  Emit();
-}
-base::DictValue ContentBlocker::Stats() const {
-  if (!lists_)
-    return base::DictValue();
-  auto stats = JsonFrom(bay_lists_stats(lists_, Timing().c_str()));
-  return stats && stats->is_dict() ? std::move(stats->GetDict())
-                                   : base::DictValue();
 }
 base::DictValue ContentBlocker::State() {
   if (!lists_)
@@ -369,7 +354,6 @@ void ContentBlocker::Apply(uint64_t generation,
   if (current) {
     engine_ = std::make_shared<Engine>(bay_lists_apply(lists_, built.release()));
     PublishLive();
-    Emit();
   }
   if (finished)
     std::move(done).Run(current ? std::move(missing)

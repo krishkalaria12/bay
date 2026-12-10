@@ -23,9 +23,8 @@ namespace bay {
 class WindowButtonLayoutLinux final : public ui::WindowButtonOrderObserver {
  public:
   using EventSink = base::RepeatingCallback<void(base::DictValue)>;
-  explicit WindowButtonLayoutLinux(base::RepeatingClosure changed);
-  WindowButtonLayoutLinux(base::RepeatingClosure changed,
-                          views::WindowButtonOrderProvider* order,
+  WindowButtonLayoutLinux();
+  WindowButtonLayoutLinux(views::WindowButtonOrderProvider* order,
                           ui::LinuxUi* linux_ui);
   ~WindowButtonLayoutLinux() override;
 
@@ -40,9 +39,7 @@ class WindowButtonLayoutLinux final : public ui::WindowButtonOrderObserver {
   void DeliverUpdate();
 
   const raw_ptr<views::WindowButtonOrderProvider> order_;
-  base::RepeatingClosure changed_;
   EventSink event_sink_;
-  base::DictValue last_snapshot_;
   std::optional<base::DictValue> last_event_;
   bool update_pending_ = false;
   base::ScopedObservation<ui::LinuxUi, ui::WindowButtonOrderObserver>

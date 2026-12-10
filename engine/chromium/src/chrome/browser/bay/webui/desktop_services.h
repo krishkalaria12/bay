@@ -36,9 +36,7 @@ class DesktopServices final {
   using Response = base::OnceCallback<void(const std::string&)>;
   using EventSink =
       base::RepeatingCallback<void(const char*, const char*, base::Value)>;
-  DesktopServices(HostContext context,
-                  EventSink events,
-                  base::RepeatingClosure changed);
+  DesktopServices(HostContext context, EventSink events);
   ~DesktopServices();
   DesktopServices(const DesktopServices&) = delete;
   DesktopServices& operator=(const DesktopServices&) = delete;
@@ -80,7 +78,6 @@ class DesktopServices final {
 #endif
   const HostContext context_;
   const EventSink events_;
-  const base::RepeatingClosure changed_;
   bool preparing_ = false;
   bool closing_ = false;
   std::vector<base::OnceClosure> ready_callbacks_;

@@ -77,12 +77,6 @@ class HostSession final {
                                  const char* event,
                                  const base::Value& payload);
   static void EmitAppEvent(const char* type);
-  void SetHostInfoChangedCallback(base::RepeatingClosure callback);
-  void PublishHostInfo();
-  // Optional WebUI association for existing document-only prompt/capture code.
-  // Native hosts leave it unset. It never owns a renderer or its lifetime.
-  void SetDocument(base::WeakPtr<content::WebContents> document);
-  content::WebContents* document_contents() const;
 
   // Handles the shared browser/engine facades, engineCall and window
   // operations. Methods without a browser-owned backend return
@@ -137,8 +131,6 @@ class HostSession final {
   const HostContext context_;
   const EngineDispatcher engine_dispatcher_;
   EventSink events_;
-  base::RepeatingClosure host_info_changed_;
-  base::WeakPtr<content::WebContents> document_;
   std::unique_ptr<DesktopServices> desktop_services_;
   MenuActionFactory menu_action_factory_;
   std::unique_ptr<HttpService> http_service_;

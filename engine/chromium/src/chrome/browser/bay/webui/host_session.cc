@@ -404,20 +404,6 @@ void HostSession::EmitAppEvent(const char* type) {
       session->Emit("BayShell", "onAppEvent", payload.Clone());
   }
 }
-void HostSession::SetHostInfoChangedCallback(base::RepeatingClosure callback) {
-  host_info_changed_ = std::move(callback);
-}
-void HostSession::PublishHostInfo() {
-  auto callback = host_info_changed_;
-  if (callback)
-    callback.Run();
-}
-void HostSession::SetDocument(base::WeakPtr<content::WebContents> document) {
-  document_ = std::move(document);
-}
-content::WebContents* HostSession::document_contents() const {
-  return document_.get();
-}
 std::optional<base::ListValue> HostSession::ParseArguments(
     const std::string& module,
     const std::string& method,
@@ -494,8 +480,7 @@ void HostSession::Invoke(const std::string& module,
 DesktopServices& HostSession::desktop_services() {
   if (!desktop_services_) {
     desktop_services_ = std::make_unique<DesktopServices>(
-        context_, base::BindRepeating(&HostSession::Emit, GetWeakPtr()),
-        base::BindRepeating(&HostSession::PublishHostInfo, GetWeakPtr()));
+        context_, base::BindRepeating(&HostSession::Emit, GetWeakPtr()));
     desktop_services_->SetMenuActionFactory(menu_action_factory_);
     desktop_services_->Prepare({});
     // Connecting notifications can synchronously drain a response through a

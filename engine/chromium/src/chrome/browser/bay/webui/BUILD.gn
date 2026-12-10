@@ -178,10 +178,6 @@ source_set("impl") {
       "shell_ui_options.cc",
       "sync_passwords.cc",
       "sync_passwords.h",
-      "window_key_rules.cc",
-      "window_key_rules.h",
-      "window_key_watch.cc",
-      "window_key_watch.h",
     ]
     deps += [ "//third_party/re2" ]
 
@@ -642,22 +638,6 @@ if (is_win || is_linux) {
       "//net",
       "//testing/gtest",
       "//url",
-    ]
-  }
-}
-
-if (is_win || is_linux) {
-  test("window_key_watch_unittests") {
-    sources = [
-      "window_key_rules.cc",
-      "window_key_rules.h",
-      "window_key_watch_unittest.cc",
-    ]
-    deps = [
-      "//base",
-      "//base/test:run_all_unittests",
-      "//testing/gtest",
-      "//ui/events:events_base",
     ]
   }
 }
