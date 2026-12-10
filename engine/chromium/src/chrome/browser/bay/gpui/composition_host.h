@@ -60,7 +60,8 @@ class CompositionHost final : public views::ViewObserver {
   CompositionHost& operator=(const CompositionHost&) = delete;
 
   // Synchronous copy and upload. Complete placements and GPUI texture commit
-  // together in one UI task.
+  // together in one UI task. When Chrome composites in software (no usable
+  // GPU), the frame is drawn as a bitmap instead of a GPU texture.
   // Backpressure leaves the last accepted scene intact. Retry with a fresh
   // complete frame once Chromium has released an older resource.
   // Accepted means the compositor layer accepted the resource, not that the
@@ -96,6 +97,7 @@ class CompositionHost final : public views::ViewObserver {
 
  private:
   struct Page;
+  class SoftwareFrame;
   bool HostAvailable() const;
   void OnFrameReady();
   void OnPageFocused(uint64_t id,
@@ -123,6 +125,8 @@ class CompositionHost final : public views::ViewObserver {
   Focused focused_;
   std::map<uint64_t, std::unique_ptr<Page>> pages_;
   std::unique_ptr<ui::LayerWithExternalTexture> texture_;
+  std::unique_ptr<SoftwareFrame> software_;
+  bool software_active_ = false;
   FrameBudget budget_;
   FrameReservations reservations_{budget_};
   scoped_refptr<viz::RasterContextProvider> reserved_provider_;

@@ -1,6 +1,8 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/gpui/composition_host.h"
 
+#include <cstring>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -19,8 +21,13 @@
 #include "ui/aura/window_targeter.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_delegate.h"
 #include "ui/compositor/layer_with_external_texture.h"
+#include "ui/compositor/paint_recorder.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/events/event.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size_conversions.h"
@@ -78,6 +85,59 @@ class PageViewTargeterDelegate final : public views::ViewTargeterDelegate {
 
 }  // namespace
 
+// The frame as a painted bitmap, for software compositing: Chrome's texture
+// layer takes only GPU resources, and without a GPU there is no context to
+// upload one with. Chrome rasterizes this layer in either mode.
+class CompositionHost::SoftwareFrame final : public ui::LayerDelegate {
+ public:
+  SoftwareFrame() : layer_(ui::Layer::Create(ui::LAYER_TEXTURED)) {
+    layer_->set_delegate(this);
+    layer_->SetFillsBoundsOpaquely(false);
+    layer_->SetVisible(false);
+  }
+  ~SoftwareFrame() override { layer_->set_delegate(nullptr); }
+
+  // Copies the frame's premultiplied RGBA rows. Null when they can't be held.
+  static std::optional<gfx::ImageSkia> Image(const OwnedFrame& frame) {
+    SkBitmap bitmap;
+    if (!bitmap.tryAllocPixels(SkImageInfo::Make(
+            frame.pixel_width, frame.pixel_height, kRGBA_8888_SkColorType,
+            kPremul_SkAlphaType))) {
+      return std::nullopt;
+    }
+    CHECK_EQ(bitmap.computeByteSize(), frame.rgba.size());
+    std::memcpy(bitmap.getPixels(), frame.rgba.data(), frame.rgba.size());
+    bitmap.setImmutable();
+    return gfx::ImageSkia::CreateFromBitmap(bitmap, frame.scale_factor);
+  }
+
+  ui::Layer* layer() { return layer_.get(); }
+
+  void Show(gfx::ImageSkia image, const gfx::Rect& bounds) {
+    image_ = std::move(image);
+    if (layer_->bounds() != bounds) {
+      layer_->SetBounds(bounds);
+    }
+    layer_->SchedulePaint(gfx::Rect(bounds.size()));
+  }
+
+  void Clear() { image_ = gfx::ImageSkia(); }
+
+  // ui::LayerDelegate:
+  void OnPaintLayer(const ui::PaintContext& context) override {
+    ui::PaintRecorder recorder(context, layer_->size());
+    if (!image_.isNull()) {
+      recorder.canvas()->DrawImageInt(image_, 0, 0);
+    }
+  }
+  void OnDeviceScaleFactorChanged(float old_device_scale_factor,
+                                  float new_device_scale_factor) override {}
+
+ private:
+  std::unique_ptr<ui::Layer> layer_;
+  gfx::ImageSkia image_;
+};
+
 struct CompositionHost::Page {
   raw_ptr<views::WebView> view = nullptr;
   // Only compared for identity, never dereferenced. The native container may
@@ -100,7 +160,8 @@ CompositionHost::CompositionHost(views::View* parent,
       page_lookup_(std::move(page_lookup)),
       hit_test_(std::move(hit_test)),
       focused_(std::move(focused)),
-      texture_(std::make_unique<ui::LayerWithExternalTexture>()) {
+      texture_(std::make_unique<ui::LayerWithExternalTexture>()),
+      software_(std::make_unique<SoftwareFrame>()) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK(parent_);
   CHECK(page_lookup_);
@@ -117,6 +178,7 @@ CompositionHost::CompositionHost(views::View* parent,
   texture_->SetFillsBoundsOpaquely(false);
   parent_->GetWidget()->GetNativeView()->layer()->Add(texture_.get());
   texture_->SetVisible(false);
+  parent_->GetWidget()->GetNativeView()->layer()->Add(software_->layer());
 }
 
 CompositionHost::~CompositionHost() {
@@ -133,6 +195,11 @@ void CompositionHost::Detach() {
   texture_->SetVisible(false);
   if (texture_->parent()) {
     texture_->parent()->Remove(texture_.get());
+  }
+  software_->Clear();
+  software_->layer()->SetVisible(false);
+  if (software_->layer()->parent()) {
+    software_->layer()->parent()->Remove(software_->layer());
   }
   if (!parent_) {
     return;
@@ -177,7 +244,8 @@ void CompositionHost::SyncTextureVisibility() {
   for (auto* view = parent_.get(); view; view = view->parent()) {
     visible = visible && view->GetVisible();
   }
-  texture_->SetVisible(visible);
+  texture_->SetVisible(visible && !software_active_);
+  software_->layer()->SetVisible(visible && software_active_);
 }
 
 void CompositionHost::OnViewVisibilityChanged(views::View* observed_view,
@@ -199,9 +267,12 @@ ReserveResult CompositionHost::ReserveFrame(const FrameParams& params) {
     return {};
   }
   auto* factory = content::GetContextFactory();
-  auto provider =
-      factory ? factory->SharedMainThreadRasterContextProvider() : nullptr;
-  if (!CanUploadFrame(params, provider.get())) {
+  if (!factory) {
+    return {};
+  }
+  // Null once Chrome composites in software; the frame is then a bitmap.
+  auto provider = factory->SharedMainThreadRasterContextProvider();
+  if (provider && !CanUploadFrame(params, provider.get())) {
     return {};
   }
   auto result = reservations_.Reserve(params, generation_);
@@ -276,10 +347,12 @@ SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
     return SubmitResult::kBackpressure;
   }
   auto* factory = content::GetContextFactory();
-  return SubmitWithLease(
-      frame,
-      factory ? factory->SharedMainThreadRasterContextProvider() : nullptr,
-      std::move(lease));
+  if (!factory) {
+    return SubmitResult::kContextUnavailable;
+  }
+  return SubmitWithLease(frame,
+                         factory->SharedMainThreadRasterContextProvider(),
+                         std::move(lease));
 }
 
 SubmitResult CompositionHost::SubmitWithLease(
@@ -311,9 +384,20 @@ SubmitResult CompositionHost::SubmitWithLease(
     }
     planned.push_back({placement.id, contents, *geometry});
   }
-  auto uploaded = UploadFrame(owned, std::move(provider), std::move(lease));
-  if (!uploaded) {
-    return SubmitResult::kContextUnavailable;
+  // No provider: Chrome composites in software, so draw a bitmap.
+  const bool software = !provider;
+  std::optional<UploadedFrame> uploaded;
+  std::optional<gfx::ImageSkia> software_image;
+  if (software) {
+    software_image = SoftwareFrame::Image(owned);
+    if (!software_image) {
+      return SubmitResult::kContextUnavailable;
+    }
+  } else {
+    uploaded = UploadFrame(owned, std::move(provider), std::move(lease));
+    if (!uploaded) {
+      return SubmitResult::kContextUnavailable;
+    }
   }
 
   // Validation and texture allocation precede mutation. The UI thread cannot
@@ -452,17 +536,30 @@ SubmitResult CompositionHost::SubmitWithLease(
       gfx::ToCeiledSize(gfx::SizeF(owned.pixel_width / owned.scale_factor,
                                    owned.pixel_height / owned.scale_factor));
   const gfx::Rect texture_bounds(parent_origin, dip_size);
-  if (texture_->bounds() != texture_bounds) {
-    texture_->SetBounds(texture_bounds);
+  ui::Layer* frame_layer = nullptr;
+  if (software) {
+    texture_->ClearTexture();
+    software_->Show(*std::move(software_image), texture_bounds);
+    // The layer holds its own copy, so the budget slot is free at once.
+    lease.reset();
+    frame_layer = software_->layer();
+  } else {
+    software_->Clear();
+    if (texture_->bounds() != texture_bounds) {
+      texture_->SetBounds(texture_bounds);
+    }
+    texture_->SetTransferableResource(uploaded->resource,
+                                      std::move(uploaded->release), dip_size);
+    // Replacing a texture at the same size does not invalidate Chromium's
+    // layer.
+    texture_->SchedulePaint(gfx::Rect(dip_size));
+    frame_layer = texture_.get();
   }
-  texture_->SetTransferableResource(uploaded->resource,
-                                    std::move(uploaded->release), dip_size);
-  // Replacing a texture at the same size does not invalidate Chromium's layer.
-  texture_->SchedulePaint(gfx::Rect(dip_size));
+  software_active_ = software;
   auto* root_layer = parent_->GetWidget()->GetNativeView()->layer();
   if (root_layer->children().empty() ||
-      root_layer->children().back() != texture_.get()) {
-    root_layer->StackAtTop(texture_.get());
+      root_layer->children().back() != frame_layer) {
+    root_layer->StackAtTop(frame_layer);
   }
   generation_ = owned.generation;
   SyncTextureVisibility();
