@@ -51,6 +51,7 @@
 #include "bay/core/nn_page_channel.h"
 #include "bay/core/nn_tab_info.h"
 #include "bay/core/nn_autofill_trigger.h"
+#include "bay/core/nn_content_hooks.h"  // nogncheck
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -708,6 +709,9 @@ void WindowHost::OnTabStripModelChanged(
         disposition = pending_open_.disposition;
         source = pending_open_.source.get();
         bridge->set_open(*disposition, source);
+      }
+      if (!disposition && g_bay_devtools_new_window_target) {
+        disposition = WindowOpenDisposition::NEW_WINDOW;
       }
       if (!source) {
         tabs::TabInterface* opener_tab =

@@ -681,8 +681,10 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
   [NNCoreTabStrip changedInWindow:self profile:tab.profile];
   // The app's own (a WebView opening its tab, or adopting one): the view attaches it itself.
   if (_hostChanges > 0 || [NNCoreTabs viewForTab:tab]) return;
-  // A tab Chrome made behind the current one (the bay command's background newTab) stays behind in the app too.
+  // A tab Chrome made behind the current one (the bay command's background newTab) stays behind in the app too; one
+  // made for a window of its own (DevTools' newWindow) gets an app window.
   const BOOL behind = [disposition isEqualToString:@"background_tab"];
+  NSString *placement = [disposition isEqualToString:@"window"] ? @"window" : behind ? @"background" : @"foreground";
   if (_stray) {
     // A window Chrome made (chrome.windows.create, Open Link in Incognito Window): the tab goes to the app's windows,
     // as a tab Chrome made. A private tab goes to a private window showing its profile, else to a private window the
@@ -695,7 +697,7 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
       // A view of the tab's own profile announces it. With none (a launch on the New Tab page, or only another
       // profile's pages shown, which would adopt it under their profile), the extensions module does, live.
       if (view && [view.profile isEqualToString:nncore_host::ProfileName(profile)])
-        [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:behind ? @"background" : @"foreground"];
+        [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:placement];
       else
         AnnounceStrayTab(tab, !behind, 0);
       return;
@@ -721,7 +723,7 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
     // through a view of this window; with none (just after launch), through the extensions module, which adopts the
     // live tab rather than loading its URL again.
     NNCoreWebView *view = [self anyShownViewForProfile:tab.profile] ?: [self anyView];
-    if (view) [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:behind ? @"background" : @"foreground"];
+    if (view) [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:placement];
     else AnnounceStrayTab(tab, !behind, 0);
   }
 }
