@@ -22,6 +22,7 @@ use gpui::{
 use super::{button, page_theme};
 use crate::app::{Shell, update_store};
 use crate::prompts::{PromptOptions, prompt};
+use crate::settings::controls::field_box;
 
 actions!(bookmark_dialog, [Close, Submit]);
 
@@ -293,22 +294,6 @@ fn label(theme: &Theme, text: &str) -> impl IntoElement {
         .child(SharedString::from(text.to_owned()))
 }
 
-fn field(theme: &Theme, input: &Entity<TextInput>) -> impl IntoElement {
-    let form = form_colors(theme.dark);
-    // TextField (settings/controls.tsx): 24 high, 5 round, 7 in.
-    div()
-        .h(px(24.))
-        .px(px(7.))
-        .flex()
-        .items_center()
-        .rounded(px(5.))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(input.clone()))
-}
-
 impl Render for BookmarkDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(&self.shell, &self.request.window_id, window, cx);
@@ -372,10 +357,10 @@ impl Render for BookmarkDialogView {
                             .child(editor_heading(folder, editing)),
                     )
                     .child(label(&theme, "Name"))
-                    .child(field(&theme, &self.name))
+                    .child(field_box(&theme, &self.name, None))
                     .when(!folder, |d| {
                         d.child(label(&theme, "URL"))
-                            .child(field(&theme, &self.url))
+                            .child(field_box(&theme, &self.url, None))
                     })
                     .when(!folder || !editing, |d| {
                         d.child(label(&theme, "Folder"))
@@ -483,7 +468,7 @@ impl Render for BookmarkDialogView {
                             .child(SharedString::from(heading)),
                     )
                     .child(label(&theme, if page { "Name" } else { "Folder name" }))
-                    .child(field(&theme, &self.name))
+                    .child(field_box(&theme, &self.name, None))
                     .child(label(&theme, "Folder"))
                     .child(self.tree(&theme, 176., cx))
                     .child(footer);

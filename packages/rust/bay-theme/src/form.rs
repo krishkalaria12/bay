@@ -1,6 +1,14 @@
 //! The colours of the app's forms and pages (components/settings/controls.tsx formColors): grouped rows, controls,
 //! fields and switches, in dark and light.
 
+/// A text field's box: 13-point text with room around it, in Settings, sheets and dialogs alike.
+pub const FIELD_HEIGHT: f32 = 30.;
+pub const FIELD_PADDING: f32 = 10.;
+pub const FIELD_RADIUS: f32 = 7.;
+/// A search field's box: a magnifier, then the text.
+pub const SEARCH_HEIGHT: f32 = 32.;
+pub const SEARCH_RADIUS: f32 = 9.;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormColors {
     pub group: &'static str,

@@ -237,12 +237,12 @@ pub fn style_search(field: &Entity<TextInput>, theme: &Theme, cx: &mut App) {
 pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
     let form = form_colors(theme.dark);
     div()
-        .h(px(28.))
-        .px(px(8.))
+        .h(px(bay_theme::form::SEARCH_HEIGHT))
+        .px(px(bay_theme::form::FIELD_PADDING))
         .flex()
         .items_center()
-        .gap(px(5.))
-        .rounded(px(8.))
+        .gap(px(6.))
+        .rounded(px(bay_theme::form::SEARCH_RADIUS))
         .bg(color(form.field))
         .border(px(1.))
         .border_color(color(form.field_border))

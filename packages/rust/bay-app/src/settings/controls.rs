@@ -2,7 +2,9 @@
 //! switch, and rows that change one of the store's settings.
 
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
+use bay_theme::form::{
+    FIELD_HEIGHT, FIELD_PADDING, FIELD_RADIUS, SEARCH_HEIGHT, SEARCH_RADIUS, form_colors,
+};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -651,7 +653,7 @@ pub fn button(
     }
 }
 
-/// A text field's box (TextField): 24 points tall, `width` wide or the row's.
+/// A text field's box, `width` wide or the row's.
 pub fn field_box(
     theme: &Theme,
     field: &Entity<bay_widgets::text_input::TextInput>,
@@ -663,11 +665,11 @@ pub fn field_box(
         .child(probe(format!("field-{:?}", field.entity_id())))
         .when_some(width, |d, w| d.w(px(w)).flex_none())
         .when(width.is_none(), |d| d.w_full())
-        .h(px(24.))
-        .px(px(7.))
+        .h(px(FIELD_HEIGHT))
+        .px(px(FIELD_PADDING))
         .flex()
         .items_center()
-        .rounded(px(5.))
+        .rounded(px(FIELD_RADIUS))
         .bg(color(form.field))
         .border(px(1.))
         .border_color(color(form.field_border))
@@ -693,12 +695,12 @@ pub fn search_field(
     div()
         .id(SharedString::from(id.clone()))
         .relative()
-        .h(px(28.))
-        .px(px(8.))
+        .h(px(SEARCH_HEIGHT))
+        .px(px(FIELD_PADDING))
         .flex()
         .items_center()
-        .gap(px(5.))
-        .rounded(px(8.))
+        .gap(px(6.))
+        .rounded(px(SEARCH_RADIUS))
         .bg(color(form.field))
         .border(px(1.))
         .border_color(color(form.field_border))

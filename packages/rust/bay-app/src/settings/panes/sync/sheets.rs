@@ -633,9 +633,11 @@ fn phone_sheet(
             .mt(px(14.))
             .child(
                 div()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(7.))
+                    .h(px(bay_theme::form::FIELD_HEIGHT))
+                    .px(px(bay_theme::form::FIELD_PADDING))
+                    .flex()
+                    .items_center()
+                    .rounded(px(bay_theme::form::FIELD_RADIUS))
                     .bg(color(form.field))
                     .border(px(1.))
                     .border_color(color(if error.is_some() {

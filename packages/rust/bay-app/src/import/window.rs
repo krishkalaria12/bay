@@ -771,9 +771,9 @@ impl ImportWindow {
                 .child(
                     div()
                         .w(px(280.))
-                        .h(px(24.))
-                        .px(px(7.))
-                        .rounded(px(5.))
+                        .h(px(bay_theme::form::FIELD_HEIGHT))
+                        .px(px(bay_theme::form::FIELD_PADDING))
+                        .rounded(px(bay_theme::form::FIELD_RADIUS))
                         .bg(color(form_colors(theme.dark).field))
                         .border(px(1.))
                         .border_color(color(form_colors(theme.dark).field_border))
