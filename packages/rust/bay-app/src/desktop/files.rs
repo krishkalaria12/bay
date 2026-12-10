@@ -474,11 +474,7 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
     let pin = row.pin_id.clone();
     let has_menu = row.relative.is_empty();
     let (is_folder, is_available) = (*folder, *available);
-    let symbol = match (folder, expanded) {
-        (true, true) => "folder.fill",
-        (true, false) => "folder",
-        _ => "doc",
-    };
+    let symbol = if *folder { "folder" } else { "doc" };
     div()
         .id(SharedString::from(row.key.clone()))
         .h(px(files::FILE_HEIGHT as f32))

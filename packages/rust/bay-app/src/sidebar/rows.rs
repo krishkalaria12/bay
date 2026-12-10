@@ -1107,15 +1107,11 @@ impl RowContext {
                 None => return div().into_any_element(),
             }
         };
-        // FolderBlock.tsx: its own icon, else a folder in the rows' ink, filled while closed.
+        // Its own icon, else the app's one folder in the rows' ink (the chevron shows the fold).
         let leading = match icon {
             Some(icon) => custom_icon(&icon, self.metrics.icon as f32, None, theme),
             None => custom_icon(
-                if collapsed {
-                    "symbol:folder.fill"
-                } else {
-                    "symbol:folder"
-                },
+                "symbol:folder",
                 self.metrics.icon as f32,
                 Some(color(&theme.text_tab)),
                 theme,
