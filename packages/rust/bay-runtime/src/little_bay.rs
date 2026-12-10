@@ -353,7 +353,7 @@ pub enum Routed {
 }
 
 /// Runs the commands Little Bay answers itself, and says where the others go: ⌘W closes it (or its field, on a
-/// page), ⌘L opens its field on the page's address, ⌘O moves the page into Bay.
+/// page), ⇧⌘W closes it, ⌘L opens its field on the page's address, ⌘O moves the page into Bay.
 pub fn route_command(b: &mut Browser, command: &str, window_id: &str) -> Routed {
     let tab = b
         .active_tab_id(window_id, None)
@@ -384,6 +384,8 @@ pub fn route_command(b: &mut Browser, command: &str, window_id: &str) -> Routed 
             open_in_main_window(b, window_id);
             Routed::Done
         }
+        // The window in front closes, never the main window behind it.
+        "closeWindow" => Routed::Here,
         _ if PAGE_COMMANDS.contains(&command) => Routed::Here,
         _ => Routed::Main(b.main_window_for(None)),
     }
@@ -507,6 +509,18 @@ mod tests {
         assert!(!b.windows.contains_key(&small));
         assert_eq!(b.tabs[&tab].window_id, main);
         assert_eq!(open_in_main_window(&mut b, &main), None);
+    }
+
+    #[test]
+    fn close_window_closes_the_little_bay_not_the_main_window() {
+        let mut b = browser();
+        let main = b.main_window_for(None).unwrap();
+        let small = open_new(&mut b);
+        assert_eq!(route_command(&mut b, "closeWindow", &small), Routed::Here);
+        assert_eq!(
+            route_command(&mut b, "nextTab", &small),
+            Routed::Main(Some(main))
+        );
     }
 
     #[test]
