@@ -98,12 +98,9 @@ fn tracked_text(
                 &[style.to_run(text.len())],
                 None,
             );
-            let mut runs = line.runs.clone();
-            for run in &mut runs {
-                for glyph in &mut run.glyphs {
-                    glyph.position.x += px(glyph.index as f32 * spacing);
-                }
-            }
+            let runs = bay_widgets::text_input::shifted_runs(&line.runs, |index| {
+                px(index as f32 * spacing)
+            });
             *line = Arc::new(gpui::LineLayout {
                 font_size: line.font_size,
                 width: line.width() + px(text.len().saturating_sub(1) as f32 * spacing),

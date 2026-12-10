@@ -1,6 +1,6 @@
 //! Shared Chromium-owned window renderer, independent of native window systems.
 use gpui::{DevicePixels, HostedFrame, HostedRenderer, PlatformAtlas, Scene, Size};
-use gpui_wgpu::WgpuOffscreenRenderer;
+use gpui_renderer_wgpu::WgpuOffscreenRenderer;
 use std::sync::Arc;
 
 /// The production transparent-overlay renderer used by `gpui::HostedWindow`.

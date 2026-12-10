@@ -1,14 +1,15 @@
 //! Profiling utilities for task, frame, and thread performance tracking.
 
+use gpui_scheduler::{Instant, SpawnTime};
+use gpui_util::collections::FxHashMap;
 #[cfg(feature = "profiler")]
 use hdrhistogram::Histogram;
 use itertools::Itertools;
-use scheduler::{Instant, SpawnTime};
 #[cfg(feature = "profiler")]
 use smallvec::SmallVec;
 use std::{
     cell::LazyCell,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc,
@@ -340,14 +341,14 @@ pub struct ThreadTimingsDelta {
 #[doc(hidden)]
 pub struct ProfilingCollector {
     startup_time: Instant,
-    cursors: HashMap<ThreadId, u64>,
+    cursors: FxHashMap<ThreadId, u64>,
 }
 
 impl ProfilingCollector {
     pub fn new(startup_time: Instant) -> Self {
         Self {
             startup_time,
-            cursors: HashMap::default(),
+            cursors: FxHashMap::default(),
         }
     }
 
@@ -1598,11 +1599,12 @@ impl Drop for WindowProfiler {
 
 // Allow 16MiB of frame event entries.
 #[cfg(feature = "profiler")]
-const MAX_FRAME_TIMINGS: usize = (16 * 1024 * 1024) / core::mem::size_of::<FrameEvent>();
+const MAX_FRAME_TIMINGS: usize =
+    (16 * 1024 * 1024) / core::mem::size_of::<(ThreadId, FrameEvent)>();
 
 #[cfg(feature = "profiler")]
 struct FrameTimings {
-    timings: VecDeque<FrameEvent>,
+    timings: VecDeque<(ThreadId, FrameEvent)>,
     total_pushed: u64,
 }
 
@@ -1626,7 +1628,9 @@ pub fn record_frame_event(event: FrameEvent) {
     if frames.timings.len() >= MAX_FRAME_TIMINGS {
         frames.timings.pop_front();
     }
-    frames.timings.push_back(event);
+    frames
+        .timings
+        .push_back((std::thread::current().id(), event));
     frames.total_pushed += 1;
 }
 
@@ -1635,6 +1639,7 @@ pub fn record_frame_event(event: FrameEvent) {
 #[cfg(feature = "profiler")]
 pub struct FrameTimingCollector {
     cursor: u64,
+    thread: Option<ThreadId>,
 }
 
 #[cfg(feature = "profiler")]
@@ -1650,6 +1655,17 @@ impl FrameTimingCollector {
     pub fn new() -> Self {
         Self {
             cursor: FRAME_TIMINGS.lock().total_pushed,
+            thread: None,
+        }
+    }
+
+    /// Restrict collection to the benchmark foreground thread. Window IDs alone
+    /// cannot distinguish windows belonging to different app contexts.
+    #[cfg(feature = "bench-support")]
+    pub(crate) fn for_current_thread() -> Self {
+        Self {
+            thread: Some(std::thread::current().id()),
+            ..Self::new()
         }
     }
 
@@ -1665,7 +1681,9 @@ impl FrameTimingCollector {
             .timings
             .iter()
             .skip(skip.min(frames.timings.len()))
-            .copied()
+            .filter_map(|(thread, event)| {
+                self.thread.is_none_or(|id| id == *thread).then_some(*event)
+            })
             .collect();
         self.cursor = frames.total_pushed;
         unseen

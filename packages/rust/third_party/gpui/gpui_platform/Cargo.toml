@@ -1,49 +1,118 @@
+# Bay's fork of the published crate; see ../README.md.
+
 [package]
-name = "gpui_platform"
-version = "0.1.0"
 edition = "2024"
+name = "gpui_platform"
+version = "0.3.0"
+build = false
 publish = false
+autolib = false
+description = "Selects the GPUI platform backend for the current target"
+readme = false
 license = "Apache-2.0"
+repository = "https://github.com/zed-industries/gpui"
+resolver = "2"
+
+[features]
+bench-support = [
+    "gpui/bench-support",
+    "gpui_platform_macos/bench-support",
+    "gpui_renderer_wgpu/bench-support",
+    "font-kit",
+]
+default = ["multithreaded"]
+font-kit = ["gpui_platform_macos/font-kit"]
+inspector = ["gpui/inspector"]
+multithreaded = ["gpui_platform_web/multithreaded"]
+runtime_shaders = [
+    "gpui_platform_macos/runtime_shaders",
+    "gpui_platform_ios/runtime_shaders",
+]
+screen-capture = [
+    "gpui/screen-capture",
+    "gpui_platform_macos/screen-capture",
+    "gpui_platform_windows/screen-capture",
+    "gpui_platform_linux/screen-capture",
+]
+test-support = [
+    "gpui/test-support",
+    "gpui_platform_macos/test-support",
+    "gpui_platform_windows/test-support",
+    "gpui_renderer_wgpu/test-support",
+]
+wayland = ["gpui_platform_linux/wayland"]
+x11 = ["gpui_platform_linux/x11"]
 
 [lib]
+name = "gpui_platform"
 path = "src/gpui_platform.rs"
 doctest = false
 
-[features]
-default = ["multithreaded"]
-# Threads in the browser: needs a nightly toolchain and a cross-origin-isolated
-# page. Off, gpui_web builds on stable.
-multithreaded = ["gpui_web/multithreaded"]
-font-kit = ["gpui_macos/font-kit"]
-inspector = ["gpui/inspector"]
-screen-capture = ["gpui/screen-capture", "gpui_macos/screen-capture", "gpui_windows/screen-capture", "gpui_linux/screen-capture"]
-runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
-wayland = ["gpui_linux/wayland"]
-x11 = ["gpui_linux/x11"]
+[dependencies.anyhow]
+version = "1.0.86"
 
-[dependencies]
-anyhow = "1.0.86"
-gpui = { path = "../gpui", default-features = false }
+[dependencies.gpui]
+version = "=0.3.0"
+default-features = false
+package = "gpui"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-gpui_macos = { path = "../gpui_macos", default-features = false }
+[target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies.gpui_platform_linux]
+version = "=0.3.0"
+default-features = false
+package = "gpui_platform_linux"
 
-[target.'cfg(target_os = "ios")'.dependencies]
-gpui_ios = { git = "https://github.com/zed-industries/zed", rev = "a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281" }
+[target.'cfg(target_family = "wasm")'.dependencies.console_error_panic_hook]
+version = "0.1.7"
 
-[target.'cfg(target_os = "windows")'.dependencies]
-gpui_windows = { path = "../gpui_windows", default-features = false }
-gpui = { path = "../gpui", default-features = false, features = ["windows-manifest"] }
+[target.'cfg(target_family = "wasm")'.dependencies.gpui_platform_web]
+version = "=0.3.0"
+default-features = false
+package = "gpui_platform_web"
 
-[target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies]
-gpui_linux = { path = "../gpui_linux", default-features = false }
+[target.'cfg(target_os = "ios")'.dependencies.gpui_platform_ios]
+version = "=0.3.0"
+package = "gpui_platform_ios"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281", optional = true }
+[target.'cfg(target_os = "linux")'.dependencies.gpui_renderer_wgpu]
+version = "=0.3.0"
+optional = true
+package = "gpui_renderer_wgpu"
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-gpui_web = { git = "https://github.com/zed-industries/zed", rev = "a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281", default-features = false }
-console_error_panic_hook = "0.1.7"
+[target.'cfg(target_os = "macos")'.dependencies.gpui_platform_macos]
+version = "=0.3.0"
+default-features = false
+package = "gpui_platform_macos"
+
+[target.'cfg(target_os = "windows")'.dependencies.gpui]
+version = "=0.3.0"
+features = ["windows-manifest"]
+default-features = false
+package = "gpui"
+
+[target.'cfg(target_os = "windows")'.dependencies.gpui_platform_windows]
+version = "=0.3.0"
+package = "gpui_platform_windows"
 
 [lints.cargo]
-missing_lints_inheritance = "allow"
+unused_dependencies = "allow"
+
+[lints.clippy]
+dbg_macro = "deny"
+declare_interior_mutable_const = "deny"
+disallowed_methods = "deny"
+large_enum_variant = "allow"
+let_underscore_future = "allow"
+nonminimal_bool = "allow"
+redundant_clone = "deny"
+single_range_in_vec_init = "allow"
+todo = "deny"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[lints.clippy.style]
+level = "allow"
+priority = -1
+
+[lints.rust.unexpected_cfgs]
+level = "allow"
+priority = 0

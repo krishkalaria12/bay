@@ -12,8 +12,9 @@
 //! preceding each boundary into a [`FrameSnapshot`]. The sealer does not infer
 //! boundaries from elapsed time or from incidental event kinds such as draws.
 
+use gpui_util::collections::FxHashMap;
 use std::cell::{RefCell, UnsafeCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 use std::sync::{
     Arc, OnceLock,
@@ -21,8 +22,8 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
-use scheduler::Instant;
 
 use super::{ActionTiming, FrameTiming, PresentTiming, TaskTiming, ViewTiming};
 use crate::{App, WindowId, WindowVisibility};
@@ -476,7 +477,7 @@ struct ForegroundJournalWriter {
     foreground_runnables: ForegroundRunnableCounter,
     publisher: JournalPublisher,
     turn_depth: usize,
-    windows: HashMap<WindowId, WindowFrameState>,
+    windows: FxHashMap<WindowId, WindowFrameState>,
     power: PowerState,
     power_changed_at: Option<Instant>,
     read_suspended_time: fn() -> Option<Duration>,
@@ -491,7 +492,7 @@ impl ForegroundJournalWriter {
             foreground_runnables,
             publisher,
             turn_depth: 0,
-            windows: HashMap::new(),
+            windows: FxHashMap::default(),
             power: PowerState::Awake,
             power_changed_at: None,
             read_suspended_time: system_suspended_time,

@@ -24,6 +24,8 @@ pub use window::{ImportWindow, spinner};
 struct Imports {
     shell: Option<Entity<Shell>>,
     window: Option<WindowHandle<ImportWindow>>,
+    /// GPUI is opening the window: another ask waits for that one.
+    opening: bool,
 }
 
 impl Global for Imports {}
@@ -157,6 +159,9 @@ fn open_now(browser: Option<String>, cx: &mut App) {
             return;
         }
     }
+    if cx.default_global::<Imports>().opening {
+        return;
+    }
     let bounds = Bounds::centered(None, size(px(640.), px(600.)), cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -169,7 +174,7 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         focus: may_focus(),
         ..WindowOptions::default()
     };
-    let handle = crate::platform::open_auxiliary_window(
+    let opening = crate::platform::open_auxiliary_window(
         cx,
         crate::platform::AuxiliaryWindowKind::Import,
         options,
@@ -177,9 +182,17 @@ fn open_now(browser: Option<String>, cx: &mut App) {
             let flow = cx.new(|cx| flow::ImportFlow::new(shell, browser, cx));
             cx.new(|cx| ImportWindow::new(flow, window, cx))
         },
-    )
-    .ok();
-    cx.default_global::<Imports>().window = handle;
+    );
+    cx.default_global::<Imports>().opening = true;
+    cx.spawn(async move |cx| {
+        let handle = opening.await.ok();
+        cx.update(|cx| {
+            let imports = cx.default_global::<Imports>();
+            imports.opening = false;
+            imports.window = handle;
+        });
+    })
+    .detach();
 }
 
 /// The window closed: the next Import opens a new one.

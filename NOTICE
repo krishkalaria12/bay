@@ -33,8 +33,8 @@ Bay builds on and ships third-party software under its own licenses, including:
 - Caveat (SIL Open Font License 1.1), the welcome's handwritten notes
 - Lucide Icons (ISC, with inherited Feather icons under MIT), bundled Windows/Linux GPUI symbols;
   license and source details in packages/rust/bay-widgets/assets/LICENSE.lucide and assets/README.md
-- GPUI (Apache-2.0, Copyright Zed Industries, https://github.com/zed-industries/zed), the desktop app's UI framework,
-  vendored in packages/rust/third_party/gpui at Zed a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281 with changes from Ardia
-  (Apache-2.0, Copyright 2026 Mantra Patel, https://github.com/ardia-browser/ardia): native views under GPUI's drawing,
-  hosting in another app's windows and run loop, Liquid Glass and system materials, gestures and frame timing
-  (packages/rust/third_party/gpui/bay-base.patch). Bay's own changes to it follow under Apache-2.0
+- GPUI (Apache-2.0, Copyright Zed Industries, https://github.com/zed-industries/gpui), the desktop app's UI framework,
+  version 0.3.0 from crates.io; the crates Bay changes are forked in packages/rust/third_party/gpui (see its README.md)
+  with changes from Ardia (Apache-2.0, Copyright 2026 Mantra Patel, https://github.com/ardia-browser/ardia): native
+  views under GPUI's drawing, hosting in another app's windows and run loop, Liquid Glass and system materials,
+  gestures and frame timing. Bay's own changes to it follow under Apache-2.0

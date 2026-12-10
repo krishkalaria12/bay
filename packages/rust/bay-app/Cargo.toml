@@ -44,7 +44,7 @@ bay-widgets = { path = "../bay-widgets" }
 raw-window-handle = "0.6"
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 gpui.workspace = true
-gpui_wgpu = { path = "../third_party/gpui/gpui_wgpu" }
+gpui_renderer_wgpu.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 
 # Select each backend's real dependencies now; app startup remains macOS-only until native
@@ -56,7 +56,7 @@ gpui_platform = { workspace = true, features = ["font-kit"] }
 gpui_platform.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_linux = { path = "../third_party/gpui/gpui_linux" }
+gpui_platform_linux.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
 
 [features]

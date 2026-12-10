@@ -154,8 +154,8 @@ pub(crate) fn open_auxiliary_window<V: 'static + gpui::Render>(
     cx: &mut gpui::App,
     kind: AuxiliaryWindowKind,
     options: gpui::WindowOptions,
-    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V>,
-) -> gpui::Result<gpui::WindowHandle<V>> {
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V> + 'static,
+) -> gpui::Task<gpui::Result<gpui::WindowHandle<V>>> {
     #[cfg(target_os = "macos")]
     {
         let _ = kind;
@@ -163,7 +163,7 @@ pub(crate) fn open_auxiliary_window<V: 'static + gpui::Render>(
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        chromium::open_auxiliary_window(cx, kind, options, build)
+        gpui::Task::ready(chromium::open_auxiliary_window(cx, kind, options, build))
     }
 }
 

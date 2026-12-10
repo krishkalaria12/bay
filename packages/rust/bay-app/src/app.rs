@@ -393,6 +393,8 @@ pub struct Shell {
     /// When the harness last answered: it's polled quickly for a while after.
     harness_at: Option<std::time::Instant>,
     open: HashMap<String, Open>,
+    /// Windows GPUI is still opening, with what changed for them meanwhile.
+    opening: HashMap<String, Late>,
     live: HashMap<String, Live>,
     tokens: HashMap<u64, String>,
     next_token: u64,
@@ -424,6 +426,8 @@ pub struct Shell {
     pub clear_data_request: Option<String>,
     /// The Settings window, while it's open.
     pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
+    /// GPUI is opening the Settings window: another ask waits for that one.
+    pub settings_opening: bool,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
@@ -465,6 +469,7 @@ impl Shell {
                 .map(bay_dev::Harness::new),
             harness_at: None,
             open: HashMap::new(),
+            opening: HashMap::new(),
             live: HashMap::new(),
             tokens: HashMap::new(),
             next_token: 1,
@@ -483,6 +488,7 @@ impl Shell {
             bookmark_dialog: None,
             clear_data_request: None,
             settings_window: None,
+            settings_opening: false,
             settings_request: None,
             appearance: String::new(),
             lights: Default::default(),
@@ -1181,6 +1187,8 @@ impl Shell {
                         open.chrome.set_title(&title);
                     } else if let Some(at) = pending(&id, &mut opens) {
                         opens[at].spec.title = title;
+                    } else if let Some(late) = self.opening.get_mut(&id) {
+                        late.title = Some(title);
                     }
                 }
                 WindowOp::Profile {
@@ -1192,6 +1200,8 @@ impl Shell {
                         open.chrome.set_profile(&profile, &neighbours);
                     } else if let Some(at) = pending(&id, &mut opens) {
                         opens[at].profile = Some((profile, neighbours));
+                    } else if let Some(late) = self.opening.get_mut(&id) {
+                        late.profile = Some((profile, neighbours));
                     }
                 }
                 WindowOp::Focus { id } => {
@@ -1199,6 +1209,8 @@ impl Shell {
                         open.chrome.focus();
                     } else if let Some(at) = pending(&id, &mut opens) {
                         opens[at].spec.focus = true;
+                    } else if let Some(late) = self.opening.get_mut(&id) {
+                        late.focus = true;
                     }
                 }
             }
@@ -2671,6 +2683,14 @@ fn log_unhandled(effect: &bay_state::store::Effect) {
     eprintln!("bay: not handled yet: {effect:?}");
 }
 
+/// What changed for a window while GPUI opened it, applied once it has.
+#[derive(Default)]
+struct Late {
+    title: Option<String>,
+    profile: Option<(String, Vec<String>)>,
+    focus: bool,
+}
+
 /// A window to open once the shell's update is over, with the profiles to show in it.
 struct Pending {
     spec: WindowSpec,
@@ -2695,8 +2715,8 @@ fn failed_window(
     });
 }
 
-/// Opens the window outside the shell's update (GPUI draws its first frame, which reads the shell), then hands it to the
-/// shell, which makes its pages.
+/// Opens the window outside the shell's update (GPUI draws its first frame, which reads the shell); [`opened`] hands it
+/// to the shell, which makes its pages.
 fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let Pending {
         spec,
@@ -2739,9 +2759,39 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let options = host::window_options(&chrome);
     let id = spec.id.clone();
     let view_shell = shell.clone();
-    let handle = host::open_window(cx, &chrome, options, |window, cx| {
+    let opening = host::open_window(cx, &chrome, options, move |window, cx| {
         cx.new(|cx| BrowserWindow::new(view_shell, id, window, cx))
     });
+    shell.update(cx, |shell, _| {
+        shell.opening.insert(spec.id.clone(), Late::default())
+    });
+    let shell = shell.clone();
+    cx.spawn(async move |cx| {
+        let handle = opening.await;
+        cx.update(|cx| opened(&shell, spec, private_moves, chrome, handle, cx));
+    })
+    .detach();
+}
+
+/// Shows a window GPUI has opened (or gives it up), and hands it to the shell.
+fn opened(
+    shell: &Entity<Shell>,
+    mut spec: WindowSpec,
+    private_moves: Vec<host::adoption::PrivateMove>,
+    chrome: ChromeWindow,
+    handle: gpui::Result<gpui::WindowHandle<BrowserWindow>>,
+    cx: &mut App,
+) {
+    let late = shell
+        .update(cx, |shell, _| shell.opening.remove(&spec.id))
+        .unwrap_or_default();
+    if let Some(title) = &late.title {
+        chrome.set_title(title);
+    }
+    if let Some((profile, neighbours)) = &late.profile {
+        chrome.set_profile(profile, neighbours);
+    }
+    spec.focus |= late.focus;
     let handle = match handle {
         Ok(handle) => handle,
         Err(error) => {

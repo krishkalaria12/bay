@@ -90,7 +90,20 @@ pub struct EngineSheet {
 
 /// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
 pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
+    open_then(shell, pane, space_id, cx, |_, _, _| {});
+}
+
+/// Opens Settings as [`open`] does, then runs `then` in it once GPUI has opened it.
+fn open_then(
+    shell: &Entity<Shell>,
+    pane: Option<&str>,
+    space_id: Option<&str>,
+    cx: &mut App,
+    then: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
+) {
     let existing = shell.read(cx).settings_window;
+    // A Settings window that has closed meanwhile leaves `then` for the new one.
+    let mut then = Some(then);
     if let Some(handle) = existing
         && handle
             .update(cx, |view, window, cx| {
@@ -103,9 +116,15 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
                 }
                 window.activate_window();
                 cx.notify();
+                if let Some(then) = then.take() {
+                    then(view, window, cx);
+                }
             })
             .is_ok()
     {
+        return;
+    }
+    if shell.read(cx).settings_opening {
         return;
     }
     // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
@@ -125,7 +144,7 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
         pane.map(str::to_owned),
         space_id.map(str::to_owned),
     );
-    let handle: Option<WindowHandle<SettingsWindow>> = crate::platform::open_auxiliary_window(
+    let opening = crate::platform::open_auxiliary_window(
         cx,
         crate::platform::AuxiliaryWindowKind::Settings,
         options,
@@ -138,20 +157,34 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
                 view
             })
         },
-    )
-    .ok();
-    shell.update(cx, |shell, _| shell.settings_window = handle);
+    );
+    shell.update(cx, |shell, _| shell.settings_opening = true);
+    let shell = shell.clone();
+    cx.spawn(async move |cx| {
+        let handle: Option<WindowHandle<SettingsWindow>> = opening.await.ok();
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.settings_opening = false;
+                shell.settings_window = handle;
+            });
+            if let (Some(handle), Some(then)) = (handle, then) {
+                let _ = handle.update(cx, then);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Settings › Live Folders with a service's Connect sheet open (the dev harness's way in).
 pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
-    open(shell, Some("liveFolders"), None, cx);
-    if let Some(handle) = shell.read(cx).settings_window {
-        let source = source.to_owned();
-        let _ = handle.update(cx, |view, window, cx| {
-            panes::open_live_sheet(view, &source, window, cx)
-        });
-    }
+    let source = source.to_owned();
+    open_then(
+        shell,
+        Some("liveFolders"),
+        None,
+        cx,
+        move |view, window, cx| panes::open_live_sheet(view, &source, window, cx),
+    );
 }
 
 /// The development harness reads pane identity and readiness without exposing any field values.
@@ -194,25 +227,20 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
     if let Some(kind @ ("dnsCustom" | "dnsNextdns")) =
         request.get("sheet").and_then(serde_json::Value::as_str)
     {
-        open(shell, Some("privacy"), None, cx);
-        if let Some(handle) = shell.read(cx).settings_window {
-            let _ = handle.update(cx, |view, window, cx| {
-                // The pane's data settles first: a pane drawn for the first time forgets any sheet set before.
-                view.data.follow("privacy");
-                panes::open_dns_sheet(view, kind == "dnsNextdns", String::new(), window, cx);
-            });
-        }
+        let nextdns = kind == "dnsNextdns";
+        open_then(shell, Some("privacy"), None, cx, move |view, window, cx| {
+            // The pane's data settles first: a pane drawn for the first time forgets any sheet set before.
+            view.data.follow("privacy");
+            panes::open_dns_sheet(view, nextdns, String::new(), window, cx);
+        });
         return;
     }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
-        open(shell, Some("privacy"), None, cx);
-        if let Some(handle) = shell.read(cx).settings_window {
-            let _ = handle.update(cx, |view, _, cx| {
-                view.data.follow("privacy");
-                view.data.sheet = Some(panes::data::Sheet::WhatsSent);
-                cx.notify();
-            });
-        }
+        open_then(shell, Some("privacy"), None, cx, |view, _, cx| {
+            view.data.follow("privacy");
+            view.data.sheet = Some(panes::data::Sheet::WhatsSent);
+            cx.notify();
+        });
         return;
     }
     let entry = request
@@ -224,10 +252,9 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
                 .find(|entry| entry.id == id)
         });
     let Some(entry) = entry else { return };
-    open(shell, Some(&entry.pane), None, cx);
-    if let Some(handle) = shell.read(cx).settings_window {
-        let _ = handle.update(cx, |view, _, cx| view.go_setting(entry, cx));
-    }
+    open_then(shell, Some(&entry.pane), None, cx, |view, _, cx| {
+        view.go_setting(entry, cx)
+    });
 }
 
 impl SettingsWindow {

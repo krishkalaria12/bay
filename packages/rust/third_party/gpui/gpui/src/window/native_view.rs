@@ -6,7 +6,7 @@ use crate::{
     ScaledPixels, Style, Styled, Window, div, px, scene::PaintTransform,
 };
 use anyhow::{Context as _, Result};
-use collections::HashSet;
+use gpui_util::collections::FxHashSet;
 use std::{
     any::{Any, TypeId},
     cell::{Cell, RefCell},
@@ -50,9 +50,17 @@ impl NativeViewId {
 /// with [`InteractiveElement::on_pinch`], and not the elements behind it.
 ///
 /// Mouse input over the view goes to the view, and to nothing behind it,
-/// wherever no element painted after the view takes mouse input. An element
-/// that is only drawn over the view covers it without taking its mouse input. The window's own content is still told of a mouse press
-/// there, as a press outside every element. An element behind the view hears
+/// wherever the view would be hovered as an element: wherever no element
+/// painted after it blocks the mouse, as one that calls
+/// [`occlude`](InteractiveElement::occlude) or
+/// [`block_mouse_except_scroll`](InteractiveElement::block_mouse_except_scroll)
+/// does. An element over the view that doesn't block the mouse is told of a
+/// mouse press there before the view is, and keeps the press, and the drag and
+/// release that follow it, by stopping its propagation or preventing its
+/// default. Otherwise it shares the press with the view, as it would with an
+/// element behind it. It hears no mouse moves or scrolling over the view. The
+/// window's own content is still told of a mouse press on the view, as a press
+/// outside every element behind it. An element behind the view hears
 /// no mouse moves while the pointer is over it, so follow a drag that can cross
 /// the view with `on_drag_move`, or with an element in front of the view.
 ///
@@ -92,7 +100,7 @@ pub(crate) struct NativeViewState {
     /// The hitbox of the element that holds the shown occurrence, which a
     /// position in a rounded corner sees through along with the view.
     holder_hitbox: Cell<Option<HitboxId>>,
-    reserved_actions: RefCell<HashSet<TypeId>>,
+    reserved_actions: RefCell<FxHashSet<TypeId>>,
     _attachment: Box<dyn Any>,
 }
 

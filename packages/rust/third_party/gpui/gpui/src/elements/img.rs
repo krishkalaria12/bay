@@ -5,15 +5,19 @@ use crate::{
     SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
     decode_webp_image, px,
 };
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 
-use futures::Future;
+use futures::{AsyncReadExt as _, Future};
+use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
+use http_client::{
+    AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request,
+    http::header::CONTENT_LENGTH,
+};
 use image::{ImageError, ImageFormat};
-use scheduler::Instant;
 use std::{
     fs,
-    io::{self},
+    io::{self, Read as _},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     str::FromStr,
@@ -26,6 +30,17 @@ use super::{Stateful, StatefulInteractiveElement};
 
 /// The delay before showing the loading state.
 pub const LOADING_DELAY: Duration = Duration::from_millis(200);
+
+const MAX_REMOTE_IMAGE_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB
+
+/// Covers the whole request, from sending it to reading the last byte of the body.
+/// The app's `HttpClient` enforces it.
+const REMOTE_IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
+
+const MAX_LOCAL_IMAGE_BYTES: u64 = 128 * 1024 * 1024; // 128 MiB
+
+/// The error only keeps the first line of a failure response body.
+const MAX_ERROR_BODY_BYTES: u64 = 1024; // 1 KiB
 
 /// A type alias to the resource loader that the `img()` element uses.
 ///
@@ -608,28 +623,9 @@ impl Asset for ImageAssetLoader {
         let asset_source = cx.asset_source().clone();
         async move {
             let bytes = match source.clone() {
-                Resource::Path(uri) => fs::read(uri.as_ref())?,
+                Resource::Path(path) => read_local_image(&path, MAX_LOCAL_IMAGE_BYTES)?,
                 Resource::Uri(uri) => {
-                    use anyhow::Context as _;
-                    use futures::AsyncReadExt as _;
-
-                    let mut response = client
-                        .get(uri.as_ref(), ().into(), true)
-                        .await
-                        .with_context(|| format!("loading image asset from {uri:?}"))?;
-                    let mut body = Vec::new();
-                    response.body_mut().read_to_end(&mut body).await?;
-                    if !response.status().is_success() {
-                        let mut body = String::from_utf8_lossy(&body).into_owned();
-                        let first_line = body.lines().next().unwrap_or("").trim_end();
-                        body.truncate(first_line.len());
-                        return Err(ImageCacheError::BadStatus {
-                            uri,
-                            status: response.status(),
-                            body,
-                        });
-                    }
-                    body
+                    fetch_remote_image(client, &uri, MAX_REMOTE_IMAGE_BYTES).await?
                 }
                 Resource::Embedded(path) => {
                     let data = asset_source.load(&path).ok().flatten();
@@ -658,6 +654,109 @@ impl Asset for ImageAssetLoader {
             }
         }
     }
+}
+
+fn read_local_image(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ImageCacheError> {
+    let too_large = || {
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "image file {} exceeds the limit of {max_bytes} bytes",
+                path.display()
+            ),
+        )
+    };
+
+    // Opening a named pipe can block forever, so check the file type first.
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("image path {} is not a regular file", path.display()),
+        )
+        .into());
+    }
+    if metadata.len() > max_bytes {
+        return Err(too_large().into());
+    }
+
+    // The file can grow after the metadata check, so cap the read too.
+    let file = fs::File::open(path)?;
+    let bytes = read_at_most(file, max_bytes, metadata.len() as usize)?.ok_or_else(too_large)?;
+    Ok(bytes)
+}
+
+/// Returns `None` if `reader` holds more than `max_bytes`. Reads at most one byte past the limit.
+fn read_at_most(
+    reader: impl io::Read,
+    max_bytes: u64,
+    capacity: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::with_capacity(capacity);
+    reader.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max_bytes).then_some(bytes))
+}
+
+async fn fetch_remote_image(
+    client: Arc<dyn HttpClient>,
+    uri: &SharedUri,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ImageCacheError> {
+    use anyhow::Context as _;
+
+    let too_large = || {
+        ImageCacheError::from(anyhow!(
+            "image at {uri} exceeds the limit of {max_bytes} bytes"
+        ))
+    };
+
+    let request = Request::get(uri.as_ref())
+        .follow_redirects(RedirectPolicy::FollowAll)
+        .timeout(REMOTE_IMAGE_TIMEOUT)
+        .body(AsyncBody::default())
+        .with_context(|| format!("building image request for {uri:?}"))?;
+    let mut response = client
+        .send(request)
+        .await
+        .with_context(|| format!("loading image asset from {uri:?}"))?;
+
+    if !response.status().is_success() {
+        let mut body = Vec::new();
+        response
+            .body_mut()
+            .take(MAX_ERROR_BODY_BYTES)
+            .read_to_end(&mut body)
+            .await?;
+        let mut body = String::from_utf8_lossy(&body).into_owned();
+        let first_line = body.lines().next().unwrap_or("").trim_end();
+        body.truncate(first_line.len());
+        return Err(ImageCacheError::BadStatus {
+            uri: uri.clone(),
+            status: response.status(),
+            body,
+        });
+    }
+
+    // The header can be missing or wrong, so the capped read below still enforces the limit.
+    let content_length = response
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if content_length.is_some_and(|length| length > max_bytes) {
+        return Err(too_large());
+    }
+
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .take(max_bytes + 1)
+        .read_to_end(&mut body)
+        .await?;
+    if body.len() as u64 > max_bytes {
+        return Err(too_large());
+    }
+    Ok(body)
 }
 
 /// An error that can occur when interacting with the image cache.

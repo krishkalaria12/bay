@@ -1,4 +1,4 @@
-//! A text field with IME support, taken from GPUI's own example (third_party/gpui/gpui/examples/input.rs,
+//! A text field with IME support, taken from GPUI's own example (gpui's examples/input.rs,
 //! Apache-2.0): marked text (IME), selection, the clipboard and the usual editing keys. It can be multi-line (a
 //! TextInput with `multiline`: wrapped rows, ↩ for a new line, ⌘↩ submits) or masked (`secureTextEntry`: bullets,
 //! no copying).
@@ -7,6 +7,8 @@ use std::ops::Range;
 
 mod display;
 mod element;
+
+pub use element::shifted_runs;
 
 use gpui::{
     App, Bounds, Context, CursorStyle, EntityInputHandler, FocusHandle, Focusable, KeyBinding,

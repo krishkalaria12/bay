@@ -333,13 +333,9 @@ fn track_line(line: &mut gpui::ShapedLine, tracking: f32) {
         .grapheme_indices(true)
         .map(|(index, _)| index)
         .collect();
-    let mut runs = line.runs.clone();
-    for run in &mut runs {
-        for glyph in &mut run.glyphs {
-            glyph.position.x +=
-                px(tracking * starts.partition_point(|index| *index < glyph.index) as f32);
-        }
-    }
+    let runs = shifted_runs(&line.runs, |index| {
+        px(tracking * starts.partition_point(|start| *start < index) as f32)
+    });
     let layout = gpui::LineLayout {
         font_size: line.font_size,
         width: line.width + px(tracking * starts.len() as f32),
@@ -350,6 +346,28 @@ fn track_line(line: &mut gpui::ShapedLine, tracking: f32) {
     };
     let destination: &mut std::sync::Arc<gpui::LineLayout> = line;
     *destination = std::sync::Arc::new(layout);
+}
+
+/// The runs with each glyph moved right by `offset` of its byte index, for spacing out a
+/// shaped line by hand.
+pub fn shifted_runs(
+    runs: &[gpui::ShapedRun],
+    offset: impl Fn(usize) -> gpui::Pixels,
+) -> Vec<gpui::ShapedRun> {
+    runs.iter()
+        .map(|run| gpui::ShapedRun {
+            font_id: run.font_id,
+            glyphs: run
+                .glyphs
+                .iter()
+                .map(|glyph| {
+                    let mut glyph = glyph.clone();
+                    glyph.position.x += offset(glyph.index);
+                    glyph
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -372,7 +390,8 @@ mod tests {
                         index,
                         is_emoji: false,
                     })
-                    .into(),
+                    .into_iter()
+                    .collect(),
             }],
             ..Default::default()
         });

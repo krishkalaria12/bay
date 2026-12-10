@@ -52,13 +52,9 @@ impl Element for TrackedLabel {
             &[style.to_run(self.text.len())],
             None,
         );
-        let mut runs = line.runs.clone();
-        for run in &mut runs {
-            for glyph in &mut run.glyphs {
-                glyph.position.x +=
-                    px(self.spacing * self.text[..glyph.index].chars().count() as f32);
-            }
-        }
+        let runs = bay_widgets::text_input::shifted_runs(&line.runs, |index| {
+            px(self.spacing * self.text[..index].chars().count() as f32)
+        });
         let layout = gpui::LineLayout {
             font_size: line.font_size,
             width: (line.width + px(self.spacing * self.text.chars().count() as f32)).max(px(0.)),

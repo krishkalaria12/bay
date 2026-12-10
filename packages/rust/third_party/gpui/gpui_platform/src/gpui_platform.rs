@@ -4,7 +4,7 @@
 pub use gpui::Platform;
 
 #[cfg(target_family = "wasm")]
-pub use gpui_web::WebBackendPreference;
+pub use gpui_platform_web::WebBackendPreference;
 
 use std::rc::Rc;
 
@@ -22,11 +22,11 @@ pub fn headless() -> gpui::Application {
 }
 
 #[cfg(target_os = "macos")]
-pub use gpui_macos::hosted_window as macos_hosted_window;
+pub use gpui_platform_macos::hosted_window as macos_hosted_window;
 
 #[cfg(target_os = "macos")]
 pub fn attached_macos_application() -> gpui::Application {
-    gpui::Application::with_platform(gpui_macos::MacPlatform::new_attached())
+    gpui::Application::with_platform(gpui_platform_macos::MacPlatform::new_attached())
 }
 
 /// Creates GPUI dispatch inside the host's existing Windows message pump.
@@ -37,7 +37,7 @@ pub fn attached_macos_application() -> gpui::Application {
 #[cfg(target_os = "windows")]
 pub fn attached_windows_application() -> anyhow::Result<gpui::Application> {
     Ok(gpui::Application::with_platform(Rc::new(
-        gpui_windows::WindowsPlatform::new_attached()?,
+        gpui_platform_windows::WindowsPlatform::new_attached()?,
     )))
 }
 
@@ -51,8 +51,8 @@ pub fn attached_windows_application() -> anyhow::Result<gpui::Application> {
     any(target_os = "linux", target_os = "freebsd"),
     not(target_env = "ohos")
 ))]
-pub fn attached_linux_driver() -> anyhow::Result<gpui_linux::LinuxHostDriver> {
-    gpui_linux::LinuxHostDriver::new()
+pub fn attached_linux_driver() -> anyhow::Result<gpui_platform_linux::LinuxHostDriver> {
+    gpui_platform_linux::LinuxHostDriver::new()
 }
 
 /// Returns a Linux app that may switch among `allowed_modes`.
@@ -65,12 +65,12 @@ pub fn attached_linux_driver() -> anyhow::Result<gpui_linux::LinuxHostDriver> {
     not(target_env = "ohos")
 ))]
 pub fn linux(allowed_modes: gpui::WindowingModes) -> gpui::Application {
-    gpui::Application::with_platform(gpui_linux::linux_platform(allowed_modes))
+    gpui::Application::with_platform(gpui_platform_linux::linux_platform(allowed_modes))
 }
 
 #[cfg(target_family = "wasm")]
 pub fn application_with_web_backend(backend_preference: WebBackendPreference) -> gpui::Application {
-    let platform = Rc::new(gpui_web::WebPlatform::new_with_backend(
+    let platform = Rc::new(gpui_platform_web::WebPlatform::new_with_backend(
         true,
         backend_preference,
     ));
@@ -80,7 +80,7 @@ pub fn application_with_web_backend(backend_preference: WebBackendPreference) ->
 /// Unlike `application`, this function returns a single-threaded web application.
 #[cfg(target_family = "wasm")]
 pub fn single_threaded_web() -> gpui::Application {
-    let platform = Rc::new(gpui_web::WebPlatform::new(false));
+    let platform = Rc::new(gpui_platform_web::WebPlatform::new(false));
     gpui::Application::with_platform(platform)
 }
 
@@ -89,27 +89,27 @@ pub fn single_threaded_web() -> gpui::Application {
 #[cfg(target_family = "wasm")]
 pub fn web_init() {
     console_error_panic_hook::set_once();
-    gpui_web::init_logging();
+    gpui_platform_web::init_logging();
 }
 
 /// Returns the default [`Platform`] for the current OS.
 pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
     cfg_select! {
-        target_os = "ios" => gpui_ios::current_platform(headless),
-        target_os = "macos" => Rc::new(gpui_macos::MacPlatform::new(headless)),
+        target_os = "ios" => gpui_platform_ios::current_platform(headless),
+        target_os = "macos" => Rc::new(gpui_platform_macos::MacPlatform::new(headless)),
         target_os = "windows" => Rc::new(
-            gpui_windows::WindowsPlatform::new(headless)
+            gpui_platform_windows::WindowsPlatform::new(headless)
                 .expect("failed to initialize Windows platform"),
         ),
         all(
             any(target_os = "linux", target_os = "freebsd"),
             not(target_env = "ohos")
-        ) => gpui_linux::current_platform(headless),
+        ) => gpui_platform_linux::current_platform(headless),
         target_family = "wasm" => {
             let _ = headless;
-            Rc::new(gpui_web::WebPlatform::new_with_backend(
+            Rc::new(gpui_platform_web::WebPlatform::new_with_backend(
                 true,
-                gpui_web::WebBackendPreference::Auto,
+                gpui_platform_web::WebBackendPreference::Auto,
             ))
         },
     }

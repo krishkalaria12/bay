@@ -36,7 +36,8 @@ pub(super) fn application() -> gpui::Application {
             let registration = driver.registration();
             if !matches!(
                 registration.status,
-                gpui_linux::LinuxHostStatus::Running | gpui_linux::LinuxHostStatus::StopRequested
+                gpui_platform_linux::LinuxHostStatus::Running
+                    | gpui_platform_linux::LinuxHostStatus::StopRequested
             ) {
                 if let Some(h) = engine::host() {
                     unsafe { h.set_dispatch_watch.unwrap()(h.host, -1, -1) };
