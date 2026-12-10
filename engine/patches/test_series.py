@@ -277,7 +277,10 @@ class RefreshTests(unittest.TestCase):
             (tree / "a.txt").write_text("old a\n")
             (tree / "b.txt").write_text("old b\n")
             (tree / "c.txt").write_text("kept c\n")
-            os.utime(tree / "c.txt", ns=(1_000_000_000, 1_000_000_000))
+            (base / "d.txt").write_text("d\n")
+            (tree / "d.txt").write_text("d\n")
+            for path in (base / "b.txt", base / "d.txt", tree / "c.txt", tree / "d.txt"):
+                os.utime(path, ns=(1_000_000_000, 1_000_000_000))
             (patches / "change.patch").write_text(self.NEW)
             (patches / "keep.patch").write_text(self.KEEP)
             steps = [series.Step("chromium", "change.patch", 1), series.Step("chromium", "keep.patch", 2)]
@@ -291,6 +294,11 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual((tree / "c.txt").read_text(), "kept c\n")
             # An unchanged file keeps its time, so the build doesn't recompile what it feeds.
             self.assertEqual((tree / "c.txt").stat().st_mtime_ns, 1_000_000_000)
+            # A written file is newer than the objects built from its old contents, and a file an earlier
+            # refresh put back with the base's time is dated now, so ninja rebuilds what both feed.
+            for name in ("a", "b", "d"):
+                self.assertGreater((tree / f"{name}.txt").stat().st_mtime_ns, 1_000_000_000)
+            self.assertEqual((tree / "d.txt").read_text(), "d\n")
 
 
 class WindowsLineEndingTests(unittest.TestCase):

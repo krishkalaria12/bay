@@ -391,7 +391,9 @@ def cmd_check(args):
 def cmd_refresh(args):
     """A saved tree carries the series it was built with. A step whose patch changed since then neither applies
     nor reverses there, so write the files as the series leaves them now; files the series no longer touches go
-    back to the base. Only files that differ are written, so the next build recompiles only what they feed."""
+    back to the base. Only files that differ are written, so the next build recompiles only what they feed. Each
+    written file takes the current time: a copy keeps its source's, which ninja would read as older than the
+    objects built from the old contents."""
     if not os.path.isdir(BASE):
         sys.exit(f"no base at {BASE}: run `series.py capture-base` on a tree before its series is applied")
     steps = read_series(args.platform)
@@ -406,14 +408,16 @@ def cmd_refresh(args):
         for path in sorted(touched_files):
             source = os.path.join(scratch, path)
             if os.path.exists(source) and not same_file(source, os.path.join(SRC, path)):
-                copy_path(scratch, SRC, path, False)
+                write_now(scratch, path)
                 written.append(path)
         for directory, _, names in os.walk(BASE):
             for name in names:
                 base = os.path.join(directory, name)
                 path = os.path.relpath(base, BASE).replace(os.sep, "/")
-                if path not in touched_files and not same_file(base, os.path.join(SRC, path)):
-                    copy_path(BASE, SRC, path, False)
+                # A file put back with the base's own time (by an earlier refresh) never rebuilt what it feeds.
+                if path not in touched_files and (not same_file(base, os.path.join(SRC, path)) or
+                                                  not newer(os.path.join(SRC, path), base)):
+                    write_now(BASE, path)
                     written.append(path)
     for path in written:
         print(f"refreshed {path}")
@@ -423,6 +427,15 @@ def cmd_refresh(args):
 
 def same_file(a, b):
     return os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+
+
+def newer(path, than):
+    return os.stat(path).st_mtime_ns > os.stat(than).st_mtime_ns
+
+
+def write_now(root, path):
+    copy_path(root, SRC, path, False)
+    os.utime(os.path.join(SRC, path))
 
 
 def tree_differs(cmp):
