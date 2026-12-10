@@ -1132,6 +1132,9 @@ impl Shell {
             let pending =
                 |id: &str, opens: &mut Vec<Pending>| opens.iter_mut().position(|p| p.spec.id == id);
             match op {
+                // A quitting app keeps closed windows in the session for the next launch; reopening one mid-quit
+                // creates a window the engine is already tearing down.
+                WindowOp::Open(_) if self.quitting => {}
                 WindowOp::Open(spec) => {
                     let private_moves = if spec.incognito {
                         self.store
