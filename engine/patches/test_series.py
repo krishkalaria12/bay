@@ -1,5 +1,6 @@
 """Portable patch routing and Linux layer installation regressions."""
 import importlib.util
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -257,6 +258,39 @@ class AppliedDetectionTests(unittest.TestCase):
             (tree / "BRANDING").write_text("NAME=Elsewhere\nKEEP=0\n")
             with mock.patch.object(series, "HERE", str(patches)):
                 self.assertFalse(series.is_applied(create, str(tree), [rewrite, other]))
+
+
+class RefreshTests(unittest.TestCase):
+    """A saved tree built with an older patch catches up with the series without a clean build."""
+
+    NEW = "\n".join(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-a", "+new a", ""])
+    KEEP = "\n".join(["diff --git a/c.txt b/c.txt", "--- a/c.txt", "+++ b/c.txt", "@@ -1 +1 @@", "-c", "+kept c", ""])
+
+    def test_changed_step_is_rewritten_and_dropped_file_returns_to_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            patches, base, tree = root / "patches", root / "base", root / "tree"
+            for folder in (patches, base, tree):
+                folder.mkdir()
+            for name in ("a", "b", "c"):
+                (base / f"{name}.txt").write_text(f"{name}\n")
+            (tree / "a.txt").write_text("old a\n")
+            (tree / "b.txt").write_text("old b\n")
+            (tree / "c.txt").write_text("kept c\n")
+            os.utime(tree / "c.txt", ns=(1_000_000_000, 1_000_000_000))
+            (patches / "change.patch").write_text(self.NEW)
+            (patches / "keep.patch").write_text(self.KEEP)
+            steps = [series.Step("chromium", "change.patch", 1), series.Step("chromium", "keep.patch", 2)]
+            with mock.patch.multiple(series, HERE=str(patches), BASE=str(base), SRC=str(tree)), \
+                    mock.patch.object(series, "read_series", return_value=steps):
+                self.assertFalse(series.is_applied(steps[0], str(tree), steps[1:]))
+                series.cmd_refresh(mock.Mock(platform="linux"))
+                self.assertTrue(series.is_applied(steps[0], str(tree), steps[1:]))
+            self.assertEqual((tree / "a.txt").read_text(), "new a\n")
+            self.assertEqual((tree / "b.txt").read_text(), "b\n")
+            self.assertEqual((tree / "c.txt").read_text(), "kept c\n")
+            # An unchanged file keeps its time, so the build doesn't recompile what it feeds.
+            self.assertEqual((tree / "c.txt").stat().st_mtime_ns, 1_000_000_000)
 
 
 class WindowsLineEndingTests(unittest.TestCase):

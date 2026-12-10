@@ -627,6 +627,8 @@ def build(root, env, targets, jobs, platform="win", ci_minutes=None):
     (root / "bay-engine-build.json").unlink(missing_ok=True)
     # A step added since prepare touches files the base lacks: record them before applying it (it keeps the rest).
     series(root, env, "capture-base", "--phase", "chromium")
+    # A step changed since the saved tree was built neither applies nor reverses there.
+    series(root, env, "refresh")
     series(root, env, "apply", "--phase", "chromium")
     series(root, env, "check")
     generate_gn(root, env, platform)
