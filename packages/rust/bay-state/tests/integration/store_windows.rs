@@ -3,7 +3,7 @@
 
 use crate::support;
 
-use bay_state::store::{CreateWindow, GroupPatch, NewTab, TabPatch};
+use bay_state::store::{CreateWindow, Effect, GroupPatch, NewTab, TabPatch};
 use bay_state::{Browser, DataDir, Session};
 use serde_json::json;
 use support::browser;
@@ -146,6 +146,67 @@ fn a_private_windows_tabs_are_its_own_and_go_with_it() {
     assert_eq!(listed(&b, &p), ["secret"]);
     b.close_window(&p);
     assert!(!b.tabs.contains_key(&secret));
+}
+
+#[test]
+fn closing_private_tabs_ends_the_session_only_after_its_last_window() {
+    for close_window in [false, true] {
+        let mut b = browser();
+        let regular = window(&mut b, "https://regular.com");
+        let first = b.create_window(CreateWindow {
+            incognito: true,
+            url: Some("https://secret.com".into()),
+            ..Default::default()
+        });
+        let profile = b.windows[&first].space_id.clone();
+        let second = b.create_window(CreateWindow {
+            incognito: true,
+            private_context: Some(profile.clone()),
+            url: Some("https://other-secret.com".into()),
+            ..Default::default()
+        });
+        for (id, state, owner) in [
+            ("private-running", "downloading", profile.as_str()),
+            ("private-finished", "complete", profile.as_str()),
+            ("regular-running", "downloading", "default"),
+        ] {
+            b.downloads.push(
+                serde_json::from_value(json!({
+                    "id": id, "state": state, "profile": owner
+                }))
+                .unwrap(),
+            );
+        }
+        b.effects.clear();
+        for (index, id) in [&first, &second].into_iter().enumerate() {
+            if close_window {
+                b.close_window(id);
+            } else {
+                let tab = b.active_tab_id(id, None).unwrap();
+                b.close_tab(&tab);
+            }
+            assert!(!b.windows.contains_key(id));
+            assert!(!b.ui.focus_order.contains(id));
+            assert_eq!(b.effects.len(), if index == 0 { 0 } else { 2 });
+            assert_eq!(b.downloads.len(), if index == 0 { 3 } else { 1 });
+        }
+        assert_eq!(b.ui.focused_window_id.as_ref(), Some(&regular));
+        assert_eq!(b.downloads[0].id, "regular-running");
+        assert_eq!(
+            b.effects,
+            [
+                Effect::CancelDownload {
+                    id: "private-running".into()
+                },
+                Effect::EndPrivateSession { space_id: profile },
+            ]
+        );
+        assert!(
+            b.closed_tabs
+                .iter()
+                .all(|c| !bay_state::store::is_incognito_space(&c.tab.space_id))
+        );
+    }
 }
 
 #[test]

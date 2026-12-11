@@ -1,6 +1,6 @@
 //! Opening, closing and switching windows (store/windows.ts, store/littleBay.ts).
 
-use super::model::{incognito_space_id, unique_ids};
+use super::model::{incognito_space_id, is_incognito_space, unique_ids};
 use super::{Browser, Effect, MAX_CLOSED_WINDOWS, NewTab, TabLive, keep_last};
 use crate::model::{BrowserWindow, ClosedWindow, ClosedWindowPlacement};
 use crate::number::JsNumber;
@@ -102,6 +102,14 @@ impl Browser {
         if ids.is_empty() {
             return;
         }
+        let private_profiles: indexmap::IndexSet<String> = ids
+            .iter()
+            .filter_map(|id| self.windows.get(id))
+            .filter(|w| w.incognito)
+            .map(|w| self.engine_profile(&w.space_id))
+            .collect();
+        self.closed_tabs
+            .retain(|c| !ids.contains(&c.window_id) || !is_incognito_space(&c.tab.space_id));
         for id in ids {
             self.windows.shift_remove(id);
             self.window_ui.remove(id);
@@ -119,6 +127,26 @@ impl Browser {
         self.forget_closed_private_windows();
         for id in ids {
             self.sidebar_undo.remove(id);
+        }
+        for profile in private_profiles {
+            if self
+                .windows
+                .values()
+                .any(|w| w.incognito && self.engine_profile(&w.space_id) == profile)
+            {
+                continue;
+            }
+            self.effects.extend(
+                self.downloads
+                    .iter()
+                    .filter(|d| {
+                        d.profile.as_deref() == Some(profile.as_str()) && d.state == "downloading"
+                    })
+                    .map(|d| Effect::CancelDownload { id: d.id.clone() }),
+            );
+            self.forget_downloads(&profile);
+            self.effects
+                .push(Effect::EndPrivateSession { space_id: profile });
         }
     }
 
@@ -198,36 +226,10 @@ impl Browser {
         let Some(w) = self.windows.get(id).cloned() else {
             return;
         };
-        let private_profile = self.engine_profile(&w.space_id);
         if w.incognito || w.is_small() {
             // A Little Bay page goes to Recently Closed as a tab, so ⇧⌘T brings it back in Little Bay.
             let ids = self.list_ids(&self.window_list_key(&w)).to_vec();
             self.remove_tabs(&ids, w.is_small());
-            if w.incognito
-                && !self.windows.values().any(|other| {
-                    other.id != id
-                        && other.incognito
-                        && self.engine_profile(&other.space_id) == private_profile
-                })
-            {
-                self.closed_tabs.retain(|c| c.window_id != id);
-                // Its downloads and its pages' site data go with it.
-                let running: Vec<String> = self
-                    .downloads
-                    .iter()
-                    .filter(|d| {
-                        d.profile.as_deref() == Some(private_profile.as_str())
-                            && d.state == "downloading"
-                    })
-                    .map(|d| d.id.clone())
-                    .collect();
-                self.effects
-                    .extend(running.into_iter().map(|id| Effect::CancelDownload { id }));
-                self.forget_downloads(&private_profile);
-                self.effects.push(Effect::EndPrivateSession {
-                    space_id: private_profile,
-                });
-            }
         } else {
             // Its pages close with it: each tab waits, unloaded, to come back with its back/forward list (the engine
             // keeps it under the tab's id) in the next window that shows it.
