@@ -108,6 +108,17 @@ thread_local! {
     static OPEN: RefCell<HashMap<String, WeakEntity<EaselPage>>> = RefCell::new(HashMap::new());
 }
 
+/// Keeps text fields that are still focused when the app quits.
+pub(crate) fn flush(cx: &mut App) {
+    let pages: Vec<_> =
+        OPEN.with_borrow(|open| open.values().filter_map(WeakEntity::upgrade).collect());
+    for page in pages {
+        page.update(cx, |page, cx| {
+            page.flush_text(cx);
+        });
+    }
+}
+
 /// A fresh id: 32 hex digits from the clock and the process's random hasher.
 pub fn fresh_id() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -164,6 +175,10 @@ impl EaselPage {
         cx: &mut Context<Self>,
     ) -> Self {
         crate::library::start(cx);
+        cx.on_release(|page, cx| {
+            page.flush_text(cx);
+        })
+        .detach();
         bind_keys(cx);
         let title = cx.new(|cx| TextInput::new("Untitled Easel", cx));
         cx.subscribe_in(&title, window, |this, field, _: &TextChanged, _, cx| {
@@ -304,6 +319,22 @@ impl EaselPage {
                 EditorEvent::OpenLink(url) => self.open_link(&url, cx),
             }
         }
+        self.persist(cx);
+        cx.notify();
+    }
+
+    fn flush_text(&mut self, cx: &mut App) {
+        if let Some(latest) = crate::library::state(cx)
+            .and_then(|library| library.data.easels.get(&self.editor.document.id))
+            .cloned()
+        {
+            self.editor.load(latest);
+        }
+        self.editor.commit_text();
+        self.persist(cx);
+    }
+
+    fn persist(&mut self, cx: &mut App) {
         if self.editor.emits != self.saved {
             self.saved = self.editor.emits;
             let doc = self.editor.emitted.clone();
@@ -312,7 +343,6 @@ impl EaselPage {
                 d.apply_easel_document(&id, &doc, now_ms(), || format!("media-{}", fresh_id()))
             });
         }
-        cx.notify();
     }
 
     /// A link from the canvas opens in a new tab (onOpenLink): web ones only.

@@ -1918,7 +1918,7 @@ impl Shell {
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
-            Inbound::App(AppEvent::Quit) => self.quit(),
+            Inbound::App(AppEvent::Quit) => self.quit(cx),
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -2116,8 +2116,9 @@ impl Shell {
     }
 
     /// Saves the session, then lets the quit go on: windows and pages that close from now on stay in it.
-    fn quit(&mut self) {
+    fn quit(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
+        crate::easel::flush(cx);
         crate::live::flush();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();

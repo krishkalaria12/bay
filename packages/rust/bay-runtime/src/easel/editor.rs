@@ -317,7 +317,14 @@ impl EaselEditor {
                 return;
             }
         }
-        self.cancel_editor();
+        let keep_editor = same
+            && self.editing.as_ref().is_some_and(|(id, _)| {
+                self.document.items.iter().find(|item| &item.id == id)
+                    == next.items.iter().find(|item| &item.id == id)
+            });
+        if !keep_editor {
+            self.cancel_editor();
+        }
         self.document = next;
         self.history.clear();
         self.future.clear();
