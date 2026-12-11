@@ -122,6 +122,7 @@ chromium all chromium-adaptive-dark-web-content.patch
 # thumbnails or the outline under a page count, and the Draw panel floats over the page; all in the browser's light or
 # dark palette. Open in Preview (Open in Default App off the Mac) goes through pdfViewerPrivate.openExternally.
 chromium all chromium-pdf-open-externally.patch
+chromium all chromium-pdf-viewer-ui.patch
 
 layer mac,win,linux,android engine/shared
 layer all engine/chromium

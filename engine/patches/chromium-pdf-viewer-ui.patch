@@ -1,0 +1,2145 @@
+--- /dev/null
++++ b/chrome/browser/resources/pdf/elements/bay_icons.ts
+@@ -0,0 +1,65 @@
++// Copyright 2026 Bay. Apache-2.0.
++
++// Bay's viewer icons: 16 pt line glyphs drawn in the text colour, so they
++// follow the light and dark palettes in shared_vars.css. Each is one whole
++// <svg> template: lit parses a lone <path> outside <svg> as HTML.
++
++import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++// clang-format off
++export const BAY_ICONS = {
++  document: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M4.25 1.75h4.75l2.75 2.75v9.75h-7.5z"/><path d="M9 1.75v2.75h2.75"/></svg>`,
++  chevron: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M5 6.5l3 3 3-3"/></svg>`,
++  pencil: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M10.6 2.4l3 3-7.9 7.9-3.6.6.6-3.6z"/><path d="M9.1 3.9l3 3"/></svg>`,
++  undo: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M5.5 3.5L2.75 6.25 5.5 9"/><path d="M3 6.25h6.25a3.5 3.5 0 0 1 0 7H7"/></svg>`,
++  redo: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M10.5 3.5l2.75 2.75L10.5 9"/><path d="M13 6.25H6.75a3.5 3.5 0 0 0 0 7H9"/></svg>`,
++  download: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M8 2.25v8.25"/><path d="M4.5 7l3.5 3.5L11.5 7"/><path d="M3 13.75h10"/></svg>`,
++  sidebar: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25"/><path d="M6 2.75v10.5"/></svg>`,
++  rotate: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M2.75 2.5v3.5h3.5"/><path d="M3.1 6A5.25 5.25 0 1 1 3.6 11"/></svg>`,
++  print: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M4.5 5.75v-3.5h7v3.5"/><path d="M4.5 11.5H3.25a1.5 1.5 0 0 1-1.5-1.5V7.25a1.5 1.5 0 0 1 1.5-1.5h9.5a1.5 1.5 0 0 1 1.5 1.5V10a1.5 1.5 0 0 1-1.5 1.5H11.5"/><path d="M4.5 9.25h7v4.5h-7z"/></svg>`,
++  twoPage: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="1.75" y="3" width="5.5" height="10" rx="1"/><rect x="8.75" y="3" width="5.5" height="10" rx="1"/></svg>`,
++  annotations: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M10.6 2.4l3 3-6.4 6.4H4.2v-3z"/><path d="M2.25 14h11.5"/></svg>`,
++  present: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="1.75" y="2.5" width="12.5" height="8.75" rx="1.5"/><path d="M5.75 14h4.5M8 11.25V14"/></svg>`,
++  properties: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M4.25 1.75h4.75l2.75 2.75v9.75h-7.5z"/><path d="M9 1.75v2.75h2.75"/><path d="M6.25 8.25h3.5M6.25 10.75h3.5"/></svg>`,
++  check: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M3.5 8.25l3 3 6-6.5"/></svg>`,
++  grid: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1"/><rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1"/><rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1"/><rect x="9.25" y="9.25" width="4.5" height="4.5" rx="1"/></svg>`,
++  list: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M6 4h7.75M6 8h7.75M6 12h7.75"/><path d="M2.5 4h.5M2.5 8h.5M2.5 12h.5" stroke-width="1.75"/></svg>`,
++  zoomIn: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <circle cx="7" cy="7" r="4.75"/><path d="M10.5 10.5l3.25 3.25M7 5v4M5 7h4"/></svg>`,
++  zoomOut: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <circle cx="7" cy="7" r="4.75"/><path d="M10.5 10.5l3.25 3.25M5 7h4"/></svg>`,
++  fitPage: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="3.75" y="1.75" width="8.5" height="12.5" rx="1.25"/><path d="M8 4.5v7M6.5 6l1.5-1.5L9.5 6M6.5 10l1.5 1.5L9.5 10"/></svg>`,
++  fitWidth: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <rect x="1.75" y="3.75" width="12.5" height="8.5" rx="1.25"/><path d="M4.5 8h7M6 6.5L4.5 8 6 9.5M10 6.5l1.5 1.5L10 9.5"/></svg>`,
++  attachment: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
++      <path d="M10.5 5.5l-4.25 4.25a1.25 1.25 0 0 0 1.77 1.77l4.6-4.6a2.5 2.5 0 0 0-3.54-3.54L4.5 8a3.75 3.75 0 0 0 5.3 5.3l3.7-3.7"/></svg>`,
++  grip: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
++      <path d="M4 8h8"/></svg>`,
++  // Preview's own mark: a photo under a loupe, in the app's colours.
++  preview: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true">
++      <defs><linearGradient id="bay-preview-fill" x1="0" y1="0" x2="0" y2="1">
++      <stop offset="0" stop-color="#8fd3ff"/><stop offset="1" stop-color="#3a6ff2"/>
++      </linearGradient></defs>
++      <rect x="1.5" y="1.5" width="13" height="13" rx="3.25" fill="url(#bay-preview-fill)"/>
++      <circle cx="7.25" cy="7.25" r="2.75" fill="none" stroke="#fff" stroke-width="1.3"/>
++      <path d="M9.25 9.25l2.5 2.5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
++      </svg>`,
++};
++// clang-format on
+--- a/chrome/browser/resources/pdf/BUILD.gn
++++ b/chrome/browser/resources/pdf/BUILD.gn
+@@ -31,6 +31,7 @@
+     "browser_api.ts",
+     "constants.ts",
+     "controller.ts",
++    "elements/bay_icons.ts",
+     "elements/icons.html.ts",
+     "elements/viewer_attachment.html.ts",
+     "elements/viewer_attachment.ts",
+--- a/chrome/browser/resources/pdf/elements/icons.html.ts
++++ b/chrome/browser/resources/pdf/elements/icons.html.ts
+@@ -163,6 +163,23 @@
+ `;
+ }
+ 
++// Bay's line glyphs for buttons that must stay cr-icon-buttons; they draw in
++// the button's colour.
++const bayIcons = document.createElement('div');
++bayIcons.innerHTML = getTrustedHTML`<cr-iconset size="16" name="pdf-bay">
++  <svg>
++    <defs>
++      <g id="size-1"><circle cx="8" cy="8" r="1"></circle></g>
++      <g id="size-2"><circle cx="8" cy="8" r="1.6"></circle></g>
++      <g id="size-3"><circle cx="8" cy="8" r="2.3"></circle></g>
++      <g id="size-4"><circle cx="8" cy="8" r="3.1"></circle></g>
++      <g id="size-5"><circle cx="8" cy="8" r="4"></circle></g>
++      <g id="download" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.25v8.25"></path><path d="M4.5 7l3.5 3.5L11.5 7"></path><path d="M3 13.75h10"></path></g>
++    </defs>
++  </svg>
++</cr-iconset>`;
++div.append(...bayIcons.children);
++
+ const iconsets = div.querySelectorAll('cr-iconset');
+ for (const iconset of iconsets) {
+   document.head.appendChild(iconset);
+--- a/chrome/browser/resources/pdf/elements/ink_color_selector.css
++++ b/chrome/browser/resources/pdf/elements/ink_color_selector.css
+@@ -21,9 +21,9 @@
+   align-items: center;
+   cursor: pointer;
+   display: flex;
+-  height: 48px;
++  height: var(--ink-color-item-size, 48px);
+   justify-content: center;
+-  width: 48px;
++  width: var(--ink-color-item-size, 48px);
+ }
+ 
+ .color-chip {
+@@ -33,8 +33,8 @@
+   border-radius: 50%;
+   cursor: pointer;
+   margin: 0;
+-  height: 24px;
+-  width: 24px;
++  height: var(--ink-color-chip-size, 24px);
++  width: var(--ink-color-chip-size, 24px);
+ }
+ 
+ .color-chip.blended {
+@@ -42,8 +42,10 @@
+ }
+ 
+ .color-chip[checked] {
+-  height: 36px;
+-  width: 36px;
++  height: var(--ink-color-chip-checked-size, 36px);
++  outline: var(--ink-color-chip-checked-ring, none);
++  outline-offset: 2px;
++  width: var(--ink-color-chip-checked-size, 36px);
+ }
+ 
+ .color-chip:focus-visible:focus {
+--- a/chrome/browser/resources/pdf/elements/ink_size_selector.css
++++ b/chrome/browser/resources/pdf/elements/ink_size_selector.css
+@@ -14,12 +14,12 @@
+ }
+ 
+ cr-radio-group {
+-  --cr-radio-group-item-padding: 6px;
++  --cr-radio-group-item-padding: 0;
+   display: flex;
+-  justify-content: center;
++  justify-content: space-between;
+ }
+ 
+ selectable-icon-button {
+-  --selectable-icon-button-size: 36px;
++  --selectable-icon-button-size: var(--ink-size-button-size, 36px);
+   --selectable-icon-button-icon-size: 24px;
+ }
+--- a/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts
++++ b/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts
+@@ -15,8 +15,9 @@
+ <cr-radio-group selectable-elements="selectable-icon-button"
+     .selected="${this.currentSizeString_()}" aria-label="$i18n{ink2Size}"
+     @selected-changed="${this.onSelectedChanged_}">
+-  ${this.getCurrentBrushSizes_().map(item => html`
+-    <selectable-icon-button icon="pdf-ink:${item.icon}" name="${item.size}"
++  ${this.getCurrentBrushSizes_().map((item, index) => html`
++    <selectable-icon-button icon="pdf-bay:size-${index + 1}"
++        name="${item.size}"
+         label="${this.i18n(item.label)}">
+     </selectable-icon-button>
+   `)}
+--- a/chrome/browser/resources/pdf/elements/pdf_shared.css
++++ b/chrome/browser/resources/pdf/elements/pdf_shared.css
+@@ -9,33 +9,31 @@
+  * #css_wrapper_metadata_end */
+ 
+ cr-icon-button {
+-  --cr-icon-button-fill-color: var(--pdf-toolbar-text-color);
++  --cr-icon-button-fill-color: var(--bay-pdf-text);
+   --cr-icon-button-focus-outline-color: var(--viewer-icon-focus-outline-color);
++  --cr-icon-button-icon-size: 16px;
++  --cr-icon-button-size: 28px;
++  border-radius: 6px;
+   margin: 0;
+ }
+ 
+ cr-icon-button:hover {
+-  background: rgba(255, 255, 255, 0.08);
+-  border-radius: 50%;
++  background: var(--bay-pdf-hover);
++  border-radius: 6px;
+ }
+ 
+-/* Dark mode styles copied from
+-   ui/webui/resources/cr_elements/shared_vars_css.html. Unfortunately there
+-   seems to be no great way to share styles with the
+-   "prefers-color-scheme: dark" @media query selector.
+-   TODO(crbug.com/40779507): Remove these overrides when the PDF viewer
+-   supports light and dark modes. */
++/* Menus follow Bay's light and dark palettes (shared_vars.css). */
+ cr-action-menu,
+ viewer-bookmark {
+-  --cr-menu-background-color: var(--google-grey-900);
+-  --cr-menu-shadow: rgba(0, 0, 0, .3) 0 1px 2px 0,
+-                    rgba(0, 0, 0, .15) 0 3px 6px 2px;
+-  --cr-primary-text-color: var(--google-grey-200);
+-  --cr-menu-background-focus-color: var(--google-grey-700);
+-  --cr-separator-line: var(--cr-separator-height) solid
+-      rgba(255, 255, 255, .1);
+-  --cr-action-menu-disabled-item-color: var(--cr-primary-text-color);
+-  --cr-action-menu-disabled-item-opacity: var(--cr-disabled-opacity);
++  --cr-menu-background-color: var(--bay-pdf-menu);
++  --cr-menu-border-radius: 10px;
++  --cr-menu-shadow: var(--bay-pdf-shadow);
++  --cr-primary-text-color: var(--bay-pdf-text);
++  --cr-menu-background-focus-color: var(--bay-pdf-hover);
++  --cr-separator-line: 1px solid var(--bay-pdf-separator);
++  --cr-action-menu-disabled-item-color: var(--bay-pdf-text-disabled);
++  --cr-action-menu-disabled-item-opacity: 1;
++  --cr-action-menu-padding: 5px;
+ }
+ 
+ .md-select {
+--- a/chrome/browser/resources/pdf/elements/selectable_icon_button.css
++++ b/chrome/browser/resources/pdf/elements/selectable_icon_button.css
+@@ -14,6 +14,7 @@
+   /* Same defaults as cr-icon-button */
+   --cr-icon-button-icon-size: var(--selectable-icon-button-icon-size, 20px);
+   --cr-icon-button-size: var(--selectable-icon-button-size, 32px);
++  border-radius: 8px;
+ }
+ 
+ :host([checked]) cr-icon-button {
+--- a/chrome/browser/resources/pdf/elements/shared_vars.css
++++ b/chrome/browser/resources/pdf/elements/shared_vars.css
+@@ -10,13 +10,13 @@
+ html {
+   --iron-icon-height: 20px;
+   --iron-icon-width: 20px;
+-  --viewer-border-color: rgb(94, 94, 94);
+-  --viewer-icon-focus-outline-color: var(--google-grey-500);
++  --viewer-border-color: var(--bay-pdf-separator);
++  --viewer-icon-focus-outline-color: var(--bay-pdf-accent);
+ <if expr="enable_pdf_ink2">
+-  --viewer-icon-ink-background-color: rgb(143, 143, 143);
+-  --viewer-icon-ink-fill-color: rgb(199, 199, 199);
+-  --viewer-icon-ink-selected-fill-color: rgb(168, 199, 250);
+-  --viewer-icon-ink-selected-background-color: rgba(76, 141, 246, 0.32);
++  --viewer-icon-ink-background-color: var(--bay-pdf-field-border);
++  --viewer-icon-ink-fill-color: var(--bay-pdf-text);
++  --viewer-icon-ink-selected-fill-color: var(--bay-pdf-accent);
++  --viewer-icon-ink-selected-background-color: var(--bay-pdf-accent-soft);
+   /* Always use light mode version of cr-fallback-color-primary. */
+   --viewer-text-annotation-active-color: rgb(11, 87, 208);
+ 
+@@ -52,7 +52,53 @@
+   --viewer-text-annotation-padding-y-rotated:
+       calc(2 * var(--viewer-text-annotation-offset-y-rotated));
+ </if>
+-  --viewer-pdf-toolbar-background-color: rgb(60, 60, 60);
+-  --viewer-side-background-color: rgb(40, 41, 42);
+-  --viewer-text-input-selection-color: rgba(255, 255, 255, 0.3);
++  --viewer-pdf-toolbar-background-color: var(--bay-pdf-background);
++  --viewer-side-background-color: var(--bay-pdf-background);
++  --viewer-text-input-selection-color: var(--bay-pdf-selection);
++
++  /* Bay's viewer: one light and one dark palette, chosen by the browser's
++   * appearance. Every surface reads these. */
++  --bay-pdf-background: #fff;
++  --bay-pdf-sidebar: #fafafa;
++  --bay-pdf-text: #1d1d1f;
++  --bay-pdf-text-secondary: #86868b;
++  --bay-pdf-text-disabled: #c7c7cc;
++  --bay-pdf-hover: rgba(0, 0, 0, 0.05);
++  --bay-pdf-pressed: rgba(0, 0, 0, 0.09);
++  --bay-pdf-accent: #3a7bf6;
++  --bay-pdf-accent-soft: rgba(58, 123, 246, 0.12);
++  --bay-pdf-separator: rgba(0, 0, 0, 0.08);
++  --bay-pdf-field: rgba(0, 0, 0, 0.045);
++  --bay-pdf-field-border: rgba(0, 0, 0, 0.1);
++  --bay-pdf-menu: rgba(255, 255, 255, 0.96);
++  --bay-pdf-panel: rgba(250, 250, 250, 0.94);
++  --bay-pdf-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1),
++      0 10px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06);
++  --bay-pdf-selection: rgba(58, 123, 246, 0.25);
++  --bay-pdf-thumbnail-border: rgba(0, 0, 0, 0.1);
++  --bay-pdf-font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
++      sans-serif;
+ }
++
++@media (prefers-color-scheme: dark) {
++  html {
++    --bay-pdf-background: #1e1e1f;
++    --bay-pdf-sidebar: #232325;
++    --bay-pdf-text: #f2f2f4;
++    --bay-pdf-text-secondary: #98989f;
++    --bay-pdf-text-disabled: #505055;
++    --bay-pdf-hover: rgba(255, 255, 255, 0.07);
++    --bay-pdf-pressed: rgba(255, 255, 255, 0.12);
++    --bay-pdf-accent: #5b95ff;
++    --bay-pdf-accent-soft: rgba(91, 149, 255, 0.18);
++    --bay-pdf-separator: rgba(255, 255, 255, 0.09);
++    --bay-pdf-field: rgba(255, 255, 255, 0.07);
++    --bay-pdf-field-border: rgba(255, 255, 255, 0.12);
++    --bay-pdf-menu: rgba(44, 44, 46, 0.97);
++    --bay-pdf-panel: rgba(40, 40, 42, 0.94);
++    --bay-pdf-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12),
++        0 10px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
++    --bay-pdf-selection: rgba(91, 149, 255, 0.35);
++    --bay-pdf-thumbnail-border: rgba(255, 255, 255, 0.12);
++  }
++}
+--- a/chrome/browser/resources/pdf/elements/viewer_attachment.css
++++ b/chrome/browser/resources/pdf/elements/viewer_attachment.css
+@@ -32,7 +32,7 @@
+ }
+ 
+ #download {
+-  --cr-icon-button-fill-color: var(--primary-text-color);
++  --cr-icon-button-fill-color: var(--bay-pdf-text);
+   --cr-icon-button-icon-size: 16px;
+   --cr-icon-button-size: 28px;
+   margin: 0;
+--- a/chrome/browser/resources/pdf/elements/viewer_bookmark.css
++++ b/chrome/browser/resources/pdf/elements/viewer_bookmark.css
+@@ -51,7 +51,7 @@
+ }
+ 
+ #expand {
+-  --cr-icon-button-fill-color: var(--primary-text-color);
++  --cr-icon-button-fill-color: var(--bay-pdf-text);
+   --cr-icon-button-icon-size: 16px;
+   --cr-icon-button-size: var(--expand-button-size);
+   left: 0;
+--- a/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts
+@@ -8,7 +8,7 @@
+ 
+ export function getHtml(this: ViewerDownloadControlsElement) {
+   return html`<!--_html_template_start_-->
+-<cr-icon-button id="save" iron-icon="cr:download" part="button"
++<cr-icon-button id="save" iron-icon="pdf-bay:download" part="button"
+     @click="${this.onSaveClick}" aria-label="$i18n{tooltipDownload}"
+     aria-haspopup="${this.getAriaHasPopup()}" title="$i18n{tooltipDownload}">
+ </cr-icon-button>
+--- a/chrome/browser/resources/pdf/elements/viewer_page_selector.css
++++ b/chrome/browser/resources/pdf/elements/viewer_page_selector.css
+@@ -11,13 +11,14 @@
+  * affected and be reversed. */
+ #content {
+   align-items: center;
+-  color: #fff;
++  color: var(--bay-pdf-text-secondary);
+   direction: ltr;
+   display: flex;
+-  font-size: 0.81rem;
++  font-size: 13px;
++  font-variant-numeric: tabular-nums;
+   text-align: center;
+ 
+-  --page-selector-spacing: 4px;
++  --page-selector-spacing: 6px;
+ }
+ 
+ #pageSelector::selection {
+@@ -33,16 +34,23 @@
+ }
+ 
+ input {
+-  background: rgba(0, 0, 0, 0.5);
+-  border: none;
+-  color: white;
+-  font-family: inherit;
+-  line-height: inherit;
++  background: var(--bay-pdf-field);
++  border: 1px solid var(--bay-pdf-field-border);
++  border-radius: 6px;
++  box-sizing: content-box;
++  color: var(--bay-pdf-text);
++  font: inherit;
++  height: 22px;
+   outline: none;
+   padding: 0 var(--page-selector-spacing);
+   text-align: center;
+ }
+ 
++input:focus {
++  border-color: var(--bay-pdf-accent);
++  box-shadow: 0 0 0 2px var(--bay-pdf-accent-soft);
++}
++
+ #divider {
+   margin: 0 var(--page-selector-spacing);
+ }
+--- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css
++++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css
+@@ -13,65 +13,72 @@
+  * #css_wrapper_metadata_end */
+ 
+ :host {
+-  --sidenav-selected-tab-color: var(--google-blue-300);
+-  background-color: var(--viewer-side-background-color);
++  background-color: var(--bay-pdf-sidebar);
++  color: var(--bay-pdf-text);
+   display: flex;
++  flex-direction: column;
++  font-family: var(--bay-pdf-font);
+   height: 100%;
+   min-width: var(--viewer-pdf-sidenav-width);
+   overflow: hidden;
+   width: var(--viewer-pdf-sidenav-width);
+ }
+ 
+-#icons {
+-  display: flex;
+-  flex-direction: column;
+-  min-width: 64px;
++#header {
++  flex-shrink: 0;
++  padding: 10px 10px 6px;
+ }
+ 
+-/* These are dummy styles currently - replace with real content. */
+-#content {
+-  color: white;
+-  flex: 1;
+-  overflow-x: hidden;
++#pageCount {
++  color: var(--bay-pdf-text-secondary);
++  font-size: 11px;
++  line-height: 14px;
++  padding: 0 2px 8px;
+ }
+ 
+-#icons:not([hidden]) + #content {
+-  --viewer-thumbnail-bar-padding-inline-end: 28px;
++#icons {
++  display: flex;
++  gap: 4px;
+ }
+ 
+-.selected cr-icon-button {
+-  --cr-icon-button-fill-color: var(--sidenav-selected-tab-color);
+-}
+-
+-.button-wrapper {
+-  --button-wrapper-height: 36px;
+-  --button-wrapper-margin: 12px;
+-  --button-wrapper-total-height: calc(
+-      var(--button-wrapper-height) + var(--button-wrapper-margin));
++.tab {
+   align-items: center;
++  background: none;
++  border: none;
++  border-radius: 6px;
++  color: var(--bay-pdf-text-secondary);
+   display: flex;
+-  height: var(--button-wrapper-height);
+-  margin: var(--button-wrapper-margin) 0;
+-  width: 100%;
++  flex: 1;
++  height: 26px;
++  justify-content: center;
++  margin: 0;
++  outline: none;
++  padding: 0;
+ }
+ 
+-.cr-vertical-tab {
+-  --cr-vertical-tab-selected-color: var(--sidenav-selected-tab-color);
++.tab:hover {
++  background-color: var(--bay-pdf-hover);
+ }
+ 
+-.cr-vertical-tab::before {
+-  transform: translateY(var(--button-wrapper-total-height));
+-  transition: transform 250ms cubic-bezier(.4, 0, .2, 1);
++.tab.selected,
++.tab.selected:hover {
++  background-color: var(--bay-pdf-accent-soft);
++  color: var(--bay-pdf-accent);
+ }
+ 
+-.cr-vertical-tab.selected + .cr-vertical-tab::before {
+-  transform: translateY(calc(-1 * var(--button-wrapper-total-height)));
++.tab:focus-visible {
++  box-shadow: 0 0 0 2px var(--bay-pdf-accent);
+ }
+ 
+-.cr-vertical-tab.selected::before {
+-  transform: translateY(0);
++.bay-icon {
++  display: block;
++  height: 16px;
++  width: 16px;
+ }
+ 
+-cr-icon-button {
+-  margin: 0 auto;
++#content {
++  color: var(--bay-pdf-text);
++  flex: 1;
++  min-height: 0;
++  overflow-x: hidden;
+ }
+--- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts
+@@ -8,19 +8,20 @@
+ 
+ export function getHtml(this: ViewerPdfSidenavElement) {
+   return html`
+-<div id="icons" ?hidden="${this.hideIcons_()}" role="tablist"
+-    @keydown="${this.onKeydown_}">
+-  ${this.tabs_.map(item => html`
+-    <div
+-        class="button-wrapper cr-vertical-tab
+-        ${this.getTabSelectedClass_(item.id)}">
+-      <cr-icon-button .ironIcon="${item.icon}" role="tab" title="${item.title}"
++<div id="header">
++  <div id="pageCount">Page count: ${this.docLength}</div>
++  <div id="icons" ?hidden="${this.hideIcons_()}" role="tablist"
++      @keydown="${this.onKeydown_}">
++    ${this.tabs_.map(item => html`
++      <button class="tab ${this.getTabSelectedClass_(item.id)}" role="tab"
++          title="${item.title}" aria-label="${item.title}"
+           data-tab-id="${item.id}"
+           aria-selected="${this.getTabAriaSelected_(item.id)}"
+           tabindex="${this.getTabIndex_(item.id)}" @click="${this.onTabClick_}">
+-      </cr-icon-button>
+-    </div>
+-  `)}
++        ${item.icon}
++      </button>
++    `)}
++  </div>
+ </div>
+ <div id="content">
+   <viewer-thumbnail-bar id="thumbnail-bar" tabindex="0"
+--- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts
+@@ -6,17 +6,17 @@
+ import './viewer_attachment_bar.js';
+ import './viewer_document_outline.js';
+ import './viewer_thumbnail_bar.js';
+-import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+ 
+ import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
+ import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+-import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues, TemplateResult} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+ import type {Bookmark} from '../bookmark_type.js';
+ import type {Attachment} from '../constants.js';
+ import {record, UserAction} from '../metrics.js';
+ 
++import {BAY_ICONS} from './bay_icons.js';
+ import {getCss} from './viewer_pdf_sidenav.css.js';
+ import {getHtml} from './viewer_pdf_sidenav.html.js';
+ 
+@@ -29,7 +29,7 @@
+ interface Tab {
+   id: number;
+   title: string;
+-  icon: string;
++  icon: TemplateResult;
+ }
+ 
+ export interface ViewerPdfSidenavElement {
+@@ -83,10 +83,10 @@
+   }
+ 
+   private computeTabs_(): Tab[] {
+-    const tabs = [
++    const tabs: Tab[] = [
+       {
+         id: TabId.THUMBNAIL,
+-        icon: 'pdf:image',
++        icon: BAY_ICONS.grid,
+         title: this.strings ? loadTimeData.getString('tooltipThumbnails') : '',
+       },
+     ];
+@@ -94,7 +94,7 @@
+     if (this.bookmarks.length > 0) {
+       tabs.push({
+         id: TabId.OUTLINE,
+-        icon: 'pdf:list-alt',
++        icon: BAY_ICONS.list,
+         title: this.strings ? loadTimeData.getString('tooltipDocumentOutline') :
+                               '',
+       });
+@@ -103,7 +103,7 @@
+     if (this.attachments.length > 0) {
+       tabs.push({
+         id: TabId.ATTACHMENT,
+-        icon: 'pdf:attach-file',
++        icon: BAY_ICONS.attachment,
+         title: this.strings ? loadTimeData.getString('tooltipAttachments') : '',
+       });
+     }
+@@ -165,15 +165,16 @@
+   }
+ 
+   protected onKeydown_(e: KeyboardEvent) {
+-    if (this.tabs_.length === 1 ||
+-        (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) {
++    const previous = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
++    const next = e.key === 'ArrowDown' || e.key === 'ArrowRight';
++    if (this.tabs_.length === 1 || (!previous && !next)) {
+       return;
+     }
+ 
+     e.preventDefault();
+     e.stopPropagation();
+ 
+-    if (e.key === 'ArrowUp') {
++    if (previous) {
+       if (this.selectedTab_ === 0) {
+         this.selectedTab_ = this.tabs_.length - 1;
+       } else {
+--- a/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css
++++ b/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css
+@@ -12,10 +12,10 @@
+ 
+ cr-action-menu::part(dialog) {
+   position: fixed;
+-  top: 48px;
++  top: 40px;
+ }
+ 
+ :host([menu-open_]) #save {
+-  background-color: var(--active-button-bg);
+-  border-radius: 50%;
++  background-color: var(--bay-pdf-hover);
++  border-radius: 6px;
+ }
+--- a/chrome/browser/resources/pdf/elements/viewer_side_panel.css
++++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.css
+@@ -10,11 +10,50 @@
+  * #include=pdf-shared side-panel-shared
+  * #css_wrapper_metadata_end */
+ 
++/* Bay: a small panel that floats over the page's top right corner. */
+ :host {
+   --cr-icon-button-margin-end: 0;
+   --cr-icon-button-margin-start: 0;
++  --ink-brush-button-gap: 22px;
++  --ink-brush-button-size: 36px;
++  --ink-color-chip-checked-ring: 2px solid var(--bay-pdf-accent);
++  --ink-color-chip-checked-size: 22px;
++  --ink-color-chip-size: 22px;
++  --ink-color-item-size: 36px;
++  --ink-size-button-size: 34px;
++  -webkit-backdrop-filter: blur(24px) saturate(1.6);
++  backdrop-filter: blur(24px) saturate(1.6);
++  background-color: var(--bay-pdf-panel);
++  border-radius: 14px;
++  box-shadow: var(--bay-pdf-shadow);
++  box-sizing: border-box;
++  color: var(--bay-pdf-text);
++  font-family: var(--bay-pdf-font);
++  height: auto;
++  max-height: calc(100vh - 64px);
++  padding-bottom: 6px;
++  width: 212px;
+ }
+ 
++#grip {
++  align-items: center;
++  color: var(--bay-pdf-text-disabled);
++  cursor: grab;
++  display: flex;
++  height: 16px;
++  justify-content: center;
++  touch-action: none;
++}
++
++:host([dragging]) #grip {
++  cursor: grabbing;
++}
++
++#grip .bay-icon {
++  height: 16px;
++  width: 16px;
++}
++
+ cr-icon-button {
+   --cr-icon-button-fill-color: var(--viewer-icon-ink-fill-color);
+ }
+@@ -24,16 +63,23 @@
+   background-color: var(--viewer-icon-ink-selected-background-color);
+ }
+ 
+-#brush-options {
+-  padding-top: 27px;
++ink-brush-selector {
++  padding: 2px 0 6px;
+ }
+ 
+-ink-brush-selector {
+-  border-bottom: 1px solid var(--viewer-border-color);
+-  padding: 12px 0;
++.side-panel-content {
++  padding: 6px 12px 0;
+ }
+ 
+-ink-color-selector,
+-ink-size-selector {
+-  margin: 16px 0 32px;
++h2 {
++  color: var(--bay-pdf-text-secondary);
++  font-size: 11px;
++  font-weight: 500;
++  margin: 0 0 4px 4px;
+ }
++
++ink-size-selector,
++ink-color-selector {
++  display: block;
++  margin: 0 0 10px;
++}
+--- a/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts
+@@ -4,11 +4,18 @@
+ 
+ import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
++import {BAY_ICONS} from './bay_icons.js';
+ import type {ViewerSidePanelElement} from './viewer_side_panel.js';
+ 
+ export function getHtml(this: ViewerSidePanelElement) {
+   // clang-format off
+   return html`<!--_html_template_start_-->
++<div id="grip" @pointerdown="${this.onGripPointerdown_}"
++    @pointermove="${this.onGripPointermove_}"
++    @pointerup="${this.onGripPointerup_}"
++    @pointercancel="${this.onGripPointercancel_}">
++  ${BAY_ICONS.grip}
++</div>
+ <ink-brush-selector .currentType="${this.currentType}"
+     @current-type-changed="${this.onCurrentTypeChanged}">
+ </ink-brush-selector>
+--- a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
+@@ -32,8 +32,67 @@
+   protected shouldShowBrushOptions_(): boolean {
+     return this.currentType !== AnnotationBrushType.ERASER;
+   }
++
++  // Bay: the panel floats over the page and moves by its grip. Where it was
++  // left holds while the document is open.
++  private drag_: {pointerId: number, x: number, y: number}|null = null;
++
++  override firstUpdated() {
++    this.applyOffset_();
++  }
++
++  protected onGripPointerdown_(e: PointerEvent) {
++    if (e.button !== 0) {
++      return;
++    }
++    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
++    this.drag_ = {
++      pointerId: e.pointerId,
++      x: e.clientX - panelOffset.x,
++      y: e.clientY - panelOffset.y,
++    };
++    this.toggleAttribute('dragging', true);
++    e.preventDefault();
++  }
++
++  protected onGripPointermove_(e: PointerEvent) {
++    if (!this.drag_ || e.pointerId !== this.drag_.pointerId) {
++      return;
++    }
++    panelOffset.x = e.clientX - this.drag_.x;
++    panelOffset.y = e.clientY - this.drag_.y;
++    this.applyOffset_();
++  }
++
++  protected onGripPointercancel_(e: PointerEvent) {
++    this.onGripPointerup_(e);
++  }
++
++  protected onGripPointerup_(e: PointerEvent) {
++    if (!this.drag_ || e.pointerId !== this.drag_.pointerId) {
++      return;
++    }
++    this.drag_ = null;
++    this.removeAttribute('dragging');
++  }
++
++  // Keeps the whole panel inside the window.
++  private applyOffset_() {
++    this.style.translate = '';
++    const rect = this.getBoundingClientRect();
++    const margin = 8;
++    panelOffset.x = Math.min(
++        Math.max(panelOffset.x, margin - rect.left),
++        window.innerWidth - margin - rect.right);
++    panelOffset.y = Math.min(
++        Math.max(panelOffset.y, margin - rect.top),
++        window.innerHeight - margin - rect.bottom);
++    this.style.translate = `${panelOffset.x}px ${panelOffset.y}px`;
++  }
+ }
+ 
++const panelOffset: {x: number, y: number} = {x: 0, y: 0};
++
+ declare global {
+   interface HTMLElementTagNameMap {
+     'viewer-side-panel': ViewerSidePanelElement;
+--- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.css
++++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.css
+@@ -9,54 +9,62 @@
+  * #include=pdf-shared
+  * #css_wrapper_metadata_end */
+ 
++/* Bay: the page number beside its page, the current page on a tinted card. */
+ :host {
+-  --focus-border-color: var(--google-blue-300);
+-  display: block;
++  align-items: flex-start;
++  border-radius: 8px;
++  box-sizing: border-box;
++  display: flex;
++  gap: 6px;
++  margin: 0 8px;
++  padding: 8px 10px 8px 4px;
+ }
+ 
+ :host(:focus) {
+   outline: none;
+ }
+ 
+-#thumbnail {
+-  align-items: center;
+-  background-color: white;
+-  cursor: pointer;
+-  display: inline-flex;
+-  height: 140px;
+-  justify-content: center;
+-  margin-bottom: 12px;
+-  margin-inline-end: auto;
+-  margin-inline-start: auto;
+-  width: 108px;
++:host(:hover) {
++  background-color: var(--bay-pdf-hover);
+ }
+ 
+-:host([is-active]) #thumbnail {
+-  box-shadow: 0 0 0 6px var(--focus-border-color);
++:host([is-active]),
++:host([is-active]:hover) {
++  background-color: var(--bay-pdf-accent-soft);
+ }
+ 
+-:host(:focus-visible) #thumbnail {
+-  box-shadow: 0 0 0 2px var(--focus-border-color);
++:host(:focus-visible) {
++  box-shadow: inset 0 0 0 2px var(--bay-pdf-accent);
+ }
+ 
+-:host([is-active]:focus-visible) #thumbnail {
+-  box-shadow: 0 0 0 8px var(--focus-border-color);
++#pageNumber {
++  color: var(--bay-pdf-text-secondary);
++  flex-shrink: 0;
++  font-size: 11px;
++  font-variant-numeric: tabular-nums;
++  line-height: 1;
++  min-width: 14px;
++  text-align: end;
+ }
+ 
+-canvas {
+-  display: block;
+-  opacity: 0.5;
++:host([is-active]) #pageNumber {
++  color: var(--bay-pdf-accent);
+ }
+ 
+-:host([is-active]) canvas {
+-  opacity: 1;
++#thumbnail {
++  align-items: center;
++  background-color: white;
++  border-radius: 2px;
++  box-shadow: 0 0 0 1px var(--bay-pdf-thumbnail-border);
++  cursor: pointer;
++  display: inline-flex;
++  height: 124px;
++  justify-content: center;
++  margin-inline: auto;
++  overflow: hidden;
++  width: 96px;
+ }
+ 
+-:host([is-active]) canvas:hover,
+-canvas:hover {
+-  opacity: 0.7;
++canvas {
++  display: block;
+ }
+-
+-#pageNumber {
+-  line-height: 1;
+-}
+--- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts
+@@ -8,6 +8,6 @@
+ 
+ export function getHtml(this: ViewerThumbnailElement) {
+   return html`
+-<div id="thumbnail" @click="${this.onClick_}" role="button"></div>
+-<div id="pageNumber">${this.pageNumber}</div>`;
++<div id="pageNumber">${this.pageNumber}</div>
++<div id="thumbnail" @click="${this.onClick_}" role="button"></div>`;
+ }
+--- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts
+@@ -13,9 +13,9 @@
+ // The maximum widths of thumbnails for each layout (px).
+ // These constants should be kept in sync with `kMaxWidthPortraitPx` and
+ // `kMaxWidthLandscapePx` in pdf/thumbnail.cc.
+-export const PORTRAIT_WIDTH: number = 108;
++export const PORTRAIT_WIDTH: number = 96;
+ 
+-export const LANDSCAPE_WIDTH: number = 140;
++export const LANDSCAPE_WIDTH: number = 120;
+ 
+ export const PAINTED_ATTRIBUTE: string = 'painted';
+ 
+--- a/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css
++++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css
+@@ -12,13 +12,10 @@
+ 
+ #thumbnails {
+   box-sizing: border-box;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
+   height: 100%;
+   overflow: auto;
+-  padding-bottom: 24px;
+-  padding-inline-end: var(--viewer-thumbnail-bar-padding-inline-end);
+-  text-align: center;
++  padding: 2px 0 16px;
+ }
+-
+-viewer-thumbnail {
+-  padding-top: 24px;
+-}
+--- a/chrome/browser/resources/pdf/elements/viewer_toolbar.css
++++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.css
+@@ -9,152 +9,153 @@
+  * #include=pdf-shared
+  * #css_wrapper_metadata_end */
+ 
++/* Bay's toolbar: the document's name, which opens the viewer's menu, on the
++ * left; zoom, drawing and download on the right. One strip in the page's own
++ * colour, with no rule under it. */
+ :host {
+-  --viewer-pdf-toolbar-height: 56px;
++  --viewer-pdf-toolbar-height: 40px;
++  color: var(--bay-pdf-text);
++  font-family: var(--bay-pdf-font);
+   position: relative;
+ }
+ 
+-:host([more-menu-open_]) #more {
+-  background-color: var(--active-button-bg);
+-  border-radius: 50%;
+-}
+-
+ #toolbar {
+   align-items: center;
+-  background-color: var(--viewer-pdf-toolbar-background-color);
+-  color: white;
++  background-color: var(--bay-pdf-background);
+   display: flex;
++  gap: 12px;
+   height: var(--viewer-pdf-toolbar-height);
+-  padding: 0 16px;
++  padding: 0 10px;
+ }
+ 
+-#title {
+-  font-size: 0.87rem;
+-  font-weight: 500;
+-  margin-inline-start: 16px;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
+-  white-space: nowrap;
++#start {
++  display: flex;
++  flex: 1;
++  min-width: 0;
+ }
+ 
+-#actionMenuTrigger {
+-  margin-inline-end: 6px;
+-}
+-
+-#start {
++#end {
+   align-items: center;
+   display: flex;
+-  overflow: hidden;
+-  padding-inline-end: 20px;
++  flex-shrink: 0;
++  gap: 2px;
+ }
+ 
+-#start,
+-#end {
+-  flex: 1;
++.bay-icon {
++  display: block;
++  flex-shrink: 0;
++  height: 16px;
++  width: 16px;
+ }
+ 
+-#center {
++button.pill,
++button.icon {
+   align-items: center;
+-  display: flex;
++  background: none;
++  border: none;
++  border-radius: 6px;
++  color: inherit;
++  cursor: default;
++  display: inline-flex;
++  font: inherit;
++  height: 28px;
++  margin: 0;
++  outline: none;
++  padding: 0;
+ }
+ 
+-#end {
+-  align-items: center;
+-  display: flex;
+-  justify-content: flex-end;
+-  padding-inline-start: 20px;
+-  text-align: end;
+-  white-space: nowrap;
++button.pill {
++  font-size: 12px;
++  gap: 5px;
++  max-width: 100%;
++  min-width: 0;
++  padding: 0 6px;
+ }
+ 
+-.vertical-separator {
+-  background: rgba(255, 255, 255, 0.3);
+-  height: 20px;
+-  width: 1px;
++button.icon {
++  justify-content: center;
++  width: 28px;
+ }
+ 
+-#zoom-controls {
+-  align-items: center;
+-  display: flex;
+-  padding: 0 4px;
++button.pill:hover,
++button.icon:hover:not([disabled]),
++button.pill[aria-expanded='true'] {
++  background-color: var(--bay-pdf-hover);
+ }
+ 
+-#zoom-controls input::selection {
+-  background-color: var(--viewer-text-input-selection-color);
++button.pill:active,
++button.icon:active:not([disabled]) {
++  background-color: var(--bay-pdf-pressed);
+ }
+ 
+-@media(max-width: 600px) {
+-  #title,
+-  #zoom-controls input {
+-    display: none;
+-  }
++button.pill:focus-visible,
++button.icon:focus-visible {
++  box-shadow: 0 0 0 2px var(--bay-pdf-accent);
+ }
+ 
+-@media(max-width: 500px) {
+-  #start,
+-  #fit {
+-    display: none;
+-  }
++button.icon[disabled] {
++  color: var(--bay-pdf-text-disabled);
+ }
+ 
+-@media(max-width: 420px) {
+-  #center {
+-    display: none;
+-  }
++.dim {
++  color: var(--bay-pdf-text-secondary);
++  display: inline-flex;
++}
+ 
+-  #end {
+-    padding-inline-start: initial;
+-    text-align: center;
+-  }
++.chevron .bay-icon {
++  height: 12px;
++  width: 12px;
+ }
+ 
+-viewer-page-selector {
+-  display: inline-flex;
+-  height: 36px; /* Matching default --cr-icon-button-size */
+-  margin-inline-end: 20px;
++#title {
++  font-weight: 500;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+ }
+ 
+-viewer-page-selector::part(input),
+-input {
+-  max-height: var(--viewer-pdf-toolbar-height);
++#zoomValue {
++  font-variant-numeric: tabular-nums;
+ }
+ 
+-input {
+-  background: rgba(0, 0, 0, 0.5);
+-  border: none;
+-  caret-color: currentColor;
+-  color: inherit;
+-  font-family: inherit;
+-  line-height: inherit;
+-  margin: 0 4px;
+-  outline: none;
+-  padding: 0 4px;
+-  text-align: center;
+-  width: 5ch;
++#annotate-controls {
++  align-items: center;
++  display: flex;
++  gap: 2px;
+ }
+ 
+-#fit {
+-  margin-inline-start: 12px;
++<if expr="enable_pdf_ink2">
++button.annotate-button.active,
++button.annotate-button.active:hover {
++  background-color: var(--bay-pdf-accent-soft);
++  color: var(--bay-pdf-accent);
+ }
+ 
++cr-icon-button.annotate-button.active {
++  --cr-icon-button-fill-color: var(--bay-pdf-accent);
++  background-color: var(--bay-pdf-accent-soft);
++}
++</if>
++
++viewer-download-controls {
++  display: inline-flex;
++}
++
+ cr-progress {
+-  --cr-progress-active-color: var(--google-blue-300);
++  --cr-progress-active-color: var(--bay-pdf-accent);
+   --cr-progress-container-color: transparent;
+-  --cr-progress-height: 3px;
++  --cr-progress-height: 2px;
+   bottom: 0;
+   position: absolute;
+   width: 100%;
+ }
+ 
+ cr-progress,
+-#center,
+ #end {
+   transition: opacity 100ms cubic-bezier(0, 0, 0.2, 1);
+ }
+ 
+ cr-progress,
+-:host([loading_]) #menuButton,
+-:host([loading_]) #center,
+ :host([loading_]) #end {
+   opacity: 0;
+   /* Ensure UI is not interactable while hidden */
+@@ -162,8 +163,6 @@
+ }
+ 
+ :host([loading_]) cr-progress,
+-#menuButton,
+-#center,
+ #end {
+   opacity: 1;
+   visibility: visible;
+@@ -174,67 +173,101 @@
+   display: flex;
+ }
+ 
+-#glic-controls .vertical-separator {
+-  margin-inline: 6px;
+-}
+-
+-#glic-controls cr-icon {
+-  margin-bottom: 1px;
+-}
+-
+ #glic-summarize-button {
+-  --cr-button-text-color: #e3e3e3;
+-  --cr-focus-outline-color:var(--viewer-icon-focus-outline-color);
+-  --cr-hover-background-color: rgba(253, 252, 251, 0.10);
++  --cr-button-text-color: var(--bay-pdf-text);
++  --cr-focus-outline-color: var(--viewer-icon-focus-outline-color);
++  --cr-hover-background-color: var(--bay-pdf-hover);
+   border: none;
+   font-weight: 400;
+   gap: 4px;
+-  height: 32px;
+-  margin-left: 2px;
+-  padding-inline-end: 12px;
+-  padding-inline-start: 8px;
++  height: 28px;
++  padding-inline-end: 10px;
++  padding-inline-start: 6px;
+ }
+ 
+-<if expr="enable_pdf_ink2">
+-.annotate-button.active {
+-  background-color: var(--active-button-bg);
+-  border-radius: 50%;
++/* The menus. */
++cr-action-menu {
++  --cr-menu-border-radius: 12px;
++  font-family: var(--bay-pdf-font);
++  font-size: 13px;
+ }
+ 
+-#annotate-controls {
+-  align-items: center;
+-  display: flex;
+-  margin-inline-start: 6px;
++#menu {
++  --bay-menu-width: 248px;
+ }
+ 
+-#annotate-controls .annotate-button.active {
+-  --cr-icon-button-fill-color: var(--viewer-icon-ink-selected-fill-color);
++#zoomMenu {
++  --bay-menu-width: 188px;
+ }
+ 
+-#annotate-controls .vertical-separator {
+-  margin-inline: 6px;
++.dropdown-item,
++.menu-row {
++  border-radius: 6px;
++  box-sizing: border-box;
++  gap: 10px;
++  min-height: 30px;
++  padding: 0 8px;
++  width: var(--bay-menu-width);
+ }
+-</if>
+ 
+-<if expr="enable_pdf_save_to_drive">
+-viewer-download-controls::part(button),
+-</if>
+-#print,
+-#more {
+-  margin-inline-start: 4px;
++.dropdown-item {
++  color: var(--bay-pdf-text);
+ }
+ 
+-.dropdown-item {
+-  padding-inline-end: 16px;
+-  padding-inline-start: 12px;
++.dropdown-item .bay-icon {
++  color: var(--bay-pdf-text-secondary);
+ }
+ 
+-.check-container {
+-  margin-inline-end: 12px;
+-  width: 16px;
++.dropdown-item[disabled] .bay-icon {
++  color: var(--bay-pdf-text-disabled);
+ }
+ 
++.dropdown-item .label {
++  flex: 1;
++  white-space: nowrap;
++}
++
++.dropdown-item.preset .label {
++  font-variant-numeric: tabular-nums;
++  padding-inline-start: 26px;
++}
++
++.shortcut {
++  color: var(--bay-pdf-text-secondary);
++  font-size: 12px;
++}
++
++.check {
++  color: var(--bay-pdf-text);
++  display: inline-flex;
++}
++
++.check .bay-icon {
++  color: inherit;
++}
++
++.check[hidden] {
++  display: none;
++}
++
++/* Bay keeps documents local: no Save to Drive button. */
++#save-to-drive {
++  display: none;
++}
++
++.menu-row {
++  align-items: center;
++  display: flex;
++  justify-content: space-between;
++  margin-bottom: 4px;
++}
++
++viewer-page-selector {
++  display: inline-flex;
++}
++
+ cr-action-menu hr {
+   border: none;
+-  border-top: var(--cr-separator-line);
++  border-top: 1px solid var(--bay-pdf-separator);
++  margin: 5px 8px;
+ }
+--- a/chrome/browser/resources/pdf/elements/viewer_toolbar.html
++++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.html
+@@ -1,4 +1,5 @@
+ <!-- #html_wrapper_imports_start
++import {BAY_ICONS} from './bay_icons.js';
+ <if expr="enable_pdf_ink2">
+ import {AnnotationMode} from '../constants.js';
+ </if>
+@@ -6,53 +7,25 @@
+ 
+ <div id="toolbar">
+   <div id="start">
+-    <cr-icon-button id="sidenavToggle" iron-icon="pdf:menu"
+-        title="$i18n{sidebarLabel}" aria-label="$i18n{sidebarLabel}"
+-        aria-expanded="${this.getAriaExpanded_()}"
+-        @click="${this.onSidenavToggleClick_}">
+-    </cr-icon-button>
+-    <span id="title">${this.docTitle}</span>
++    <button id="titleButton" class="pill" aria-haspopup="menu"
++        aria-expanded="${this.getAriaChecked_(this.moreMenuOpen_)}"
++        title="${this.docTitle}" @click="${this.onMoreClick_}">
++      <span class="dim">${BAY_ICONS.document}</span>
++      <span id="title">${this.docTitle}</span>
++      <span class="dim chevron">${BAY_ICONS.chevron}</span>
++    </button>
+   </div>
+-  <div id="center">
+-    <viewer-page-selector .docLength="${this.docLength}"
+-        .pageNo="${this.pageNo}">
+-    </viewer-page-selector>
+-    <span class="vertical-separator"></span>
+-    <span id="zoom-controls">
+-      <cr-icon-button
+-          iron-icon="pdf:remove"
+-          title="$i18n{tooltipZoomOut}"
+-          ?disabled="${this.isAtMinimumZoom_()}"
+-          aria-label="$i18n{tooltipZoomOut}" @click="${this.onZoomOutClick_}">
+-      </cr-icon-button>
+-      <input type="text" value="100%"
+-          aria-label="$i18n{zoomTextInputAriaLabel}"
+-          @change="${this.onZoomChange_}"
+-          @pointerup="${this.onZoomInputPointerup_}"
+-          @blur="${this.onZoomBlur_}">
+-      </input>
+-      <cr-icon-button
+-          iron-icon="pdf:add"
+-          title="$i18n{tooltipZoomIn}"
+-          ?disabled="${this.isAtMaximumZoom_()}"
+-          aria-label="$i18n{tooltipZoomIn}" @click="${this.onZoomInClick_}">
+-      </cr-icon-button>
+-    </span>
+-    <span class="vertical-separator"></span>
+-    <cr-icon-button id="fit" .ironIcon="${this.fitToButtonIcon_()}"
+-        title="${this.getFitToButtonTooltip_()}"
+-        aria-label="${this.getFitToButtonTooltip_()}"
+-        @click="${this.onFitToButtonClick_}">
+-    </cr-icon-button>
+-    <cr-icon-button id="rotate" iron-icon="pdf:rotate-90-degrees-ccw"
+-        suppress-rtl-flip
+-        aria-label="$i18n{tooltipRotateCCW}" title="$i18n{tooltipRotateCCW}"
+-        @click="${this.onRotateClick_}">
+-    </cr-icon-button>
++  <div id="end">
++    <button id="zoomButton" class="pill" aria-haspopup="menu"
++        aria-expanded="${this.getAriaChecked_(this.zoomMenuOpen_)}"
++        aria-label="$i18n{zoomTextInputAriaLabel}"
++        @click="${this.onZoomMenuClick_}">
++      <span id="zoomValue">${this.viewportZoomPercent_}%</span>
++      <span class="dim chevron">${BAY_ICONS.chevron}</span>
++    </button>
+ <if expr="enable_pdf_ink2">
+     ${this.showInk2Buttons_() ? html`
+       <span id="annotate-controls">
+-        <span class="vertical-separator"></span>
+         ${this.pdfTextAnnotationsEnabled_ ? html`
+           <cr-icon-button id="text-annotate" iron-icon="pdf-ink:text-fields"
+               class="annotate-button ${this.getActive_(AnnotationMode.TEXT)}"
+@@ -63,29 +36,25 @@
+               title="$i18n{ink2TextAnnotation}">
+           </cr-icon-button>
+         ` : ''}
+-        <cr-icon-button id="annotate" iron-icon="pdf-ink:gesture"
+-            class="annotate-button ${this.getActive_(AnnotationMode.DRAW)}"
++        <button id="annotate"
++            class="icon annotate-button ${this.getActive_(AnnotationMode.DRAW)}"
+             @click="${this.onAnnotationClick_}"
+             ?disabled="${!this.annotationAvailable}"
+             aria-pressed="${this.getAriaPressed_(AnnotationMode.DRAW)}"
+             aria-label="$i18n{ink2Draw}"
+-            title="$i18n{ink2Draw}"></cr-icon-button>
+-        <span class="vertical-separator"></span>
+-        <cr-icon-button id="undo" ?disabled="${!this.computeEnableUndo_()}"
+-            iron-icon="pdf:undo"
++            title="$i18n{ink2Draw}">${BAY_ICONS.pencil}</button>
++        <button id="undo" class="icon" ?disabled="${!this.computeEnableUndo_()}"
+             @click="${this.onUndoClick_}"
+             aria-label="$i18n{annotationUndo}"
+-            title="$i18n{annotationUndo}"></cr-icon-button>
+-        <cr-icon-button id="redo" ?disabled="${!this.computeEnableRedo_()}"
+-            iron-icon="pdf:redo"
++            title="$i18n{annotationUndo}">${BAY_ICONS.undo}</button>
++        <button id="redo" class="icon" ?disabled="${!this.computeEnableRedo_()}"
+             @click="${this.onRedoClick_}"
+             aria-label="$i18n{annotationRedo}"
+-            title="$i18n{annotationRedo}"></cr-icon-button>
++            title="$i18n{annotationRedo}">${BAY_ICONS.redo}</button>
+       </span>` : ''}
+ </if>
+     ${this.pdfGlicSummarizeEnabled_ ? html`
+     <span id="glic-controls">
+-      <span class="vertical-separator"></span>
+       <cr-button id="glic-summarize-button"
+           aria-label="$i18n{glicSummarize}"
+           title="$i18n{glicSummarizeTooltip}"
+@@ -94,8 +63,6 @@
+         $i18n{glicSummarize}
+       </cr-button>
+     </span>` : ''}
+-  </div>
+-  <div id="end">
+ <if expr="enable_pdf_save_to_drive">
+     ${this.pdfSaveToDriveEnabled ? html`
+     <viewer-save-to-drive-controls id="save-to-drive"
+@@ -117,13 +84,6 @@
+ </if>
+         .isFormFieldFocused="${this.isFormFieldFocused_()}">
+     </viewer-download-controls>
+-    <cr-icon-button id="print" iron-icon="pdf:print"
+-        ?hidden="${!this.printingEnabled_}" title="$i18n{tooltipPrint}"
+-        aria-label="$i18n{tooltipPrint}" @click="${this.onPrintClick_}">
+-    </cr-icon-button>
+-    <cr-icon-button id="more" iron-icon="pdf:more-vert"
+-        title="$i18n{moreActions}" aria-label="$i18n{moreActions}"
+-        @click="${this.onMoreClick_}"></cr-icon-button>
+   </div>
+ </div>
+ <cr-progress id="progress" .value="${this.loadProgress}"
+@@ -131,40 +91,97 @@
+ </cr-progress>
+ 
+ <cr-action-menu id="menu" @open-changed="${this.onMoreOpenChanged_}">
++  <div id="pageRow" class="menu-row"
++      @mouseover="${this.onPageRowMouseover_}">
++    <span>$i18n{labelPageNumber}</span>
++    <viewer-page-selector .docLength="${this.docLength}"
++        .pageNo="${this.pageNo}" @change-page="${this.onMenuChangePage_}">
++    </viewer-page-selector>
++  </div>
++  <button id="sidenavToggle" class="dropdown-item"
++      aria-expanded="${this.getAriaExpanded_()}"
++      @click="${this.onSidenavToggleClick_}">
++    ${BAY_ICONS.sidebar}<span class="label">Toggle sidebar</span>
++  </button>
++  <button id="rotate" class="dropdown-item" @click="${this.onRotateClick_}">
++    ${BAY_ICONS.rotate}<span class="label">$i18n{tooltipRotateCCW}</span>
++  </button>
++  <button id="print" class="dropdown-item" ?hidden="${!this.printingEnabled_}"
++      @click="${this.onPrintClick_}">
++    ${BAY_ICONS.print}<span class="label">$i18n{tooltipPrint}</span>
++    <span class="shortcut">${this.printShortcut_()}</span>
++  </button>
++  <button id="openExternally" class="dropdown-item"
++      @click="${this.onOpenExternallyClick_}">
++    ${this.openExternallyIcon_()}
++    <span class="label">${this.openExternallyLabel_()}</span>
++  </button>
++<if expr="enable_pdf_ink2">
++  ${this.showInk2Buttons_() ? html`
++    <button id="drawMenuButton" class="dropdown-item"
++        ?disabled="${!this.annotationAvailable}"
++        @click="${this.onDrawMenuClick_}">
++      ${BAY_ICONS.pencil}<span class="label">$i18n{ink2Draw}</span>
++    </button>` : ''}
++</if>
++  <hr>
+   <button id="twoPageViewButton" class="dropdown-item"
+       @click="${this.onTwoPageViewClick_}" role="checkbox"
+       aria-checked="${this.getAriaChecked_(this.twoUpViewEnabled)}">
+-    <span class="check-container">
+-      <cr-icon icon="pdf:check-small"
+-          ?hidden="${!this.twoUpViewEnabled}"></cr-icon>
++    ${BAY_ICONS.twoPage}<span class="label">$i18n{twoUpViewEnable}</span>
++    <span class="check" ?hidden="${!this.twoUpViewEnabled}">
++      ${BAY_ICONS.check}
+     </span>
+-    $i18n{twoUpViewEnable}
+   </button>
+-
+   <button id="show-annotations-button"
+       class="dropdown-item" @click="${this.onDisplayAnnotationsClick_}"
+       role="checkbox"
+       aria-checked="${this.getAriaChecked_(this.displayAnnotations_)}">
+-    <span class="check-container">
+-      <cr-icon icon="pdf:check-small"
+-          ?hidden="${!this.displayAnnotations_}">
+-      </cr-icon>
++    ${BAY_ICONS.annotations}
++    <span class="label">$i18n{annotationsShowToggle}</span>
++    <span class="check" ?hidden="${!this.displayAnnotations_}">
++      ${BAY_ICONS.check}
+     </span>
+-    $i18n{annotationsShowToggle}
+   </button>
+-
+   <hr>
+-
+   <button id="presentButton" class="dropdown-item"
+       @click="${this.onPresentClick_}"
+       ?disabled="${!this.presentationModeAvailable_()}">
+-    <span class="check-container" aria-hidden="true"></span>
+-    $i18n{present}
++    ${BAY_ICONS.present}<span class="label">$i18n{present}</span>
+   </button>
+-
+   <button id="properties-button" class="dropdown-item"
+       @click="${this.onPropertiesClick_}">
+-    <span class="check-container" aria-hidden="true"></span>
+-    $i18n{propertiesDialogTitle}
++    ${BAY_ICONS.properties}
++    <span class="label">$i18n{propertiesDialogTitle}</span>
+   </button>
+ </cr-action-menu>
++
++<cr-action-menu id="zoomMenu" @open-changed="${this.onZoomMenuOpenChanged_}">
++  <button class="dropdown-item" ?disabled="${this.isAtMaximumZoom_()}"
++      @click="${this.onZoomInClick_}">
++    ${BAY_ICONS.zoomIn}<span class="label">$i18n{tooltipZoomIn}</span>
++  </button>
++  <button class="dropdown-item" ?disabled="${this.isAtMinimumZoom_()}"
++      @click="${this.onZoomOutClick_}">
++    ${BAY_ICONS.zoomOut}<span class="label">$i18n{tooltipZoomOut}</span>
++  </button>
++  <hr>
++  <button id="fitPage" class="dropdown-item" @click="${this.onFitPageClick_}">
++    ${BAY_ICONS.fitPage}<span class="label">$i18n{tooltipFitToPage}</span>
++  </button>
++  <button id="fitWidth" class="dropdown-item"
++      @click="${this.onFitWidthClick_}">
++    ${BAY_ICONS.fitWidth}<span class="label">$i18n{tooltipFitToWidth}</span>
++  </button>
++  <hr>
++  ${this.zoomPresets_().map(percent => html`
++    <button class="dropdown-item preset" data-percent="${percent}"
++        @click="${this.onZoomPresetClick_}">
++      <span class="label">${percent}%</span>
++      <span class="check"
++          ?hidden="${percent !== this.viewportZoomPercent_}">
++        ${BAY_ICONS.check}
++      </span>
++    </button>
++  `)}
++</cr-action-menu>
+--- a/chrome/browser/resources/pdf/elements/viewer_toolbar.ts
++++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.ts
+@@ -44,6 +44,7 @@
+ // </if>
+ import {record, UserAction} from '../metrics.js';
+ 
++import {BAY_ICONS} from './bay_icons.js';
+ import {getCss} from './viewer_toolbar.css.js';
+ import {getHtml} from './viewer_toolbar.html.js';
+ // clang-format on
+@@ -55,13 +56,22 @@
+     // </if>
+     'display-annotations-changed': CustomEvent<boolean>;
+     'fit-to-changed': CustomEvent<FittingType>;
++    'open-externally': CustomEvent<void>;
+   }
+ }
+ 
++// The zoom levels the zoom menu offers, within the viewer's bounds.
++const ZOOM_PRESETS: number[] = [50, 75, 100, 125, 150, 200, 300, 400];
++
++const IS_MAC: boolean = navigator.userAgent.includes('Mac OS X');
++
+ export interface ViewerToolbarElement {
+   $: {
+     sidenavToggle: HTMLButtonElement,
+     menu: CrActionMenuElement,
++    titleButton: HTMLButtonElement,
++    zoomButton: HTMLButtonElement,
++    zoomMenu: CrActionMenuElement,
+     presentButton: HTMLButtonElement,
+     twoPageViewButton: HTMLButtonElement,
+   };
+@@ -109,6 +119,11 @@
+         reflect: true,
+       },
+ 
++      zoomMenuOpen_: {
++        type: Boolean,
++        reflect: true,
++      },
++
+       displayAnnotations_: {type: Boolean},
+       fittingType_: {type: String},
+       printingEnabled_: {type: Boolean},
+@@ -155,9 +170,10 @@
+   protected accessor displayAnnotations_: boolean = true;
+   private accessor fittingType_: FittingType = FittingType.FIT_TO_PAGE;
+   protected accessor moreMenuOpen_: boolean = false;
++  protected accessor zoomMenuOpen_: boolean = false;
+   protected accessor loading_: boolean = true;
+   protected accessor printingEnabled_: boolean = false;
+-  private accessor viewportZoomPercent_: number = 0;
++  protected accessor viewportZoomPercent_: number = 0;
+ 
+   protected accessor pdfGlicSummarizeEnabled_: boolean = false;
+ 
+@@ -222,15 +238,6 @@
+       this.updateCanUndoRedo_();
+     }
+     // </if>
+-  }
+-
+-  override updated(changedProperties: PropertyValues<this>) {
+-    super.updated(changedProperties);
+-
+-    // viewportZoomPercent_ always updates with viewportZoom, see above.
+-    if (changedProperties.has('viewportZoom')) {
+-      this.getZoomInput_().value = `${this.viewportZoomPercent_}%`;
+-    }
+   }
+ 
+   private updateLoadTimeData_() {
+@@ -245,23 +252,8 @@
+ 
+   protected onSidenavToggleClick_() {
+     record(UserAction.TOGGLE_SIDENAV);
++    this.$.menu.close();
+     this.dispatchEvent(new CustomEvent('sidenav-toggle-click'));
+-  }
+-
+-  protected fitToButtonIcon_(): string {
+-    return 'pdf' +
+-        (this.fittingType_ === FittingType.FIT_TO_PAGE ? ':fit-page-height' :
+-                                                         ':fit-page-width');
+-  }
+-
+-  /** @return The appropriate tooltip for the current state. */
+-  protected getFitToButtonTooltip_() {
+-    if (!this.strings) {
+-      return '';
+-    }
+-    return loadTimeData.getString(
+-        this.fittingType_ === FittingType.FIT_TO_PAGE ? 'tooltipFitToPage' :
+-                                                        'tooltipFitToWidth');
+   }
+ 
+   protected onGlicSummarizeClick_() {
+@@ -275,13 +267,46 @@
+   // </if>
+ 
+   protected onPrintClick_() {
++    this.$.menu.close();
+     this.dispatchEvent(new CustomEvent('print'));
+   }
+ 
++  protected printShortcut_(): string {
++    return IS_MAC ? '\u2318P' : 'Ctrl+P';
++  }
++
+   protected onRotateClick_() {
++    this.$.menu.close();
+     this.dispatchEvent(new CustomEvent('rotate-left'));
+   }
+ 
++  // Bay: hands the document (with its drawings) to the system's PDF app,
++  // Preview on macOS.
++  protected onOpenExternallyClick_() {
++    this.$.menu.close();
++    this.dispatchEvent(new CustomEvent('open-externally'));
++  }
++
++  protected openExternallyLabel_(): string {
++    return IS_MAC ? 'Open in Preview' : 'Open in Default App';
++  }
++
++  protected openExternallyIcon_() {
++    return IS_MAC ? BAY_ICONS.preview : BAY_ICONS.document;
++  }
++
++  protected onMenuChangePage_() {
++    this.$.menu.close();
++  }
++
++  // The menu moves focus to whatever the pointer is over; keep it in the page
++  // number while someone types there.
++  protected onPageRowMouseover_(e: Event) {
++    if (this.shadowRoot.activeElement?.localName === 'viewer-page-selector') {
++      e.stopPropagation();
++    }
++  }
++
+   protected onDisplayAnnotationsClick_() {
+     record(UserAction.TOGGLE_DISPLAY_ANNOTATIONS);
+     this.displayAnnotations_ = !this.displayAnnotations_;
+@@ -325,6 +350,33 @@
+     this.dispatchEvent(new CustomEvent('zoom-out'));
+   }
+ 
++  protected zoomPresets_(): number[] {
++    return ZOOM_PRESETS.filter(
++        percent => percent >= this.zoomBounds.min &&
++            percent <= this.zoomBounds.max);
++  }
++
++  protected onZoomPresetClick_(e: Event) {
++    const percent =
++        Number((e.currentTarget as HTMLElement).dataset['percent']);
++    this.$.zoomMenu.close();
++    this.sendZoomChanged_(percent);
++  }
++
++  protected onFitPageClick_() {
++    this.fitTo_(FittingType.FIT_TO_PAGE);
++  }
++
++  protected onFitWidthClick_() {
++    this.fitTo_(FittingType.FIT_TO_WIDTH);
++  }
++
++  private fitTo_(fittingType: FittingType) {
++    this.$.zoomMenu.close();
++    this.dispatchEvent(new CustomEvent('fit-to-changed', {detail: fittingType}));
++    this.forceFit(fittingType);
++  }
++
+   forceFit(fittingType: FittingType) {
+     // The fitting type is the new state. We want to set the button fitting type
+     // to the opposite value.
+@@ -346,26 +398,6 @@
+     this.fitToggle();
+   }
+ 
+-  private getZoomInput_(): HTMLInputElement {
+-    return this.shadowRoot.querySelector('#zoom-controls input')!;
+-  }
+-
+-  protected onZoomBlur_() {
+-    this.onZoomChange_();
+-  }
+-
+-  protected onZoomChange_() {
+-    const input = this.getZoomInput_();
+-    let value = Number.parseInt(input.value, 10);
+-    value = Math.max(Math.min(value, this.zoomBounds.max), this.zoomBounds.min);
+-    if (this.sendZoomChanged_(value)) {
+-      return;
+-    }
+-
+-    const zoomString = `${this.viewportZoomPercent_}%`;
+-    input.value = zoomString;
+-  }
+-
+   /**
+    * @param value The new zoom value
+    * @return Whether the zoom-changed event was sent.
+@@ -384,23 +416,39 @@
+     return true;
+   }
+ 
+-  protected onZoomInputPointerup_(e: Event) {
+-    (e.target as HTMLInputElement).select();
++  // Bay's menus hang 4 px below their button.
++  private showMenuBelow_(
++      menu: CrActionMenuElement, anchor: HTMLElement,
++      anchorAlignmentX: AnchorAlignment) {
++    const rect = anchor.getBoundingClientRect();
++    menu.showAtPosition({
++      top: rect.top,
++      left: rect.left,
++      width: rect.width,
++      height: rect.height + 4,
++      anchorAlignmentX,
++      anchorAlignmentY: AnchorAlignment.AFTER_END,
++    });
+   }
+ 
+   protected onMoreClick_() {
+-    const anchor = this.shadowRoot.querySelector<HTMLElement>('#more')!;
+-    this.$.menu.showAt(anchor, {
+-      anchorAlignmentX: AnchorAlignment.CENTER,
+-      anchorAlignmentY: AnchorAlignment.AFTER_END,
+-      noOffset: true,
+-    });
++    this.showMenuBelow_(
++        this.$.menu, this.$.titleButton, AnchorAlignment.AFTER_START);
+   }
+ 
+   protected onMoreOpenChanged_(e: CustomEvent<{value: boolean}>) {
+     this.moreMenuOpen_ = e.detail.value;
+   }
+ 
++  protected onZoomMenuClick_() {
++    this.showMenuBelow_(
++        this.$.zoomMenu, this.$.zoomButton, AnchorAlignment.BEFORE_END);
++  }
++
++  protected onZoomMenuOpenChanged_(e: CustomEvent<{value: boolean}>) {
++    this.zoomMenuOpen_ = e.detail.value;
++  }
++
+   protected isAtMinimumZoom_(): boolean {
+     return this.zoomBounds !== undefined &&
+         this.viewportZoomPercent_ === this.zoomBounds.min;
+@@ -422,6 +470,11 @@
+     return mode === this.annotationMode ? 'true' : 'false';
+   }
+ 
++  protected onDrawMenuClick_() {
++    this.$.menu.close();
++    this.onAnnotationClick_();
++  }
++
+   protected onAnnotationClick_() {
+     assert(this.pdfInk2Enabled);
+ 
+--- a/chrome/browser/resources/pdf/index.html
++++ b/chrome/browser/resources/pdf/index.html
+@@ -14,6 +14,13 @@
+     body {
+       width: 100%;
+     }
++
++    /* Bay: the viewer's page colour and type (elements/shared_vars.css). */
++    body {
++      background-color: var(--bay-pdf-background, rgb(255, 255, 255));
++      color: var(--bay-pdf-text);
++      font-family: var(--bay-pdf-font);
++    }
+   </style>
+ </head>
+ <body>
+--- a/chrome/browser/resources/pdf/pdf_embedder.css
++++ b/chrome/browser/resources/pdf/pdf_embedder.css
+@@ -8,10 +8,16 @@
+   overflow: hidden;
+   margin: 0;
+   /* LINT.IfChange(PdfBackgroundColor) */
+-  background-color: rgb(40, 40, 40);
++  background-color: rgb(255, 255, 255);
+   /* LINT.ThenChange(//chrome/browser/resources/pdf/pdf_viewer.ts:PdfBackgroundColor, //components/pdf/common/pdf_util.cc:PdfBackgroundColor) */
+ }
+ 
++@media (prefers-color-scheme: dark) {
++  body {
++    background-color: rgb(30, 30, 31);
++  }
++}
++
+ iframe {
+   position: absolute;
+   left: 0;
+--- a/chrome/browser/resources/pdf/pdf_viewer.css
++++ b/chrome/browser/resources/pdf/pdf_viewer.css
+@@ -13,7 +13,7 @@
+  * #css_wrapper_metadata_end */
+ 
+ :host {
+-  --viewer-pdf-sidenav-width: 300px;
++  --viewer-pdf-sidenav-width: 168px;
+   display: flex;
+   flex-direction: column;
+   height: 100%;
+@@ -22,20 +22,88 @@
+ 
+ viewer-pdf-sidenav,
+ viewer-toolbar {
+-  --pdf-toolbar-text-color: rgb(241, 241, 241);
++  --pdf-toolbar-text-color: var(--bay-pdf-text);
+ }
+ 
+ <if expr="enable_pdf_ink2">
++/* Bay: the Draw panel floats over the page's top right corner and moves by
++ * its grip (elements/viewer_side_panel.ts). */
+ #side-panel {
+-  border-inline-start: 1px solid var(--viewer-border-color);
++  inset-inline-end: 12px;
++  position: absolute;
++  top: 8px;
++  z-index: 2;
+ }
+ </if>
+ 
+ viewer-toolbar {
+-  --active-button-bg: rgba(255, 255, 255, 0.24);
++  --active-button-bg: var(--bay-pdf-pressed);
+   z-index: 1;
+ }
+ 
++/* Bay: a tick per page down the document's left edge. */
++#page-ticks {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  left: 6px;
++  max-height: calc(100% - 48px);
++  padding: 6px 4px;
++  position: absolute;
++  top: 50%;
++  transform: translateY(-50%);
++  z-index: 1;
++}
++
++.page-tick {
++  background-color: var(--bay-pdf-text-disabled);
++  border-radius: 1px;
++  cursor: pointer;
++  flex-shrink: 1;
++  height: 1.5px;
++  min-height: 1px;
++  position: relative;
++  transition: width 120ms ease, background-color 120ms ease;
++  width: 7px;
++}
++
++.page-tick::before {
++  content: '';
++  inset: -2px -4px;
++  position: absolute;
++}
++
++.page-tick[current] {
++  background-color: var(--bay-pdf-text);
++  width: 11px;
++}
++
++#page-ticks:hover .page-tick {
++  width: 11px;
++}
++
++.page-tick:hover {
++  background-color: var(--bay-pdf-accent);
++  width: 14px;
++}
++
++.page-tick:hover::after {
++  background-color: var(--bay-pdf-menu);
++  border-radius: 6px;
++  box-shadow: var(--bay-pdf-shadow);
++  color: var(--bay-pdf-text);
++  content: attr(data-label);
++  font-size: 11px;
++  font-variant-numeric: tabular-nums;
++  left: 20px;
++  line-height: 20px;
++  padding: 0 7px;
++  pointer-events: none;
++  position: absolute;
++  top: -10px;
++  white-space: nowrap;
++}
++
+ @media(max-width: 200px),
+ (max-height: 250px) {
+   viewer-toolbar {
+@@ -83,7 +151,7 @@
+ }
+ 
+ #content-focus-rectangle {
+-  border: 2px solid var(--google-grey-500);
++  border: 2px solid var(--bay-pdf-accent-soft);
+   border-radius: 2px;
+   box-sizing: border-box;
+   height: 100%;
+--- a/chrome/browser/resources/pdf/pdf_viewer.html
++++ b/chrome/browser/resources/pdf/pdf_viewer.html
+@@ -43,6 +43,7 @@
+     @annotation-mode-updated="${this.onAnnotationModeUpdated_}"
+ </if>
+     @print="${this.onPrint_}" @save="${this.onToolbarSave_}"
++    @open-externally="${this.onOpenExternally_}"
+ <if expr="enable_pdf_save_to_drive">
+     @save-to-drive="${this.onSaveToDrive_}"
+ </if>
+@@ -79,6 +80,15 @@
+     </div>
+     <div id="content-focus-rectangle" ?hidden="${!this.documentHasFocus_}">
+     </div>
++    ${this.docLength_ > 1 && this.toolbarEnabled_ ? html`
++      <div id="page-ticks" aria-hidden="true">
++        ${this.pageTicks_().map(page => html`
++          <div class="page-tick" data-page="${page}"
++              data-label="${page + 1}" @click="${this.onPageTickClick_}"
++              ?current="${this.isCurrentPageTick_(page)}">
++          </div>
++        `)}
++      </div>` : ''}
+     <if expr="enable_pdf_ink2">
+       ${this.shouldShowInkBottomToolbar_() ? html`
+         <cr-page-selector id="bottom" attr-for-selected="toolbar-name"
+--- a/chrome/browser/resources/pdf/pdf_viewer.ts
++++ b/chrome/browser/resources/pdf/pdf_viewer.ts
+@@ -163,7 +163,12 @@
+  * The background color used for the regular viewer.
+  */
+ // LINT.IfChange(PdfBackgroundColor)
+-const BACKGROUND_COLOR: number = 0xff282828;
++// Bay: the canvas matches the viewer's light and dark palettes
++// (elements/shared_vars.css --bay-pdf-background).
++const BACKGROUND_COLOR: number = 0xffffffff;
++const DARK_BACKGROUND_COLOR: number = 0xff1e1e1f;
++const DARK_SCHEME_QUERY: string = '(prefers-color-scheme: dark)';
++const MAX_PAGE_TICKS: number = 48;
+ // clang-format off
+ // LINT.ThenChange(//chrome/browser/resources/pdf/pdf_embedder.css:PdfBackgroundColor, //components/pdf/common/pdf_util.cc:PdfBackgroundColor)
+ // clang-format on
+@@ -453,7 +458,8 @@
+     super.connectedCallback();
+     this.tracker.add(window, 'beforeunload', this.onBeforeUnload_.bind(this));
+     // <if expr="enable_pdf_ink2">
+-    const mediaQuery = window.matchMedia('(min-width: 960px)');
++    // Bay: the Draw panel floats over the page, so it fits narrower windows.
++    const mediaQuery = window.matchMedia('(min-width: 560px)');
+     this.useSidePanelForInk_ = mediaQuery.matches;
+     this.tracker.add(mediaQuery, 'change', () => {
+       this.useSidePanelForInk_ = mediaQuery.matches;
+@@ -478,7 +484,62 @@
+   // </if> enable_pdf_ink2 or enable_pdf_save_to_drive
+ 
+   getBackgroundColor(): number {
+-    return BACKGROUND_COLOR;
++    return window.matchMedia(DARK_SCHEME_QUERY).matches ?
++        DARK_BACKGROUND_COLOR :
++        BACKGROUND_COLOR;
++  }
++
++  // The plugin paints the canvas, so it hears when the appearance changes.
++  private onColorSchemeChange_() {
++    if (this.pluginController_.isActive) {
++      this.pluginController_.setBackgroundColor(this.getBackgroundColor());
++    }
++  }
++
++  // Bay: hands the document as it stands, drawings included, to the system's
++  // PDF app.
++  protected async onOpenExternally_() {
++    if (!this.currentController) {
++      return;
++    }
++    let requestType = this.hasEdits_ ? SaveRequestType.EDITED :
++                                       SaveRequestType.ORIGINAL;
++    // <if expr="enable_pdf_ink2">
++    await this.maybeCommitActiveTextbox_();
++    if (this.pdfInk2Enabled_ && this.hasInk2AnnotationEdits_()) {
++      requestType = SaveRequestType.ANNOTATION;
++    }
++    // </if>
++    const result = await this.currentController.save(requestType);
++    if (!result) {
++      return;
++    }
++    PdfViewerPrivateProxyImpl.getInstance()
++        .openExternally(result.fileName, result.dataToSave)
++        .catch((error: unknown) => console.error(error));
++  }
++
++  // Bay: one tick per page beside the document (at most MAX_PAGE_TICKS, each
++  // then standing for a run of pages), the current page's marked.
++  protected pageTicks_(): number[] {
++    const count = Math.min(this.docLength_, MAX_PAGE_TICKS);
++    return Array.from(
++        {length: count},
++        (_, i) => Math.floor(i * this.docLength_ / count));
++  }
++
++  protected isCurrentPageTick_(page: number): boolean {
++    const count = Math.min(this.docLength_, MAX_PAGE_TICKS);
++    const span = this.docLength_ / count;
++    const current = this.pageNo_ - 1;
++    return current >= page && current < page + span;
++  }
++
++  protected onPageTickClick_(e: Event) {
++    const page = (e.currentTarget as HTMLElement).dataset['page'];
++    if (page !== undefined) {
++      this.viewport.goToPage(Number(page));
++    }
+   }
+ 
+   setPluginSrc(plugin: HTMLEmbedElement) {
+@@ -513,6 +574,9 @@
+       chrome.mimeHandlerPrivate.onSave.addListener(this.onSave_.bind(this));
+     }
+ 
++    window.matchMedia(DARK_SCHEME_QUERY)
++        .addEventListener('change', this.onColorSchemeChange_.bind(this));
++
+     // Listen for hash updates from the browser.
+     chrome.pdfViewerPrivate.onShouldUpdateViewport.addListener(
+         this.handleMaybeUpdateViewport_.bind(this));
