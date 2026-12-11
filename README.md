@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/browser/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="packages/rust/bay-app/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -266,10 +266,10 @@ fix, open an issue first so we can agree on the approach before you spend time o
 
 1. Fork the repository and create a branch from `main`.
 2. Set up the project ([Building from source](#building-from-source) below). `pnpm install` also turns
-   on the git hooks: a commit formats its files with oxfmt, and a push stops if lint or the format
-   check fails.
+   on the git hooks: a commit formats supported files with oxfmt, and a push checks lint, formatting
+   and affected desktop Rust code.
 3. Make your change. Keep it focused: one fix or feature per pull request.
-4. Run the checks CI runs:
+4. Use focused checks while editing, then run the relevant CI gates before submitting:
    ```bash
    pnpm typecheck
    pnpm test
@@ -277,6 +277,9 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm fmt:check
    pnpm shaders:check
    ```
+   Desktop Rust checks run from `packages/rust`: `cargo fmt --check --all`,
+   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and the affected crate's tests.
+   Native builds and platform acceptance are separate checks in [docs/gpui-platform-tooling.md](docs/gpui-platform-tooling.md).
 5. Commit with a [Conventional Commits](https://www.conventionalcommits.org) message on one line, such
    as `feat(sidebar): show previews for folders` or `fix(peek): keep the page's scroll position`.
 6. Open a pull request against `main`. Say what changed and why, and add a screenshot or recording
@@ -284,82 +287,88 @@ fix, open an issue first so we can agree on the approach before you spend time o
 
 Some things to know:
 
-- **UI and behaviour** live in `apps/browser/src` (React Native macOS). Most features start there.
-- **Native code** is in `packages/*/ios` (Swift and Objective-C++). After changing it, rebuild the app;
-  Metro alone won't pick it up.
+- **Desktop UI** lives in `packages/rust/bay-app`, with portable orchestration in `bay-runtime` and
+  saved browser state in `bay-state`. The desktop uses GPUI.
+- **Native adapters** live in `packages/rust/bay-engine`, `packages/*/ios` and the Chromium host.
+  Rebuild the app after changing Rust, Swift or Objective-C++.
 - **Engine code is mirrored.** Edit `engine/<layer>/src` in this repo, never the Chromium tree:
   `apply.sh` copies the repo's copy in, and `apply.sh --check` fails when the two drift apart.
-- **Test against a separate profile.** The Debug app runs on its own data
-  (`~/Library/Application Support/Bay Dev`, or `BAY_DATA_DIR`) and never touches your real profile.
-- **Tests sit next to the code** as `*.test.mjs` files. Add one when you fix a bug in the store or
-  the core logic.
+- **Test against a separate profile.** Development bundles have a separate `.gpui` identity and
+  scratch data. Set `BAY_DATA_DIR` explicitly for disposable fixture runs.
+- **Tests** live in Rust modules and crate `tests/` directories, plus the retained JavaScript,
+  Python and native suites. Add a focused regression for a serious bug.
 
 ## Building from source
 
-Requires Xcode 26+, CocoaPods, Node 22+, pnpm 11, and about 50 GB of free disk for the engine.
+For macOS, use Xcode 26+, Node 24+, pnpm 11 and rustup. Cargo selects the pinned toolchain in
+`packages/rust/rust-toolchain.toml`. Building Chromium from source also needs the disk space and
+tools described in [BUILDING.md](BUILDING.md).
 
 ```
 apps/
-  browser/            Expo + react-native-macos app (UI in src/, Xcode project in macos/)
+  cli/                Packaging for the Rust bay command
+  ios/, android/      Native phone apps, using the shared mobile Rust core
   web/                The website, Astro + React + Tailwind (its own pnpm workspace)
 engine/
   chromium/           Our Chromium code: src/chrome/browser/bay, copied in by apply.sh
   nncore/             The layer: src/bay/core, plus the hooks that make Chrome's framework link it
   patches/            The patch series (series, series.py) and the source-build steps
 packages/
-  chromium/           JS API over the engine (tab strips, autofill, extensions, content blocker)
-  adblock/            The content blocker: adblock-rust behind a C ABI, linked into the app (and the phone apps' Rust core)
-  desktop/            Native menu bar + shortcuts → JS, windows, SF Symbols, native primitives
-  shaders/            Metal animations + grained OKLab window backdrop
-  import/             Import from other browsers (bookmarks, history, passwords, Arc spaces)
-  sync/               Encrypted sync: sealed files in a folder, merged on a recovery phrase
-  core/               Pure TS: omnibox input → URL, suggestions, breadcrumbs (tested)
+  rust/               Desktop UI, state, runtime, CLI, import, secrets, sync and native adapters
+  mobile-core/        Shared phone core, input logic, data, translations and encrypted sync protocol
+  mobile-pagescripts/ Page scripts embedded by the phone apps
+  chromium/           Native engine glue, page scripts, content-blocker resources and engine staging
+  desktop/            Retained macOS services, including updates and on-device models
+  adblock/            adblock-rust behind a C ABI, shared by desktop and mobile
+  shaders/            Metal sources and their offline compiler checks
+packaging/
+  macos/              Distribution plist, entitlements, icons and native bundle resources
 ```
 
 ```bash
 pnpm install
 ```
 
-The engine needs a Chromium source tree in `~/chromium-build`. `scripts/download-engine` fetches the
-pinned version; [BUILDING.md](BUILDING.md) has the full walk-through. Copy our code in and build
-Chrome's framework (the first build takes a few hours):
+The app needs an NNCore Chromium framework. By default, its builder stages the framework from the
+local Chromium output through `packages/chromium/scripts/stage-framework.sh`; `NNCORE_FRAMEWORK` can name an existing framework.
+To build the engine yourself, `scripts/download-engine` fetches the pinned source tree under
+`~/chromium-build`. Follow [BUILDING.md](BUILDING.md) for the initial build. The incremental loop is:
 
 ```bash
-engine/chromium/apply.sh
-engine/shared/apply.sh
-engine/nncore/apply.sh
-autoninja -C out/Release_GN_arm64 chrome_framework
+scripts/agent/engine-build
 ```
 
-`scripts/agent/engine-build` does those steps under the Chromium lock in one command. The app's
-build stages the framework from there.
+That command applies Bay's engine sources and builds `chrome_framework` under the Chromium lock.
+It expects an existing configured engine output; the first source build takes much longer.
 
 ```bash
-pnpm pods
+pnpm dev:app
 ```
 
-For day-to-day work, `pnpm dev:app` starts Metro, builds the Debug app when native code changed, and
-opens it; saved JavaScript reloads in place. To run the steps yourself, start Metro in one terminal:
+`pnpm dev:app`, `pnpm start` and `pnpm gpui` all build and launch the development GPUI bundle, with
+its log in the terminal. There is no Metro server or CocoaPods step for the desktop. Build without launching:
 
 ```bash
-pnpm dev
+scripts/gpui/build-app.sh
 ```
 
-In another, build and launch the Debug app:
+Use the optimized app profile when measuring a local build:
 
 ```bash
-pnpm macos
+scripts/gpui/build-app.sh --release
 ```
 
-`pnpm start` builds the Release app with ad hoc signing and opens it on its own data,
-`~/Library/Application Support/Bay Dev`.
+Both commands produce an ad-hoc development bundle at `packages/rust/target/gpui/Bay GPUI.app`.
+Windows and Linux build and stage the GPUI app through their native Chromium hosts; see
+[docs/gpui-platform-tooling.md](docs/gpui-platform-tooling.md). The standalone Cargo executable is the macOS launcher.
 
 Other tasks: `pnpm typecheck`, `pnpm test`, `pnpm lint` (oxlint), `pnpm fmt` / `pnpm fmt:check` (oxfmt),
-`pnpm shaders:check` (compiles the embedded Metal offline), `pnpm build` (Release `.app`). CI
-(`.github/workflows`) runs the same checks on every push and pull request.
-Swift package tests need full Xcode for XCTest. The test runner uses `/Applications/Xcode.app`
-if the selected Command Line Tools lack XCTest. Set `DEVELOPER_DIR` to use another Xcode installation;
-the runner leaves the global `xcode-select` setting unchanged.
+`pnpm shaders:check` (compiles the retained Metal offline). `pnpm build` runs package build tasks;
+use `scripts/gpui/build-app.sh` for a macOS app bundle. CI workflows select checks for the changed
+components. Swift tests and native macOS builds require full Xcode; set `DEVELOPER_DIR` to select it.
+
+The former React Native desktop, TypeScript core/CLI and Raycast extension were removed in the GPUI
+transition. The retained desktop code and commands are listed above.
 
 Signed releases (DMG, Sparkle zip and appcast): `scripts/release.sh <version>`, which reads its
 notes from `release-notes/mac/<version>.md` and needs a Developer ID certificate, notarytool credentials
@@ -379,7 +388,6 @@ Most are for tests and hidden instances rather than normal use.
 | `BAY_BACKGROUND` | `1` launches without taking focus, for smoke tests |
 | `BAY_REMOTE_DEBUGGING_PORT` | The port DevTools attaches to. Like `BAY_CHROMIUM_SWITCHES` and the app's arguments, it only reaches Chrome on a scratch `BAY_DATA_DIR` or an ad hoc build, never on your real profile |
 | `BAY_TEST_REAUTH` | `granted` answers Touch ID prompts in a hidden instance of a Debug or ad hoc build on a scratch profile. Shipped builds always ask |
-| `BAY_JS_LOCATION` | Metro URL the native side loads the bundle from |
 | `BAY_RELEASE_NOTES` | `1` shows the after-update notes even when the version matches |
 | `BAY_ALLOW_AUDIO`, `BAY_ALLOW_OCCLUSION` | Let a hidden instance play sound and be treated as occluded |
 | `BAY_PA_RECLAIM=fixed`, `BAY_CPU_HEALTH_SAMPLING=on`, `BAY_DISK_CHECK_SECONDS=5`, `BAY_BLUETOOTH_POLL_ON_DEMAND=off`, `BAY_HYBRID_SCAN_ON_DEMAND=off` | Put back one of Chrome's idle timers that Bay slows down, to compare idle cost |
@@ -398,7 +406,7 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 | `new-tab-bay.svg` | The mark in one colour, on tabs with no page yet |
 
 `app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
-task manager. `macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
+task manager. `packaging/macos/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
 `AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons
 and the phone apps' are drawn from the same sources (full-bleed for iOS, inside the safe zone for
@@ -411,7 +419,7 @@ including commercially, as long as you keep the copyright and license notices, s
 changed, and pass on the [NOTICE](NOTICE) file. Contributions are accepted under the same license.
 
 Bay builds on Chromium, the Chromium Embedded Framework and ungoogled-chromium, and ships adblock-rust,
-Sparkle and React Native, each under its own license. [NOTICE](NOTICE) lists them, and
+Sparkle and GPUI, each under its own license. [NOTICE](NOTICE) lists them, and
 `chrome://credits` in the app has Chromium's full list.
 
 Bay is an independent browser. It isn't affiliated with or endorsed by The Browser Company, makers of

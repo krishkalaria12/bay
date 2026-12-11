@@ -5,7 +5,8 @@ cover the assets and page scripts embedded by the GPUI library.
 
 ## Native builds
 
-On Windows, use the existing Visual Studio developer environment and pinned SDK described in `docs/engine-cli.md`:
+On Windows, use the Visual Studio developer environment and SDK prerequisites in
+[`packaging/windows/README.md`](../packaging/windows/README.md):
 
 ```powershell
 python scripts/windows/engine.py all --root D:\bay-engine --output dist/engine
@@ -41,43 +42,29 @@ its unversioned development symlink. Driver-loaded libraries remain package depe
 
 After integrating the host and facade, verify that `bay_gpui_app_start`, `bay_gpui_app_stop` and
 `bay_gpui_app_abi_version` survive in the target archive and final browser. The C++ host calls them directly.
-These symbols cannot be verified on this build-tooling branch before those sibling changes are integrated.
+Verifying these symbols requires the actual target archive and browser binary.
 
 Windows smoke checks detect packaged GPUI builds from the retained `engine-manifest.json` after signing removes the
 unsigned-input `app-manifest.json`. For a custom payload without either manifest, pass `-Runtime gpui` to
 `scripts/windows/smoke.ps1`. Staged payloads retain full unsigned-hash verification; signed packages receive runtime
 file-presence checks before the smoke launch.
 
-## Phase 5 scenarios
+## Native acceptance and measurements
 
-Run these on each target after building and staging both runtimes. Windows/Linux use directories containing
-`app-manifest.json`; macOS retains its existing bundle launchers and benchmark probes.
+The former cross-runtime benchmark and state-roundtrip launchers were removed. There is currently no executable
+harness here for comparing RN/WebUI with GPUI or cycling their document formats. The historical plans describe those
+scenarios, but their old commands cannot establish acceptance on this branch.
 
-```sh
-node scripts/gpui/bench.mjs --gpui dist/linux-app --webui dist/linux-webui-app --runs 1 --tabs 40 --live-tabs 3 --switches 3 --idle 2 --settle 1
-node scripts/gpui/state-roundtrip.mjs dist/linux-webui-app dist/linux-app
-```
+On each native platform, record the exact app and engine builds, hardware and display session while checking saved
+tabs, switching, typing, page scrolling, idle behavior and scratch-document migration. Keep the original fixture and
+the saved documents from each launch. Real credentials, import/sync, updates and rollback require separate acceptance.
+CPU, memory, wakeup and presentation measurements still need platform tools and a repeatable measurement procedure.
+Linux RSS, Windows working sets and macOS physical footprint are different metrics.
 
-On Windows, substitute `dist/windows-app` and `dist/windows-webui-app`. The state roundtrip launches WebUI, GPUI and
-WebUI sequentially on generated scratch documents. It verifies tab retention and settings written by each runtime.
-`BAY_DATA_DIR` names Chromium's scratch user-data root. Both native runtimes load persistent documents from its
-`BayDocuments` subfolder; the launcher seeds fixtures there. Process records and the GPUI request/reply harness stay
-at the scratch root. Relaunching without a fixture preserves the documents written by the preceding runtime.
-Each supplied build must live inside the checkout and pass its staging manifest verifier. Real installed profiles,
-credentials, import/sync state, updates and rollback require separate acceptance tests.
-
-The desktop benchmark interleaves the existing saved-tab, switching, typing, page-scroll and idle scenarios. It records
-the binary hashes, engine provenance, OS/CPU, display-session environment and Chromium GPU information. Linux reads
-CPU and RSS counters from `/proc`; Windows reads CPU time and working sets through CIM. PID creation identities keep
-reused PIDs out of idle CPU deltas. The free-memory guard stops warming below 512 MiB. `--max-swap-gb` and `--rn-debug`
-apply only to macOS.
-
-Windows checks foreground ownership with `GetForegroundWindow`. X11 uses `xdotool`, which must be installed. Native
-Wayland records foreground ownership as unavailable. These adapters do not verify occlusion or focus continuously.
-`--background` remains a separate diagnostic mode. GPUI frame submission, WebUI two-rAF timings and harness response
-latency are separate proxies. Native main-queue timing, wakeups, energy and display presentation remain unavailable;
-all performance gate verdicts remain unverified. RSS and working sets must not be compared directly with macOS physical
-footprint numbers.
+Retained helpers are narrower: `desktop-platform.mjs` verifies and launches Windows/Linux GPUI builds and prepares
+scratch documents; `a11y-check.mjs` queries the app's AccessKit tree; `bench-offscreen.m` is a macOS offscreen shim.
+None supplies the removed benchmark or roundtrip runner. Windows/Linux staged builds use `app-manifest.json`;
+`BAY_DATA_DIR` is their Chromium scratch user-data root and documents live in its `BayDocuments` subfolder.
 
 For AccessKit checks, seed a scratch data directory using the existing session fixture builder:
 
@@ -95,12 +82,13 @@ installation, CLI, notification activation and update/restart behavior.
 
 ```sh
 python3 -m unittest scripts/test_engine_driver.py scripts/windows/test_engine.py scripts/linux/test_packaging.py engine/chromium/test_apply.py
-node --test scripts/gpui/*.test.mjs
+cd packages/rust
+cargo fmt --check --all
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
 The fixture tests run on macOS without launching Windows/Linux binaries. Linux package-format tests skip when the
-native GNU tools are unavailable; PowerShell checks likewise need PowerShell. A Windows cross-build on this Mac stopped
-before `native-static-libs` at missing `llvm-rc` and MSVC `link.exe`. The GN system-library list still needs native
-link verification. macOS app-profile builds of `bay-app` and `bay-desktop-app`, Rust formatting, workspace Clippy and
-workspace tests pass here; the build reports that NNCore is not staged in this checkout, so this is library validation,
-not a running-browser acceptance result.
+native GNU tools are unavailable; PowerShell checks likewise need PowerShell. Run focused crate tests for changed
+behavior and the integrated Rust suites at an integration milestone. A Rust check can use the no-engine stand-ins
+when NNCore is absent; record that condition with its results. The GN system-library list, exports, native linking,
+packaged startup, visual behavior and screen-reader results still require builds and execution on their target hosts.
