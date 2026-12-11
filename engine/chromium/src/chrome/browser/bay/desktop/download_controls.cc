@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <memory>
-#include <string_view>
 #include <utility>
 
 #include "base/files/file_path.h"
@@ -12,6 +11,7 @@
 #include "base/location.h"
 #include "base/path_service.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/bay/desktop/window_registry.h"
 #include "chrome/browser/bay/nn_dispatch.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -19,13 +19,6 @@
 
 namespace bay {
 namespace {
-
-bool ValidProfileId(std::string_view id) {
-  return id.size() <= 128 &&
-         id.find_first_not_of(
-             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-             "0123456789-_") == std::string_view::npos;
-}
 
 void OnListed(void* context, const char* json) {
   std::unique_ptr<std::string> profile(static_cast<std::string*>(context));
@@ -87,7 +80,7 @@ std::optional<std::string> DownloadControls::ProfileId(Profile* profile) {
   const std::string name = profile->GetPath().BaseName().AsUTF8Unsafe();
   if (name == "Default")
     return "";
-  if (name.empty() || !ValidProfileId(name))
+  if (name.empty() || name.size() > 128)
     return std::nullopt;
   return name;
 }
@@ -129,11 +122,10 @@ void DownloadControls::OnProfileManagerDestroying() {
 }
 
 void DownloadControls::Watch(const std::string& profile) {
-  base::FilePath root;
-  if (!base::PathService::Get(chrome::DIR_USER_DATA, &root))
+  Profile* loaded = WindowRegistry::Get().LoadedProfile(profile);
+  if (!loaded || !ProfileId(loaded))
     return;
-  const std::string path =
-      root.AppendASCII(profile.empty() ? "Default" : profile).AsUTF8Unsafe();
+  const std::string path = loaded->GetPath().AsUTF8Unsafe();
   // The engine replies exactly once (an unsent reply says "no reply"), maybe
   // before DispatchEngineCall returns: OnListed owns the context.
   auto* context = new std::string(profile);
