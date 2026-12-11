@@ -917,7 +917,6 @@ dependencies = [
 name = "bay-engine-api"
 version = "0.1.0"
 dependencies = [
- "bay-state",
  "serde_json",
 ]
 
@@ -985,6 +984,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-core",
+ "bay-engine-api",
  "bay-plugins",
  "bay-state",
  "chrono",

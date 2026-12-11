@@ -9,6 +9,7 @@ description = "What the desktop app's store asks of the engine and the windows, 
 [dependencies]
 percent-encoding = "2"
 bay-core.workspace = true
+bay-engine-api.workspace = true
 bay-state.workspace = true
 base64 = "0.22"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }

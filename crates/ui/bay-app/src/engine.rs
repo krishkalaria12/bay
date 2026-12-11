@@ -1,5 +1,5 @@
 //! The engine's services for the app (lib/historyService.ts, lib/favicons.ts, runtime effects): what the store asks of
-//! the engine (bay_engine_api::dispatch), each profile's history read from Chrome and kept current from its change
+//! the engine (bay_runtime::engine_requests::dispatch), each profile's history read from Chrome and kept current from its change
 //! events, and the favicons the sidebar and command bar show, by page, from Chrome's favicon store.
 
 use std::collections::{HashMap, HashSet};
@@ -7,9 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use bay_engine::api::{Call, Engine, Event, call, dispatch};
+use bay_engine::api::{Call, Engine, Event, call};
 use bay_runtime::bookmark_move::{KEPT_MS, LEGACY_FILE};
 use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
+use bay_runtime::engine_requests::dispatch;
 use bay_state::store::{Effect, HistoryChange, HistoryEntry};
 use bay_state::{Browser, DataDir, JsNumber};
 use futures::channel::mpsc::UnboundedSender;

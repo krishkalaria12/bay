@@ -21,6 +21,7 @@ pub mod command_bar;
 pub mod desktop_shortcuts;
 pub mod downloads;
 pub mod easel;
+pub mod engine_requests;
 pub mod extensions;
 pub mod history;
 pub mod history_page;

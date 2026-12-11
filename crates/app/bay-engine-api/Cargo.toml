@@ -4,10 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The engine's interface for the desktop app: its service calls and events, what the store asks of it, and a stand-in engine for tests."
+description = "The engine's interface for the desktop app: its service calls and events, and a stand-in engine for tests."
 
 [dependencies]
-bay-state.workspace = true
 serde_json.workspace = true
 
 [lints]
