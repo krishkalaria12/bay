@@ -135,6 +135,28 @@ fn a_read_shows_chromes_tree() {
 }
 
 #[test]
+fn invalid_move_destinations_leave_bookmarks_in_their_original_folder() {
+    let (mut b, space) = browser();
+    let source = b.add_bookmark(
+        &space,
+        "https://source.example/",
+        "Source",
+        None,
+        None,
+        None,
+    );
+    let other = b.add_bookmark(&space, "https://other.example/", "Other", None, None, None);
+    let folder = b.add_bookmark_folder(&space, "Removed destination", None, None);
+    b.remove_bookmark(&folder);
+    let before = b.bookmarks.clone();
+    for destination in [&folder, &other] {
+        b.move_bookmark(&source, destination, None);
+        assert_eq!(b.bookmarks, before);
+        assert_eq!(b.bookmarks.rev(), before.rev());
+    }
+}
+
+#[test]
 fn the_stores_edits_go_to_chrome_and_an_extensions_come_back() {
     let (mut b, space) = browser();
     let profile = b.engine_profile(&space);
