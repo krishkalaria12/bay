@@ -79,7 +79,7 @@ and verifies the pinned Sparkle archive with `scripts/gpui/fetch-sparkle.sh`, or
 
 ```bash
 BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
-  scripts/gpui/build-app.sh --distribution --out packages/rust/target/p5-nightly-release
+  scripts/gpui/build-app.sh --distribution --out target/p5-nightly-release
 ```
 
 The cross-runtime state-roundtrip harness was removed. Record scratch-profile migration and native launch results

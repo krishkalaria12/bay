@@ -310,7 +310,7 @@ private struct Connection: View {
   }
 }
 
-/// The fonts Bay bundles for pages (packages/mobile-core/design/fonts): each file's bytes as base64 for the page
+/// The fonts Bay bundles for pages (packages/design/fonts): each file's bytes as base64 for the page
 /// script, read once, and the font itself for drawing a font's name in the pickers.
 @MainActor
 enum SiteFonts {

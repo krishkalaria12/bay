@@ -291,11 +291,9 @@ jobs:
           $archive = $checksum.FullName -replace '\.sha256$', ''
           python scripts/windows/fetch-engine.py --archive $archive --sha256 (Get-Content $checksum).Split(' ')[0] --destination dist/windows-engine
       - name: Rust toolchain for bay-cli
-        working-directory: packages/rust
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: windows-bay-cli-release
           cache-on-failure: true
       - name: Build app

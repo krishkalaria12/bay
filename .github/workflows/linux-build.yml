@@ -270,11 +270,9 @@ jobs:
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
           sudo install -m 0755 "$RUNNER_TEMP/appimagetool" /usr/local/bin/appimagetool
       - name: Rust toolchain for bay-cli
-        working-directory: packages/rust
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: linux-bay-cli-release
           cache-on-failure: true
       - name: Build app

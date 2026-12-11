@@ -177,17 +177,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Rust toolchain for packages/rust
-        working-directory: packages/rust
+      - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: release-macos-arm64
           cache-on-failure: true
       - uses: actions/cache@v6
         with:
-          path: packages/rust/target/sparkle
+          path: target/sparkle
           key: sparkle-2.9.6-${{ runner.os }}
       - name: Sparkle
         run: |

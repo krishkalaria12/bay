@@ -98,7 +98,7 @@ changes Chrome's tab strip, and then:
 - NNCore reports the change to the Rust app;
 - the store updates;
 - `Shell::sync` runs;
-- `show_pages` (`packages/rust/bay-app/src/app.rs:1439`) calls `set_visible(true)` on the page.
+- `show_pages` (`crates/ui/bay-app/src/app.rs:1439`) calls `set_visible(true)` on the page.
 
 The page is only shown at the end of that round trip, which costs a second frame. Dia, which also mirrors Chrome's
 strip in its own UI, is at the same 32 ms. Not traced yet. A Chrome trace like Ardia's (CDP activate, visibilitychange,

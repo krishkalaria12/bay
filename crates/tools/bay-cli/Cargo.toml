@@ -1,0 +1,59 @@
+[package]
+name = "bay-cli"
+version = "0.1.0"
+description = "The bay command: control a running Bay from the terminal, in Rust."
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bay"
+path = "src/main.rs"
+
+[dependencies]
+percent-encoding = "2"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+idna = "1"
+oxc_allocator = "0.161"
+oxc_ast = "0.161"
+oxc_codegen = "0.161"
+oxc_parser = "0.161"
+oxc_semantic = "0.161"
+oxc_span = "0.161"
+oxc_sourcemap = "10.0.1"
+oxc_transformer = "0.161"
+regex.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
+rquickjs = { version = "0.15", features = ["futures", "macro"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "io-std", "io-util", "net", "time", "process", "signal", "sync", "fs"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+toml_edit = "0.25"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+] }
+
+[dev-dependencies]
+rcgen = "0.14"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+
+[lints]
+workspace = true

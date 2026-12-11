@@ -2,7 +2,7 @@
 //
 // Plugins (apps/browser lib/plugins) on Windows and Linux: a folder with a
 // manifest and a script, copied into <user data>/BayPlugins. bay-plugins
-// (packages/rust/bay-plugins) checks the manifest, copies and lists the
+// (crates/core/bay-plugins) checks the manifest, copies and lists the
 // folders, and decides which files a plugin's sandbox may read; the Mac's
 // glue is packages/chromium/ios/PluginsModule.swift.
 //

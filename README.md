@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packages/rust/bay-app/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="crates/ui/bay-app/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -277,7 +277,7 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm fmt:check
    pnpm shaders:check
    ```
-   Desktop Rust checks run from `packages/rust`: `cargo fmt --check --all`,
+   Rust checks run from the repo root (one Cargo workspace): `cargo fmt --check --all`,
    `cargo clippy --locked --workspace --all-targets -- -D warnings`, and the affected crate's tests.
    Native builds and platform acceptance are separate checks in [docs/gpui-platform-tooling.md](docs/gpui-platform-tooling.md).
 5. Commit with a [Conventional Commits](https://www.conventionalcommits.org) message on one line, such
@@ -287,9 +287,9 @@ fix, open an issue first so we can agree on the approach before you spend time o
 
 Some things to know:
 
-- **Desktop UI** lives in `packages/rust/bay-app`, with portable orchestration in `bay-runtime` and
+- **Desktop UI** lives in `crates/ui/bay-app`, with portable orchestration in `bay-runtime` and
   saved browser state in `bay-state`. The desktop uses GPUI.
-- **Native adapters** live in `packages/rust/bay-engine`, `packages/*/ios` and the Chromium host.
+- **Native adapters** live in `crates/platform/bay-engine`, `packages/*/ios` and the Chromium host.
   Rebuild the app after changing Rust, Swift or Objective-C++.
 - **Engine code is mirrored.** Edit `engine/<layer>/src` in this repo, never the Chromium tree:
   `apply.sh` copies the repo's copy in, and `apply.sh --check` fails when the two drift apart.
@@ -301,25 +301,32 @@ Some things to know:
 ## Building from source
 
 For macOS, use Xcode 26+, Node 24+, pnpm 11 and rustup. Cargo selects the pinned toolchain in
-`packages/rust/rust-toolchain.toml`. Building Chromium from source also needs the disk space and
+`rust-toolchain.toml`. Building Chromium from source also needs the disk space and
 tools described in [BUILDING.md](BUILDING.md).
 
 ```
+crates/               One Cargo workspace (root Cargo.toml); layers in ARCHITECTURE.md
+  core/               Portable data work: the shared core (bay-core), state, sync, blocker, import, lists, plugins
+  app/                The desktop app's headless orchestration: runtime, sync engine, the engine's interface
+  platform/           OS and engine adapters: Chromium/NNCore, GPUI hosting, secrets
+  ui/                 The GPUI desktop app and its widgets
+  ffi/                The C libraries the native hosts link
+  tools/              The bay CLI, the dev harness, UniFFI's generator, xtask
+third_party/          adblock-rust and GPUI crates with Bay's changes
 apps/
   cli/                Packaging for the Rust bay command
-  ios/, android/      Native phone apps, using the shared mobile Rust core
+  ios/, android/      Native phone apps, using the shared Rust core (crates/core/bay-core)
+  sync-relay/         The sync relay, a Cloudflare Worker (in the Cargo workspace)
   web/                The website, Astro + React + Tailwind (its own pnpm workspace)
 engine/
   chromium/           Our Chromium code: src/chrome/browser/bay, copied in by apply.sh
   nncore/             The layer: src/bay/core, plus the hooks that make Chrome's framework link it
   patches/            The patch series (series, series.py) and the source-build steps
 packages/
-  rust/               Desktop UI, state, runtime, CLI, import, secrets, sync and native adapters
-  mobile-core/        Shared phone core, input logic, data, translations and encrypted sync protocol
+  design/             The phone apps' design tokens, icons and page fonts
   mobile-pagescripts/ Page scripts embedded by the phone apps
   chromium/           Native engine glue, page scripts, content-blocker resources and engine staging
   desktop/            Retained macOS services, including updates and on-device models
-  adblock/            adblock-rust behind a C ABI, shared by desktop and mobile
   shaders/            Metal sources and their offline compiler checks
 packaging/
   macos/              Distribution plist, entitlements, icons and native bundle resources
@@ -358,7 +365,7 @@ Use the optimized app profile when measuring a local build:
 scripts/gpui/build-app.sh --release
 ```
 
-Both commands produce an ad-hoc development bundle at `packages/rust/target/gpui/Bay GPUI.app`.
+Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`.
 Windows and Linux build and stage the GPUI app through their native Chromium hosts; see
 [docs/gpui-platform-tooling.md](docs/gpui-platform-tooling.md). The standalone Cargo executable is the macOS launcher.
 
@@ -396,7 +403,7 @@ Most are for tests and hidden instances rather than normal use.
 ### The icon
 
 Dusk: the sun going down over the bay, three lines of water under it. The sources are in
-`packages/rust/bay-app/assets/`:
+`crates/ui/bay-app/assets/`:
 
 | File | What it's for |
 |---|---|

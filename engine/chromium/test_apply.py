@@ -37,19 +37,19 @@ class ChromiumLayerTests(unittest.TestCase):
             page_script = checkout / "packages/chromium/ios/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
             page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
-            adblock = checkout / "packages/adblock/include"
+            adblock = checkout / "crates/core/bay-adblock/include"
             adblock.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/adblock/include/bay_adblock.h", adblock)
-            shutil.copy2(REPO / "packages/adblock/include/bay_blocker_hooks.h", adblock)
-            lists = checkout / "packages/rust/bay-lists/include"
+            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
+            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_blocker_hooks.h", adblock)
+            lists = checkout / "crates/core/bay-lists/include"
             lists.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            plugins = checkout / "packages/rust/bay-plugins/include"
+            shutil.copy2(REPO / "crates/core/bay-lists/include/bay_lists.h", lists)
+            plugins = checkout / "crates/core/bay-plugins/include"
             plugins.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            imports = checkout / "packages/rust/bay-import/include"
+            shutil.copy2(REPO / "crates/core/bay-plugins/include/bay_plugins.h", plugins)
+            imports = checkout / "crates/core/bay-import/include"
             imports.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)
+            shutil.copy2(REPO / "crates/core/bay-import/include/bay_import.h", imports)
             root = Path(directory) / "chromium"
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="mac")
             command = [sys.executable, str(here / "apply.py")]
@@ -74,19 +74,19 @@ class ChromiumLayerTests(unittest.TestCase):
             page_script = checkout / "packages/chromium/ios/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
             page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
-            adblock = checkout / "packages/adblock/include"
+            adblock = checkout / "crates/core/bay-adblock/include"
             adblock.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/adblock/include/bay_adblock.h", adblock)
-            shutil.copy2(REPO / "packages/adblock/include/bay_blocker_hooks.h", adblock)
-            lists = checkout / "packages/rust/bay-lists/include"
+            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
+            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_blocker_hooks.h", adblock)
+            lists = checkout / "crates/core/bay-lists/include"
             lists.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-lists/include/bay_lists.h", lists)
-            plugins = checkout / "packages/rust/bay-plugins/include"
+            shutil.copy2(REPO / "crates/core/bay-lists/include/bay_lists.h", lists)
+            plugins = checkout / "crates/core/bay-plugins/include"
             plugins.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-plugins/include/bay_plugins.h", plugins)
-            imports = checkout / "packages/rust/bay-import/include"
+            shutil.copy2(REPO / "crates/core/bay-plugins/include/bay_plugins.h", plugins)
+            imports = checkout / "crates/core/bay-import/include"
             imports.mkdir(parents=True)
-            shutil.copy2(REPO / "packages/rust/bay-import/include/bay_import.h", imports)
+            shutil.copy2(REPO / "crates/core/bay-import/include/bay_import.h", imports)
             root = Path(directory) / "chromium"
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="win")
             command = [sys.executable, str(here / "apply.py")]
@@ -130,7 +130,7 @@ class ChromiumLayerTests(unittest.TestCase):
             original = engine.REPO
             engine.REPO = Path(directory)
             try:
-                crate = engine.REPO / "packages/adblock/src/lib.rs"
+                crate = engine.REPO / "crates/core/bay-adblock/src/lib.rs"
                 crate.parent.mkdir(parents=True)
                 crate.write_text("before")
                 before = engine.source_digest("linux")

@@ -1,7 +1,7 @@
 # Releasing the phone apps
 
 Bay for iPhone is `apps/ios` (SwiftUI, a Tuist project) and Bay for Android is `apps/android` (Kotlin and Compose),
-both on the Rust core in `packages/mobile-core` ([the plan](mobile-native-plan.html)). The desktop app's release is
+both on the Rust core in `crates/core/bay-core` ([the plan](mobile-native-plan.html)). The desktop app's release is
 separate: `docs/releasing.md` covers the Mac build, this file covers the two stores.
 
 Android renders with Bay's own Chromium ([the Chromium implementation plan](android-chromium-plan.html)); iOS keeps
@@ -65,7 +65,7 @@ Play Store on that date, and the switch guide on the site says so (`apps/web/src
 The build is not the place to find a broken tree:
 
 ```bash
-cargo test --manifest-path packages/mobile-core/Cargo.toml
+cargo test -p bay-core -p bay-sync -p bay-adblock
 pnpm --filter @bay/mobile-pagescripts test
 apps/mobile-e2e/run        # every Argent flow on the Android emulator
 ```

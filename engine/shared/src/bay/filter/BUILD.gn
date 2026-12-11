@@ -1,5 +1,5 @@
 # Bay's content-blocking filter: the request and cookie filters every engine runs over the shared Rust blocker
-# (packages/adblock), desktop's (//bay/core) and Android's (//bay/mobile) alike. engine/shared/apply.sh copies it
+# (crates/core/bay-adblock), desktop's (//bay/core) and Android's (//bay/mobile) alike. engine/shared/apply.sh copies it
 # into a desktop tree; scripts/android/engine.py into Android's.
 
 source_set("filter") {

@@ -85,9 +85,7 @@ __pycache__/
 .*.bun-build
 
 # Rust build output
-apps/sync-relay/target/
-packages/adblock/target/
-packages/rust/target/
+target/
 __pycache__/
 
 # Wrangler's local state (apps/sync-relay).

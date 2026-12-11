@@ -58,10 +58,7 @@ class PlatformTests(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(name)
-            directories = ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
-                           "packages/adblock/include", "packages/adblock/src", "packages/rust",
-                           "packages/mobile-core/crates/bay-core", "packages/mobile-core/data",
-                           "packages/mobile-core/strings", "packaging/macos/Assets.xcassets")
+            directories = engine.SOURCE_DIRECTORIES
             for case in range(32):
                 relative = rng.choice(directories) + "/" + rng.choice(("src/", "tests/", "target/", "__pycache__/")) + f"file-{case}.rs"
                 path = root / relative
@@ -72,8 +69,7 @@ class PlatformTests(unittest.TestCase):
                     for folder in directories:
                         for candidate in sorted((root / folder).rglob("*")):
                             parts = candidate.relative_to(root / folder).parts
-                            excluded = (folder.startswith("packages/") and "tests" in parts
-                                        or folder == "packages/rust" and parts[:1] == ("target",)
+                            excluded = (folder == "crates" and "tests" in parts
                                         or "__pycache__" in candidate.parts or candidate.suffix == ".pyc")
                             if candidate.is_file() and not excluded:
                                 expected.update(candidate.relative_to(root).as_posix().encode() + b"\0")
@@ -85,8 +81,8 @@ class PlatformTests(unittest.TestCase):
 
     def test_engine_identity_tracks_shared_core_source_and_workspace_configuration(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
-            workspace = Path(directory) / "packages/mobile-core/Cargo.toml"
-            source = workspace.parent / "crates/bay-core/src/lib.rs"
+            workspace = Path(directory) / "Cargo.toml"
+            source = workspace.parent / "crates/core/bay-core/src/lib.rs"
             source.parent.mkdir(parents=True)
             workspace.write_text('[workspace]\nresolver = "3"\n')
             source.write_text("pub fn value() -> u8 { 1 }\n")
@@ -101,11 +97,11 @@ class PlatformTests(unittest.TestCase):
 
     def test_engine_identity_tracks_embedded_data_translations_and_shortcuts(self):
         inputs = (
-            "packages/mobile-core/data/emoji.json",
-            "packages/mobile-core/data/emoji_groups.json",
-            "packages/mobile-core/data/bangs.txt",
-            "packages/mobile-core/data/units.json",
-            "packages/mobile-core/strings/en.json",
+            "crates/core/bay-core/data/emoji.json",
+            "crates/core/bay-core/data/emoji_groups.json",
+            "crates/core/bay-core/data/bangs.txt",
+            "crates/core/bay-core/data/units.json",
+            "crates/core/bay-core/strings/en.json",
             "packages/platform/src/desktop-shortcuts.json",
         )
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):

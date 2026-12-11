@@ -1,0 +1,123 @@
+# Bay's Rust: one workspace and one Cargo.lock for every Rust crate in the repo. The layers, and what each may depend
+# on, are in ARCHITECTURE.md; `cargo xtask check-layers` enforces them.
+#
+#   crates/core      portable data work: no GPUI, no async runtime, no network; effects come from the host
+#   crates/app       the desktop app's headless orchestration (store plans, sync, the engine's interface)
+#   crates/platform  the OS and the engine: GPUI hosting, Chromium/NNCore, Keychain/DPAPI/Secret Service
+#   crates/ui        the GPUI desktop app
+#   crates/ffi       the libraries the native hosts link (C ABI)
+#   crates/tools     the bay CLI, the dev harness, UniFFI's generator and xtask
+#   apps/sync-relay  the sync relay (a Cloudflare Worker, built for wasm32)
+[workspace]
+resolver = "3"
+members = ["crates/*/*", "apps/sync-relay"]
+# The vendored GPUI and adblock-rust stay path dependencies, not members: workspace-wide fmt, clippy and tests cover
+# Bay's crates only.
+exclude = ["third_party"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[workspace.dependencies]
+# Bay's crates, by layer.
+bay-adblock = { path = "crates/core/bay-adblock" }
+bay-core = { path = "crates/core/bay-core" }
+bay-import = { path = "crates/core/bay-import" }
+bay-lists = { path = "crates/core/bay-lists" }
+bay-live = { path = "crates/core/bay-live" }
+bay-plugins = { path = "crates/core/bay-plugins" }
+bay-state = { path = "crates/core/bay-state" }
+bay-sync = { path = "crates/core/bay-sync" }
+bay-theme = { path = "crates/core/bay-theme" }
+bay-engine-api = { path = "crates/app/bay-engine-api" }
+bay-runtime = { path = "crates/app/bay-runtime" }
+bay-sync-engine = { path = "crates/app/bay-sync-engine" }
+bay-engine = { path = "crates/platform/bay-engine" }
+bay-secrets = { path = "crates/platform/bay-secrets" }
+bay-app = { path = "crates/ui/bay-app" }
+bay-widgets = { path = "crates/ui/bay-widgets" }
+bay-desktop = { path = "crates/ffi/bay-desktop" }
+bay-dev = { path = "crates/tools/bay-dev" }
+
+# Shared third-party versions.
+async-trait = "0.1"
+base64 = "0.22"
+fancy-regex = "0.20"
+getrandom = "0.4"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+gpui_platform_linux = "0.3.0"
+gpui_renderer_wgpu = "0.3.0"
+hex = "0.4"
+icu_collator = "2.4.0"
+indexmap = { version = "2", features = ["serde"] }
+libm = "0.2"
+memmap2 = "0.9"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+pollster = "1"
+regex = "1"
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+# The mobile core and the desktop store ask for `preserve_order` themselves; the C libraries keep serde_json's default.
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+unicode-normalization = "0.1"
+uniffi = "0.32.2"
+url = "2"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = "1"
+# Another browser's export: Safari's and Takeout's archives.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# adblock-rust carries one change (third_party/adblock/README.md). GPUI's crates that Bay changes are forks of their
+# 0.3.0 releases (third_party/gpui/README.md); the rest come from crates.io as published.
+[patch.crates-io]
+adblock = { path = "third_party/adblock" }
+gpui = { path = "third_party/gpui/gpui" }
+gpui_platform = { path = "third_party/gpui/gpui_platform" }
+gpui_platform_apple = { path = "third_party/gpui/gpui_platform_apple" }
+gpui_platform_linux = { path = "third_party/gpui/gpui_platform_linux" }
+gpui_platform_macos = { path = "third_party/gpui/gpui_platform_macos" }
+gpui_platform_windows = { path = "third_party/gpui/gpui_platform_windows" }
+gpui_renderer_wgpu = { path = "third_party/gpui/gpui_renderer_wgpu" }
+
+# GPUI is unusably slow unoptimized: debug builds optimize the dependencies and lightly optimize Bay's own crates.
+# Line tables keep full panic backtraces while cutting DWARF size, link time, and CI cache weight dramatically;
+# third-party dependencies need no debuginfo at all.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.test]
+debug = "line-tables-only"
+
+# For the libraries the hosts link (bay-desktop, the mobile core, the Android engine's blocker) and the relay: small.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+# For the GPUI app: fast. Unwinding stays on so a panic in an FFI callback is caught at the boundary.
+[profile.app]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+panic = "unwind"

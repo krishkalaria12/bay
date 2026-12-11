@@ -24,19 +24,19 @@ const { values: opt } = parseArgs({
 
 if (opt.help || !opt["data-dir"]) {
   console.log(
-    "node scripts/gpui/a11y-check.mjs --data-dir packages/rust/target/<scratch> [--panes general,tabs,appearance] [--out <new-folder>] [--strict] [--keyboard] [--app <staged-gpui-dir>]\nWindows/Linux --app launches the staged build against the supplied scratch data.\nRun against a hidden BAY_BACKGROUND=1 instance on target data or a marked /private/tmp/bay-gpui-a11y-* fixture. Saves real AccessKit trees, missing names, focus actions and Tab stops.\nWithout --app, inspects an existing instance. Does not request permissions or write system preferences. --strict fails on unnamed controls or click targets without a role/id.",
+    "node scripts/gpui/a11y-check.mjs --data-dir target/<scratch> [--panes general,tabs,appearance] [--out <new-folder>] [--strict] [--keyboard] [--app <staged-gpui-dir>]\nWindows/Linux --app launches the staged build against the supplied scratch data.\nRun against a hidden BAY_BACKGROUND=1 instance on target data or a marked /private/tmp/bay-gpui-a11y-* fixture. Saves real AccessKit trees, missing names, focus actions and Tab stops.\nWithout --app, inspects an existing instance. Does not request permissions or write system preferences. --strict fails on unnamed controls or click targets without a role/id.",
   );
   process.exit(opt.help ? 0 : 2);
 }
 
-await mkdir(join(root, "packages/rust/target"), { recursive: true });
+await mkdir(join(root, "target"), { recursive: true });
 
-target = await realpath(join(root, "packages/rust/target"));
+target = await realpath(join(root, "target"));
 
 function underTarget(path) {
   const rel = relative(target, path);
 
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("Use a scratch path inside packages/rust/target");
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("Use a scratch path inside target");
 
   return path;
 }

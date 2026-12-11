@@ -9,20 +9,20 @@ on:
       - "packages/import/fixtures/dia/**"
       - "packages/shaders/**"
       - "packages/chromium/ios/**"
-      - "packages/rust/bay-engine/swift/**"
-      - "packages/rust/bay-engine/include/**"
-      - "packages/rust/bay-engine/src/macos/capture.mm"
-      - "packages/rust/bay-engine/tests/**"
+      - "crates/platform/bay-engine/swift/**"
+      - "crates/platform/bay-engine/include/**"
+      - "crates/platform/bay-engine/src/macos/capture.mm"
+      - "crates/platform/bay-engine/tests/**"
       - ".github/workflows/swift.yml"
   pull_request:
     paths:
       - "packages/import/fixtures/dia/**"
       - "packages/shaders/**"
       - "packages/chromium/ios/**"
-      - "packages/rust/bay-engine/swift/**"
-      - "packages/rust/bay-engine/include/**"
-      - "packages/rust/bay-engine/src/macos/capture.mm"
-      - "packages/rust/bay-engine/tests/**"
+      - "crates/platform/bay-engine/swift/**"
+      - "crates/platform/bay-engine/include/**"
+      - "crates/platform/bay-engine/src/macos/capture.mm"
+      - "crates/platform/bay-engine/tests/**"
       - ".github/workflows/swift.yml"
   workflow_dispatch:
 
@@ -46,15 +46,15 @@ jobs:
           package-manager-cache: false
       - name: Dia tabs
         run: |
-          swiftc -parse-as-library packages/rust/bay-engine/swift/Dia.swift packages/rust/bay-engine/tests/dia_tabs.swift -o "$RUNNER_TEMP/bay-dia-tabs"
+          swiftc -parse-as-library crates/platform/bay-engine/swift/Dia.swift crates/platform/bay-engine/tests/dia_tabs.swift -o "$RUNNER_TEMP/bay-dia-tabs"
           "$RUNNER_TEMP/bay-dia-tabs" packages/import/fixtures/dia/applescript-windows.json
       - name: Shared folder watcher recovery
         run: |
-          swiftc -parse-as-library packages/rust/bay-engine/swift/SharedFolderWatch.swift packages/rust/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"
+          swiftc -parse-as-library crates/platform/bay-engine/swift/SharedFolderWatch.swift crates/platform/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"
           "$RUNNER_TEMP/bay-shared-folder-watch"
       - name: Markup preview compositor
         run: |
-          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/ios -I packages/rust/bay-engine/include packages/rust/bay-engine/tests/markup_preview.mm packages/rust/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
+          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/ios -I crates/platform/bay-engine/include crates/platform/bay-engine/tests/markup_preview.mm crates/platform/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
           "$RUNNER_TEMP/bay-markup-preview"
       - name: Shaders compile
         run: node packages/shaders/scripts/check-shaders.mjs

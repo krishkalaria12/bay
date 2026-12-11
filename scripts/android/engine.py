@@ -46,7 +46,7 @@ OVERLAY_DIRECTORIES = ("bay/mobile",)
 # blocker's request and cookie filters, also replaced whole.
 SHARED = REPO / "engine/shared/src"
 SHARED_DIRECTORIES = ("bay/filter",)
-ADBLOCK = REPO / "packages/adblock"
+ADBLOCK = REPO / "crates/core/bay-adblock"
 RUST_TARGET = "aarch64-linux-android"
 # What a saved build tree depends on. The target and Bay's own sources aren't here: a change to them is an incremental
 # rebuild of the same tree.
@@ -81,11 +81,12 @@ def shared_digest() -> str:
     """The shared filters and the Rust blocker they run on."""
     value = hashlib.sha256()
     value.update(tree_digest(SHARED).encode())
-    for name in ("Cargo.toml", "Cargo.lock"):
-        value.update(bytes.fromhex(sha256(ADBLOCK / name)))
+    # The blocker builds in the root workspace: its manifest, the workspace's manifest, lockfile and toolchain.
+    for path in (ADBLOCK / "Cargo.toml", REPO / "Cargo.toml", REPO / "Cargo.lock", REPO / "rust-toolchain.toml"):
+        value.update(bytes.fromhex(sha256(path)))
     value.update(tree_digest(ADBLOCK / "src").encode())
     value.update(tree_digest(ADBLOCK / "include").encode())
-    value.update(tree_digest(ADBLOCK / "vendor").encode())
+    value.update(tree_digest(REPO / "third_party/adblock").encode())
     value.update(bytes.fromhex(sha256(ADBLOCK / "resources/resources.json")))
     return value.hexdigest()
 

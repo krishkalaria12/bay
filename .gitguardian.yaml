@@ -3,4 +3,4 @@
 version: 2
 secret:
   ignored_paths:
-    - "packages/mobile-core/fixtures/**"
+    - "crates/core/bay-core/fixtures/**"

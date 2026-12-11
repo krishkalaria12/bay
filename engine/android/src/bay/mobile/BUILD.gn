@@ -105,7 +105,7 @@ source_set("lib") {
     "//url",
     "//v8",
   ]
-  # Bay's content blocker (packages/adblock), built by scripts/android/engine.py with cargo for this ABI. Its C ABI is
+  # Bay's content blocker (crates/core/bay-adblock), built by scripts/android/engine.py with cargo for this ABI. Its C ABI is
   # bay_adblock.h, copied beside these sources.
   libs = [ "$root_out_dir/bay_adblock/aarch64-linux-android/release/libbay_adblock.a" ]
 }

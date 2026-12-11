@@ -26,9 +26,9 @@ Converted add-ons do not receive automatic Firefox updates. Firefox's extension 
 
 The engine requires `engine/patches/chromium-extension-import.patch` and the owned `nn_extension_import` source. Rebuild the Chromium framework before testing the complete install and settings path. The native bridge checks the export and reports a clear error on older engines.
 
-The import itself runs in the app on every desktop: the readers and the extension preparation are in `packages/rust/bay-import`, and the writer (the engine calls, the owned copies and their clean-up) is `packages/rust/bay-app/src/import/native.rs`. The fixtures here are the synthetic profiles their tests read (`python3 packages/import/fixtures/generate.py` rebuilds them).
+The import itself runs in the app on every desktop: the readers and the extension preparation are in `crates/core/bay-import`, and the writer (the engine calls, the owned copies and their clean-up) is `crates/ui/bay-app/src/import/native.rs`. The fixtures here are the synthetic profiles their tests read (`python3 packages/import/fixtures/generate.py` rebuilds them).
 
-Focused validation, from `packages/rust`:
+Focused validation, from the repo root:
 
 ```sh
 cargo test -p bay-import

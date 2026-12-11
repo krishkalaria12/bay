@@ -41,7 +41,7 @@ def _find_cargo():
 
 def build(directory, platform, version=None):
     cli = REPO / "apps/cli"
-    workspace = REPO / "packages/rust"
+    workspace = REPO
     version = version or json.loads((cli / "package.json").read_text())["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", version):
         raise ValueError("invalid CLI version")

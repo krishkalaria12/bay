@@ -8,8 +8,8 @@ only the hosts their manifest lists, which Bay shows before you add one, and nev
 ([plugins.md](plugins.md)). This list covers only what Bay itself does.
 
 Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't count. Neither do the two files
-that only name sites: `packages/mobile-core/data/bangs.txt` (search shortcuts and site searches, opened only when you
-type one) and `packages/rust/bay-widgets/assets/lucide-symbols.json` (icon name tables).
+that only name sites: `crates/core/bay-core/data/bangs.txt` (search shortcuts and site searches, opened only when you
+type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tables).
 
 ## Bay's own services
 

@@ -5,7 +5,10 @@ import ProjectDescription
 
 let bundleId = "in.krishkalaria.bay.mobile"
 let deploymentTargets: DeploymentTargets = .iOS("15.0")
-let core = "../../packages/mobile-core"
+/// Where apps/ios/scripts/build-core.sh writes the Rust core's library, C header and Swift API (git-ignored).
+let core = "BayCore"
+/// The design system the iPhone and Android apps share: tokens, icons and the fonts pages can show in.
+let design = "../../packages/design"
 /// Bay as the default browser needs Apple's managed `com.apple.developer.web-browser` entitlement, granted on request:
 /// builds made with TUIST_BAY_DEFAULT_BROWSER=1 claim it (and say so to the app); others sign as before.
 let claimsBrowser = Environment.bayDefaultBrowser.getBoolean(default: false)
@@ -19,7 +22,7 @@ let baseSettings: SettingsDictionary = [
   "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
   // UniFFI's C module, which BayCore imports and every target importing BayCore must see, and the content blocker's
   // (BayAdblock), whose functions the core's library carries on iOS (plan D16).
-  "SWIFT_INCLUDE_PATHS": "$(SRCROOT)/../../packages/mobile-core/apple/include $(SRCROOT)/../../packages/adblock/include",
+  "SWIFT_INCLUDE_PATHS": "$(SRCROOT)/BayCore/include $(SRCROOT)/../../crates/core/bay-adblock/include",
 ]
 
 /// The app's bundle id per configuration (`…native` in Debug), which the extensions' ids extend.
@@ -84,9 +87,9 @@ let project = Project(
       sources: ["Bay/Sources/**"],
       resources: [
         "Bay/Resources/**",
-        // The fonts pages can show in, and their licences, one set shared with Android (packages/mobile-core/design/fonts).
-        "\(core)/design/fonts/*.woff2",
-        "\(core)/design/fonts/OFL-*.txt",
+        // The fonts pages can show in, and their licences, one set shared with Android (packages/design/fonts).
+        "\(design)/fonts/*.woff2",
+        "\(design)/fonts/OFL-*.txt",
       ],
       entitlements: claimsBrowser ? .dictionary(["com.apple.developer.web-browser": true]) : nil,
       dependencies: [
@@ -151,7 +154,7 @@ let project = Project(
       dependencies: [.sdk(name: "WidgetKit", type: .framework), .sdk(name: "SwiftUI", type: .framework)],
       settings: .settings(base: extensionSettings)
     ),
-    // Bay's design system (plan D12): tokens and icons generated from packages/mobile-core/design, and the components
+    // Bay's design system (plan D12): tokens and icons generated from packages/design, and the components
     // every screen is built from (text, icons, glass surfaces, buttons, switches, press feedback, haptics).
     .target(
       name: "BayDesign",
@@ -173,7 +176,7 @@ let project = Project(
       sources: ["BayEngine/Sources/**"],
       resources: [
         // Scriptlet and $redirect stand-ins for the blocker (uBlock Origin's and Brave's resources).
-        "../../packages/adblock/resources/resources.json",
+        "../../crates/core/bay-adblock/resources/resources.json",
         // Page scripts, one copy shared with Android (D13).
         "../../packages/mobile-pagescripts/resources/pagescripts.json",
       ],
@@ -193,7 +196,7 @@ let project = Project(
         "SWIFT_STRICT_CONCURRENCY": "minimal",
       ])
     ),
-    // The Rust core's generated Swift API over its static library (packages/mobile-core). The script rebuilds both
+    // The Rust core's generated Swift API over its static library (crates/core/bay-core). The script rebuilds both
     // before the target compiles; with nothing changed in Rust it finishes in about a second.
     .target(
       name: "BayCore",
@@ -201,22 +204,22 @@ let project = Project(
       product: .framework,
       bundleId: "\(bundleId).core",
       deploymentTargets: deploymentTargets,
-      sources: ["\(core)/apple/Sources/BayCore.swift"],
+      sources: ["\(core)/Sources/BayCore.swift"],
       scripts: [
         .pre(
-          script: "\"$SRCROOT/\(core)/scripts/build-ios.sh\"",
+          script: "\"$SRCROOT/scripts/build-core.sh\"",
           name: "Build the Rust core",
           // Declared so Xcode compiles and links what the script has just written.
           outputPaths: [
-            "$(SRCROOT)/\(core)/apple/Sources/BayCore.swift",
-            "$(SRCROOT)/\(core)/apple/include/BayCoreFFI/BayCoreFFI.h",
-            "$(SRCROOT)/\(core)/apple/lib/$(PLATFORM_NAME)/libbay_core.a",
+            "$(SRCROOT)/\(core)/Sources/BayCore.swift",
+            "$(SRCROOT)/\(core)/include/BayCoreFFI/BayCoreFFI.h",
+            "$(SRCROOT)/\(core)/lib/$(PLATFORM_NAME)/libbay_core.a",
           ],
           basedOnDependencyAnalysis: false
         ),
       ],
       settings: .settings(base: [
-        "LIBRARY_SEARCH_PATHS": "$(SRCROOT)/\(core)/apple/lib/$(PLATFORM_NAME)",
+        "LIBRARY_SEARCH_PATHS": "$(SRCROOT)/\(core)/lib/$(PLATFORM_NAME)",
         "OTHER_LDFLAGS": "-lbay_core",
         // UniFFI's generated file predates Swift 6's checks.
         "SWIFT_VERSION": "5.0",

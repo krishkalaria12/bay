@@ -13,28 +13,27 @@ if ! ./node_modules/.bin/oxfmt --check >/dev/null 2>&1; then
   ./node_modules/.bin/oxfmt --list-different 2>/dev/null | awk '{ print "  " $0 }' >&2 || true
   exit 1
 fi
-# The desktop Rust (packages/rust): format always; clippy and tests when the commits being pushed touch it. Cargo runs
-# inside the workspace, so rustup uses its rust-toolchain.toml (GPUI needs that version).
-rust() { (cd packages/rust && cargo "$@"); }
+# The Rust workspace (the root Cargo.toml): format always; clippy and tests when the commits being pushed touch it.
+# Cargo runs at the root, so rustup uses its rust-toolchain.toml (GPUI needs that version).
 if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
   export PATH="$HOME/.cargo/bin:$PATH"
-  if ! rust fmt --check --all >/dev/null 2>&1; then
-    echo "pre-push: Rust isn't formatted; run cargo fmt --all in packages/rust and commit." >&2
+  if ! cargo fmt --check --all >/dev/null 2>&1; then
+    echo "pre-push: Rust isn't formatted; run cargo fmt --all and commit." >&2
     exit 1
   fi
   base=$(git rev-parse --verify --quiet '@{upstream}' || git rev-parse --verify --quiet origin/main || true)
-  if [[ -z "$base" ]] || [[ -n "$(git diff --name-only "$base" HEAD -- packages/rust packages/adblock packages/mobile-core packages/platform/src/desktop-shortcuts.json packages/platform/src/desktop-shortcuts-cases.json)" ]]; then
-    if ! rust clippy --locked --quiet --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings; then
-      echo "pre-push: clippy failed in packages/rust; fix it before pushing." >&2
+  if [[ -z "$base" ]] || [[ -n "$(git diff --name-only "$base" HEAD -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates third_party apps/sync-relay packages/import/fixtures packages/sync/fixtures packages/platform/src/desktop-shortcuts.json packages/platform/src/desktop-shortcuts-cases.json)" ]]; then
+    if ! cargo clippy --locked --quiet --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings; then
+      echo "pre-push: clippy failed; fix it before pushing." >&2
       exit 1
     fi
     if command -v cargo-nextest >/dev/null 2>&1; then
-      if ! rust nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --status-level fail --final-status-level fail; then
-        echo "pre-push: Rust tests failed; run cargo nextest run --workspace in packages/rust." >&2
+      if ! cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --status-level fail --final-status-level fail; then
+        echo "pre-push: Rust tests failed; run cargo nextest run --workspace." >&2
         exit 1
       fi
-    elif ! rust test --locked --quiet --workspace --features bay-app/chromium-host-tests --lib --tests --exclude bay-desktop --exclude bay-desktop-app >/dev/null; then
-      echo "pre-push: Rust tests failed; run cargo test --workspace in packages/rust." >&2
+    elif ! cargo test --locked --quiet --workspace --features bay-app/chromium-host-tests --lib --tests --exclude bay-desktop --exclude bay-desktop-app >/dev/null; then
+      echo "pre-push: Rust tests failed; run cargo test --workspace." >&2
       exit 1
     fi
   fi

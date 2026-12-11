@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fetches and verifies the pinned Sparkle 2.9.6 release archive (Sparkle.framework + bin/)
-# into packages/rust/target/sparkle (or $SPARKLE_DIR) and prints the unpacked directory path.
+# into target/sparkle (or $SPARKLE_DIR) and prints the unpacked directory path.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$here/../.." && pwd -P)"
-dest="${SPARKLE_DIR:-$repo/packages/rust/target/sparkle}"
+dest="${SPARKLE_DIR:-$repo/target/sparkle}"
 version="2.9.6"
 sha256="52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192"
 url="https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz"

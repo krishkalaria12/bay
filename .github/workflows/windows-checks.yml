@@ -5,9 +5,11 @@ name: Windows desktop checks
 on:
   pull_request:
     paths:
-      - "packages/rust/**"
-      - "packages/adblock/**"
-      - "packages/mobile-core/**"
+      - "Cargo.*"
+      - "crates/**"
+      - "third_party/**"
+      - "crates/core/bay-adblock/**"
+      - "crates/core/bay-core/**"
       - "packages/platform/src/desktop-shortcuts.json"
       - "packages/platform/src/desktop-shortcuts-cases.json"
       - "packages/import/**"
@@ -21,9 +23,11 @@ on:
   push:
     branches: [main, feat/windows]
     paths:
-      - "packages/rust/**"
-      - "packages/adblock/**"
-      - "packages/mobile-core/**"
+      - "Cargo.*"
+      - "crates/**"
+      - "third_party/**"
+      - "crates/core/bay-adblock/**"
+      - "crates/core/bay-core/**"
       - "packages/platform/src/desktop-shortcuts.json"
       - "packages/platform/src/desktop-shortcuts-cases.json"
       - "packages/import/**"
@@ -54,21 +58,18 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
-      - name: Rust toolchain for packages/rust
-        working-directory: packages/rust
+      - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: rust-desktop-windows
           cache-on-failure: true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: Desktop Rust workspace (Windows)
-        working-directory: packages/rust
         run: |
           cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -88,11 +89,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Rust toolchain for bay-desktop
-        working-directory: packages/rust
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: windows-bay-desktop-crt-static
           cache-on-failure: true
       - uses: ilammy/msvc-dev-cmd@v1
@@ -162,11 +161,9 @@ jobs:
           BAY_ENGINE_SHA256: ${{ vars.BAY_WINDOWS_ENGINE_SHA256 }}
         run: python scripts/windows/fetch-engine.py --url "$env:BAY_ENGINE_URL" --sha256 "$env:BAY_ENGINE_SHA256" --destination dist/windows-engine
       - name: Rust toolchain for bay-cli
-        working-directory: packages/rust
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: windows-bay-cli-release
           cache-on-failure: true
       - name: Build desktop app

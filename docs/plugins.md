@@ -41,7 +41,7 @@ top level, and Bay runs them when the person uses what the plugin adds.
 - `permissions.links`: the plugin may decide where links from other apps open.
 
 Fields Bay doesn't know are refused, so a typo shows in Settings rather than doing nothing. Bay's own manifest check is
-`packages/rust/bay-plugins/src/manifest.rs`.
+`crates/core/bay-plugins/src/manifest.rs`.
 
 ### settings
 

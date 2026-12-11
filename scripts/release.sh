@@ -94,11 +94,11 @@ else
 fi
 sparkle_account="${SPARKLE_ACCOUNT:-bay}"
 sparkle_key_file="${SPARKLE_KEY_FILE:-}"
-sparkle="${SPARKLE_BIN:-$root/packages/rust/target/sparkle/bin}"
+sparkle="${SPARKLE_BIN:-$root/target/sparkle/bin}"
 if [ "$rc" = 1 ]; then dist="$root/dist/$version-rc"; else dist="$root/dist/$version"; fi
 # A candidate can go elsewhere (RC_DIST=dist/final-<version>-rc; keep the -rc ending, unregister-builds keeps those registered) while a copy of the last one is still open from its folder.
 [ "$rc" = 1 ] && [ -n "${RC_DIST:-}" ] && dist="$(cd "$root" && mkdir -p "$RC_DIST" && cd "$RC_DIST" && pwd)"
-build="${RELEASE_BUILD_DIR:-$root/packages/rust/target/release-build}"
+build="${RELEASE_BUILD_DIR:-$root/target/release-build}"
 archive="$dist/Bay.xcarchive"
 app="$dist/export/Bay.app"
 zip="$dist/Bay-$version.zip"

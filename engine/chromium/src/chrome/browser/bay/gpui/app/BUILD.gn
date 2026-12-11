@@ -7,7 +7,7 @@ import("//build/config/sysroot.gni")
 assert(is_win || is_linux,
        "macOS runs the GPUI app as its own executable")
 
-# scripts/engine.py builds packages/rust's bay-desktop-app staticlib with
+# scripts/engine.py builds the Cargo workspace's bay-desktop-app staticlib with
 # cargo (`--profile app --locked`) before ninja runs and copies it here. Its
 # system libraries follow the pinned platform manifests; the engine build prints `native-static-libs` so
 # native CI can check the final list. Libraries GPUI opens at run time

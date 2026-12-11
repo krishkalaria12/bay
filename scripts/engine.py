@@ -194,26 +194,24 @@ def sha256(path):
     return digest.hexdigest()
 
 
+# What the engine is built from in this repository: its overlay and patches, and the Rust workspace it links.
+SOURCE_DIRECTORIES = ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore", "crates", "third_party",
+                      "packaging/macos/Assets.xcassets")
+SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+                "packages/platform/src/desktop-shortcuts.json")
+
+
 def source_digest(platform="win"):
     digest = hashlib.sha256(platform.encode() + b"\0gpui\0")
-    for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
-                      "packages/adblock/include", "packages/adblock/src", "packages/rust",
-                      "packages/mobile-core/crates/bay-core", "packages/mobile-core/data",
-                      "packages/mobile-core/strings", "packaging/macos/Assets.xcassets"):
+    for directory in SOURCE_DIRECTORIES:
         base = REPO / directory
         if not base.is_dir():
             continue
-        is_package = directory.startswith("packages/")
+        # The crates' tests don't go into the engine.
+        skip_tests = directory == "crates"
         paths = []
         for current, dirs, files in os.walk(base):
-            rel_current = pathlib.Path(current).relative_to(base)
-            # Prune Cargo's build output, package tests, and pycache before walking tens of thousands of files.
-            dirs[:] = [
-                d for d in dirs
-                if d != "__pycache__"
-                and not (is_package and d == "tests")
-                and not (directory == "packages/rust" and rel_current == pathlib.Path(".") and d == "target")
-            ]
+            dirs[:] = [d for d in dirs if d != "__pycache__" and not (skip_tests and d == "tests")]
             for name in files:
                 if not name.endswith(".pyc"):
                     paths.append(pathlib.Path(current) / name)
@@ -222,8 +220,7 @@ def source_digest(platform="win"):
                 continue
             digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
             digest.update(bytes.fromhex(sha256(path)))
-    for relative in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock", "packages/mobile-core/Cargo.toml",
-                     "packages/platform/src/desktop-shortcuts.json"):
+    for relative in SOURCE_FILES:
         if (REPO / relative).is_file():
             digest.update(relative.encode() + b"\0")
             digest.update(bytes.fromhex(sha256(REPO / relative)))
@@ -513,7 +510,7 @@ def build_rust(src, output_directory, env, platform):
         cargo_env["PKG_CONFIG_LIBDIR"] = os.pathsep.join(
             str(sysroot / directory) for directory in
             ("usr/lib/x86_64-linux-gnu/pkgconfig", "usr/lib/pkgconfig", "usr/share/pkgconfig"))
-    workspace = REPO / "packages/rust"
+    workspace = REPO
     run(["cargo", "rustc", "--locked", "--profile", profile, "--package", package, "--lib",
          "--crate-type", "staticlib", "--target", target, "--", "--print", "native-static-libs"],
         cwd=workspace, env=cargo_env)

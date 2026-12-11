@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../../..");
-const crate = join(root, "packages/adblock");
-const workspace = join(root, "packages/rust");
+const crate = join(root, "crates/core/bay-adblock");
+const workspace = root;
 const env = { ...process.env };
 
 env.DEVELOPER_DIR ??= "/Applications/Xcode.app/Contents/Developer";
@@ -42,7 +42,7 @@ try {
       "-I",
       join(crate, "include"),
       "-I",
-      join(workspace, "bay-lists/include"),
+      join(workspace, "crates/core/bay-lists/include"),
       "-I",
       join(root, "packages/chromium/ios"),
       join(root, "packages/chromium/tests/content-blocker.mm"),

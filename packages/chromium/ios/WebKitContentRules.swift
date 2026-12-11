@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 /// Ad blocking on WebKit pages (Settings › Privacy's lists, the same ones Chromium pages use): bay-lists turns the
-/// chosen lists into WebKit content rules (bay_lists_webkit_rules, packages/rust/bay-lists), and this compiles them into
+/// chosen lists into WebKit content rules (bay_lists_webkit_rules, crates/core/bay-lists), and this compiles them into
 /// WKContentRuleLists, a chunk per list under WebKit's limit, kept in WebKit's own store by the lists' key. A launch
 /// with the same lists only looks them up. Network rules and element hiding (css-display-none) convert; scriptlets
 /// don't, so a few ads on a few sites get through. A site the blocker is paused on, or a blocker turned off, gets no

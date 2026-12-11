@@ -3,6 +3,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -11,7 +12,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
-// The Rust core (packages/mobile-core) for Android: cargo-ndk builds libbay_core.so for arm64-v8a, the only ABI Bay
+// The Rust core (crates/core/bay-core) for Android: cargo-ndk builds libbay_core.so for arm64-v8a, the only ABI Bay
 // ships (its Chromium is arm64 only), and UniFFI generates the Kotlin API from that library. Both are generated
 // sources of this module, so the app just depends on :core:bindings.
 
@@ -31,15 +32,16 @@ dependencies {
     testImplementation(libs.junit)
 }
 
-val core = rootDir.resolve("../../packages/mobile-core").canonicalFile
+// The repository root: its Cargo workspace builds the core.
+val repo = rootDir.resolve("../..").canonicalFile
 val home = System.getProperty("user.home")
 // rustup's cargo has the Android targets; Homebrew's, often earlier on PATH, has only the host's.
 val cargoPath = "$home/.cargo/bin:${System.getenv("PATH")}"
 
 abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
-    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crates: DirectoryProperty
-    /** What the crates compile in from beside them: the words (`strings/`) and the tables (`data/`, the bang list). */
-    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val compiledIn: org.gradle.api.file.ConfigurableFileCollection
+    /** The crates the core library is built from (with the words and tables they compile in) and the workspace's
+     *  manifest and toolchain. */
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: org.gradle.api.file.ConfigurableFileCollection
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val lockfile: org.gradle.api.file.RegularFileProperty
     @get:Input abstract val ndk: Property<String>
     @get:Input abstract val searchPath: Property<String>
@@ -84,9 +86,14 @@ abstract class UniffiKotlin @Inject constructor(private val exec: ExecOperations
 }
 
 val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
-    crates.set(core.resolve("crates"))
-    compiledIn.from(core.resolve("strings"), core.resolve("data"))
-    lockfile.set(core.resolve("Cargo.lock"))
+    sources.from(
+        repo.resolve("crates/core/bay-core"),
+        repo.resolve("crates/core/bay-sync"),
+        repo.resolve("crates/tools/uniffi-bindgen"),
+        repo.resolve("Cargo.toml"),
+        repo.resolve("rust-toolchain.toml"),
+    )
+    lockfile.set(repo.resolve("Cargo.lock"))
     ndk.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })
     searchPath.set(cargoPath)
     minSdk.set(29)
@@ -95,7 +102,7 @@ val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
 
 val uniffiKotlin = tasks.register<UniffiKotlin>("uniffiKotlin") {
     jniLibs.set(cargoNdk.flatMap { it.jniLibs })
-    workspace.set(core.absolutePath)
+    workspace.set(repo.absolutePath)
     searchPath.set(cargoPath)
     sources.set(layout.buildDirectory.dir("generated/uniffi"))
 }

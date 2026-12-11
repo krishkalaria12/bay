@@ -181,7 +181,7 @@ source_set("impl") {
     ]
     deps += [ "//third_party/re2" ]
 
-    # Bay's desktop Rust library (packages/rust, bay-desktop: the content
+    # Bay's desktop Rust library (crates/ffi/bay-desktop: the content
     # blocker and every other shared crate), which scripts/engine.py builds
     # with cargo first. A GPUI build links bay-desktop-app instead, which
     # carries the same functions: a binary holds only one Rust std.

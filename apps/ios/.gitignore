@@ -2,3 +2,5 @@
 *.xcodeproj
 *.xcworkspace
 Derived/
+# The Rust core's library and generated Swift API (scripts/build-core.sh)
+BayCore/

@@ -51,7 +51,7 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
 
 @end
 
-// The built-in content blocker (Bay's own, packages/adblock). A change that fails (error) changed nothing.
+// The built-in content blocker (Bay's own, crates/core/bay-adblock). A change that fails (error) changed nothing.
 // Posted on the main thread when the blocker's engine or settings change (WebKit pages' rules follow).
 extern NSNotificationName const NNCoreContentBlockerChangedNotification;
 
@@ -80,7 +80,7 @@ extern NSNotificationName const NNCoreContentBlockerChangedNotification;
 + (void)setPageAllowed:(BOOL)allowed onHost:(NSString *)host remember:(BOOL)remember completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setPageAllowed(_:host:remember:completion:));
 @end
 
-// Plugins (bay-plugins, packages/rust/bay-plugins): the plugins folder, and the files a plugin's sandbox may read
+// Plugins (bay-plugins, crates/core/bay-plugins): the plugins folder, and the files a plugin's sandbox may read
 // (PluginsModule.swift).
 @interface NNCorePlugins : NSObject
 // {"data": NSData, "mime": NSString}, or nil for a file the sandbox may not read.

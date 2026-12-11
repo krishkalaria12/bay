@@ -7,36 +7,36 @@ Bay builds on and ships third-party software under its own licenses, including:
 - Chromium (BSD-3-Clause and others; see chrome://credits in the app)
 - Chromium Embedded Framework (BSD-3-Clause)
 - ungoogled-chromium (BSD-3-Clause)
-- adblock-rust (MPL-2.0), Brave's content blocking engine, in Bay's content blocker (packages/adblock)
+- adblock-rust (MPL-2.0), Brave's content blocking engine, in Bay's content blocker (crates/core/bay-adblock)
 - uBlock Origin (GPL-3.0), pinned scriptlets and redirect resources used by the content blocker
 - Filter lists the app bundles and downloads, each under its own license: uBlock Origin's uAssets (GPL-3.0),
   EasyList and EasyPrivacy (GPL-3.0 / CC BY-SA 3.0), Peter Lowe's list and the Online Malicious URL Blocklist
-- Scriptlet and redirect resources the mobile content blocker injects (packages/adblock/resources/resources.json), each
+- Scriptlet and redirect resources the mobile content blocker injects (crates/core/bay-adblock/resources/resources.json), each
   under its own license: uBlock Origin's scriptlets and web-accessible resources (GPL-3.0, https://github.com/gorhill/uBlock)
   and brave/adblock-resources (MPL-2.0)
 - Sparkle (MIT)
 - React Native, React Native macOS and React Native Web (MIT)
 - Project Nayuki QR Code generator (MIT; recovery kit QR codes)
-- Zen Browser (MPL-2.0): Boosts' element selector builder (packages/rust/bay-runtime/assets/pickerScript.ts ›
+- Zen Browser (MPL-2.0): Boosts' element selector builder (crates/app/bay-runtime/assets/pickerScript.ts ›
   selectorFor; also packages/mobile-pagescripts/src/selectorFor.ts) and Focus rules
-  (packages/rust/bay-runtime/src/boosts/css.rs) follow Zen's ZenSelectorComponent and
+  (crates/app/bay-runtime/src/boosts/css.rs) follow Zen's ZenSelectorComponent and
   ZenBoostStyles (https://github.com/zen-browser/desktop); those parts stay under the MPL-2.0
 - Cra (MIT, Copyright (c) 2026 Victor Kildahl, https://github.com/VictorKildahl/cra): Tidy Tabs' and Tidy Downloads'
-  prompts and answer checks (packages/rust/bay-runtime/src/tidy_tabs.rs,
-  packages/mobile-core/crates/bay-core/src/tidy_downloads.rs, packages/desktop/ios/TidyTabs.swift,
-  packages/desktop/ios/TidyNames.swift) and the sidebar's squiggle (packages/rust/bay-app/src/tidy/divider.rs)
+  prompts and answer checks (crates/app/bay-runtime/src/tidy_tabs.rs,
+  crates/core/bay-core/src/tidy_downloads.rs, packages/desktop/ios/TidyTabs.swift,
+  packages/desktop/ios/TidyNames.swift) and the sidebar's squiggle (crates/ui/bay-app/src/tidy/divider.rs)
   follow Cra's TidyTabs, TidyDownloads and SquiggleLayer; the phone apps' layout and motion rules
-  (packages/mobile-core/design/tokens.json) are ported from Cra's CraCore/Mobile
+  (packages/design/tokens.json) are ported from Cra's CraCore/Mobile
 - Yab (Apache-2.0, Copyright 2026 Serafim Korablev, https://github.com/yetanotherbrowser/yab): the phone app's
-  welcome (packages/mobile-core/crates/bay-core/src/onboarding.rs, apps/ios/Bay/Sources/Welcome and
+  welcome (crates/core/bay-core/src/onboarding.rs, apps/ios/Bay/Sources/Welcome and
   apps/android/app/src/main/kotlin/bay/app/welcome) is ported from Yab's first run (Phone/Sources/Welcome) and changed for Bay: Bay's own pages, words,
   colours, fonts and icons, a desktop page in place of Yab's Mac sync, and on Android Compose in place of SwiftUI. "Yab" and its marks are Serafim Korablev's; Bay is not Yab
   and isn't endorsed by it
 - Caveat (SIL Open Font License 1.1), the welcome's handwritten notes
 - Lucide Icons (ISC, with inherited Feather icons under MIT), bundled Windows/Linux GPUI symbols;
-  license and source details in packages/rust/bay-widgets/assets/LICENSE.lucide and assets/README.md
+  license and source details in crates/ui/bay-widgets/assets/LICENSE.lucide and assets/README.md
 - GPUI (Apache-2.0, Copyright Zed Industries, https://github.com/zed-industries/gpui), the desktop app's UI framework,
-  version 0.3.0 from crates.io; the crates Bay changes are forked in packages/rust/third_party/gpui (see its README.md)
+  version 0.3.0 from crates.io; the crates Bay changes are forked in third_party/gpui (see its README.md)
   with changes from Ardia (Apache-2.0, Copyright 2026 Mantra Patel, https://github.com/ardia-browser/ardia): native
   views under GPUI's drawing, hosting in another app's windows and run loop, Liquid Glass and system materials,
   gestures and frame timing. Bay's own changes to it follow under Apache-2.0

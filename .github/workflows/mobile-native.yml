@@ -6,18 +6,28 @@ on:
   push:
     branches: [main]
     paths:
-      - "packages/mobile-core/**"
-      - "packages/rust/bay-sync/**"
-      - "packages/adblock/**"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "crates/core/bay-core/**"
+      - "crates/core/bay-sync/**"
+      - "crates/core/bay-adblock/**"
+      - "crates/tools/uniffi-bindgen/**"
+      - "third_party/adblock/**"
+      - "packages/design/**"
       - "packages/mobile-pagescripts/**"
       - "apps/ios/**"
       - "apps/android/**"
       - ".github/workflows/mobile-native.yml"
   pull_request:
     paths:
-      - "packages/mobile-core/**"
-      - "packages/rust/bay-sync/**"
-      - "packages/adblock/**"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "crates/core/bay-core/**"
+      - "crates/core/bay-sync/**"
+      - "crates/core/bay-adblock/**"
+      - "crates/tools/uniffi-bindgen/**"
+      - "third_party/adblock/**"
+      - "packages/design/**"
       - "packages/mobile-pagescripts/**"
       - "apps/ios/**"
       - "apps/android/**"
@@ -50,21 +60,36 @@ jobs:
         with:
           filters: |
             core:
-              - "packages/adblock/**"
-              - "packages/mobile-core/**"
-              - "packages/rust/bay-sync/**"
+              - "Cargo.*"
+              - "rust-toolchain.toml"
+              - "crates/core/bay-core/**"
+              - "crates/core/bay-sync/**"
+              - "crates/core/bay-adblock/**"
+              - "crates/tools/uniffi-bindgen/**"
+              - "third_party/adblock/**"
+              - "packages/design/**"
               - ".github/workflows/mobile-native.yml"
             android:
-              - "packages/adblock/**"
-              - "packages/mobile-core/**"
-              - "packages/rust/bay-sync/**"
+              - "Cargo.*"
+              - "rust-toolchain.toml"
+              - "crates/core/bay-core/**"
+              - "crates/core/bay-sync/**"
+              - "crates/core/bay-adblock/**"
+              - "crates/tools/uniffi-bindgen/**"
+              - "third_party/adblock/**"
+              - "packages/design/**"
               - "packages/mobile-pagescripts/**"
               - "apps/android/**"
               - ".github/workflows/mobile-native.yml"
             ios:
-              - "packages/adblock/**"
-              - "packages/mobile-core/**"
-              - "packages/rust/bay-sync/**"
+              - "Cargo.*"
+              - "rust-toolchain.toml"
+              - "crates/core/bay-core/**"
+              - "crates/core/bay-sync/**"
+              - "crates/core/bay-adblock/**"
+              - "crates/tools/uniffi-bindgen/**"
+              - "third_party/adblock/**"
+              - "packages/design/**"
               - "packages/mobile-pagescripts/**"
               - "apps/ios/**"
               - ".github/workflows/mobile-native.yml"
@@ -79,30 +104,25 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-    defaults:
-      run:
-        working-directory: packages/mobile-core
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/mobile-core -> target
           shared-key: mobile-core-linux
           cache-on-failure: true
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --check -p bay-core -p bay-sync -p bay-adblock -p uniffi-bindgen
       - name: Lint
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked -p bay-core -p bay-sync -p bay-adblock -p uniffi-bindgen --all-targets -- -D warnings
       - name: Tests
-        run: cargo nextest run --locked --no-tests=pass
-      # BayTokens.swift and BayTokens.kt are written from design/tokens.json and icons.json.
+        run: cargo nextest run --locked -p bay-core -p bay-sync -p bay-adblock --no-tests=pass
+      # BayTokens.swift and BayTokens.kt are written from packages/design's tokens.json and icons.json.
       - name: Design tokens are current
-        run: node scripts/build-design.mjs --check
+        run: node packages/design/scripts/build-design.mjs --check
 
   android:
     name: Android app
@@ -114,16 +134,14 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
+      - name: Rust toolchain (rust-toolchain.toml) with the aarch64-linux-android target
+        run: rustup target add aarch64-linux-android
       - name: Install prebuilt cargo-ndk
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/mobile-core -> target
           shared-key: mobile-core-android
           cache-on-failure: true
       - uses: actions/setup-java@v5
@@ -159,12 +177,10 @@ jobs:
       BAY_CORE_PROFILE: dev
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios-sim
+      - name: Rust toolchain (rust-toolchain.toml) with the aarch64-apple-ios-sim target
+        run: rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/mobile-core -> target
           shared-key: mobile-core-ios-sim
           cache-on-failure: true
       - name: Install Tuist

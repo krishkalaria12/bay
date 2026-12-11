@@ -8,4 +8,4 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 "$repo/scripts/gpui/build-app.sh"
-exec "$repo/packages/rust/target/gpui/Bay GPUI.app/Contents/MacOS/bay" "$@"
+exec "$repo/target/gpui/Bay GPUI.app/Contents/MacOS/bay" "$@"

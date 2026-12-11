@@ -35,13 +35,9 @@ jobs:
           python-version: "3.12"
       - name: Rust toolchain for bay-cli
         shell: pwsh
-        run: |
-          Push-Location packages/rust
-          rustup show active-toolchain
-          Pop-Location
+        run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/rust -> target
           shared-key: windows-bay-cli-release
           cache-on-failure: true
       - name: Fetch verified engine

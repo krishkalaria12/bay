@@ -1,0 +1,48 @@
+[package]
+name = "bay-core"
+version = "0.1.0"
+description = "Bay's shared core: the browser store, persistence, sync and input. The phone apps reach it through UniFFI; the desktop store builds on it."
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "bay_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+uniffi.workspace = true
+thiserror.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde.workspace = true
+indexmap.workspace = true
+url.workspace = true
+regex.workspace = true
+fancy-regex.workspace = true
+unicode-normalization.workspace = true
+ryu-js.workspace = true
+libm.workspace = true
+pbkdf2.workspace = true
+sha2.workspace = true
+x25519-dalek.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+async-trait.workspace = true
+hex.workspace = true
+icu_collator.workspace = true
+zip.workspace = true
+bay-adblock = { workspace = true, optional = true }
+bay-sync.workspace = true
+
+[features]
+# The content blocker's C functions, linked into this library for iOS (plan D16). Android's engine carries its own.
+adblock = ["dep:bay-adblock"]
+# The relay in memory (sync::stand_in), for the desktop sync engine's tests too.
+stand-in = []
+
+[dev-dependencies]
+pollster.workspace = true
+
+[lints]
+workspace = true

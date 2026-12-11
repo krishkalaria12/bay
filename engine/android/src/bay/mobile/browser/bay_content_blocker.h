@@ -11,7 +11,7 @@
 
 namespace bay {
 
-// Bay's content blocker in the engine: the shared Rust blocker (packages/adblock) behind the request filter every
+// Bay's content blocker in the engine: the shared Rust blocker (crates/core/bay-adblock) behind the request filter every
 // engine shares (//bay/filter, nn_request_filter.h), which sees every request, response and WebSocket of every page in
 // every profile, plus document-start scriptlets and cosmetic CSS. The app picks the filter lists; the engine compiles and caches them.
 class BayContentBlocker {

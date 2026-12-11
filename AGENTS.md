@@ -11,14 +11,14 @@ Write logic once for macOS, Windows and Linux (docs/shared-desktop-core-plan.htm
 
 - Code that calls Chromium's C++ API goes in `//bay/core:portable` (engine/nncore), which both hosts link.
 - Platform-neutral data work in native code (parsing, crypto, file formats, list bookkeeping) goes in a crate in
-  `packages/rust`, linked through `bay-desktop`; check it against shared fixtures.
-- Desktop UI logic lives in `packages/rust/bay-app` with GPUI; portable state and orchestration live in
+  `crates/core`, linked through `bay-desktop`; check it against shared fixtures.
+- Desktop UI logic lives in `crates/ui/bay-app` with GPUI; portable state and orchestration live in
   `bay-state` and `bay-runtime`. The phone apps use their native UI and shared mobile Rust core.
 - Only OS calls (Keychain, DPAPI, Secret Service, pickers) stay per platform, kept thin.
 - Portable data crates receive network results, scheduling, unlocked secrets and the current time from their host.
   App and CLI runtime layers own those effects. A portable crate may read and write its own files in a folder the host names.
 - Rust changes pass `cargo fmt --check --all`, `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo test --workspace` in `packages/rust` (the pre-push hook runs them).
+  `cargo test --workspace` at the repo root (the pre-push hook runs them).
 
 # Rules
 - Before committing, run linting and type checking commands and if any error, fix it before moving forward

@@ -3,10 +3,10 @@
   "printWidth": 160,
   "ignorePatterns": [
     "**/fixtures/**",
-    "packages/rust/third_party/**",
+    "third_party/**",
     "engine/**",
     "**/*.md",
     "packages/mobile-pagescripts/resources/**",
-    "packages/rust/bay-widgets/assets/lucide-symbols.json"
+    "crates/ui/bay-widgets/assets/lucide-symbols.json"
   ]
 }

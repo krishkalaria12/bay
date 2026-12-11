@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the GPUI app (packages/rust/bay-app) into a macOS app bundle:
+# Builds the GPUI app (crates/ui/bay-app) into a macOS app bundle:
 #
 #   <out>/Bay GPUI.app/Contents/{MacOS/bay, Frameworks/Chromium Framework.framework, Resources/…, Info.plist}
 #
@@ -8,13 +8,13 @@
 # scratch data folder: BAY_DATA_DIR=<folder> "<out>/Bay GPUI.app/Contents/MacOS/bay". A spike build: its own bundle
 # id (in.krishkalaria.bay.gpui), never the installed Bay's data. docs/gpui-desktop-plan.html, Phase 0.
 #
-#   scripts/gpui/build-app.sh [--release|--distribution] [--out <dir>]     (default out: packages/rust/target/gpui)
+#   scripts/gpui/build-app.sh [--release|--distribution] [--out <dir>]     (default out: target/gpui)
 # --distribution builds Bay.app with the shipping identity; requires BAY_VERSION, BAY_BUILD and
 # BAY_UPDATE_CHANNEL. It stays ad-hoc signed until release.sh signs the private archive.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-workspace="$repo/packages/rust"
+workspace="$repo"
 profile=dev
 distribution=0
 out="$workspace/target/gpui"
@@ -28,7 +28,7 @@ while (($#)); do
   shift
 done
 
-# rustup's toolchain (packages/rust/rust-toolchain.toml) ahead of any system Rust on PATH.
+# rustup's toolchain (rust-toolchain.toml) ahead of any system Rust on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
 
 framework=${NNCORE_FRAMEWORK:-$repo/apps/browser/build-nncore/NNCoreFramework/Chromium Framework.framework}
@@ -79,7 +79,7 @@ mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 cp "$binary" "$contents/MacOS/$executable"
 cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/bay-app/Cargo.toml" | head -1)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)
 build=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
 if [ "$distribution" = 1 ]; then
   version=$BAY_VERSION
@@ -100,7 +100,7 @@ if [ "$distribution" = 1 ]; then
   symbols_uuid=$(dwarfdump --uuid "$out/dSYMs/Bay.app.dSYM" | awk '{print $2, $3}')
   [[ -n "$binary_uuid" && "$binary_uuid" = "$symbols_uuid" ]] || { echo "build-app: executable and dSYM UUIDs differ" >&2; exit 1; }
 else
-  sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" "$workspace/bay-app/resources/Info.plist" >"$contents/Info.plist"
+  sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" "$workspace/crates/ui/bay-app/resources/Info.plist" >"$contents/Info.plist"
 fi
 plutil -lint "$contents/Info.plist" >/dev/null
 printf 'APPL????' >"$contents/PkgInfo"

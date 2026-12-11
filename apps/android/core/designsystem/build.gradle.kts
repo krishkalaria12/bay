@@ -1,4 +1,4 @@
-// Bay's design system for Android (plan D8, D12): tokens generated from packages/mobile-core/design, Inter, and the
+// Bay's design system for Android (plan D8, D12): tokens generated from packages/design, Inter, and the
 // Foundation-only components every screen is built from. No Material.
 
 plugins {

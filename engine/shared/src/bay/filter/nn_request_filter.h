@@ -1,4 +1,4 @@
-// The host's request filter (Bay's content blocker, packages/adblock): every web request a
+// The host's request filter (Bay's content blocker, crates/core/bay-adblock): every web request a
 // page makes is put to it before it starts, and the ones it blocks fail with
 // net::ERR_BLOCKED_BY_CLIENT (counted by TabBridge as any blocked request).
 //

@@ -32,7 +32,7 @@ android {
     sourceSets {
         getByName("main") {
             // Scriptlet and $redirect stand-ins for the blocker (uBlock Origin's and Brave's), as resources.json.
-            assets.srcDir(rootDir.resolve("../../packages/adblock/resources"))
+            assets.srcDir(rootDir.resolve("../../crates/core/bay-adblock/resources"))
             // Page scripts, one copy shared with iOS (D13), as pagescripts.json.
             assets.srcDir(rootDir.resolve("../../packages/mobile-pagescripts/resources"))
         }

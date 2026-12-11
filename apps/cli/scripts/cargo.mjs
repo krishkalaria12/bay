@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const workspace = fileURLToPath(new URL("../../../packages/rust/", import.meta.url));
+const workspace = fileURLToPath(new URL("../../../", import.meta.url));
 const bin = join(homedir(), ".cargo", "bin");
 const rustup = join(bin, process.platform === "win32" ? "cargo.exe" : "cargo");
 const command = existsSync(rustup) ? rustup : "cargo";

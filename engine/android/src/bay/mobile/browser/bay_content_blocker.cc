@@ -367,7 +367,7 @@ std::shared_ptr<Engine> Load(const std::vector<std::string>& files,
   for (const std::string& file : files) {
     paths.push_back(file.c_str());
   }
-  // Platform 3: Android's Chromium engine (packages/adblock's Platform::AndroidChromium).
+  // Platform 3: Android's Chromium engine (crates/core/bay-adblock's Platform::AndroidChromium).
   BayBlocker* blocker = bay_blocker_load(paths.data(), paths.size(), cache_path.c_str(), version.c_str(),
                                          resources_path.empty() ? nullptr : resources_path.c_str(), 3);
   return blocker ? std::make_shared<Engine>(blocker) : nullptr;

@@ -78,12 +78,12 @@ def layer_source(here: Path, owned: str):
             f'inline constexpr char kPageScript[] = R"{delimiter}({script}){delimiter}";\n'
             "}  // namespace bay\n", encoding="utf-8")
         # The blocker's and its lists' C ABI; scripts/engine.py builds the library behind them.
-        shutil.copy2(repository / "packages/adblock/include/bay_adblock.h", staged / "desktop/bay_adblock.h")
-        shutil.copy2(repository / "packages/adblock/include/bay_blocker_hooks.h", staged / "desktop/bay_blocker_hooks.h")
-        shutil.copy2(repository / "packages/rust/bay-lists/include/bay_lists.h", staged / "desktop/bay_lists.h")
-        shutil.copy2(repository / "packages/rust/bay-plugins/include/bay_plugins.h", staged / "desktop/bay_plugins.h")
+        shutil.copy2(repository / "crates/core/bay-adblock/include/bay_adblock.h", staged / "desktop/bay_adblock.h")
+        shutil.copy2(repository / "crates/core/bay-adblock/include/bay_blocker_hooks.h", staged / "desktop/bay_blocker_hooks.h")
+        shutil.copy2(repository / "crates/core/bay-lists/include/bay_lists.h", staged / "desktop/bay_lists.h")
+        shutil.copy2(repository / "crates/core/bay-plugins/include/bay_plugins.h", staged / "desktop/bay_plugins.h")
         # The import readers' C ABI (BaySync.readPasswords, desktop/sync_passwords.cc).
-        shutil.copy2(repository / "packages/rust/bay-import/include/bay_import.h", staged / "desktop/bay_import.h")
+        shutil.copy2(repository / "crates/core/bay-import/include/bay_import.h", staged / "desktop/bay_import.h")
         yield staged
 
 

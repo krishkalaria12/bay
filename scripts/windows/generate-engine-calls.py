@@ -7,7 +7,7 @@ import sys
 root = Path(__file__).resolve().parents[2]
 source = root / 'engine/chromium/src/chrome/browser/bay'
 names = sorted({name for header in source.iterdir() if header.suffix in ('.h', '.cc') and header.name != 'nn_dispatch.cc' for name in re.findall(r'^NN_ENGINE_CALL\((nn_[a-z0-9_]+)\)', header.read_text(), re.M)})
-api = (root / 'packages/rust/bay-engine-api/src/lib.rs').read_text()
+api = (root / 'crates/app/bay-engine-api/src/lib.rs').read_text()
 services = api[api.index('pub const SERVICES'):]
 app_names = sorted(set(re.findall(r'"(nn_[a-z0-9_]+)"', services[:services.index('];')])))
 if not app_names or not set(app_names).issubset(names):

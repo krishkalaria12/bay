@@ -1,4 +1,4 @@
-// The built-in content blocker: Bay's own (packages/adblock, Brave's adblock-rust).
+// The built-in content blocker: Bay's own (crates/core/bay-adblock, Brave's adblock-rust).
 //
 // The engine asks it about every web request a page makes (NNCoreRequestFilter: subresources on a background
 // sequence, subframe navigations on the main thread) and fails the blocked ones with ERR_BLOCKED_BY_CLIENT, or answers
@@ -15,7 +15,7 @@
 // compiled engine is cached (engine.dat), loads in milliseconds at launch and reads its rules from the mapped file, so
 // they aren't dirty memory; it's rebuilt when a list or the selection changes. Settings (on/off, the lists, the hosts
 // it's paused on) live in settings.json and apply to every profile, private ones included. All of that is bay-lists'
-// (packages/rust/bay-lists), which Windows and Linux share; this file downloads, schedules and serves the engine.
+// (crates/core/bay-lists), which Windows and Linux share; this file downloads, schedules and serves the engine.
 
 #import "NNCoreServices.h"
 #import "NNCoreInternal.h"
@@ -58,7 +58,7 @@ BOOL gEngineRunsScriptlets = NO;
 
 // MARK: The lists
 
-// The catalogue, the settings, the list files and the cached engine are bay-lists' (packages/rust/bay-lists), shared
+// The catalogue, the settings, the list files and the cached engine are bay-lists' (crates/core/bay-lists), shared
 // with Windows and Linux. This side keeps the work queue, the downloads, the update timer and the live engine.
 
 NSString *Directory() {

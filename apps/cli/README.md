@@ -1,8 +1,8 @@
 # Bay CLI
 
-The command is implemented in `packages/rust/bay-cli`. Release builds produce a standalone Rust executable.
+The command is implemented in `crates/tools/bay-cli`. Release builds produce a standalone Rust executable.
 
-From this directory, `node bin/bay.mjs --help` runs the Rust command through Cargo using the toolchain pinned in `packages/rust`.
+From this directory, `node bin/bay.mjs --help` runs the Rust command through Cargo using the toolchain pinned in the root `rust-toolchain.toml`.
 
 Run `npm test` for Rust unit and integration tests, or `npm run typecheck` for Cargo checks.
 

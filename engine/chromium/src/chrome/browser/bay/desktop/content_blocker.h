@@ -21,7 +21,7 @@ namespace network {
 class SimpleURLLoader;
 }
 
-// bay-lists (packages/rust/bay-lists/include/bay_lists.h).
+// bay-lists (crates/core/bay-lists/include/bay_lists.h).
 struct BayLists;
 struct BayListsBuilt;
 
@@ -35,9 +35,9 @@ struct BuiltEngineFree {
 using BuiltEngine = std::unique_ptr<BayListsBuilt, BuiltEngineFree>;
 }  // namespace content_blocker
 
-// Bay's content blocker on the desktop host: packages/adblock's engine, which
+// Bay's content blocker on the desktop host: crates/core/bay-adblock's engine, which
 // nn_request_filter asks about every request. Its lists, settings and cached
-// engine are bay-lists' (packages/rust/bay-lists), shared with
+// engine are bay-lists' (crates/core/bay-lists), shared with
 // NNCoreContentBlocker.mm on macOS and kept in <user data>/Content Blocker;
 // this class downloads, schedules and serves the engine. UI sequence, unless a
 // method says not.
