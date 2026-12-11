@@ -3,11 +3,12 @@
 //! extensions and payment cards JSON). Both answer `{bookmarks?, credentials, profiles, tabs, warnings, cookieCount,
 //! cardCount}`, with the cookies and cards kept apart for the engine.
 
+use std::cell::Cell;
 use std::io::Read;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::desktop::Sensitive;
 use crate::failure::{Failure, Result};
@@ -402,8 +403,70 @@ fn cookie_page(page: &[u8], now: f64, out: &mut Vec<Value>, dropped: &mut usize)
 
 // MARK: Export
 
+#[derive(Clone, Copy)]
+struct ExportLimits {
+    archive: u64,
+    entry: u64,
+    total: u64,
+    entries: usize,
+}
+
+// Keep large history exports usable while bounding compressed and expanded input independently.
+const EXPORT_LIMITS: ExportLimits = ExportLimits {
+    archive: 512 << 20,
+    entry: 256 << 20,
+    total: 512 << 20,
+    entries: 8192,
+};
+
+fn export_too_large() -> Failure {
+    Failure::new(
+        "tooLarge",
+        "The Safari export exceeds the import size limits",
+    )
+}
+
+fn read_export_entry(
+    mut reader: impl Read,
+    cancel: Cancel<'_>,
+    limits: ExportLimits,
+    total: &Cell<u64>,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut data = Zeroizing::new(Vec::new());
+    let mut buffer = Zeroizing::new([0u8; 64 * 1024]);
+    loop {
+        cancel.check()?;
+        let remaining = limits
+            .entry
+            .saturating_sub(data.len() as u64)
+            .min(limits.total.saturating_sub(total.get()));
+        let amount = buffer.len().min(remaining.saturating_add(1) as usize);
+        let count = reader
+            .read(&mut buffer[..amount])
+            .map_err(|e| Failure::new("unreadable", e.to_string()))?;
+        cancel.check()?;
+        if count == 0 {
+            return Ok(data);
+        }
+        if count as u64 > remaining {
+            return Err(export_too_large());
+        }
+        total.set(total.get() + count as u64);
+        data.extend_from_slice(&buffer[..count]);
+    }
+}
+
 /// What Safari exported, at `path`: its .zip or the folder it unzips to.
 pub fn load_export(path: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
+    load_export_with_limits(path, cancel, EXPORT_LIMITS)
+}
+
+fn load_export_with_limits(
+    path: &Path,
+    cancel: Cancel<'_>,
+    limits: ExportLimits,
+) -> Result<(Value, Sensitive)> {
+    cancel.check()?;
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -413,37 +476,67 @@ pub fn load_export(path: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)
         return Err(Failure::new("notFound", format!("{name} doesn't exist")));
     }
     let archive;
+    let total = &Cell::new(0);
     let mut files: Vec<ExportFile<'_>> = Vec::new();
     if path.is_dir() {
         let mut pending = vec![path.to_path_buf()];
+        let mut entries = 0;
         while let Some(dir) = pending.pop() {
-            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                let kind = entry.file_type().ok();
-                if kind.is_some_and(|k| k.is_dir()) {
+            cancel.check()?;
+            let contents =
+                std::fs::read_dir(&dir).map_err(|e| Failure::new("unreadable", e.to_string()))?;
+            for entry in contents {
+                cancel.check()?;
+                let entry = entry.map_err(|e| Failure::new("unreadable", e.to_string()))?;
+                entries += 1;
+                if entries > limits.entries {
+                    return Err(export_too_large());
+                }
+                let kind = entry
+                    .file_type()
+                    .map_err(|e| Failure::new("unreadable", e.to_string()))?;
+                if kind.is_dir() {
                     pending.push(entry.path());
-                } else if kind.is_some_and(|k| k.is_file()) {
+                } else if kind.is_file() {
                     let file = entry.path();
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    files.push((name, Box::new(move || std::fs::read(file))));
+                    files.push((
+                        name,
+                        Box::new(move || {
+                            let file = std::fs::File::open(file)
+                                .map_err(|e| Failure::new("unreadable", e.to_string()))?;
+                            read_export_entry(file, cancel, limits, total)
+                        }),
+                    ));
                 }
             }
         }
     } else {
-        let data = std::fs::read(path)
+        let file = std::fs::File::open(path)
             .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?;
+        let size = file
+            .metadata()
+            .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?
+            .len();
+        if size > limits.archive {
+            return Err(export_too_large());
+        }
         archive = std::cell::RefCell::new(
-            zip::ZipArchive::new(std::io::Cursor::new(data))
+            zip::ZipArchive::new(file)
                 .map_err(|_| Failure::new("unreadable", "The archive isn't a zip file"))?,
         );
-        let names: Vec<(usize, String)> = (0..archive.borrow().len())
-            .filter_map(|i| {
-                Some((
-                    i,
-                    archive.borrow_mut().by_index_raw(i).ok()?.name().to_owned(),
-                ))
-            })
-            .collect();
-        for (index, entry) in names {
+        let count = archive.borrow().len();
+        if count > limits.entries {
+            return Err(export_too_large());
+        }
+        for index in 0..count {
+            cancel.check()?;
+            let entry = archive
+                .borrow_mut()
+                .by_index_raw(index)
+                .map_err(|e| Failure::new("unreadable", e.to_string()))?
+                .name()
+                .to_owned();
             if entry.ends_with('/') || entry.starts_with("__MACOSX/") {
                 continue;
             }
@@ -452,13 +545,16 @@ pub fn load_export(path: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)
             files.push((
                 name,
                 Box::new(move || {
-                    let mut body = Vec::new();
-                    archive
-                        .borrow_mut()
+                    let mut archive = archive.borrow_mut();
+                    let entry = archive
                         .by_index(index)
-                        .map_err(std::io::Error::other)?
-                        .read_to_end(&mut body)?;
-                    Ok(body)
+                        .map_err(|e| Failure::new("unreadable", e.to_string()))?;
+                    if entry.size() > limits.entry
+                        || entry.size() > limits.total.saturating_sub(total.get())
+                    {
+                        return Err(export_too_large());
+                    }
+                    read_export_entry(entry, cancel, limits, total)
                 }),
             ));
         }
@@ -468,14 +564,17 @@ pub fn load_export(path: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)
     parse_export(files, cancel)
 }
 
-type ExportFile<'a> = (String, Box<dyn FnOnce() -> std::io::Result<Vec<u8>> + 'a>);
+type ExportFile<'a> = (String, Box<dyn FnOnce() -> Result<Zeroizing<Vec<u8>>> + 'a>);
 
 fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     let mut out = answer();
     let mut sensitive = Sensitive::default();
     let mut recognised = false;
     for (name, read) in files {
-        cancel.check()?;
+        if let Err(error) = cancel.check() {
+            crate::wipe(&mut out);
+            return Err(error);
+        }
         let extension = Path::new(&name)
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
@@ -484,7 +583,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
             continue;
         }
         let read = (|| -> Result<()> {
-            let mut data = read().map_err(|e| Failure::new("unreadable", e.to_string()))?;
+            let mut data = read()?;
             match extension.as_str() {
                 "html" | "htm" => {
                     let html = String::from_utf8_lossy(&data);
@@ -504,7 +603,11 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     }
                 }
                 "csv" => {
-                    let parsed = crate::parse_passwords_csv(&String::from_utf8_lossy(&data));
+                    let parsed = std::str::from_utf8(&data)
+                        .map_err(|_| {
+                            Failure::new("unreadable", "The passwords CSV isn't valid UTF-8")
+                        })
+                        .and_then(crate::parse_passwords_csv);
                     data.zeroize();
                     let parsed = parsed?;
                     if let (Some(all), Value::Array(more)) =
@@ -572,7 +675,10 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
             Ok(())
         })();
         match read {
-            Err(e) if e.code == "cancelled" => return Err(e),
+            Err(e) if matches!(e.code, "cancelled" | "tooLarge") => {
+                crate::wipe(&mut out);
+                return Err(e);
+            }
             Err(e) => warn(
                 &mut out,
                 "unreadableFile",
@@ -800,6 +906,148 @@ mod tests {
                 .err()
                 .map(|e| e.code),
             Some("unreadable")
+        );
+    }
+
+    #[test]
+    fn invalid_password_exports_warn_without_importing_changed_or_truncated_secrets() {
+        let stop = AtomicBool::new(false);
+        for password_file in [
+            &b"URL,Password\nhttps://example.test/,bad\xffsecret\n"[..],
+            &b"URL,Password\nhttps://example.test/,\"unfinished\nsecret"[..],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("Passwords.csv"), password_file).unwrap();
+            std::fs::write(
+                dir.path().join("Bookmarks.html"),
+                "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><A HREF='https://example.test/'>A</A></DL>",
+            )
+            .unwrap();
+            let (out, _) = load_export(dir.path(), Cancel(&stop)).unwrap();
+            assert_eq!(out["credentials"], json!([]));
+            assert_eq!(out["warnings"][0]["code"], "unreadableFile");
+            assert!(!out.to_string().contains("secret"));
+        }
+    }
+
+    fn export_zip(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, contents) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(contents).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn export_limits_reject_large_compressed_entries_and_archive_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.zip");
+        let csv = format!(
+            "URL,Password\nhttps://example.test/,{}\n",
+            "x".repeat(128 * 1024)
+        );
+        export_zip(&path, &[("Passwords.csv", csv.as_bytes())]);
+        let stop = AtomicBool::new(false);
+        let limits = ExportLimits {
+            entry: 1024,
+            ..EXPORT_LIMITS
+        };
+        assert_eq!(
+            load_export_with_limits(&path, Cancel(&stop), limits)
+                .err()
+                .unwrap()
+                .code,
+            "tooLarge"
+        );
+        let limits = ExportLimits {
+            archive: std::fs::metadata(&path).unwrap().len() - 1,
+            ..EXPORT_LIMITS
+        };
+        assert_eq!(
+            load_export_with_limits(&path, Cancel(&stop), limits)
+                .err()
+                .unwrap()
+                .code,
+            "tooLarge"
+        );
+    }
+
+    #[test]
+    fn directory_and_zip_exports_fail_instead_of_returning_partial_results_at_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = b"URL,Password\nhttps://example.test/,pw\n";
+        let files = [("A.csv", &csv[..]), ("B.csv", &csv[..])];
+        for (name, contents) in files {
+            std::fs::write(dir.path().join(name), contents).unwrap();
+        }
+        let archive = tempfile::NamedTempFile::new().unwrap();
+        export_zip(archive.path(), &files);
+        let stop = AtomicBool::new(false);
+        for path in [dir.path(), archive.path()] {
+            let exact = ExportLimits {
+                entry: csv.len() as u64,
+                total: 2 * csv.len() as u64,
+                ..EXPORT_LIMITS
+            };
+            let (out, _) = load_export_with_limits(path, Cancel(&stop), exact).unwrap();
+            assert_eq!(out["credentials"].as_array().unwrap().len(), 2);
+            for limits in [
+                ExportLimits {
+                    entry: exact.entry - 1,
+                    ..exact
+                },
+                ExportLimits {
+                    total: exact.total - 1,
+                    ..exact
+                },
+                ExportLimits {
+                    entries: 1,
+                    ..exact
+                },
+            ] {
+                assert_eq!(
+                    load_export_with_limits(path, Cancel(&stop), limits)
+                        .err()
+                        .unwrap()
+                        .code,
+                    "tooLarge"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn export_reads_check_actual_bytes_and_cancellation_while_reading() {
+        let stop = AtomicBool::new(false);
+        let total = Cell::new(0);
+        let limits = ExportLimits {
+            entry: 8,
+            total: 16,
+            ..EXPORT_LIMITS
+        };
+        assert_eq!(
+            read_export_entry(&b"123456789"[..], Cancel(&stop), limits, &total)
+                .unwrap_err()
+                .code,
+            "tooLarge"
+        );
+        struct CancellingReader<'a>(&'a AtomicBool);
+        impl Read for CancellingReader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                buffer[0] = b'x';
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(1)
+            }
+        }
+        assert_eq!(
+            read_export_entry(CancellingReader(&stop), Cancel(&stop), limits, &total)
+                .unwrap_err()
+                .code,
+            "cancelled"
         );
     }
 

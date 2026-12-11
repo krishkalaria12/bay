@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 use crate::failure::{Failure, Result};
 use crate::snapshot::{Snapshot, integer, is_null, text};
@@ -192,9 +193,9 @@ fn string_field(node: &Value, key: &str) -> String {
 // MARK: Exported files
 
 pub fn parse_passwords_csv(input: &str) -> Result<Value> {
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut row: Vec<String> = Vec::new();
-    let mut field = String::new();
+    let mut rows = Zeroizing::new(Vec::<Vec<String>>::new());
+    let mut row = Zeroizing::new(Vec::<String>::new());
+    let mut field = Zeroizing::new(String::new());
     let mut quoted = false;
     let end_row = |row: &mut Vec<String>, field: &mut String, rows: &mut Vec<Vec<String>>| {
         row.push(std::mem::take(field));
@@ -220,7 +221,7 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
         } else if c == '"' && field.is_empty() {
             quoted = true;
         } else if c == ',' {
-            row.push(std::mem::take(&mut field));
+            row.push(std::mem::take(&mut *field));
         } else if c == '\r' || c == '\n' {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
@@ -229,6 +230,12 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
         } else {
             field.push(c);
         }
+    }
+    if quoted {
+        return Err(Failure::new(
+            "unreadable",
+            "The CSV has an unfinished quoted field",
+        ));
     }
     if !field.is_empty() || !row.is_empty() {
         end_row(&mut row, &mut field, &mut rows);
@@ -411,8 +418,8 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         let tail = &clean[whole.end()..];
         let mut title_text = String::new();
         let mut consumed = 0;
-        let tokens: Vec<_> = TAG.captures_iter(tail).collect();
-        for (index, token) in tokens.iter().enumerate() {
+        let mut stopped = false;
+        for token in TAG.captures_iter(tail) {
             let span = token.get(0).expect("a match");
             title_text.push_str(&tail[consumed..span.start()]);
             consumed = span.end();
@@ -421,14 +428,12 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
             if (closing && tag == name)
                 || (!closing && matches!(tag.as_str(), "a" | "h3" | "dl" | "dt"))
             {
+                stopped = true;
                 break;
             }
-            if index + 1 == tokens.len() {
-                title_text.push_str(&tail[consumed..]);
-            }
         }
-        if consumed == 0 {
-            title_text = tail.to_owned();
+        if !stopped {
+            title_text.push_str(&tail[consumed..]);
         }
         let title = trim(&entities(&title_text)).to_owned();
         let mut node;
@@ -817,10 +822,31 @@ mod tests {
     }
 
     #[test]
+    fn an_unfinished_password_field_rejects_the_entire_csv() {
+        let csv = "url,password\nhttps://good.test,valid\nhttps://example.test,\"line 1\nline 2";
+        assert_eq!(parse_passwords_csv(csv).unwrap_err().code, "unreadable");
+        assert_eq!(
+            parse_passwords_csv("url,password\nhttps://example.test,\"escaped\"\"")
+                .unwrap_err()
+                .code,
+            "unreadable"
+        );
+    }
+
+    #[test]
     fn inline_markup_in_a_bookmark_title_is_dropped_not_truncating_it() {
         let tree = parse_netscape_bookmarks(
             "<DL><DT><A HREF='https://example.test'>one <b>two</b> &amp; three</A></DL>",
         );
         assert_eq!(tree["children"][0]["title"], "one two & three");
+    }
+
+    #[test]
+    fn bookmark_titles_keep_trailing_text_until_the_next_bookmark() {
+        let tree = parse_netscape_bookmarks(
+            "<DL><A HREF='https://one.test'>one <b>two</b> tail<A HREF='https://two.test'>last <i>title</i> end",
+        );
+        assert_eq!(tree["children"][0]["title"], "one two tail");
+        assert_eq!(tree["children"][1]["title"], "last title end");
     }
 }
