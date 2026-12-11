@@ -170,6 +170,7 @@ pub enum Effect {
     /// A private window closed while this download ran: it stops.
     CancelDownload {
         id: String,
+        profile: String,
     },
     /// A private window closed: its WebKit pages' cookies and site data, kept in memory, go.
     EndPrivateSession {

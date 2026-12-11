@@ -142,7 +142,15 @@ impl Browser {
                     .filter(|d| {
                         d.profile.as_deref() == Some(profile.as_str()) && d.state == "downloading"
                     })
-                    .map(|d| Effect::CancelDownload { id: d.id.clone() }),
+                    .map(|d| Effect::CancelDownload {
+                        id: d.id.clone(),
+                        profile: d
+                            .extra
+                            .get("engineProfile")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or(&profile)
+                            .to_owned(),
+                    }),
             );
             self.forget_downloads(&profile);
             self.effects

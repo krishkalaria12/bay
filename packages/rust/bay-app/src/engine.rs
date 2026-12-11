@@ -288,7 +288,13 @@ impl EngineLink {
             .downloads
             .iter()
             .find(|d| d.id == id)
-            .and_then(|d| d.profile.clone())
+            .and_then(|d| {
+                d.extra
+                    .get("engineProfile")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| d.profile.clone())
+            })
             .unwrap_or_default();
         self.send(
             &format!("nn_downloads_{command}"),
@@ -315,7 +321,7 @@ impl EngineLink {
     }
 
     /// An answer the queue brought back: into the store, or the icon cache.
-    pub fn answered(&mut self, b: &mut Browser, answer: Answer) {
+    pub fn answered(&mut self, b: &mut Browser, pages: &bay_runtime::Pages, answer: Answer) {
         match answer {
             Answer::History { profile, answer } => {
                 let Some(entries) = answer.get("entries").and_then(Value::as_array) else {
@@ -352,7 +358,9 @@ impl EngineLink {
                     .into_iter()
                     .flatten()
                 {
-                    if let Some(d) = bay_runtime::downloads::parse_download(d, &profile) {
+                    if let Some(d) =
+                        bay_runtime::downloads::parse_engine_download(d, &profile, b, pages)
+                    {
                         b.upsert_download(d);
                     }
                 }
@@ -427,7 +435,14 @@ impl EngineLink {
     }
 
     /// An engine event: history changes go into the profile's view (a range deleted reads it again).
-    pub fn event(&mut self, b: &mut Browser, event: Event) {
+    pub fn event(&mut self, b: &mut Browser, pages: &bay_runtime::Pages, event: Event) {
+        if event.topic == "downloads.removed" {
+            if let Some(id) = event.payload.get("id").and_then(Value::as_str) {
+                b.remove_download(id);
+                self.open_when_done.remove(id);
+            }
+            return;
+        }
         if event.topic == "downloads.changed" {
             let profile = event
                 .payload
@@ -437,7 +452,7 @@ impl EngineLink {
             if let Some(d) = event
                 .payload
                 .get("download")
-                .and_then(|d| bay_runtime::downloads::parse_download(d, profile))
+                .and_then(|d| bay_runtime::downloads::parse_engine_download(d, profile, b, pages))
             {
                 self.download_changed(b, d);
             }

@@ -1462,12 +1462,15 @@ impl Shell {
             {
                 self.store.open_new_tab_panel(&window_id, None);
             }
-            Effect::CancelDownload { id } if host::webkit::is_download(&id) => {
+            Effect::CancelDownload { id, .. } if host::webkit::is_download(&id) => {
                 host::webkit::download_command("cancel", &id)
             }
-            Effect::CancelDownload { id } => {
-                self.engine.download_command(&self.store, "cancel", &id)
-            }
+            Effect::CancelDownload { id, profile } => self.engine.send(
+                "nn_downloads_cancel",
+                &profile,
+                serde_json::json!({ "id": id }),
+                |_| {},
+            ),
             Effect::EndPrivateSession { space_id } => {
                 crate::page_engines::end_private_session(self, &space_id)
             }
@@ -1908,10 +1911,10 @@ impl Shell {
             Inbound::Engine(event) => {
                 crate::tidy::downloads::engine_event(&self.engine, &event, cx);
                 if !crate::cli::engine_event(&event, cx) {
-                    self.engine.event(&mut self.store, event);
+                    self.engine.event(&mut self.store, &self.pages, event);
                 }
             }
-            Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
+            Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
             Inbound::App(AppEvent::Quit) => self.quit(),
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {

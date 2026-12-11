@@ -196,7 +196,8 @@ fn closing_private_tabs_ends_the_session_only_after_its_last_window() {
             b.effects,
             [
                 Effect::CancelDownload {
-                    id: "private-running".into()
+                    id: "private-running".into(),
+                    profile: profile.clone(),
                 },
                 Effect::EndPrivateSession { space_id: profile },
             ]
