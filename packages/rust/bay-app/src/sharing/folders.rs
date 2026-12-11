@@ -4,15 +4,16 @@
 //! tabs changed syncs once things settle. The plan is bay-runtime's (sharing::folders), the files are read and written
 //! here, a removed one goes to the Trash.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use crate::platform::services;
 
 use bay_runtime::sharing::folders::{
-    BINDINGS, Binding, DirectoryLink, FolderStatus, LinkFormat, bindings_json, folder_tabs,
-    link_text, parse_bindings, parse_link, plan_sync, signature, status_title, valid_file_name,
+    BINDINGS, Binding, FolderStatus, LinkFormat, SyncPlan, bindings_json, folder_tabs,
+    parse_bindings, plan_sync, signature, status_title, valid_file_name,
 };
 use bay_state::DataDir;
 use bay_state::store::SharedLinkChanges;
@@ -21,8 +22,9 @@ use gpui::{App, Entity, Global};
 
 use crate::app::Shell;
 
-const MAX_FILE: u64 = 64 * 1024;
-const MAX_ENTRIES: usize = 2000;
+#[path = "folders_io.rs"]
+mod io;
+
 /// How long a folder waits for its changes to settle before it syncs (SETTLE_MS).
 const SETTLE: Duration = Duration::from_millis(800);
 
@@ -35,19 +37,33 @@ struct SharedFolders {
     seen: HashMap<String, (String, Option<SystemTime>)>,
     /// The sync each folder waits to run, replaced by a later change.
     soon: HashMap<String, gpui::Task<()>>,
+    /// A folder has at most one disk operation in flight. Rebinding invalidates its completion.
+    syncing: HashMap<String, Rc<()>>,
+    again: HashSet<String>,
 }
 
 impl Global for SharedFolders {}
+
+struct SyncSnapshot {
+    binding: Binding,
+    tabs: String,
+    ticket: Rc<()>,
+}
 
 fn data_dir() -> Option<DataDir> {
     crate::app::data_dir()
 }
 
-fn save(bindings: &BTreeMap<String, Binding>) {
-    if let Some(dir) = data_dir()
-        && let Err(e) = dir.write(BINDINGS, &bindings_json(bindings))
-    {
-        eprintln!("bay: shared-folders.json couldn't be written: {e}");
+fn save(bindings: &BTreeMap<String, Binding>) -> bool {
+    let Some(dir) = data_dir() else {
+        return false;
+    };
+    match dir.write(BINDINGS, &bindings_json(bindings)) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("bay: shared-folders.json couldn't be written: {e}");
+            false
+        }
     }
 }
 
@@ -167,47 +183,6 @@ fn tabs_changed(shell: &Entity<Shell>, cx: &mut App) {
     }
 }
 
-/// The directory's link files, read as SharedFolderFiles.read does: regular files with a link's name, small enough;
-/// a binary .webloc (what Finder writes) through plutil as XML.
-fn read_dir(path: &str) -> Result<Vec<DirectoryLink>, FolderStatus> {
-    let dir = Path::new(path);
-    if !dir.is_dir() {
-        return Err(FolderStatus::Missing);
-    }
-    let entries = std::fs::read_dir(dir).map_err(|_| FolderStatus::Inaccessible)?;
-    let mut links = Vec::new();
-    for entry in entries.flatten().take(MAX_ENTRIES) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
-            continue;
-        };
-        if !valid_file_name(&name) || !meta.is_file() || meta.len() > MAX_FILE {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(entry.path()) else {
-            continue;
-        };
-        let text = if bytes.starts_with(b"bplist") {
-            std::process::Command::new("/usr/bin/plutil")
-                .args(["-convert", "xml1", "-o", "-", "--"])
-                .arg(entry.path())
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-        } else {
-            String::from_utf8(bytes).ok()
-        };
-        if let Some(link) = text.and_then(|t| parse_link(&name, &t)) {
-            links.push(DirectoryLink {
-                name,
-                url: link.url,
-                title: link.title,
-            });
-        }
-    }
-    Ok(links)
-}
-
 /// Syncs every bound folder now, or pauses them while Bay's kill switch has them off.
 pub fn sync_all(shell: &Entity<Shell>, cx: &mut App) {
     let ids = bound_ids(cx);
@@ -229,51 +204,129 @@ pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
             .status
             .insert(folder_id.to_owned(), status);
     };
+    if cx.global::<SharedFolders>().syncing.contains_key(folder_id) {
+        cx.global_mut::<SharedFolders>()
+            .again
+            .insert(folder_id.to_owned());
+        return;
+    }
     if crate::kill_switches::off("sharedFolders") {
         return set_status(FolderStatus::Paused, cx);
     }
-    let files = match read_dir(&binding.path) {
+    let files = match io::read_dir(&binding.path, &binding.known) {
         Ok(files) => files,
         Err(status) => return set_status(status, cx),
     };
     let tabs = folder_tabs(&shell.read(cx).store, folder_id);
+    let before = signature(&tabs);
     let format = LinkFormat::native();
     let plan = plan_sync(&binding.known, &files, &tabs, format);
-    let mut known = plan.known.clone();
-    if plan.changes() {
-        let dir = Path::new(&binding.path);
-        for file in &plan.write_files {
-            if valid_file_name(&file.name) {
-                let link = bay_runtime::sharing::folders::Link {
-                    url: file.url.clone(),
-                    title: file.title.clone(),
-                };
-                let _ = std::fs::write(dir.join(&file.name), link_text(&link, format));
-            }
-        }
+    if plan.remove_files.iter().any(|name| !valid_file_name(name))
+        || io::write_files(Path::new(&binding.path), &plan.write_files, format).is_err()
+    {
+        return set_status(FolderStatus::Inaccessible, cx);
+    }
+    let ticket = Rc::new(());
+    cx.global_mut::<SharedFolders>()
+        .syncing
+        .insert(folder_id.to_owned(), ticket.clone());
+    set_status(FolderStatus::Syncing, cx);
+    let snapshot = SyncSnapshot {
+        binding,
+        tabs: before,
+        ticket,
+    };
+    if plan.remove_files.is_empty() {
+        return finish_sync(shell, folder_id, &snapshot, plan, true, cx);
+    }
+    let (shell, folder) = (shell.clone(), folder_id.to_owned());
+    cx.spawn(async move |cx| {
+        let mut ok = true;
         for name in &plan.remove_files {
-            let path = dir.join(name);
-            if valid_file_name(name) && path.exists() {
-                crate::platform::files::file_action(
-                    crate::platform::files::FileAction::Trash,
-                    &path.to_string_lossy(),
-                );
+            let current = cx.update(|cx| sync_current(&shell, &folder, &snapshot, cx));
+            if !current {
+                ok = false;
+                break;
+            }
+            let path = Path::new(&snapshot.binding.path).join(name);
+            if !path.exists() {
+                continue;
+            }
+            let (tx, rx) = futures::channel::oneshot::channel();
+            crate::platform::files::perform(
+                crate::platform::files::FileAction::Trash,
+                &path.to_string_lossy(),
+                move |ok| {
+                    let _ = tx.send(ok);
+                },
+            );
+            if !matches!(rx.await, Ok(true)) {
+                ok = false;
+                break;
             }
         }
+        cx.update(|cx| finish_sync(&shell, &folder, &snapshot, plan, ok, cx));
+    })
+    .detach();
+}
+
+fn sync_current(shell: &Entity<Shell>, folder: &str, snapshot: &SyncSnapshot, cx: &App) -> bool {
+    cx.try_global::<SharedFolders>().is_some_and(|state| {
+        state.bindings.get(folder) == Some(&snapshot.binding)
+            && state
+                .syncing
+                .get(folder)
+                .is_some_and(|current| Rc::ptr_eq(current, &snapshot.ticket))
+    }) && shell.read(cx).store.pinned_folders.contains_key(folder)
+        && signature(&folder_tabs(&shell.read(cx).store, folder)) == snapshot.tabs
+        && !crate::kill_switches::off("sharedFolders")
+}
+
+/// The baseline advances only after the disk answered and the original plan still owns this binding.
+fn finish_sync(
+    shell: &Entity<Shell>,
+    folder: &str,
+    snapshot: &SyncSnapshot,
+    plan: SyncPlan,
+    ok: bool,
+    cx: &mut App,
+) {
+    let owns = cx
+        .global::<SharedFolders>()
+        .syncing
+        .get(folder)
+        .is_some_and(|current| Rc::ptr_eq(current, &snapshot.ticket));
+    if !owns {
+        return;
+    }
+    let current = sync_current(shell, folder, snapshot, cx);
+    cx.global_mut::<SharedFolders>().syncing.remove(folder);
+    let again = cx.global_mut::<SharedFolders>().again.remove(folder);
+    if !current {
+        if cx.global::<SharedFolders>().bindings.contains_key(folder) {
+            soon(shell, folder, cx);
+        }
+        return;
+    }
+    if !ok {
+        cx.global_mut::<SharedFolders>()
+            .status
+            .insert(folder.to_owned(), FolderStatus::Inaccessible);
+        return;
+    }
+    let mut known = plan.known;
+    if !(plan.add_tabs.is_empty() && plan.remove_tabs.is_empty() && plan.update_tabs.is_empty()) {
         let changes = SharedLinkChanges {
             add: plan
                 .add_tabs
                 .iter()
                 .map(|f| (f.url.clone(), f.title.clone()))
                 .collect(),
-            remove: plan.remove_tabs.clone(),
-            update: plan.update_tabs.clone(),
+            remove: plan.remove_tabs,
+            update: plan.update_tabs,
         };
-        let folder = folder_id.to_owned();
         let mut added = Vec::new();
-        crate::app::update_store(shell, cx, |b| {
-            added = b.apply_shared_links(&folder, changes)
-        });
+        crate::app::update_store(shell, cx, |b| added = b.apply_shared_links(folder, changes));
         for (file, tab) in plan.add_tabs.iter().zip(added) {
             known.insert(
                 file.name.clone(),
@@ -285,16 +338,26 @@ pub fn sync(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
             );
         }
     }
-    let tabs = signature(&folder_tabs(&shell.read(cx).store, folder_id));
-    let state = cx.global_mut::<SharedFolders>();
-    if let Some(b) = state.bindings.get_mut(folder_id) {
-        b.known = known;
+    let tabs = signature(&folder_tabs(&shell.read(cx).store, folder));
+    let mut bindings = cx.global::<SharedFolders>().bindings.clone();
+    if let Some(binding) = bindings.get_mut(folder) {
+        binding.known = known;
     }
-    save(&state.bindings);
+    if !save(&bindings) {
+        cx.global_mut::<SharedFolders>()
+            .status
+            .insert(folder.to_owned(), FolderStatus::Inaccessible);
+        return;
+    }
+    let state = cx.global_mut::<SharedFolders>();
+    state.bindings = bindings;
     state
         .seen
-        .insert(folder_id.to_owned(), (tabs, modified(&binding.path)));
-    set_status(FolderStatus::Synced, cx);
+        .insert(folder.to_owned(), (tabs, modified(&snapshot.binding.path)));
+    state.status.insert(folder.to_owned(), FolderStatus::Synced);
+    if again {
+        soon(shell, folder, cx);
+    }
 }
 
 /// Binds the folder to the directory and syncs it (bind).
@@ -304,6 +367,8 @@ pub fn bind(shell: &Entity<Shell>, folder_id: &str, path: &str, cx: &mut App) {
         .file_name()
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
     let state = cx.global_mut::<SharedFolders>();
+    state.syncing.remove(folder_id);
+    state.again.remove(folder_id);
     state.bindings.insert(
         folder_id.to_owned(),
         Binding {
@@ -330,6 +395,8 @@ pub fn unbind(folder_id: &str, cx: &mut App) {
     }
     let state = cx.global_mut::<SharedFolders>();
     state.bindings.remove(folder_id);
+    state.syncing.remove(folder_id);
+    state.again.remove(folder_id);
     state.status.remove(folder_id);
     state.seen.remove(folder_id);
     state.soon.remove(folder_id);

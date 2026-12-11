@@ -42,4 +42,5 @@ mod integration {
     mod auxiliary_windows;
     mod hosted_pointer;
     mod service_routes;
+    mod shared_folder_exports;
 }

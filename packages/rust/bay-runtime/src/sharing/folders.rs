@@ -307,6 +307,18 @@ fn known(url: &str, title: &str, tab_id: &str) -> KnownLink {
     }
 }
 
+fn matches_export(file: &DirectoryLink, url: &str, title: &str) -> bool {
+    let Some(format) = format_of(&file.name) else {
+        return false;
+    };
+    let link = Link {
+        url: url.to_owned(),
+        title: title.to_owned(),
+    };
+    parse_link(&file.name, &link_text(&link, format))
+        .is_some_and(|expected| file.url == expected.url && file.title == expected.title)
+}
+
 impl SyncPlan {
     /// The tab goes to the file `name`, which both then hold.
     fn write_tab(&mut self, name: String, tab: &FolderTab) {
@@ -335,6 +347,63 @@ pub fn plan_sync(
     let mut seen_files = HashSet::new();
     let mut seen_tabs = HashSet::new();
     let mut taken: HashSet<String> = files.iter().map(|f| f.name.clone()).collect();
+    // A previous attempt may have exported some links before a later write or Trash failed.
+    // Recognize those exact exports without treating them as new collaborators' tabs.
+    let was_by_tab: HashMap<&str, (&String, &KnownLink)> = was
+        .iter()
+        .map(|(name, link)| (link.tab_id.as_str(), (name, link)))
+        .collect();
+    let mut files_by_url: HashMap<&str, Vec<&DirectoryLink>> = HashMap::new();
+    for file in files {
+        files_by_url.entry(&file.url).or_default().push(file);
+    }
+    let mut exported: HashMap<&str, &DirectoryLink> = HashMap::new();
+    for tab in tabs {
+        let before = was_by_tab.get(tab.id.as_str()).copied();
+        if before.is_some_and(|(_, old)| old.url == tab.url && old.title == tab.title)
+            || before.is_some_and(|(name, old)| {
+                file_by_name
+                    .get(name.as_str())
+                    .is_some_and(|file| !matches_export(file, &old.url, &old.title))
+            })
+        {
+            continue;
+        }
+        let Some(candidates) = files_by_url.get(tab.url.as_str()) else {
+            continue;
+        };
+        for file in candidates {
+            if seen_files.contains(&file.name)
+                || was.get(&file.name).is_some_and(|old| old.tab_id != tab.id)
+            {
+                continue;
+            }
+            let expected = if let Some((name, _)) = before.filter(|(_, old)| old.title == tab.title)
+            {
+                name.clone()
+            } else {
+                let others: HashSet<String> = taken
+                    .iter()
+                    .filter(|name| {
+                        *name != &file.name && before.is_none_or(|(old_name, _)| *name != old_name)
+                    })
+                    .cloned()
+                    .collect();
+                let format = before
+                    .and_then(|(name, _)| format_of(name))
+                    .unwrap_or(format);
+                file_name_for(&tab.title, format, &others)
+            };
+            if file.name == expected && matches_export(file, &tab.url, &tab.title) {
+                exported.insert(tab.id.as_str(), *file);
+                seen_files.insert(file.name.clone());
+                seen_tabs.insert(tab.id.clone());
+                plan.known
+                    .insert(file.name.clone(), known(&tab.url, &tab.title, &tab.id));
+                break;
+            }
+        }
+    }
     for (name, before) in was {
         let file = file_by_name.get(name.as_str()).copied();
         let tab = tab_by_id.get(before.tab_id.as_str()).copied();
@@ -343,6 +412,12 @@ pub fn plan_sync(
         }
         if let Some(tab) = tab {
             seen_tabs.insert(tab.id.clone());
+            if let Some(exported) = exported.get(tab.id.as_str()) {
+                if exported.name != *name && file.is_some() {
+                    plan.remove_files.push(name.clone());
+                }
+                continue;
+            }
         }
         let file_changed = file.is_some_and(|f| f.url != before.url || f.title != before.title);
         let tab_changed = tab.is_some_and(|t| t.url != before.url || t.title != before.title);
@@ -665,6 +740,43 @@ mod tests {
             plan.known.keys().collect::<Vec<_>>(),
             ["A.webloc", "D.webloc"]
         );
+    }
+
+    #[test]
+    fn a_confirmed_file_never_absorbs_a_second_identical_tab() {
+        let known = was(&[("A.url", "https://a.example/", "A", "t1")]);
+        let files = [file("A.url", "https://a.example/", "A")];
+        let tabs = [
+            tab("t1", "https://a.example/", "A"),
+            tab("t2", "https://a.example/", "A"),
+        ];
+        let plan = plan_sync(&known, &files, &tabs, LinkFormat::Url);
+        assert_eq!(plan.known["A.url"].tab_id, "t1");
+        assert_eq!(plan.write_files.len(), 1);
+        assert_eq!(plan.write_files[0].tab_id, "t2");
+        assert_eq!(plan.write_files[0].name, "A 2.url");
+    }
+
+    #[test]
+    fn a_partially_exported_rename_retries_trash_without_importing_or_renaming_again() {
+        let known = was(&[("A.url", "https://a.example/", "A", "t1")]);
+        let tabs = [tab("t1", "https://a.example/", "Alpha")];
+        let files = [
+            file("A.url", "https://a.example/", "A"),
+            file("Alpha.url", "https://a.example/", "Alpha"),
+        ];
+        let retry = plan_sync(&known, &files, &tabs, LinkFormat::Url);
+        assert!(retry.add_tabs.is_empty());
+        assert!(retry.write_files.is_empty());
+        assert!(retry.remove_tabs.is_empty());
+        assert_eq!(retry.remove_files, ["A.url"]);
+        assert_eq!(
+            retry.known,
+            was(&[("Alpha.url", "https://a.example/", "Alpha", "t1")])
+        );
+        let still_failed = plan_sync(&known, &files, &tabs, LinkFormat::Url);
+        assert_eq!(still_failed, retry);
+        assert!(!plan_sync(&retry.known, &files[1..], &tabs, LinkFormat::Url).changes());
     }
 
     #[test]
