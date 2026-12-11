@@ -161,14 +161,18 @@ impl Browser {
     /// Every pane a window shows loads, not only its shown tab (TabPageCard's panes effect): a split's other tabs,
     /// restored or created without a page, get theirs when the split shows.
     pub fn wake_shown_panes(&mut self) {
-        let panes: Vec<String> = self
+        let panes: Vec<(String, String)> = self
             .windows
             .keys()
-            .filter_map(|w| self.active_tab_id_ref(w, None))
-            .filter_map(|id| self.split_of(id))
-            .flat_map(|split| split.tab_ids.iter().cloned())
+            .filter_map(|w| Some((w, self.split_of(self.active_tab_id_ref(w, None)?)?)))
+            .flat_map(|(window, split)| split.tab_ids.iter().map(|id| (window.clone(), id.clone())))
             .collect();
-        for id in panes {
+        for (window, id) in panes {
+            if let Some(tab) = self.tabs.get_mut(&id)
+                && !self.windows.contains_key(&tab.window_id)
+            {
+                tab.window_id = window;
+            }
             self.wake_tab(&id);
         }
     }

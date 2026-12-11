@@ -38,6 +38,42 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn reopening_a_split_gives_every_unowned_pane_a_page_in_the_destination_window() {
+    let mut b = browser();
+    let (original, first) = window(&mut b, "https://first.example/");
+    let second = b
+        .new_tab(
+            &original,
+            NewTab {
+                url: Some("https://second.example/".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.create_split(&[first.clone(), second.clone()], "horizontal")
+        .unwrap();
+    b.close_window(&original);
+    let (destination, _) = window(&mut b, "https://destination.example/");
+    b.activate(&first, Some(&destination));
+    b.wake_shown_panes();
+    let ops = Pages::default().plan(&b, false, &|_| true);
+    for tab in [&first, &second] {
+        assert!(
+            ops.iter().any(|op| matches!(op, PageOp::Create(spec)
+            if &spec.tab_id == tab && spec.window_id == destination)),
+            "{ops:?}"
+        );
+    }
+    let (other, _) = window(&mut b, "https://other.example/");
+    b.activate(&second, Some(&other));
+    b.wake_shown_panes();
+    assert_eq!(
+        b.tabs[&second].window_id, other,
+        "a pane owned by a live window stays there"
+    );
+}
+
+#[test]
 fn a_window_tab_gets_one_page_loading_its_address() {
     let mut b = browser();
     let (w, tab) = window(&mut b, "https://a.com");
