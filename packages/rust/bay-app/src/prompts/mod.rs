@@ -221,8 +221,9 @@ pub fn page_event(
             let popup: BlockedPopup = read(payload);
             let fake = popup.id.starts_with("dev-");
             let origin = popup.origin.clone();
+            let id = popup.id.clone();
             if with_state(cx, |s| s.prompts.popup_blocked(tab_id, popup)) {
-                ask_for_popups(shell, tab_id, &origin, fake, cx);
+                ask_for_popups(shell, tab_id, &origin, &id, fake, cx);
             }
         }
         _ => return,
@@ -240,7 +241,14 @@ fn mark(state: &mut PromptState, key: &str, fake: bool) {
 
 /// The first pop-up a page had blocked opens the prompt, unless the site's pop-ups setting was already chosen
 /// (shouldPromptForPopups).
-fn ask_for_popups(shell: &Shell, tab_id: &str, origin: &str, fake: bool, cx: &mut Context<Shell>) {
+fn ask_for_popups(
+    shell: &Shell,
+    tab_id: &str,
+    origin: &str,
+    popup_id: &str,
+    fake: bool,
+    cx: &mut Context<Shell>,
+) {
     let show = |tab: String, cx: &mut App| {
         with_state(cx, |s| s.prompts.show_popups(&tab, true));
     };
@@ -261,18 +269,17 @@ fn ask_for_popups(shell: &Shell, tab_id: &str, origin: &str, fake: bool, cx: &mu
         },
     );
     let tab = tab_id.to_owned();
+    let popup = popup_id.to_owned();
     cx.spawn(async move |shell, cx| {
         let answer = rx.await.unwrap_or_default();
         let default = answer
             .pointer("/settings/popups/isDefault")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        if default {
-            let _ = shell.update(cx, |_, cx| {
-                show(tab, cx);
-                cx.notify();
-            });
-        }
+        let _ = shell.update(cx, |_, cx| {
+            with_state(cx, |s| s.prompts.popup_setting(&tab, &popup, default));
+            cx.notify();
+        });
     })
     .detach();
 }
