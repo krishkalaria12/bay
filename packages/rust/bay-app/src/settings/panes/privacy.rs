@@ -2,6 +2,8 @@
 //! content blocking and its lists, sites without blocking, Secure DNS, site permissions, apps allowed to open links,
 //! zoom levels and diagnostics.
 
+use std::rc::Rc;
+
 use bay_runtime::settings_panes::privacy::{
     self as model, AppAllowance, Blocker, CATEGORIES, SecureDns,
 };
@@ -26,6 +28,7 @@ use crate::settings::focus_ring::{Focus, toggled};
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
 pub struct SiteSheet {
+    request: Rc<()>,
     profile: String,
     origin: String,
     rows: Option<Vec<model::SiteSettingRow>>,
@@ -648,6 +651,7 @@ fn open_site(
     cx: &mut Context<SettingsWindow>,
 ) {
     view.data.sheet = Some(Sheet::Site(SiteSheet {
+        request: Rc::new(()),
         profile: profile.to_owned(),
         origin: origin.to_owned(),
         rows: None,
@@ -660,7 +664,11 @@ fn load_site(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Site(site)) = view.data.sheet.as_ref() else {
         return;
     };
-    let (profile, origin) = (site.profile.clone(), site.origin.clone());
+    let (profile, origin, request) = (
+        site.profile.clone(),
+        site.origin.clone(),
+        site.request.clone(),
+    );
     ask(
         view,
         "nn_site_settings_get",
@@ -669,7 +677,7 @@ fn load_site(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
         cx,
         move |this, a, _| {
             if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
-                && site.origin == origin
+                && Rc::ptr_eq(&site.request, &request)
             {
                 site.rows = Some(model::site_setting_rows(
                     a.get("settings").unwrap_or(&Value::Null),
@@ -1223,6 +1231,7 @@ fn site_sheet(
     let Some(Sheet::Site(site)) = view.data.sheet.as_ref() else {
         return div().into_any_element();
     };
+    let request = site.request.clone();
     let (profile, origin, status) = (
         site.profile.clone(),
         site.origin.clone(),
@@ -1285,14 +1294,17 @@ fn site_sheet(
         let (p, o) = (profile.clone(), origin.clone());
         kit::button("site-clear", "Clear Site Data", Kind::Default, true, theme).on_click(
             cx.listener(move |this, _, _, cx| {
+                let request = request.clone();
                 ask(
                     this,
                     "nn_site_data_clear",
                     &p,
                     json!({ "origin": o }),
                     cx,
-                    |this, a, _| {
-                        if let Some(Sheet::Site(site)) = this.data.sheet.as_mut() {
+                    move |this, a, _| {
+                        if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
+                            && Rc::ptr_eq(&site.request, &request)
+                        {
                             site.status = model::cleared_text(&a);
                         }
                     },

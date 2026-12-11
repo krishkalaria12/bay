@@ -225,6 +225,25 @@ fn transform_module(
     path: &Path,
     sourcemap: bool,
 ) -> Result<TransformedModule, BundleError> {
+    if source_type_for(&path.to_string_lossy()).is_jsx() {
+        // Lower JSX before replacing identifier references: JSX tag names cannot contain expressions.
+        // This also makes generated JSX-runtime imports participate in normal dependency resolution.
+        let (lowered, input_map) = strip_types(source, path, sourcemap)?;
+        let mut transformed = transform_module_body(&lowered, path, sourcemap)?;
+        transformed.map = transformed
+            .map
+            .zip(input_map)
+            .map(|(output, input)| output.compose(input));
+        return Ok(transformed);
+    }
+    transform_module_body(source, path, sourcemap)
+}
+
+fn transform_module_body(
+    source: &str,
+    path: &Path,
+    sourcemap: bool,
+) -> Result<TransformedModule, BundleError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(&path.to_string_lossy());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -977,6 +996,48 @@ mod tests {
             ctx.eval::<(), _>(script).unwrap();
             ctx.globals().get("result").unwrap()
         })
+    }
+
+    #[test]
+    fn imported_jsx_tags_keep_live_bindings_in_jsx_and_tsx() {
+        for extension in ["jsx", "tsx"] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("components.ts"), "export let Widget = () => 'first'; export function change() { Widget = () => 'second'; } export const box = { Widget: () => 'namespace' }; export function render(component) { return component(); }").unwrap();
+            let entry = root.path().join(format!("entry.{extension}"));
+            let source = "/** @jsx render */\n/** @jsxRuntime classic */\nimport { Widget, change, render } from './components'; import * as NS from './components'; const first = <Widget />; change(); globalThis.result = [first, <Widget></Widget>, <NS.box.Widget />].join(',');";
+            std::fs::write(&entry, source).unwrap();
+            let built = bundle_with_map(&entry, &BundleOptions::default(), true).unwrap();
+            assert_eq!(execute(&built.js), "first,second,namespace");
+            assert!(
+                built.sourcemap.unwrap()["sourcesContent"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|content| content == source)
+            );
+        }
+    }
+
+    #[test]
+    fn generated_relative_jsx_runtime_imports_are_bundled() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("render")).unwrap();
+        std::fs::write(
+            root.path().join("render/jsx-runtime.ts"),
+            "export function jsx(component, props) { return component(props); }",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("components.ts"),
+            "export function Widget() { return 'rendered'; }",
+        )
+        .unwrap();
+        let entry = root.path().join("entry.tsx");
+        std::fs::write(&entry, "/** @jsxImportSource ./render */\nimport { Widget } from './components'; globalThis.result = <Widget />;").unwrap();
+        assert_eq!(
+            execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+            "rendered"
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub use engine::{
     RemoteProfile, RemoteTab, RemoteTabs, Setup, SyncStatus, SyncUi, SyncedDevice,
 };
 pub use folder::{FolderInfo, Folders};
-pub use host::{Host, StoreWork, computer_name, is_local_relay, on_store};
+pub use host::{BoostsWork, Host, StoreWork, computer_name, is_local_relay, on_store};
 pub use logins::{read_logins, safe_storage_key};
 pub use vault::{FolderTransport, Vault};
 pub use worker::{SyncHandle, start};

@@ -580,9 +580,9 @@ pub fn emit_page(key: String, event: String, json: String) {
             })
             .unwrap_or(event),
     };
+    let page = PAGES.with_borrow(|p| p.get(&key).cloned());
     defer(move || {
-        let page = PAGES.with_borrow(|p| p.get(&key).and_then(Weak::upgrade));
-        if let Some(page) = page {
+        if let Some(page) = page.and_then(|page| page.upgrade()) {
             match event.as_str() {
                 "discarded" => page.discarded.set(true),
                 "ready" => page.discarded.set(false),

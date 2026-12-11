@@ -122,6 +122,12 @@ Profile* ResolveCastProfile(BrowserWindowInterface* browser,
                ? browser->GetProfile()
                : nullptr;
   }
+  if (Profile* loaded = WindowRegistry::Get().LoadedProfile(logical_id)) {
+    return !loaded->IsOffTheRecord() && !loaded->IsSystemProfile() &&
+                   !loaded->IsGuestSession()
+               ? loaded
+               : nullptr;
+  }
   if (logical_id.size() > 128 || !base::IsStringASCII(logical_id) ||
       logical_id.find_first_not_of(
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=

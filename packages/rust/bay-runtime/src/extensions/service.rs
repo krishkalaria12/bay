@@ -41,6 +41,7 @@ pub struct Due {
 
 #[derive(Debug, Default)]
 pub struct Service {
+    install_generation: u64,
     /// The profiles the app has read, and those whose search engines were reconciled.
     read: HashSet<String>,
     reconciled: HashSet<String>,
@@ -66,6 +67,20 @@ pub fn same_extensions(previous: Option<&[Extension]>, list: &[Extension]) -> bo
 }
 
 impl Service {
+    /// Replaces or cancels the install dialog, invalidating any earlier completion.
+    pub fn begin_install(&mut self) -> u64 {
+        self.install_generation += 1;
+        self.install_generation
+    }
+
+    pub fn install_generation(&self) -> u64 {
+        self.install_generation
+    }
+
+    pub fn is_current_install(&self, generation: u64) -> bool {
+        generation == self.install_generation
+    }
+
     /// The profiles the open windows show that haven't been read yet (loadProfiles); they count as read from now.
     pub fn profiles_to_read(&mut self, b: &Browser) -> Vec<String> {
         let mut out = Vec::new();

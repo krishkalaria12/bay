@@ -19,7 +19,6 @@
 
 class BrowserWindowInterface;
 namespace bay {
-class ShellUI;
 
 // UI-sequence owner. Blocking disk/registry/credential work runs on
 // disk_runner_.
@@ -51,7 +50,6 @@ class PlatformServices {
   bool preparing_ = false;
   bool ready_ = false;
   std::vector<base::OnceClosure> ready_callbacks_;
-  std::unique_ptr<ShellUI> shell_ui_;
   base::WeakPtrFactory<PlatformServices> weak_factory_{this};
 };
 }  // namespace bay

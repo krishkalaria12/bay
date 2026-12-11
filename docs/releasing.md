@@ -2,7 +2,7 @@
 
 Bay has two channels, both built, signed, notarized and published by `.github/workflows/release.yml`:
 
-- **Nightly**, every night at 02:30 IST, of `main`, when the app (`apps/browser`, `packages`, `engine`) changed since
+- **Nightly**, every night at 02:30 IST, of `main`, when the app, CLI, packaging, engine or release inputs changed since
   the last release. For testers: fast, tested less. Nobody needs to do anything.
 - **Stable**, only when you ask for it.
 
@@ -39,12 +39,13 @@ Nightly allows `nightly` (`allowedChannels(for:)` in `packages/desktop/ios/Updat
 ## Shipping a stable release
 
 1. Write `release-notes/mac/<version>.md` (`date:` and `headline:` frontmatter), set `MARKETING_VERSION` to `<version>`
-   and bump `CURRENT_PROJECT_VERSION` by one in `apps/browser/macos/Bay.xcodeproj/project.pbxproj`, commit
+   and bump `CURRENT_PROJECT_VERSION` by one in `scripts/gpui/version.env`, commit
    (`chore: prepare bay <version>`) and push to `main`.
 2. If `engine/` changed since the last published engine, publish it (below).
-   On each platform, run the acceptance suite (`packages/chromium/scripts/acceptance.mjs`) and go through the web
-   features checklist, `python3 scripts/web-features.py checklist`: the lines of `engine/web-features.json` no
-   check covers. An engine build already stops when a new Chromium reaches pages in a way that map doesn't cover.
+   On each platform, record native startup, browser-feature and scratch-profile migration acceptance, then go through
+   the web features checklist, `python3 scripts/web-features.py checklist`. The former automated acceptance launcher
+   was removed; retained unit and contract checks do not establish these runtime results. An engine build already
+   stops when a new Chromium reaches pages in a way that `engine/web-features.json` does not cover.
 3. Run it: Actions › Release › Run workflow › channel `stable`, version `<version>`, or
 
    ```bash
@@ -59,51 +60,52 @@ Or on this Mac, as before: `bash scripts/release.sh <version>` (with
 A nightly by hand: `gh workflow run release.yml` (`-f force=true` even if nothing changed), or locally
 `bash scripts/release.sh "$(scripts/release/next-nightly.sh)" --channel nightly` and `publish.sh`.
 
-## GPUI nightly preparation
+## GPUI distribution preparation
 
-React Native remains the default. The release workflow accepts `runtime=gpui` for the nightly channel. A scheduled
-nightly can select it with the repository variable `BAY_NIGHTLY_RUNTIME=gpui`; unset that variable to keep the default.
-The existing version, signing, notarization, content-blocker and Sparkle signature checks apply to either runtime.
-GPUI stable releases are rejected. Enabling stable requires a separate change after the rollout gates in
-`docs/gpui-desktop-plan.html` pass.
+GPUI is the desktop runtime for both nightly and stable releases. The workflow selects it directly; there is no
+runtime input or `BAY_NIGHTLY_RUNTIME` switch. Run the rollout acceptance gates in `docs/gpui-desktop-plan.html` and
+the native Windows/Linux plan before shipping the affected platform. Keep the version, signing, notarization,
+content-blocker and Sparkle signature checks enabled.
 
 The GPUI archive uses `scripts/gpui/build-app.sh --distribution`, with the same `Bay.app`, executable `Bay`,
-`in.krishkalaria.bay` identity, document handlers, URL schemes, update key and feed. Its plist comes from the React
-Native app's plist. The existing Developer ID export supplies the existing keychain groups and provisioning profile.
+`in.krishkalaria.bay` identity, document handlers, URL schemes, update key and feed. Its plist comes from
+`packaging/macos/Info.plist` through `scripts/gpui/bundle-info.py`. The Developer ID export supplies the existing keychain groups and provisioning profile.
 The data stays in `~/Library/Application Support/in.krishkalaria.bay`, including `Chromium/Default` and `Profile <id>`.
 Development bundles keep their `.gpui` identity and separate scratch data. An ad-hoc distribution still requires
 `BAY_DATA_DIR`; NNCore refuses an unsigned build access to the installed profile.
 
-Build a local ad-hoc candidate without running a release, using an available staged engine and Sparkle from Pods:
+Build a local ad-hoc candidate without publishing, using an available NNCore engine. The distribution builder fetches
+and verifies the pinned Sparkle archive with `scripts/gpui/fetch-sparkle.sh`, or accepts `SPARKLE_FRAMEWORK`:
 
 ```bash
 BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
   scripts/gpui/build-app.sh --distribution --out packages/rust/target/p5-nightly-release
-python3 -m unittest discover -s scripts/gpui -p 'test_*.py'
-node scripts/gpui/state-roundtrip.mjs
 ```
 
-The round trip uses only reference builds and generated scratch documents. It compiles a fresh offscreen guard and
-keeps app-readable files in the OS temporary directory, runs RN, GPUI and RN sequentially, and writes its evidence
-under `packages/rust/target/roundtrip`. Real sign-ins, passkeys and a signed Sparkle installation remain distribution
-acceptance checks before the channel switches.
+The cross-runtime state-roundtrip harness was removed. Record scratch-profile migration and native launch results
+explicitly; current portable checks do not supply that evidence. Real sign-ins, passkeys, screen readers and a signed
+Sparkle installation/rollback remain distribution acceptance checks. See `docs/gpui-platform-tooling.md` for retained
+tools and their limits.
 
 ## CI
 
 - **plan** works out the version (the next nightly, or checks a stable's against `MARKETING_VERSION`, its notes and
   that it isn't out yet), skips a nightly when nothing changed, and fails at once if `engine/`'s tree has no prebuilt
   engine.
-- **checks**: format, lint, types and the JavaScript tests.
+- **checks**: format, lint, types, release shell syntax and the retained mobile page-script tests.
 - **build**, on `macos-26` with the newest released Xcode, with no secrets: fetches the engine for this exact
-  `engine/` tree, installs (pnpm, Pods), runs `scripts/release.sh <version> --channel <channel> --phase build` (the
+  `engine/` tree, installs the pinned Rust toolchain, fetches Sparkle, and runs
+  `scripts/release.sh <version> --channel <channel> --phase build` (the
   archive, signed ad hoc) and uploads it. Before the archive, `packages/desktop/scripts/test-updater.mjs` checks channel
-  selection and the pending-install guard against Sparkle's development framework from Pods.
+  selection and the pending-install guard against that Sparkle framework.
 - **sign** restores no cache and installs nothing but Sparkle's own pinned tools, so no dependency code runs next to
   the keys, and treats the build as untrusted (`.github/release/unpack-build.py`). `.github/release/signing.sh` puts
   the identity in a temporary keychain and the profile, notary and Sparkle keys in files; `release.sh --phase sign`
   exports the archive by hand (`scripts/lib/export-developer-id.sh`, Xcode's export needs a signed-in account),
-  strips and signs Chrome's framework, verifies, notarizes and staples the app and DMG, and writes the notes and
-  appcast. A step written in the workflow removes the keychain and key files, the run fails if the checkout changed,
+  strips and signs the private exported copy of Chrome's framework, verifies, notarizes and staples the app and DMG,
+  and writes the notes and appcast. The unstripped framework and matching dSYMs remain outside the app; UUIDs and
+  exports are compared around `strip -x`. The DMG uses `-format ULMO -imagekey udif-chunk-size=8192`. A step written in
+  the workflow removes the keychain and key files, the run fails if the checkout changed,
   and only then the launch check runs (`--phase check`: the final app opened hidden, the content blocker must block an
   ad request, the signature must survive) and `.github/release/check-sparkle.sh` checks the zip's EdDSA signature against the app's
   `SUPublicEDKey`. The dSYMs are kept as a 90-day artifact.

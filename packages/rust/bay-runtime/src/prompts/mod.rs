@@ -123,6 +123,7 @@ pub const POPUP_ROWS: usize = 5;
 pub struct PopupsState {
     pub popups: Vec<BlockedPopup>,
     pub open: bool,
+    pending_setting: Option<String>,
 }
 
 impl PopupsState {
@@ -228,13 +229,27 @@ impl PagePrompts {
     /// is still the default).
     pub fn popup_blocked(&mut self, tab_id: &str, popup: BlockedPopup) -> bool {
         let state = self.popups.entry(tab_id.to_owned()).or_default();
+        if state.popups.is_empty() {
+            state.pending_setting = Some(popup.id.clone());
+        }
         state.popups.push(popup);
         state.popups.len() == 1
     }
 
     pub fn show_popups(&mut self, tab_id: &str, open: bool) {
         if let Some(state) = self.popups.get_mut(tab_id) {
+            state.pending_setting = None;
             state.open = open && !state.popups.is_empty();
+        }
+    }
+
+    /// Only the first blocked popup's outstanding lookup may open its prompt.
+    pub fn popup_setting(&mut self, tab_id: &str, popup_id: &str, is_default: bool) {
+        if let Some(state) = self.popups.get_mut(tab_id)
+            && state.pending_setting.as_deref() == Some(popup_id)
+        {
+            state.pending_setting = None;
+            state.open = is_default && !state.popups.is_empty();
         }
     }
 
@@ -250,6 +265,7 @@ impl PagePrompts {
     pub fn take_popup(&mut self, tab_id: &str, id: &str) -> Option<BlockedPopup> {
         let state = self.popups.get_mut(tab_id)?;
         let at = state.popups.iter().position(|p| p.id == id)?;
+        state.pending_setting = None;
         let popup = state.popups.remove(at);
         if state.popups.is_empty() {
             self.popups.remove(tab_id);
@@ -425,6 +441,19 @@ mod tests {
         assert!(!p.has_any("t"));
         let blank = BlockedPopup::default();
         assert_eq!(blank.title(), "about:blank");
+    }
+
+    #[test]
+    fn popup_setting_replies_cannot_open_replaced_or_dismissed_prompts() {
+        let mut p = PagePrompts::default();
+        p.popup_blocked("t", popup("old"));
+        p.take_popups("t");
+        p.popup_blocked("t", popup("new"));
+        p.popup_setting("t", "old", true);
+        assert!(!p.popups["t"].open);
+        p.show_popups("t", false);
+        p.popup_setting("t", "new", true);
+        assert!(!p.popups["t"].open);
     }
 
     #[test]

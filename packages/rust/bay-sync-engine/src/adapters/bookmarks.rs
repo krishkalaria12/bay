@@ -33,7 +33,11 @@ struct Record {
 
 impl Record {
     fn of(value: &Value) -> Option<Self> {
-        serde_json::from_value(value.clone()).ok()
+        let record: Self = serde_json::from_value(value.clone()).ok()?;
+        (matches!(record.k.as_str(), "u" | "f")
+            && (record.k != "u" || record.u.is_some())
+            && valid_position(&record.pos))
+        .then_some(record)
     }
 }
 
@@ -261,6 +265,12 @@ impl Adapter for BookmarksAdapter {
         _changed: &IndexSet<String>,
         _base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
+        if visible
+            .iter()
+            .any(|(key, value)| key.starts_with("bm:") && Record::of(value).is_none())
+        {
+            return false;
+        }
         let Some((read, engine)) = self.read.take() else {
             return false;
         };

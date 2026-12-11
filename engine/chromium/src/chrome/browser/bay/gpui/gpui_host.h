@@ -60,7 +60,8 @@ class Host final {
                     uint64_t lease,
                     nncore_gpui_reply_fn reply,
                     void* context);
-  void Complete(uint64_t token, const std::string& json);
+  // False when the requester was already completed or canceled.
+  bool Complete(uint64_t token, const std::string& json);
   base::WeakPtr<Host> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
 
  private:

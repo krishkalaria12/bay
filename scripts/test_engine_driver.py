@@ -60,7 +60,8 @@ class PlatformTests(unittest.TestCase):
                 path.write_text(name)
             directories = ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                            "packages/adblock/include", "packages/adblock/src", "packages/rust",
-                           "packages/mobile-core/crates/bay-core", "packaging/macos/Assets.xcassets")
+                           "packages/mobile-core/crates/bay-core", "packages/mobile-core/data",
+                           "packages/mobile-core/strings", "packaging/macos/Assets.xcassets")
             for case in range(32):
                 relative = rng.choice(directories) + "/" + rng.choice(("src/", "tests/", "target/", "__pycache__/")) + f"file-{case}.rs"
                 path = root / relative
@@ -96,6 +97,30 @@ class PlatformTests(unittest.TestCase):
                     next_ids = {key: engine.artifact_id(*key) for key in identities}
                     for key, identifier in identities.items():
                         self.assertNotEqual(identifier, next_ids[key], key)
+                    identities = next_ids
+
+    def test_engine_identity_tracks_embedded_data_translations_and_shortcuts(self):
+        inputs = (
+            "packages/mobile-core/data/emoji.json",
+            "packages/mobile-core/data/emoji_groups.json",
+            "packages/mobile-core/data/bangs.txt",
+            "packages/mobile-core/data/units.json",
+            "packages/mobile-core/strings/en.json",
+            "packages/platform/src/desktop-shortcuts.json",
+        )
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            root = Path(directory)
+            for relative in inputs:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("initial", encoding="utf-8")
+            identities = {platform: engine.artifact_id(platform) for platform in ("win", "linux")}
+            for relative in inputs:
+                with self.subTest(input=relative):
+                    (root / relative).write_text("changed", encoding="utf-8")
+                    next_ids = {platform: engine.artifact_id(platform) for platform in identities}
+                    for platform, identifier in identities.items():
+                        self.assertNotEqual(identifier, next_ids[platform], platform)
                     identities = next_ids
 
     def test_windows_entry_point_and_shared_cli_describe_same_pin(self):

@@ -284,6 +284,21 @@ fn the_text_tool_opens_a_field_and_committing_keeps_the_text() {
 }
 
 #[test]
+fn an_external_edit_to_another_item_preserves_the_active_text_draft() {
+    let mut easel = editor(vec![square("a", 0., 0.), square("b", 50., 50.)]);
+    easel.begin_editing("a", EditKey::Text);
+    easel.editor_text = Some("still typing".into());
+    let mut other = easel.document.clone();
+    other.items[1].x = 100.0.into();
+    easel.load(other);
+    assert_eq!(easel.editing(), Some(("a", EditKey::Text)));
+    assert_eq!(easel.editor_text.as_deref(), Some("still typing"));
+    easel.commit_text();
+    assert_eq!(easel.items()[0].text.as_deref(), Some("still typing"));
+    assert_eq!(easel.items()[1].x.0, 100.);
+}
+
+#[test]
 fn a_links_url_only_takes_a_web_address() {
     let link = item(json!({
         "id": "a", "kind": "link", "x": 0, "y": 0, "width": 100, "height": 100,

@@ -25,6 +25,7 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
             error: Some("That isn't a link to an extension in the Chrome Web Store.".to_owned()),
             prompt: None,
         };
+        begin_install(cx);
         with(cx, |s| s.install = Some(request));
         return cx.refresh_windows();
     };
@@ -39,26 +40,39 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
 
 /// Load Unpacked: a folder chosen (or given, by a check), read, and the install dialog shown in the window.
 pub fn load_unpacked(window_id: &str, profile: &str, path: Option<String>, cx: &mut App) {
+    let Some(generation) = begin_install(cx) else {
+        return;
+    };
+    let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
     let Some(path) = path else {
-        let parent = crate::platform::services::ServiceParent::capture(cx, Some(window_id));
-        let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
+        let parent = crate::platform::services::ServiceParent::capture(cx, Some(&window_id));
         crate::platform::answer(
             cx,
             |done| crate::platform::extensions::choose_folder(parent, done),
             move |path, cx| {
                 if let Some(path) = path {
-                    load_unpacked(&window_id, &profile, Some(path), cx);
+                    inspect_unpacked(&window_id, &profile, path, generation, cx);
                 }
             },
         );
         return;
     };
+    inspect_unpacked(&window_id, &profile, path, generation, cx);
+}
+
+fn inspect_unpacked(window_id: &str, profile: &str, path: String, generation: u64, cx: &mut App) {
+    if !state(cx).is_some_and(|s| s.service.is_current_install(generation)) {
+        return;
+    }
     let (window_id, profile) = (window_id.to_owned(), profile.to_owned());
     let inspect_path = path.clone();
     crate::platform::answer(
         cx,
         |done| engine::inspect(&inspect_path, done),
         move |answer, cx| {
+            if !state(cx).is_some_and(|s| s.service.is_current_install(generation)) {
+                return;
+            }
             let pkg: Value = answer
                 .and_then(|j| serde_json::from_str(&j).ok())
                 .unwrap_or_default();
@@ -146,7 +160,7 @@ pub(super) fn install_prompt(payload: &Value, cx: &mut App) {
         answer(&request_id, false, cx);
         return;
     };
-    cancel_install(cx);
+    begin_install(cx);
     let permissions = payload
         .get("permissions")
         .and_then(Value::as_array)
@@ -180,14 +194,19 @@ fn answer(request_id: &str, accepted: bool, cx: &mut App) {
 }
 
 pub fn confirm_install(cx: &mut App) {
-    let Some(request) = state(cx).and_then(|s| s.install.clone()) else {
+    let Some((request, generation)) =
+        state(cx).and_then(|s| Some((s.install.clone()?, s.service.install_generation())))
+    else {
         return;
     };
     if request.status != InstallStatus::Ready {
         return;
     }
     if let Some((id, _)) = &request.prompt {
-        with(cx, |s| s.install = None);
+        with(cx, |s| {
+            s.install = None;
+            s.service.begin_install();
+        });
         answer(id, true, cx);
         let now = now(cx);
         with(cx, |s| s.service.after_install(&request.profile, now));
@@ -203,24 +222,36 @@ pub fn confirm_install(cx: &mut App) {
     }) else {
         return;
     };
+    let profile = request.profile.clone();
     engine::call(
         "install",
         &request.profile,
         &json!({ "path": request.path }),
         move |answer| {
-            let _ = sender.unbounded_send(Msg::Installed { answer });
+            let _ = sender.unbounded_send(Msg::Installed {
+                generation,
+                profile,
+                answer,
+            });
         },
     );
     cx.refresh_windows();
 }
 
-pub(super) fn installed(answer: Option<String>, cx: &mut App) {
+pub(super) fn installed(generation: u64, profile: &str, answer: Option<String>, cx: &mut App) {
     let error = match answer.as_deref() {
         None => Some("The extension couldn't be installed.".to_owned()),
         some => error_of(some),
     };
-    let profile = with(cx, |s| {
-        let profile = s.install.as_ref().map(|r| r.profile.clone());
+    let current = with(cx, |s| {
+        if !s.service.is_current_install(generation)
+            || !s
+                .install
+                .as_ref()
+                .is_some_and(|r| r.status == InstallStatus::Installing)
+        {
+            return false;
+        }
         match &error {
             Some(error) => {
                 if let Some(r) = &mut s.install {
@@ -228,24 +259,37 @@ pub(super) fn installed(answer: Option<String>, cx: &mut App) {
                     r.error = Some(error.clone());
                 }
             }
-            None => s.install = None,
+            None => {
+                s.install = None;
+                s.service.begin_install();
+            }
         }
-        profile
-    })
-    .flatten();
-    if let (None, Some(profile)) = (&error, profile) {
-        refresh(&profile, true, cx);
+        true
+    });
+    // A canceled install may still have finished in the engine, in its original profile.
+    if error.is_none() {
+        refresh(profile, true, cx);
     }
-    cx.refresh_windows();
+    if current == Some(true) {
+        cx.refresh_windows();
+    }
 }
 
-pub fn cancel_install(cx: &mut App) {
+fn begin_install(cx: &mut App) -> Option<u64> {
     let prompt = state(cx)
         .and_then(|s| s.install.as_ref())
         .and_then(|r| r.prompt.clone());
     if let Some((id, _)) = prompt {
         answer(&id, false, cx);
     }
-    with(cx, |s| s.install = None);
+    let generation = with(cx, |s| {
+        s.install = None;
+        s.service.begin_install()
+    });
     cx.refresh_windows();
+    generation
+}
+
+pub fn cancel_install(cx: &mut App) {
+    begin_install(cx);
 }

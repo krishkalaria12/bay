@@ -6,6 +6,21 @@ use super::services::ServiceParent;
 
 pub(crate) use bay_engine::host::FileAction;
 
+/// Accepts files from the captured window's trusted native drop record.
+#[cfg(target_os = "macos")]
+pub(crate) fn accept_drop(
+    parent: ServiceParent,
+    paths: Vec<String>,
+    done: impl FnOnce(serde_json::Value) + 'static,
+) {
+    let _ = parent;
+    super::services::call(
+        "localFiles.grant",
+        &serde_json::json!({ "paths": paths }),
+        done,
+    );
+}
+
 /// Open File…: the chosen files as file:// addresses (none when cancelled).
 #[cfg(target_os = "macos")]
 pub(crate) fn choose_files(parent: ServiceParent, done: impl FnOnce(Vec<String>) + 'static) {
@@ -126,6 +141,18 @@ mod chromium {
     use bay_engine::chromium::services as host;
     use bay_engine::host::FileAction;
     use serde_json::{Value, json};
+
+    pub(crate) fn accept_drop(
+        parent: ServiceParent,
+        _paths: Vec<String>,
+        done: impl FnOnce(Value) + 'static,
+    ) {
+        // The browser recorded the OS paths before emitting the drop event. No
+        // caller-selected paths cross this permission boundary.
+        parent.call("BayLocalFiles", "acceptDrop", &json!([]), move |answer| {
+            done(answer.unwrap_or_else(|error| json!({ "errors": [error] })));
+        });
+    }
 
     fn path(answer: Result<Value, String>) -> Option<String> {
         let value = answer.ok()?;

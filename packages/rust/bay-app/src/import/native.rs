@@ -17,8 +17,10 @@ use zeroize::Zeroizing;
 
 /// How long what a read kept for the engine stays: one import, not a session's worth.
 const KEPT_FOR: Duration = Duration::from_secs(600);
-/// Cookies, addresses or cards per engine call.
+/// Addresses or cards per engine call.
 const BATCH: usize = 500;
+/// The native cookie limit; each domain must fit in a single call.
+const COOKIE_BATCH: usize = 1000;
 
 struct Kept {
     data: Sensitive,
@@ -666,23 +668,22 @@ fn engine_passwords(profile: &str, done: impl FnOnce(Value) + 'static) {
     on_worker(
         move || {
             let key = if mock {
-                desktop::mac_key(b"mock_password")
+                Some(desktop::mac_key(b"mock_password"))
             } else {
                 match keychain_key("Bay Safe Storage", "Bay") {
-                    Ok(key) => key,
-                    Err(e) if e.code == "notFound" => return json!([]),
+                    Ok(key) => Some(key),
+                    Err(e) if e.code == "notFound" => None,
                     Err(_) => return Value::Null,
                 }
             };
             let mut unlock = bay_import::Unlock {
-                key: Some(key),
+                key,
                 unsealed_is_plain: true,
                 opener: None,
             };
             let never = AtomicBool::new(false);
             match desktop::engine_passwords(&root.join(folder), &mut unlock, Cancel(&never)) {
                 Ok(passwords) => passwords,
-                Err(e) if e.code == "notFound" => json!([]),
                 Err(_) => Value::Null,
             }
         },
@@ -721,38 +722,6 @@ async fn engine(name: &str, profile: &str, args: Value) -> Value {
         .unwrap_or_else(|_| json!({"error": "host stopped"}))
 }
 
-/// Cookies in batches of at most `size`, a domain's together: each engine call replaces the cookies of the domains it
-/// carries, so a domain split across two would lose the first part. Only a domain with more than `size` is split.
-fn cookie_batches(cookies: &[Value], size: usize) -> Vec<Vec<&Value>> {
-    let mut order: Vec<String> = Vec::new();
-    let mut by_domain: HashMap<String, Vec<&Value>> = HashMap::new();
-    for cookie in cookies {
-        let domain = cookie["domain"].as_str().unwrap_or_default().to_lowercase();
-        if !by_domain.contains_key(&domain) {
-            order.push(domain.clone());
-        }
-        by_domain.entry(domain).or_default().push(cookie);
-    }
-    let mut batches: Vec<Vec<&Value>> = Vec::new();
-    let mut current: Vec<&Value> = Vec::new();
-    for domain in order {
-        let group = by_domain.remove(&domain).unwrap_or_default();
-        if !current.is_empty() && current.len() + group.len() > size {
-            batches.push(std::mem::take(&mut current));
-        }
-        for cookie in group {
-            current.push(cookie);
-            if current.len() == size {
-                batches.push(std::mem::take(&mut current));
-            }
-        }
-    }
-    if !current.is_empty() {
-        batches.push(current);
-    }
-    batches
-}
-
 /// The kept cookies, addresses and cards written into `profile` in batches, with what each kind came to. A refused
 /// batch ends its kind there.
 async fn write(
@@ -769,12 +738,20 @@ async fn write(
     let mut batches: Vec<(&str, &str, Value)> = Vec::new();
     if kinds.iter().any(|k| k == "cookies") {
         totals["cookiesRejected"] = json!(data.dropped_cookies);
-        for batch in cookie_batches(&data.cookies, BATCH) {
-            batches.push((
-                "nn_cookies_import",
-                "cookiesFailed",
-                json!({"cookies": batch}),
-            ));
+        match desktop::cookie_batches(&data.cookies, COOKIE_BATCH) {
+            Ok(cookies) => {
+                for batch in cookies {
+                    batches.push((
+                        "nn_cookies_import",
+                        "cookiesFailed",
+                        json!({"cookies": batch}),
+                    ));
+                }
+            }
+            Err(error) => {
+                totals["cookiesFailed"] = json!(1);
+                totals["error"] = json!(error.message);
+            }
         }
     }
     if kinds.iter().any(|k| k == "autofill") {
@@ -798,6 +775,15 @@ async fn write(
             break;
         }
         let reply = engine(name, profile, args).await;
+        if name == "nn_cookies_import" && reply.is_object() {
+            for (to, from) in [
+                ("cookies", "imported"),
+                ("cookiesRejected", "rejected"),
+                ("cookiesReplaced", "replaced"),
+            ] {
+                add(&mut totals, to, &reply, from);
+            }
+        }
         if !reply.is_object() || reply.get("error").is_some() {
             failed = Some(failure);
             totals[failure] = json!(1);
@@ -811,15 +797,7 @@ async fn write(
             }
             continue;
         }
-        if name == "nn_cookies_import" {
-            for (to, from) in [
-                ("cookies", "imported"),
-                ("cookiesRejected", "rejected"),
-                ("cookiesReplaced", "replaced"),
-            ] {
-                add(&mut totals, to, &reply, from);
-            }
-        } else {
+        if name == "nn_autofill_import" {
             add(&mut totals, "addresses", &reply, "addresses");
             add(&mut totals, "cards", &reply, "cards");
         }
@@ -898,28 +876,5 @@ mod tests {
         assert_eq!(nothing["cookies"], 0);
         assert!(nothing.get("error").is_none());
         answer_of("import.forget", json!({"job": "w"}));
-    }
-
-    #[test]
-    fn a_domains_cookies_travel_in_one_batch() {
-        let cookie = |domain: &str| json!({"domain": domain});
-        let cookies = [
-            cookie("a"),
-            cookie("b"),
-            cookie("A"),
-            cookie("b"),
-            cookie("c"),
-            cookie("c"),
-            cookie("c"),
-        ];
-        let domains: Vec<Vec<&str>> = cookie_batches(&cookies, 4)
-            .iter()
-            .map(|b| b.iter().map(|c| c["domain"].as_str().unwrap()).collect())
-            .collect();
-        assert_eq!(domains, [vec!["a", "A", "b", "b"], vec!["c", "c", "c"]]);
-        // A domain with more than a batch is split.
-        let many = vec![cookie("d"); 5];
-        let sizes: Vec<usize> = cookie_batches(&many, 2).iter().map(Vec::len).collect();
-        assert_eq!(sizes, [2, 2, 1]);
     }
 }

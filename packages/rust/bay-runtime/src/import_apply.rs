@@ -517,8 +517,22 @@ pub fn import_dia_profile(
     count
 }
 
-/// The passwords to save: site, name, password. One without a web address or a password is left out (importPasswords).
-pub fn password_rows(credentials: &Value) -> Vec<(String, String, String)> {
+/// Native password writes accept HTML credentials, with no HTTP authentication realm.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PasswordImport {
+    pub rows: Vec<(String, String, String)>,
+    pub unsupported: usize,
+}
+
+impl PasswordImport {
+    /// Unsupported credentials remain failures even though they cannot be passed to the native writer.
+    pub fn expected(&self) -> usize {
+        self.rows.len() + self.unsupported
+    }
+}
+
+/// The passwords to save, and authentication types or realms the native HTML-only writer cannot retain.
+pub fn password_import(credentials: &Value) -> PasswordImport {
     let origin = |url: &str| {
         let (scheme, rest) = url.split_once("://")?;
         let plain = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -528,22 +542,35 @@ pub fn password_rows(credentials: &Value) -> Vec<(String, String, String)> {
         let host = rest.split(['/', '?', '#']).next()?;
         (plain && !host.is_empty()).then(|| format!("{scheme}://{host}"))
     };
-    credentials
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| {
-            let realm = text(c, "realm");
-            let site = origin(if realm.starts_with("http") {
-                realm
-            } else {
-                text(c, "url")
-            })?;
-            let password = text(c, "password");
-            (!password.is_empty())
-                .then(|| (site, text(c, "username").to_owned(), password.to_owned()))
-        })
-        .collect()
+    let mut out = PasswordImport::default();
+    for c in credentials.as_array().into_iter().flatten() {
+        let password = text(c, "password");
+        if password.is_empty() {
+            continue;
+        }
+        let realm = text(c, "realm");
+        let realm_origin = origin(realm);
+        if c["httpAuth"] == true || (!realm.is_empty() && realm_origin.is_none()) {
+            out.unsupported += 1;
+            continue;
+        }
+        let site = if realm.starts_with("http") {
+            realm_origin
+        } else {
+            origin(text(c, "url"))
+        };
+        let Some(site) = site else {
+            continue;
+        };
+        out.rows
+            .push((site, text(c, "username").to_owned(), password.to_owned()));
+    }
+    out
+}
+
+/// Supported passwords as site, name, password; entries without an address or password are left out.
+pub fn password_rows(credentials: &Value) -> Vec<(String, String, String)> {
+    password_import(credentials).rows
 }
 
 /// The space a profile's or space's data would share a name with, if the import hasn't used it: "Import as new Space?"

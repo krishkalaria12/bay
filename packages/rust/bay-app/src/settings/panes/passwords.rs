@@ -1,6 +1,8 @@
 //! Settings › Passwords (components/settings/panes/Passwords.tsx): the password manager, CSV import and export, and a
 //! space's saved logins behind Touch ID, each opening its sheet.
 
+use std::rc::Rc;
+
 use bay_runtime::history_page::host_label;
 use bay_runtime::settings_panes::passwords::{self as model, Login};
 use bay_theme::Theme;
@@ -23,6 +25,7 @@ use crate::settings::controls::{group, icon_row, pop_up_row, row};
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
 pub struct PasswordSheet {
+    identity: Rc<()>,
     profile: String,
     login: Login,
     password: Option<String>,
@@ -454,14 +457,15 @@ fn open_login(
     login: &Login,
     cx: &mut Context<SettingsWindow>,
 ) {
+    let identity = Rc::new(());
     this.data.sheet = Some(Sheet::Password(PasswordSheet {
+        identity: identity.clone(),
         profile: profile.to_owned(),
         login: login.clone(),
         password: None,
         revealed: false,
         editing: None,
     }));
-    let key = login.clone();
     let args = json!({ "origin": login.origin, "username": login.username });
     ask(
         this,
@@ -471,7 +475,7 @@ fn open_login(
         cx,
         move |this, a, _| {
             if let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut()
-                && sheet.login == key
+                && Rc::ptr_eq(&sheet.identity, &identity)
             {
                 sheet.password = Some(
                     a.get("password")
@@ -513,15 +517,19 @@ fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         args["newPassword"] = json!(new_password);
     }
     let profile = sheet.profile.clone();
+    let identity = sheet.identity.clone();
     ask(
         this,
         "nn_passwords_update",
         &profile,
         args,
         cx,
-        |this, _, _| {
+        move |this, _, _| {
             this.data.logins.reset();
-            this.data.sheet = None;
+            if matches!(this.data.sheet.as_ref(), Some(Sheet::Password(sheet)) if Rc::ptr_eq(&sheet.identity, &identity))
+            {
+                this.data.sheet = None;
+            }
         },
     );
 }
@@ -542,6 +550,7 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     .within(SETTINGS);
     let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
     let profile = sheet.profile.clone();
+    let identity = sheet.identity.clone();
     when_confirmed_in(options, cx, move |this, cx| {
         ask(
             this,
@@ -549,9 +558,12 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             &profile,
             args,
             cx,
-            |this, _, _| {
+            move |this, _, _| {
                 this.data.logins.reset();
-                this.data.sheet = None;
+                if matches!(this.data.sheet.as_ref(), Some(Sheet::Password(sheet)) if Rc::ptr_eq(&sheet.identity, &identity))
+                {
+                    this.data.sheet = None;
+                }
             },
         );
     });

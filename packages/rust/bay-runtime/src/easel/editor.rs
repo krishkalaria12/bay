@@ -317,7 +317,14 @@ impl EaselEditor {
                 return;
             }
         }
-        self.cancel_editor();
+        let keep_editor = same
+            && self.editing.as_ref().is_some_and(|(id, _)| {
+                self.document.items.iter().find(|item| &item.id == id)
+                    == next.items.iter().find(|item| &item.id == id)
+            });
+        if !keep_editor {
+            self.cancel_editor();
+        }
         self.document = next;
         self.history.clear();
         self.future.clear();
@@ -847,7 +854,7 @@ impl EaselEditor {
     }
 
     fn draw_to(&mut self, at: Point, dx: f64, dy: f64, keep_square: bool) {
-        let Some(draft) = self.draft.as_ref() else {
+        let Some(draft) = self.draft.as_mut() else {
             return;
         };
         let start = self.down_world;
@@ -862,28 +869,27 @@ impl EaselEditor {
         if self.tool == Tool::Pen {
             self.stroke_points.push(at);
         }
+        let segment = [start, end];
         let points = if self.tool == Tool::Pen {
-            self.stroke_points.clone()
+            self.stroke_points.as_slice()
         } else {
-            vec![start, end]
+            &segment
         };
         let min_x = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
         let min_y = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
         let max_x = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
         let max_y = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-        let mut next = draft.clone();
-        next.x = min_x.into();
-        next.y = min_y.into();
-        next.width = (max_x - min_x).max(1.).into();
-        next.height = (max_y - min_y).max(1.).into();
+        draft.x = min_x.into();
+        draft.y = min_y.into();
+        draft.width = (max_x - min_x).max(1.).into();
+        draft.height = (max_y - min_y).max(1.).into();
         if matches!(self.tool, Tool::Pen | Tool::Arrow) {
             let relative: Vec<Point> = points
                 .iter()
                 .map(|p| Point::new(p.x - min_x, p.y - min_y))
                 .collect();
-            set_points(&mut next, &relative);
+            set_points(draft, &relative);
         }
-        self.draft = Some(next);
     }
 
     pub fn pointer_up(&mut self) {

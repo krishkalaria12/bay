@@ -47,6 +47,10 @@ impl Host for TestHost {
         self.with(work);
     }
 
+    fn change_boosts(&self, _work: crate::BoostsWork) -> bool {
+        false
+    }
+
     fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
         self.engine_calls
             .lock()
@@ -185,6 +189,77 @@ fn bookmarks(host: &TestHost) -> Vec<(String, String)> {
             })
             .collect()
     })
+}
+
+#[test]
+fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
+    use bay_state::store::{CreateWindow, SyncedPin, SyncedPins};
+    use indexmap::{IndexMap, IndexSet};
+
+    use crate::adapters::PinnedAdapter;
+    use bay_core::sync::scope::Adapter;
+
+    for destination_first in [true, false] {
+        for loaded in [true, false] {
+            let host = TestHost::new("receiver");
+            let (destination, source) = host.with(|b| {
+                let destination = b.settings.default_space_id().to_owned();
+                let source = b.create_space("Source", None, None, None, None);
+                let pins = SyncedPins {
+                    pins: IndexMap::from([(
+                        "moving-pin".into(),
+                        SyncedPin {
+                            url: "https://saved.example/".into(),
+                            title: "Saved".into(),
+                            position: "a1".into(),
+                            ..Default::default()
+                        },
+                    )]),
+                    ..Default::default()
+                };
+                b.apply_synced_pins(&source, &pins);
+                if loaded {
+                    let window = b.create_window(CreateWindow {
+                        space_id: Some(source.clone()),
+                        ..Default::default()
+                    });
+                    b.activate("moving-pin", Some(&window));
+                }
+                (destination, source)
+            });
+            let mut from = PinnedAdapter::new(host.clone(), &source);
+            let mut to = PinnedAdapter::new(host.clone(), &destination);
+            let no_base = |_: &str| None;
+            let moved = from.extract(&no_base).unwrap().values;
+            let changed = IndexSet::from(["pin:t:moving-pin".to_owned()]);
+            if destination_first {
+                to.extract(&no_base).unwrap();
+                assert!(to.apply(&moved, &changed, &no_base));
+                from.extract(&no_base).unwrap();
+                assert!(from.apply(&IndexMap::new(), &changed, &no_base));
+            } else {
+                assert!(from.apply(&IndexMap::new(), &changed, &no_base));
+                to.extract(&no_base).unwrap();
+                assert!(to.apply(&moved, &changed, &no_base));
+            }
+            // The next cycle must retain the destination record, rather than publish a deletion back to the chain.
+            assert_eq!(
+                to.extract(&|key| moved.get(key).cloned()).unwrap().values,
+                moved
+            );
+            assert!(
+                !from
+                    .extract(&no_base)
+                    .unwrap()
+                    .values
+                    .contains_key("pin:t:moving-pin")
+            );
+            host.with(|b| {
+                assert_eq!(b.tabs["moving-pin"].space_id, destination);
+                assert_eq!(b.list_ids(&destination), ["moving-pin"]);
+            });
+        }
+    }
 }
 
 /// Two devices on one chain: A set it up, B joined with the phrase. Both cycled until each has the other's.

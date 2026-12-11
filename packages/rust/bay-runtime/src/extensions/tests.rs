@@ -161,6 +161,30 @@ fn a_tab_switch_shows_the_tabs_own_panel() {
     assert!(panels.shown("w").is_none());
 }
 
+#[test]
+fn a_loading_tab_cannot_keep_a_panel_from_another_profile_or_revoked_extension() {
+    let e = ext("ext");
+    for revoked in [false, true] {
+        let mut panels = SidePanels::default();
+        panels.open("w", "ext", true);
+        panels.sync("w", context(1, Some(&e)), |_, _| {
+            Some("chrome-extension://ext/private.html".into())
+        });
+        let mut next = context(0, (!revoked).then_some(&e));
+        next.profile = "other-profile".into();
+        next.page_profile = "other-profile".into();
+        assert!(panels.sync("w", next, |_, _| None));
+        assert!(
+            panels
+                .shown("w")
+                .is_none_or(|p| p.profile == "other-profile" && p.page_profile == "other-profile")
+        );
+        if revoked {
+            assert!(panels.shown("w").is_none());
+        }
+    }
+}
+
 // MARK: Toolbar
 
 #[test]
@@ -521,8 +545,8 @@ fn a_link_from_a_popup_opens_in_its_window() {
 // MARK: bridge.ts startWebStoreIntegration
 
 #[test]
-fn the_store_script_waits_once_in_each_loaded_store_page() {
-    use super::web_store::{StorePages, removed_id};
+fn the_store_script_waits_once_in_each_loaded_document_and_drops_old_callbacks() {
+    use super::web_store::{StoreContext, StorePages, removed_id};
     let mut b = Browser::new(bay_state::store::resolve_typed);
     let w = b.create_window(CreateWindow {
         url: Some("https://chromewebstore.google.com/detail/a".into()),
@@ -540,17 +564,92 @@ fn the_store_script_waits_once_in_each_loaded_store_page() {
     };
     let mut pages = StorePages::default();
     loading(&mut b, true);
-    assert!(pages.follow(&b).is_empty(), "not while it loads");
+    assert!(pages.follow(&b, |_| Some((1, 1))).is_empty());
     loading(&mut b, false);
-    assert_eq!(pages.follow(&b), [tab.as_str()]);
-    assert!(pages.follow(&b).is_empty(), "it waits already");
-    assert!(pages.answered(&tab));
-    assert_eq!(pages.follow(&b), [tab.as_str()], "and waits for the next");
+    let first = pages.follow(&b, |_| Some((1, 1))).remove(0);
+    assert_eq!(first.context.tab_id, tab);
+    assert!(pages.follow(&b, |_| Some((1, 1))).is_empty());
+    let current = StoreContext::capture(&b, &tab, (1, 1));
+    assert!(pages.answered(&first, current.as_ref()));
+    let second = pages.follow(&b, |_| Some((1, 1))).remove(0);
+    assert!(!pages.answered(&first, current.as_ref()));
+    // Reload and reinject at the same URL before the previous script replies.
     loading(&mut b, true);
-    pages.follow(&b);
-    assert!(!pages.answered(&tab), "a reload's late answer is dropped");
+    pages.follow(&b, |_| Some((1, 2)));
+    loading(&mut b, false);
+    let reloaded = pages.follow(&b, |_| Some((1, 2))).remove(0);
+    let current = StoreContext::capture(&b, &tab, (1, 2));
+    assert!(!pages.answered(&second, current.as_ref()));
+    assert!(
+        pages.follow(&b, |_| Some((1, 2))).is_empty(),
+        "the old reply leaves the new listener waiting"
+    );
+    assert!(pages.answered(&reloaded, current.as_ref()));
+
+    // A document epoch changes even if loading reports were coalesced away.
+    let old = pages.follow(&b, |_| Some((1, 2))).remove(0);
+    let latest = pages.follow(&b, |_| Some((1, 3))).remove(0);
+    let current = StoreContext::capture(&b, &tab, (1, 3));
+    assert!(!pages.answered(&old, current.as_ref()));
+    assert!(pages.answered(&latest, current.as_ref()));
 
     let id = "abcdefghijklmnopabcdefghijklmnop";
     assert_eq!(removed_id(Some(&format!("\"{id}\""))).as_deref(), Some(id));
     assert!(removed_id(Some("\"x\"")).is_none() && removed_id(None).is_none());
+}
+
+#[test]
+fn a_store_reply_never_uses_a_windows_new_profile() {
+    use super::web_store::{StoreContext, StorePages};
+    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let window = b.create_window(CreateWindow {
+        url: Some("https://chromewebstore.google.com/detail/a".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&window, None).unwrap();
+    let source_profile = b.engine_profile(&b.tabs[&tab].space_id);
+    let mut pages = StorePages::default();
+    let request = pages.follow(&b, |_| Some((1, 1))).remove(0);
+    assert_eq!(request.context.profile, source_profile);
+    let other = b.create_space("Other", None, None, None, None);
+    b.switch_space(&window, &other);
+    assert!(StoreContext::capture(&b, &tab, (1, 1)).is_none());
+    assert!(!pages.answered(&request, None));
+    assert_eq!(request.context.profile, source_profile);
+}
+
+#[test]
+fn replaced_or_canceled_install_work_cannot_complete_a_new_dialog() {
+    let mut service = Service::default();
+    let first = service.begin_install();
+    assert!(service.is_current_install(first));
+    service.begin_install(); // Cancel, while the engine still owns the first install.
+    assert!(!service.is_current_install(first));
+    let prompt = service.begin_install();
+    assert!(!service.is_current_install(first));
+    assert!(service.is_current_install(prompt));
+}
+
+#[test]
+fn asynchronous_actions_remain_bound_to_the_selected_document_and_profiles() {
+    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let window = b.create_window(CreateWindow {
+        url: Some("https://source.example/".into()),
+        ..Default::default()
+    });
+    let initial = ActionContext::capture(&b, &window, |_| Some((1, 1))).unwrap();
+    assert_eq!(
+        ActionContext::capture(&b, &window, |_| Some((1, 1))),
+        Some(initial.clone())
+    );
+    assert_ne!(
+        ActionContext::capture(&b, &window, |_| Some((1, 2))),
+        Some(initial.clone())
+    );
+    let other = b.create_space("Other", None, None, None, None);
+    b.switch_space(&window, &other);
+    assert_ne!(
+        ActionContext::capture(&b, &window, |_| Some((1, 1))),
+        Some(initial)
+    );
 }

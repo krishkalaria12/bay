@@ -3,11 +3,11 @@
 //! while a fresh one comes; one older than a minute is asked again.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use bay_runtime::site_previews::{
-    self as sites, Place, PreviewData, PreviewSite, Pull, Review, SitePreview,
+    self as sites, Place, PreviewCache, PreviewData, PreviewDocument, PreviewSite, Pull, Review,
+    SitePreview,
 };
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
@@ -24,25 +24,18 @@ const ANSWER: Duration = Duration::from_secs(8);
 const ROWS: usize = 5;
 
 thread_local! {
-    /// Each tab's last answer, and when it came.
-    static ANSWERS: RefCell<HashMap<String, (Instant, SitePreview)>> = RefCell::new(HashMap::new());
-    /// The tabs being asked now.
-    static ASKING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static PREVIEWS: RefCell<PreviewCache> = RefCell::default();
 }
 
-/// Closed tabs' answers go.
+/// Closed tabs' answers and pending requests go.
 pub fn forget_closed(b: &bay_state::Browser) {
-    ANSWERS.with_borrow_mut(|a| {
-        if a.keys().any(|id| !b.tabs.contains_key(id)) {
-            a.retain(|id, _| b.tabs.contains_key(id));
-        }
-    });
+    PREVIEWS.with_borrow_mut(|cache| cache.retain(|id| b.tabs.contains_key(id)));
 }
 
-/// A test's answer for a tab, as if its site had answered with the fetch script's JSON list (primePreview).
-pub fn prime(tab_id: &str, site: PreviewSite, answer: &str) {
+/// A test's answer for the tab's current document, as if its site had answered.
+pub fn prime(tab_id: &str, document: PreviewDocument, site: PreviewSite, answer: &str) {
     let preview = sites::interpret(site, Some(answer));
-    ANSWERS.with_borrow_mut(|a| a.insert(tab_id.to_owned(), (Instant::now(), preview)));
+    PREVIEWS.with_borrow_mut(|cache| cache.prime(tab_id, document, preview, Instant::now()));
 }
 
 /// The preview a tab shows on hover, if any: a pinned or favorite tab on a known site, with its preview turned on.
@@ -71,11 +64,9 @@ fn state(
     if shell.is_asleep(tab_id) {
         return Some(SitePreview::Unloaded);
     }
-    let cached = ANSWERS.with_borrow(|a| a.get(tab_id).cloned());
-    if cached.as_ref().is_some_and(|(at, _)| at.elapsed() < FRESH) {
-        return cached.map(|(_, p)| p);
-    }
-    let shown = cached.map(|(_, p)| p);
+    let Some(document) = shell.live(tab_id).map(|live| live.document_stamp()) else {
+        return Some(SitePreview::Unloaded);
+    };
     let url = shell
         .store
         .tabs
@@ -88,19 +79,23 @@ fn state(
         Place::Site => None,
     };
     if let Some(answer) = early {
-        ANSWERS.with_borrow_mut(|a| a.insert(tab_id.to_owned(), (Instant::now(), answer.clone())));
         return Some(answer);
     }
-    if ASKING.with_borrow(|a| a.contains(tab_id)) {
+    let cached = PREVIEWS.with_borrow(|cache| cache.get(tab_id, document).cloned());
+    if cached.as_ref().is_some_and(|(at, _)| at.elapsed() < FRESH) {
+        return cached.map(|(_, preview)| preview);
+    }
+    let shown = cached.map(|(_, preview)| preview);
+    if !PREVIEWS.with_borrow_mut(|cache| cache.begin(tab_id, document)) {
         return shown;
     }
-    ASKING.with_borrow_mut(|a| a.insert(tab_id.to_owned()));
     let script = sites::fetch_script(site, &sites::urls_for(site, &url));
     let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
     shell.evaluate_in(tab_id, &script, move |answer| {
         let _ = tx.send(answer);
     });
     let tab = tab_id.to_owned();
+    let shell = view.shell.clone();
     cx.spawn(async move |this, cx| {
         let timer = Box::pin(cx.background_executor().timer(ANSWER));
         // A page that never answers (its policy stopped the request) shows as one that didn't, not as loading forever.
@@ -109,9 +104,23 @@ fn state(
             futures::future::Either::Right(_) => None,
         };
         let preview = sites::interpret(site, answer.as_deref());
-        ASKING.with_borrow_mut(|a| a.remove(&tab));
-        ANSWERS.with_borrow_mut(|a| a.insert(tab.clone(), (Instant::now(), preview)));
-        let _ = this.update(cx, |_, cx| cx.notify());
+        let published = shell.update(cx, |shell, _| {
+            let current = shell
+                .live(&tab)
+                .map(|live| live.document_stamp())
+                .filter(|_| {
+                    shell.store.tabs.get(&tab).is_some_and(|tab| {
+                        sites::preview_site_of(tab) == Some(site)
+                            && sites::tab_place(site, &tab.url) == Place::Site
+                    })
+                });
+            PREVIEWS.with_borrow_mut(|cache| {
+                cache.finish(&tab, document, current, preview, Instant::now())
+            })
+        });
+        if published {
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }
     })
     .detach();
     shown

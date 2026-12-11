@@ -6,8 +6,10 @@
 //! BAY_RELAY_URL=http://127.0.0.1:8787 cargo test --test relay -- --ignored
 //! ```
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::{IpAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -125,6 +127,151 @@ fn post_json(client: &Client, path: &str, secret: Option<&str>, body: Value) -> 
         secret,
         Some(body.to_string().into_bytes()),
     )
+}
+
+/// Holds an incomplete chunked body while another request changes its Durable Object.
+/// These race fixtures run only against a local, disposable relay.
+struct DelayedBody(TcpStream);
+
+impl DelayedBody {
+    fn start(method: &str, path: &str, secret: Option<&str>, prefix: &[u8]) -> Self {
+        let url = reqwest::Url::parse(&base()).unwrap();
+        let host = url.host_str().unwrap();
+        assert_eq!(url.scheme(), "http");
+        assert!(host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()));
+        let port = url.port_or_known_default().unwrap();
+        let mut stream = TcpStream::connect((host, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n").unwrap();
+        if let Some(secret) = secret {
+            write!(stream, "Authorization: Bearer {secret}\r\n").unwrap();
+        }
+        stream.write_all(b"\r\n").unwrap();
+        let mut delayed = Self(stream);
+        delayed.chunk(prefix);
+        // Let the local Worker consume the prefix and suspend for the remainder of the body.
+        std::thread::sleep(Duration::from_millis(100));
+        delayed
+    }
+
+    fn chunk(&mut self, bytes: &[u8]) {
+        write!(self.0, "{:x}\r\n", bytes.len()).unwrap();
+        self.0.write_all(bytes).unwrap();
+        self.0.write_all(b"\r\n").unwrap();
+        self.0.flush().unwrap();
+    }
+
+    fn finish(mut self, suffix: &[u8]) -> u16 {
+        self.chunk(suffix);
+        self.0.write_all(b"0\r\n\r\n").unwrap();
+        self.0.flush().unwrap();
+        let mut status = String::new();
+        BufReader::new(self.0).read_line(&mut status).unwrap();
+        status.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+}
+
+#[test]
+#[ignore = "needs an isolated local relay"]
+fn a_delayed_read_cannot_read_a_chain_claimed_while_its_body_arrives() {
+    let client = Client::new();
+    let chain = tag();
+    let file = tag();
+    let delayed = DelayedBody::start(
+        "POST",
+        &format!("/v1/chains/{chain}/scopes/{SCOPE}/read"),
+        Some(SECRET),
+        format!("{{\"ids\":[\"{file}\"").as_bytes(),
+    );
+    assert_eq!(
+        put(&client, &chain, &file, vec![1, 2, 3], OTHER).status,
+        204
+    );
+    assert_eq!(delayed.finish(b"]}"), 403);
+}
+
+#[test]
+#[ignore = "needs an isolated local relay"]
+fn a_delayed_upload_cannot_write_after_a_chain_is_deleted_and_reclaimed() {
+    let client = Client::new();
+    let chain = tag();
+    assert_eq!(put(&client, &chain, &tag(), vec![1], SECRET).status, 204);
+    let delayed_file = tag();
+    let delayed = DelayedBody::start(
+        "PUT",
+        &format!("/v1/chains/{chain}/scopes/{SCOPE}/files/{delayed_file}"),
+        Some(SECRET),
+        &[2],
+    );
+    assert_eq!(
+        call(
+            &client,
+            &format!("/v1/chains/{chain}"),
+            Method::DELETE,
+            Some(SECRET),
+            None
+        )
+        .status,
+        204
+    );
+    let current_file = tag();
+    assert_eq!(
+        put(&client, &chain, &current_file, vec![3], OTHER).status,
+        204
+    );
+    assert_eq!(delayed.finish(&[4]), 403);
+    let listed = get(
+        &client,
+        &format!("/v1/chains/{chain}/scopes/{SCOPE}"),
+        Some(OTHER),
+    )
+    .body
+    .unwrap();
+    assert_eq!(listed["ids"], json!([current_file]));
+}
+
+#[test]
+#[ignore = "needs an isolated local relay"]
+fn a_delayed_pairing_put_keeps_the_first_completed_envelope() {
+    let client = Client::new();
+    let boxed = random_text(64, b"0123456789abcdef");
+    assert_eq!(
+        post_json(
+            &client,
+            "/v1/pair",
+            None,
+            json!({"box": boxed, "pub":"key"})
+        )
+        .status,
+        204
+    );
+    let path = format!("/v1/pair/{boxed}");
+    let delayed = DelayedBody::start("PUT", &path, None, br#"{"envelope":"late"#);
+    assert_eq!(
+        call(
+            &client,
+            &path,
+            Method::PUT,
+            None,
+            Some(br#"{"envelope":"first"}"#.to_vec())
+        )
+        .status,
+        204
+    );
+    assert_eq!(delayed.finish(br#""}"#), 409);
+    assert_eq!(get(&client, &path, None).body.unwrap()["envelope"], "first");
+}
+
+#[test]
+#[ignore = "needs an isolated local relay"]
+fn oversized_unknown_json_fields_are_refused_before_their_values_are_parsed() {
+    let client = Client::new();
+    let boxed = random_text(64, b"0123456789abcdef");
+    let body = json!({"box": boxed, "pub":"key", "padding":"x".repeat(4096)});
+    assert_eq!(post_json(&client, "/v1/pair", None, body).status, 413);
+    assert_eq!(get(&client, &format!("/v1/pair/{boxed}"), None).status, 404);
 }
 
 #[test]

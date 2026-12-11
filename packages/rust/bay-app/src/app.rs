@@ -75,6 +75,10 @@ pub enum Inbound {
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
+        token: u64,
+        epoch: u64,
+        navigation: Option<u64>,
+        automatic: bool,
         unsaved: Option<bool>,
     },
     Engine(bay_engine::api::Event),
@@ -365,6 +369,9 @@ pub struct Live {
     page: PageView,
     pub native: NativeView,
     token: u64,
+    /// Conservatively invalidates unsaved-input checks on every navigation report.
+    sleep_epoch: u64,
+    document: bay_runtime::pages::DocumentEpoch,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
     last_visible: std::cell::Cell<Option<bool>>,
@@ -379,6 +386,11 @@ impl Live {
     /// The engine's token for the page's reports.
     pub fn token(&self) -> u64 {
         self.token
+    }
+
+    /// Identity for asynchronous answers tied to this page and navigation.
+    pub(crate) fn document_stamp(&self) -> (u64, u64) {
+        (self.token, self.document.epoch())
     }
 }
 
@@ -428,6 +440,7 @@ pub struct Shell {
     pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
     /// GPUI is opening the Settings window: another ask waits for that one.
     pub settings_opening: bool,
+    pub settings_waiting: Vec<crate::settings::PendingOpen>,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
@@ -447,23 +460,24 @@ pub struct Shell {
 
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
-        let data = data_dir().map(|dir| dir.root().to_path_buf());
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
-        if let Some(dir) = &data
-            && let Err(error) = store.launch(&DataDir::new(dir), false)
-        {
-            eprintln!("bay: the saved session couldn't be read: {error}");
-        }
+        let saver = data_dir().and_then(|dir| match Saver::launch(&mut store, dir) {
+            Ok(saver) => Some(saver),
+            Err(error) => {
+                eprintln!(
+                    "bay: the saved session couldn't be loaded; session saving is disabled: {error}"
+                );
+                None
+            }
+        });
         Self {
             store,
             windows: Windows::default(),
             pages: Pages::default(),
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
-            saver: data
-                .as_ref()
-                .map(|dir| Saver::in_background(DataDir::new(dir))),
+            saver,
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),
@@ -489,6 +503,7 @@ impl Shell {
             clear_data_request: None,
             settings_window: None,
             settings_opening: false,
+            settings_waiting: Vec::new(),
             settings_request: None,
             appearance: String::new(),
             lights: Default::default(),
@@ -552,33 +567,82 @@ impl Shell {
         let loaded = self.loaded_tabs();
         self.lifecycle.track_shown(&self.store, &loaded, now);
         for tab_id in self.lifecycle.candidates(&self.store, &loaded, now) {
-            let Some(live) = self.live.get(&tab_id) else {
-                continue;
-            };
-            let to = self.queue();
-            live.page
-                .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
-                    let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
-                    let _ = to.unbounded_send(Inbound::SleepChecked { tab_id, unsaved });
-                });
+            self.request_sleep(&tab_id, true);
         }
     }
 
-    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
-    fn sleep_checked(&mut self, tab_id: &str, unsaved: Option<bool>) {
-        if unsaved != Some(false)
-            || bay_runtime::lifecycle::shown_tabs(&self.store).contains(tab_id)
-        {
-            return;
-        }
-        if bay_runtime::lifecycle::keep_alive_reason(&self.store, tab_id).is_some()
+    fn request_sleep(&self, tab_id: &str, automatic: bool) {
+        if self.quitting
+            || self.is_asleep(tab_id)
+            || !bay_runtime::lifecycle::sleep_allowed(
+                &self.store,
+                tab_id,
+                automatic,
+                self.lifecycle.system.pressure,
+            )
             || self.media.state.keep_alive_reason(tab_id).is_some()
         {
             return;
         }
-        if let Some(live) = self.live.get(tab_id) {
-            live.page.discard(false);
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        let (token, epoch) = (live.token, live.sleep_epoch);
+        let navigation = self
+            .store
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.navigation.as_ref().map(|n| n.seq));
+        let tab_id = tab_id.to_owned();
+        let to = self.queue();
+        live.page
+            .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
+                let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
+                let _ = to.unbounded_send(Inbound::SleepChecked {
+                    tab_id,
+                    token,
+                    epoch,
+                    navigation,
+                    automatic,
+                    unsaved,
+                });
+            });
+    }
+
+    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
+    fn sleep_checked(
+        &mut self,
+        tab_id: &str,
+        token: u64,
+        epoch: u64,
+        navigation: Option<u64>,
+        automatic: bool,
+        unsaved: Option<bool>,
+    ) {
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        if self.quitting
+            || unsaved != Some(false)
+            || live.token != token
+            || live.sleep_epoch != epoch
+            || self
+                .store
+                .tabs
+                .get(tab_id)
+                .and_then(|t| t.navigation.as_ref().map(|n| n.seq))
+                != navigation
+            || !bay_runtime::lifecycle::sleep_allowed(
+                &self.store,
+                tab_id,
+                automatic,
+                self.lifecycle.system.pressure,
+            )
+            || self.media.state.keep_alive_reason(tab_id).is_some()
+        {
+            return;
         }
+        live.page.discard(false);
     }
 
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
@@ -802,9 +866,7 @@ impl Shell {
 
     /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
     pub fn put_to_sleep(&mut self, tab_id: &str) {
-        if let Some(live) = self.live.get(tab_id) {
-            live.page.discard(true);
-        }
+        self.request_sleep(tab_id, false);
     }
 
     /// Where queued work goes (the app's inbound queue).
@@ -1207,10 +1269,6 @@ impl Shell {
                 WindowOp::Focus { id } => {
                     if let Some(open) = self.open.get(&id) {
                         open.chrome.focus();
-                    } else if let Some(at) = pending(&id, &mut opens) {
-                        opens[at].spec.focus = true;
-                    } else if let Some(late) = self.opening.get_mut(&id) {
-                        late.focus = true;
                     }
                 }
             }
@@ -1286,7 +1344,9 @@ impl Shell {
                 url,
                 user_initiated,
             } => {
-                if let Some(live) = self.live.get(&tab_id) {
+                if let Some(live) = self.live.get_mut(&tab_id) {
+                    live.sleep_epoch += 1;
+                    live.document.requested();
                     live.page.load(&url, user_initiated);
                 }
             }
@@ -1366,6 +1426,8 @@ impl Shell {
                         page,
                         native,
                         token,
+                        sleep_epoch: 0,
+                        document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
                         last_swipe: std::cell::Cell::new(None),
@@ -1406,12 +1468,15 @@ impl Shell {
             {
                 self.store.open_new_tab_panel(&window_id, None);
             }
-            Effect::CancelDownload { id } if host::webkit::is_download(&id) => {
+            Effect::CancelDownload { id, .. } if host::webkit::is_download(&id) => {
                 host::webkit::download_command("cancel", &id)
             }
-            Effect::CancelDownload { id } => {
-                self.engine.download_command(&self.store, "cancel", &id)
-            }
+            Effect::CancelDownload { id, profile } => self.engine.send(
+                "nn_downloads_cancel",
+                &profile,
+                serde_json::json!({ "id": id }),
+                |_| {},
+            ),
             Effect::EndPrivateSession { space_id } => {
                 crate::page_engines::end_private_session(self, &space_id)
             }
@@ -1688,6 +1753,12 @@ impl Shell {
                 }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
+                if let PageEvent::Navigation(report) = &event
+                    && let Some(live) = self.live.get_mut(&tab_id)
+                {
+                    live.sleep_epoch += 1;
+                    live.document.observe(report);
+                }
                 let pane = pane_report(&event);
                 // A new page can drop the mute it was made with before its first load.
                 if matches!(
@@ -1847,11 +1918,11 @@ impl Shell {
             Inbound::Engine(event) => {
                 crate::tidy::downloads::engine_event(&self.engine, &event, cx);
                 if !crate::cli::engine_event(&event, cx) {
-                    self.engine.event(&mut self.store, event);
+                    self.engine.event(&mut self.store, &self.pages, event);
                 }
             }
-            Inbound::Answer(answer) => self.engine.answered(&mut self.store, answer),
-            Inbound::App(AppEvent::Quit) => self.quit(),
+            Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
+            Inbound::App(AppEvent::Quit) => self.quit(cx),
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -1860,7 +1931,14 @@ impl Shell {
                     self.changed(cx);
                 }
             }
-            Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),
+            Inbound::SleepChecked {
+                tab_id,
+                token,
+                epoch,
+                navigation,
+                automatic,
+                unsaved,
+            } => self.sleep_checked(&tab_id, token, epoch, navigation, automatic, unsaved),
             Inbound::App(AppEvent::Active(active)) => {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
@@ -2042,8 +2120,9 @@ impl Shell {
     }
 
     /// Saves the session, then lets the quit go on: windows and pages that close from now on stay in it.
-    fn quit(&mut self) {
+    fn quit(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
+        crate::easel::flush(cx);
         crate::live::flush();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();
@@ -2144,6 +2223,7 @@ impl Shell {
             serde_json::Value::Null
         };
         let live_windows = &self.open;
+        let preview_pages = &self.live;
         if waiting && let Some(harness) = &mut self.harness {
             self.harness_at = Some(std::time::Instant::now());
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -2322,7 +2402,14 @@ impl Shell {
                             .get("answer")
                             .map(|v| v.to_string())
                             .unwrap_or_default();
-                        crate::sidebar::site_preview::prime(tab, site, &answer);
+                        if let Some(live) = preview_pages.get(tab) {
+                            crate::sidebar::site_preview::prime(
+                                tab,
+                                live.document_stamp(),
+                                site,
+                                &answer,
+                            );
+                        }
                         Some(Ok(serde_json::Value::Null))
                     }
                     // An engine call for a test's data: `{"app": "engine", "name": "nn_…", "profile": "", "args": {…}}`;
@@ -2688,7 +2775,6 @@ fn log_unhandled(effect: &bay_state::store::Effect) {
 struct Late {
     title: Option<String>,
     profile: Option<(String, Vec<String>)>,
-    focus: bool,
 }
 
 /// A window to open once the shell's update is over, with the profiles to show in it.
@@ -2723,6 +2809,9 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         profile,
         private_moves,
     } = pending;
+    if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
+        return;
+    }
     let chrome = {
         let store = &shell.read(cx).store;
         let tab = spec
@@ -2776,7 +2865,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
 /// Shows a window GPUI has opened (or gives it up), and hands it to the shell.
 fn opened(
     shell: &Entity<Shell>,
-    mut spec: WindowSpec,
+    spec: WindowSpec,
     private_moves: Vec<host::adoption::PrivateMove>,
     chrome: ChromeWindow,
     handle: gpui::Result<gpui::WindowHandle<BrowserWindow>>,
@@ -2785,18 +2874,23 @@ fn opened(
     let late = shell
         .update(cx, |shell, _| shell.opening.remove(&spec.id))
         .unwrap_or_default();
+    if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
+        if let Ok(handle) = handle {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        chrome.close();
+        return;
+    }
     if let Some(title) = &late.title {
         chrome.set_title(title);
     }
     if let Some((profile, neighbours)) = &late.profile {
         chrome.set_profile(profile, neighbours);
     }
-    spec.focus |= late.focus;
     let handle = match handle {
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("bay: GPUI couldn't draw in the engine's window: {error:#}");
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
             chrome.close();
             failed_window(shell, &spec.id, &private_moves, cx);
             return;
@@ -2841,7 +2935,7 @@ fn opened(
         })
         .detach();
     }
-    chrome.show(spec.focus);
+    chrome.show(shell.read(cx).store.ui.focused_window_id.as_deref() == Some(spec.id.as_str()));
     shell.update(cx, |shell, cx| {
         if shell.store.windows.contains_key(&spec.id) {
             shell.open.insert(

@@ -28,6 +28,8 @@ uint32_t ButtonFromEventFlags(int flags);
 std::string KeyName(int keyboard_code);
 // Whether the code is only a modifier (shift, control, alt, meta, caps lock).
 bool IsModifierKey(int keyboard_code);
+// Composition editing belongs to native IME; modified shortcuts still reach GPUI.
+bool ImeOwnsKey(bool composing, int keyboard_code, uint32_t modifiers);
 
 // Retained keys belong to the focus that received them. An A -> B -> A
 // transition still invalidates A's old keys, as does deactivation/reactivation.

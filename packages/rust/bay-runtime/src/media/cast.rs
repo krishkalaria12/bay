@@ -159,6 +159,7 @@ pub struct Casts {
     pub screen: HashMap<String, i64>,
     /// The profiles whose routes the engine watches: each once, however many windows show it.
     watched: HashSet<String>,
+    retry_after: HashMap<String, f64>,
 }
 
 impl Casts {
@@ -216,11 +217,29 @@ impl Casts {
 
     /// The profiles whose routes the engine should start watching now.
     pub fn profiles_to_watch(&mut self, b: &Browser) -> Vec<String> {
+        let now = b.now();
+        let (retry_after, watched) = (&self.retry_after, &mut self.watched);
         b.windows
             .keys()
             .map(|id| cast_profile(b, id))
-            .filter(|p| self.watched.insert(p.clone()))
+            .filter(|p| retry_after.get(p).is_none_or(|at| now >= *at))
+            .filter(|p| watched.insert(p.clone()))
             .collect()
+    }
+
+    /// A host not opened yet leaves the subscription available for the next sync.
+    pub fn defer_watch(&mut self, profile: &str) {
+        self.watched.remove(profile);
+    }
+
+    /// Failed subscriptions may retry, without creating a reply/sync busy loop.
+    pub fn watch_answered(&mut self, profile: &str, ok: bool, now: f64) {
+        if ok {
+            self.retry_after.remove(profile);
+        } else {
+            self.watched.remove(profile);
+            self.retry_after.insert(profile.to_owned(), now + 5_000.);
+        }
     }
 
     /// The routes the profile of a window can cast to (useCastRoutes).

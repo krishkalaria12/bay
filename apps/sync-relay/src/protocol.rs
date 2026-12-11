@@ -17,6 +17,11 @@ const BOX_LEN: usize = 64;
 pub const MAX_PUB: usize = 200;
 pub const MAX_ENVELOPE: usize = 4096;
 
+// JSON may spell each allowed byte as a six-byte Unicode escape, plus field names and whitespace.
+pub const MAX_WAIT_BODY: usize = 4 * 1024;
+pub const MAX_ENVELOPE_BODY: usize = 32 * 1024;
+pub const MAX_IDS_BODY: usize = 128 * 1024;
+
 pub fn is_box(value: &str) -> bool {
     value.len() == BOX_LEN
         && value
@@ -139,6 +144,21 @@ fn text(value: &str, max: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_byte_caps_allow_fully_escaped_valid_values() {
+        let wait =
+            serde_json::json!({"box":"f".repeat(64), "pub":"\0".repeat(MAX_PUB)}).to_string();
+        assert!(wait.len() <= MAX_WAIT_BODY);
+        assert!(serde_json::from_str::<Wait>(&wait).unwrap().valid());
+        let envelope = serde_json::json!({"envelope":"\0".repeat(MAX_ENVELOPE)}).to_string();
+        assert!(envelope.len() <= MAX_ENVELOPE_BODY);
+        assert!(serde_json::from_str::<Envelope>(&envelope).unwrap().valid());
+        let escaped = format!("\"{}\"", r"\u0061".repeat(TAG_LEN));
+        let ids = format!("{{\"ids\":[{}]}}", vec![escaped; MAX_IDS].join(","));
+        assert!(ids.len() <= MAX_IDS_BODY);
+        assert!(serde_json::from_str::<Ids>(&ids).unwrap().valid());
+    }
 
     #[test]
     fn a_tag_is_twenty_six_characters_of_lowercase_base32() {

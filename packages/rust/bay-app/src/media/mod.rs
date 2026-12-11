@@ -37,10 +37,14 @@ pub use share::{share_bar, share_picker};
 /// An engine's answer for media, queued back to the shell.
 pub enum Reply {
     /// The page answered a request for Picture in Picture.
-    Pip { tab_id: String, ok: bool },
+    Pip {
+        tab_id: String,
+        document: (u64, u64),
+        ok: bool,
+    },
     PipChecked {
         tab_id: String,
-        url: String,
+        document: (u64, u64),
         kind: Option<PipKind>,
     },
     /// An artwork came back (`{uri, …}` JSON), or didn't.
@@ -50,11 +54,23 @@ pub enum Reply {
         json: Option<String>,
     },
     /// Chrome's cast dialog or a profile's cast routes ("castDialog", "castRoutes").
-    Cast { name: String, json: String },
+    Cast {
+        name: String,
+        json: String,
+    },
+    CastWatched {
+        profile: String,
+        ok: bool,
+    },
     /// A tab's share went off SHARE_END_MS ago: it's over if it's still off.
-    ShareEnded { tab_id: String },
+    ShareEnded {
+        tab_id: String,
+    },
     /// An open share picker's screens are due again.
-    Sources { tab_id: String, request_id: String },
+    Sources {
+        tab_id: String,
+        request_id: String,
+    },
     /// A tab's capture source id came back asynchronously (Windows/Linux).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     CaptureSource {
@@ -85,7 +101,8 @@ pub struct Media {
     /// The automatic Picture in Picture last given to Chrome, and to each page.
     auto_pip_global: Option<bool>,
     auto_pip_pages: HashMap<String, bool>,
-    pip_checks: HashSet<String>,
+    pip_checks: HashMap<String, (u64, u64)>,
+    pip_requests: HashMap<String, (u64, u64)>,
     /// The popovers drawn now, and what the share bars and picker keep between draws.
     popovers: HashMap<popover::Kind, Entity<popover::MediaPopover>>,
     share_views: share::ShareViews,
@@ -119,6 +136,7 @@ impl Media {
         }
         self.auto_pip_pages.remove(tab_id);
         self.pip_checks.remove(tab_id);
+        self.pip_requests.remove(tab_id);
     }
 
     /// The artwork of a tab's session, when fetched; a data: PNG or JPEG shows at once.
@@ -291,9 +309,19 @@ fn share_capture_ended(shell: &mut Shell, tab_id: &str, cx: &mut App) {
 /// An engine's answer came back.
 pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
     match reply {
-        Reply::PipChecked { tab_id, url, kind } => {
+        Reply::PipChecked {
+            tab_id,
+            document,
+            kind,
+        } => {
+            if shell.media.pip_checks.get(&tab_id) != Some(&document) {
+                return;
+            }
             shell.media.pip_checks.remove(&tab_id);
-            if shell.store.tabs.get(&tab_id).is_some_and(|t| t.url == url) {
+            if shell
+                .live(&tab_id)
+                .is_some_and(|live| live.document_stamp() == document)
+            {
                 if let Some(kind) = kind {
                     shell.media.state.set_pip_state(&tab_id, kind, true);
                 }
@@ -301,7 +329,21 @@ pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
                 apply_pip_toggle(shell, &tab_id, toggle);
             }
         }
-        Reply::Pip { tab_id, ok } => {
+        Reply::Pip {
+            tab_id,
+            document,
+            ok,
+        } => {
+            if shell.media.pip_requests.get(&tab_id) != Some(&document) {
+                return;
+            }
+            shell.media.pip_requests.remove(&tab_id);
+            if !shell
+                .live(&tab_id)
+                .is_some_and(|live| live.document_stamp() == document)
+            {
+                return;
+            }
             shell.media.state.pip_requested(&tab_id, ok);
             shell
                 .media
@@ -317,6 +359,13 @@ pub fn reply(shell: &mut Shell, reply: Reply, cx: &mut App) {
         Reply::Cast { name, json } => {
             let payload: Value = serde_json::from_str(&json).unwrap_or_default();
             cast_event(shell, &name, payload);
+        }
+        Reply::CastWatched { profile, ok } => {
+            shell
+                .media
+                .state
+                .casts
+                .watch_answered(&profile, ok, shell.store.now());
         }
         Reply::ShareEnded { tab_id } => {
             shell.media.ending.remove(&tab_id);
@@ -438,10 +487,22 @@ pub fn follow(shell: &mut Shell) {
     }
     follow_auto_pip(shell);
     for profile in shell.media.state.casts.profiles_to_watch(&shell.store) {
-        shell.media.record(json!({ "watchCastRoutes": profile }));
-        if !test_mode() {
-            engine::cast_watch_routes(&profile);
+        let parent = profile
+            .strip_prefix("incognito:")
+            .and_then(|id| shell.chrome(id));
+        if profile.starts_with("incognito:") && parent.is_none() && !test_mode() {
+            shell.media.state.casts.defer_watch(&profile);
+            continue;
         }
+        if !test_mode() {
+            let queue = shell.queue();
+            let owner = profile.clone();
+            engine::watch_cast_routes(parent, &profile, move |ok| {
+                let _ =
+                    queue.unbounded_send(Inbound::Media(Reply::CastWatched { profile: owner, ok }));
+            });
+        }
+        shell.media.record(json!({ "watchCastRoutes": profile }));
     }
 }
 
@@ -607,19 +668,20 @@ pub fn toggle_pip(shell: &mut Shell, tab_id: &str) {
         .media
         .record(json!({ "tab": tab_id, "pip": format!("{toggle:?}") }));
     if toggle == PipToggle::Request && !test_mode() {
-        if !shell.media.pip_checks.insert(tab_id.to_owned()) {
-            return;
-        }
-        let Some(live) = shell.live(tab_id) else {
-            shell.media.pip_checks.remove(tab_id);
+        let Some(document) = shell.live(tab_id).map(|live| live.document_stamp()) else {
             return;
         };
-        let (queue, tab, url) = (
-            shell.queue(),
-            tab_id.to_owned(),
-            shell.store.tabs[tab_id].url.clone(),
-        );
+        if shell.media.pip_checks.get(tab_id) == Some(&document)
+            || shell.media.pip_requests.get(tab_id) == Some(&document)
+        {
+            return;
+        }
+        shell.media.pip_checks.insert(tab_id.to_owned(), document);
+        let (queue, tab) = (shell.queue(), tab_id.to_owned());
         let script = "post(\"result\", JSON.stringify(window.documentPictureInPicture?.window ? 'document' : document.pictureInPictureElement ? 'video' : null))";
+        let Some(live) = shell.live(tab_id) else {
+            return;
+        };
         let page = live.page();
         page.evaluate(script, move |answer| {
             let kind = answer
@@ -632,7 +694,7 @@ pub fn toggle_pip(shell: &mut Shell, tab_id: &str) {
                 });
             let _ = queue.unbounded_send(Inbound::Media(Reply::PipChecked {
                 tab_id: tab,
-                url,
+                document,
                 kind,
             }));
         });
@@ -658,11 +720,19 @@ fn apply_pip_toggle(shell: &mut Shell, tab_id: &str, toggle: PipToggle) {
             };
             let queue = shell.queue();
             let tab = tab_id.to_owned();
+            let document = live.document_stamp();
             engine::request_pip(live.page(), move |ok| {
-                let _ = queue.unbounded_send(Inbound::Media(Reply::Pip { tab_id: tab, ok }));
+                let _ = queue.unbounded_send(Inbound::Media(Reply::Pip {
+                    tab_id: tab,
+                    document,
+                    ok,
+                }));
             });
+            shell.media.pip_requests.insert(tab_id.to_owned(), document);
         }
         PipToggle::ExitVideo | PipToggle::CloseDocument => {
+            shell.media.pip_checks.remove(tab_id);
+            shell.media.pip_requests.remove(tab_id);
             if test {
                 shell
                     .media
@@ -822,10 +892,11 @@ fn close_cast(shell: &mut Shell, tab_id: &str) {
 }
 
 /// Stop Casting to a device, from the toolbar's menu.
-fn stop_route(shell: &mut Shell, route: &str) {
+fn stop_route(shell: &mut Shell, window: &str, route: &str) {
     shell.media.record(json!({ "terminateCastRoute": route }));
     if !test_mode() {
-        engine::terminate_cast_route(route);
+        let profile = bay_runtime::media::cast::cast_profile(&shell.store, window);
+        engine::stop_cast_route(shell.chrome(window), &profile, route);
     }
 }
 

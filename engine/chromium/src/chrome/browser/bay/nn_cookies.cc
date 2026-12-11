@@ -225,8 +225,7 @@ void Written(base::WeakPtr<Profile> profile,
 void WriteImported(base::WeakPtr<Profile> profile,
                    std::vector<Imported> cookies,
                    Counts counts,
-                   Reply reply,
-                   const std::vector<bool>& /*deleted*/) {
+                   Reply reply) {
   if (!profile) {
     return reply.Error("profile closed");
   }
@@ -264,6 +263,56 @@ void WriteImported(base::WeakPtr<Profile> profile,
   }
 }
 
+// A false deletion reply also means the cookie was already absent. Verify
+// the affected scopes rather than treating that benign race as a failure.
+void CheckReplacement(base::WeakPtr<Profile> profile,
+                      std::vector<Imported> cookies,
+                      Counts counts,
+                      Reply reply,
+                      const std::vector<net::CanonicalCookie>& present) {
+  if (!profile) {
+    return reply.Error("profile closed");
+  }
+  for (const net::CanonicalCookie& cookie : present) {
+    for (const Imported& imported : cookies) {
+      if (cookie.Domain() == imported.cookie->Domain() &&
+          cookie.PartitionKey() == imported.cookie->PartitionKey()) {
+        return reply.Send(base::DictValue()
+                              .Set("error",
+                                   "The browser could not replace the site's cookies")
+                              .Set("imported", counts.imported)
+                              .Set("rejected", counts.rejected)
+                              .Set("replaced", counts.replaced));
+      }
+    }
+  }
+  WriteImported(profile, std::move(cookies), counts, std::move(reply));
+}
+
+void Deleted(base::WeakPtr<Profile> profile,
+             std::vector<Imported> cookies,
+             Counts counts,
+             Reply reply,
+             const std::vector<bool>& deleted) {
+  bool check = false;
+  for (bool success : deleted) {
+    if (success) {
+      ++counts.replaced;
+    } else {
+      check = true;
+    }
+  }
+  if (!profile) {
+    return reply.Error("profile closed");
+  }
+  if (check) {
+    return CookieManagerOf(profile.get())->GetAllCookies(
+        base::BindOnce(&CheckReplacement, profile, std::move(cookies), counts,
+                       std::move(reply)));
+  }
+  WriteImported(profile, std::move(cookies), counts, std::move(reply));
+}
+
 // The import replaces each site's cookies (by domain and partition) with the
 // source's: a sign-in is several cookies, and keeping the profile's where the
 // source has its own mixed two sessions, which sites (Google) read as signed
@@ -296,10 +345,9 @@ void Replace(base::WeakPtr<Profile> profile,
       }
     }
   }
-  counts.replaced = static_cast<int>(old.size());
   base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
-      old.size(), base::BindOnce(&WriteImported, profile, std::move(cookies),
-                                 counts, std::move(reply)));
+      old.size(), base::BindOnce(&Deleted, profile, std::move(cookies),
+                                counts, std::move(reply)));
   network::mojom::CookieManager* manager = CookieManagerOf(profile.get());
   for (const net::CanonicalCookie* cookie : old) {
     manager->DeleteCanonicalCookie(*cookie, barrier);

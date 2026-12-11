@@ -17,11 +17,14 @@
 //   {id, url, suggestedFilename, filename, path, referrer, tabUrl, state:
 //    "downloading"|"finished"|"failed"|"cancelled", paused, received, total
 //    (-1 when unknown), speed (bytes/s), mimeType, dangerous, error (Chrome's
-//    interrupt reason, e.g. "NETWORK_FAILED", or null), offTheRecord, startTime
-//    (ms since the epoch)}
+//    interrupt reason, e.g. "NETWORK_FAILED", or null), offTheRecord, sourceTabId,
+//    startTime (ms since the epoch)}
 // id is Chrome's GUID for the download: unique across profiles and stable
 // across launches. offTheRecord marks a private window's download (its event
 // still names the original profile). suggestedFilename is what the server sent;
+// sourceTabId identifies the originating Chrome tab while it exists; hosts retain
+// private ownership per download GUID after that tab closes. An unresolved private
+// download must never be attributed to the original regular profile.
 // when it differs from filename the person chose the saved name. referrer and
 // tabUrl name the page that started the download (blank for a private one), so
 // the app can offer a readable file name from the page's title.

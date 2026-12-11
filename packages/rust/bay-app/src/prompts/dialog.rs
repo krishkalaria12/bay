@@ -86,9 +86,22 @@ pub fn when_confirmed_in<T: 'static>(
 
 /// A prompt for a line of text, as `confirm`: `done` gets it trimmed (maybe empty), and doesn't run when cancelled.
 pub fn prompt(options: PromptOptions, cx: &mut App, done: impl FnOnce(String, &mut App) + 'static) {
+    prompt_result(options, cx, move |answer, cx| {
+        if let Some(text) = answer {
+            done(text, cx);
+        }
+    });
+}
+
+/// A prompt result, including cancellation, for actions that own pending work.
+pub fn prompt_result(
+    options: PromptOptions,
+    cx: &mut App,
+    done: impl FnOnce(Option<String>, &mut App) + 'static,
+) {
     ask(DialogKind::Prompt(options), cx, move |answer, cx| {
-        if let DialogAnswer::Prompt(Some(text)) = answer {
-            done(text.trim().to_owned(), cx);
+        if let DialogAnswer::Prompt(text) = answer {
+            done(text.map(|text| text.trim().to_owned()), cx);
         }
     });
 }

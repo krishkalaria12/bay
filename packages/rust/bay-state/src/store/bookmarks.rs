@@ -466,6 +466,14 @@ impl Browser {
     }
 
     pub fn move_bookmark(&mut self, id: &str, parent_id: &str, index: Option<usize>) {
+        if !self
+            .bookmarks
+            .nodes
+            .get(parent_id)
+            .is_some_and(BookmarkNode::is_folder)
+        {
+            return;
+        }
         let Some(node) = self.bookmarks.nodes.get(id).cloned() else {
             return;
         };

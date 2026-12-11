@@ -45,11 +45,18 @@ impl Agents {
 }
 
 /// An engine profile id ("" the default) as the directory name the engine keeps a grant under.
-pub fn profile_dir(profile: &str) -> &str {
+pub fn profile_dir(profile: &str) -> String {
     if profile.is_empty() {
-        "Default"
+        "Default".to_owned()
     } else {
-        profile
+        #[cfg(target_os = "macos")]
+        {
+            format!("Profile {profile}")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            profile.to_owned()
+        }
     }
 }
 
@@ -68,10 +75,7 @@ pub fn agent_spaces(b: &Browser, agent: &Agent, ids: &[String]) -> Option<Vec<St
     Some(
         ids.iter()
             .filter(|id| !is_incognito_space(id))
-            .filter(|id| {
-                dirs.iter()
-                    .any(|dir| dir == profile_dir(&b.engine_profile(id)))
-            })
+            .filter(|id| dirs.contains(&profile_dir(&b.engine_profile(id))))
             .cloned()
             .collect(),
     )

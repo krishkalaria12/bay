@@ -227,7 +227,7 @@ fn an_agents_spaces_come_from_the_profile_directories_its_grant_names() {
     let mut b = browser();
     let work = two_spaces(&mut b);
     let ids = ["default", &work, "incognito:1"].map(str::to_owned);
-    let dir = agents::profile_dir(&b.engine_profile(&work)).to_owned();
+    let dir = agents::profile_dir(&b.engine_profile(&work));
     assert_eq!(agents::agent_spaces(&b, &agent(None), &ids), None);
     assert_eq!(
         agents::agent_spaces(&b, &agent(Some(&[&dir])), &ids),
@@ -248,6 +248,18 @@ fn an_agents_spaces_come_from_the_profile_directories_its_grant_names() {
     );
     assert_eq!(agents::space_profiles(&b, None), None);
     assert_eq!(agents::profile_dir(""), "Default");
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(agents::profile_dir("work-id"), "Profile work-id");
+        assert_eq!(agents::profile_dir("Default"), "Profile Default");
+        assert_eq!(
+            agents::agent_spaces(&b, &agent(Some(&[&b.engine_profile(&work)])), &ids),
+            Some(Vec::new()),
+            "raw ids are not macOS profile-directory grants"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(agents::profile_dir("work-id"), "work-id");
 
     assert_eq!(
         agents::reach(&b, &agent(None)),

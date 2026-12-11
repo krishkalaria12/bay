@@ -159,10 +159,12 @@ fn exported_files_read_as_before() {
     for name in ["chrome-passwords", "bitwarden", "firefox-passwords"] {
         let text =
             std::fs::read_to_string(fixtures().join("csv").join(format!("{name}.csv"))).unwrap();
-        same(
-            &format!("csv-{name}"),
-            &bay_import::parse_passwords_csv(&text).unwrap(),
-        );
+        let mut expected = golden(&format!("csv-{name}"));
+        // The shared historical fixture predates explicit authentication metadata.
+        if name == "firefox-passwords" {
+            expected[1]["httpAuth"] = Value::Bool(true);
+        }
+        assert_eq!(bay_import::parse_passwords_csv(&text).unwrap(), expected);
     }
     let html = std::fs::read_to_string(fixtures().join("html/chrome-bookmarks.html")).unwrap();
     same(

@@ -1,19 +1,60 @@
 //! Downloads (components/downloads/DownloadRow.tsx, pages/DownloadsPage.tsx): the engine's reports as the store's
 //! downloads, and what a row says about one.
 
-use bay_state::model::Download;
+use bay_state::{Browser, model::Download, store::is_incognito_space};
 use serde_json::Value;
 
 use crate::history_page::matches_query;
 
 /// A download as nn_downloads_list or downloads.changed reports it, of `profile` (NNCoreServices adds the profile).
 pub fn parse_download(value: &Value, profile: &str) -> Option<Download> {
+    if value.get("offTheRecord").and_then(Value::as_bool) == Some(true)
+        && !is_incognito_space(profile)
+    {
+        return None;
+    }
     let mut d: Download = serde_json::from_value(value.clone()).ok()?;
     if d.id.is_empty() {
         return None;
     }
     d.profile = Some(profile.to_owned());
     Some(d)
+}
+
+/// Chromium reports OTR downloads through their original profile. Keep UI ownership private,
+/// while retaining the original manager for pause/resume/cancel calls.
+pub fn parse_engine_download(
+    value: &Value,
+    profile: &str,
+    b: &Browser,
+    pages: &crate::Pages,
+) -> Option<Download> {
+    let owner = if value.get("offTheRecord").and_then(Value::as_bool) == Some(true) {
+        let id = value.get("id").and_then(Value::as_str)?;
+        b.downloads
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.profile.as_deref())
+            .filter(|owner| is_incognito_space(owner))
+            .map(str::to_owned)
+            .or_else(|| {
+                let source = value
+                    .get("sourceTabId")
+                    .and_then(Value::as_i64)
+                    .filter(|id| *id > 0)?;
+                let tab = b.tabs.values().find(|tab| {
+                    is_incognito_space(&tab.space_id) && pages.facts(&tab.id).chrome_tab == source
+                })?;
+                Some(b.engine_profile(&tab.space_id))
+            })?
+    } else {
+        profile.to_owned()
+    };
+    let mut download = parse_download(value, &owner)?;
+    download
+        .extra
+        .insert("engineProfile".into(), Value::String(profile.to_owned()));
+    Some(download)
 }
 
 /// "1.5 MB" (formatBytes): decimal units, one decimal place under ten.

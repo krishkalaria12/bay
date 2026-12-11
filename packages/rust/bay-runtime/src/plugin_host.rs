@@ -27,10 +27,13 @@ pub struct Saved {
 }
 
 impl Saved {
-    /// The document, or an empty one when it isn't there or isn't one.
-    pub fn read(text: Option<&str>) -> Self {
-        text.and_then(|t| serde_json::from_str(t).ok())
-            .unwrap_or_default()
+    /// The document, or a new one when it isn't there. Invalid state must not be replaced with an empty document.
+    pub fn read(text: Option<&str>) -> Result<Self, serde_json::Error> {
+        let Some(text) = text else {
+            return Ok(Self::default());
+        };
+        let fields: Map<String, Value> = serde_json::from_str(text)?;
+        serde_json::from_value(Value::Object(fields))
     }
 
     /// Everything of a plugin, gone.
@@ -57,6 +60,11 @@ impl Saved {
             keys.sort();
         }
     }
+}
+
+/// Native events belong to the sandbox generation that emitted them, including while waiting in the app's queue.
+pub fn current_event(payload: &Value, generation: u64) -> bool {
+    payload.get("generation").and_then(Value::as_u64) == Some(generation)
 }
 
 /// Where a plugin is.
@@ -228,7 +236,8 @@ mod tests {
 
     #[test]
     fn plugins_json_keeps_which_secrets_are_set_and_forgets_a_plugin() {
-        let mut saved = Saved::read(Some(r#"{"enabled":{"a":true},"storage":{"a":{"k":1}}}"#));
+        let mut saved =
+            Saved::read(Some(r#"{"enabled":{"a":true},"storage":{"a":{"k":1}}}"#)).unwrap();
         assert_eq!(saved.enabled.get("a"), Some(&true));
         saved.mark_secret("a", "token", true);
         saved.mark_secret("a", "api", true);
@@ -237,7 +246,29 @@ mod tests {
         assert!(!saved.secret_set("a", "token") && saved.secret_set("a", "api"));
         saved.forget("a");
         assert_eq!(saved, Saved::default());
-        assert_eq!(Saved::read(Some("[1]")), Saved::default());
+        assert!(Saved::read(Some("[1]")).is_err());
+    }
+
+    #[test]
+    fn missing_state_is_new_but_invalid_existing_state_is_not() {
+        assert_eq!(Saved::read(None).unwrap(), Saved::default());
+        for text in ["", "{", "null", "[]", r#"{"enabled":{"a":"yes"}}"#] {
+            assert!(Saved::read(Some(text)).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn queued_messages_and_exits_cannot_reach_a_replacement_sandbox() {
+        for event in [
+            json!({"id":"demo", "generation":1, "message":r#"{"t":"ready"}"#}),
+            json!({"id":"demo", "generation":1, "message":r#"{"t":"done","n":1,"ok":true}"#}),
+            json!({"id":"demo", "generation":1, "reason":"stopped"}),
+        ] {
+            assert!(current_event(&event, 1));
+            assert!(!current_event(&event, 2));
+        }
+        assert!(!current_event(&json!({"id":"demo"}), 2));
+        assert!(!current_event(&json!({"id":"demo", "generation":"2"}), 2));
     }
 
     #[test]

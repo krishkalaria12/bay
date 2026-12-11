@@ -116,6 +116,15 @@ fn text_content(value: String) -> Vec<Value> {
     vec![json!({"type": "text", "text": value})]
 }
 
+fn redact_result(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = crate::redact::redact(text),
+        Value::Array(values) => values.iter_mut().for_each(redact_result),
+        Value::Object(values) => values.values_mut().for_each(redact_result),
+        _ => {}
+    }
+}
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What the tools do with a tab.
@@ -463,7 +472,9 @@ where
     let id = id.cloned()?;
     let method = method.expect("checked above");
     let params = object.get("params").and_then(Value::as_object);
-    let reply = |result: Value| {
+    let reply = |mut result: Value| {
+        // Redact values before serialization so masking never damages JSON-RPC framing or escaping.
+        redact_result(&mut result);
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -507,7 +518,7 @@ where
         other => Some(json!({
             "jsonrpc": "2.0",
             "id": id,
-            "error": { "code": -32601, "message": format!("no method {other}") }
+            "error": { "code": -32601, "message": crate::redact::redact(&format!("no method {other}")) }
         })),
     }
 }
@@ -649,12 +660,15 @@ pub fn with_json_entry(
         serde_json::from_str(existing).map_err(|error| error.to_string())?
     };
 
-    let mut config = parsed.as_object().cloned().unwrap_or_default();
-    let mut servers = config
-        .get(key)
-        .and_then(Value::as_object)
+    let mut config = parsed
+        .as_object()
         .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| "The MCP config must be a JSON object".to_owned())?;
+    let mut servers = match config.get(key) {
+        None => Map::new(),
+        Some(Value::Object(servers)) => servers.clone(),
+        Some(_) => return Err(format!("{key} must be a JSON object")),
+    };
 
     servers.insert("bay".to_owned(), Value::Object(entry_value));
     config.insert(key.to_owned(), Value::Object(servers));
@@ -665,35 +679,34 @@ pub fn with_json_entry(
     Ok(format!("{formatted}\n"))
 }
 
-/// Codex's TOML with a `[mcp_servers.bay]` table, replacing Bay's old one and leaving every other line alone.
-pub fn with_toml_entry(existing: &str, agent: McpAgent) -> String {
-    let mut kept = Vec::new();
-    let mut in_bay = false;
+/// Replaces Codex's Bay server without interpreting TOML headers as ordinary lines.
+pub fn with_toml_entry(existing: &str, agent: McpAgent) -> Result<String, String> {
+    use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-    for line in existing.split('\n') {
-        let trimmed = line.trim();
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() >= 2 {
-            let header = &trimmed[1..trimmed.len() - 1];
-            in_bay = header == "mcp_servers.bay" || header.starts_with("mcp_servers.bay.");
-        }
-
-        if !in_bay {
-            kept.push(line);
-        }
-    }
-
-    let body = kept.join("\n").trim_end_matches('\n').to_owned();
-    let args = json!(["mcp", "serve", "--agent", agent.as_str()])
-        .to_string()
-        .replace(',', ", ");
-    let prefix = if body.is_empty() {
-        String::new()
-    } else {
-        format!("{body}\n\n")
-    };
-
-    format!("{prefix}[mcp_servers.bay]\ncommand = \"bay\"\nargs = {args}\n")
+    let mut config = existing
+        .parse::<DocumentMut>()
+        .map_err(|error| error.to_string())?;
+    let servers = config
+        .entry("mcp_servers")
+        .or_insert_with(|| {
+            let mut table = Table::new();
+            table.set_implicit(true);
+            Item::Table(table)
+        })
+        .as_table_like_mut()
+        .ok_or_else(|| "mcp_servers must be a TOML table".to_owned())?;
+    let mut bay = Table::new();
+    bay.insert("command", value("bay"));
+    let args: Array = ["mcp", "serve", "--agent", agent.as_str()]
+        .into_iter()
+        .collect();
+    bay.insert("args", value(args));
+    servers.insert("bay", Item::Table(bay));
+    let updated = config.to_string();
+    updated
+        .parse::<DocumentMut>()
+        .map_err(|error| error.to_string())?;
+    Ok(updated)
 }
 
 /// Adds Bay to an agent's MCP servers; returns the file's path.
@@ -714,7 +727,7 @@ pub fn install_mcp(agent: McpAgent, home: Option<&Path>) -> Result<PathBuf, Stri
     };
 
     let next = match agent {
-        McpAgent::Codex => with_toml_entry(&existing, agent),
+        McpAgent::Codex => with_toml_entry(&existing, agent)?,
         McpAgent::Vscode => {
             let mut value = entry(agent);
             value.insert("type".to_owned(), json!("stdio"));
@@ -1010,6 +1023,93 @@ mod tests {
     }
 
     #[test]
+    fn codex_install_replaces_commented_quoted_and_inline_bay_tables() {
+        for old in [
+            "# keep this comment\nmodel = 'fixture'\n[mcp_servers.bay] # previous server\ncommand = 'old'\n[mcp_servers.other]\ncommand = 'keep'\n",
+            "# keep this comment\nmodel = 'fixture'\n[mcp_servers.\"bay\"]\ncommand = 'old'\n[mcp_servers.other]\ncommand = 'keep'\n",
+            "# keep this comment\nmodel = 'fixture'\nmcp_servers = { bay = { command = 'old' }, other = { command = 'keep' } }\n",
+        ] {
+            let updated = with_toml_entry(old, McpAgent::Codex).unwrap();
+            let doc = updated.parse::<toml_edit::DocumentMut>().unwrap();
+            assert_eq!(doc["mcp_servers"]["bay"]["command"].as_str(), Some("bay"));
+            assert_eq!(
+                doc["mcp_servers"]["other"]["command"].as_str(),
+                Some("keep")
+            );
+            assert_eq!(doc["model"].as_str(), Some("fixture"));
+            assert!(updated.contains("# keep this comment"));
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_results_and_errors_redact_registered_tokens_without_breaking_json() {
+        const SECRET: &str = "fixture-mcp-control-token-6d2e";
+        crate::redact::add_secret(SECRET);
+        let request = json!({"jsonrpc":"2.0", "id":"fixture-id", "method":"tools/call", "params":{"name":"list_tabs"}}).to_string();
+        let browser: Arc<dyn McpBrowser> = Arc::new(FakeBrowser {
+            a: FakeTab::new(
+                "A",
+                SECRET,
+                &format!("https://a.example/?token={SECRET}&keep=yes"),
+            ),
+            b: FakeTab::new("B", "Second", "https://b.example/"),
+        });
+        let success = handle_message(&request, || async { Ok(browser) }, "fixture")
+            .await
+            .unwrap();
+        let failure = handle_message(
+            &request,
+            || async {
+                Err::<Arc<dyn McpBrowser>, _>(format!(
+                    "couldn't open \"https://example.test/?token={SECRET}\"\n{SECRET}"
+                ))
+            },
+            "fixture",
+        )
+        .await
+        .unwrap();
+        for reply in [success, failure] {
+            let encoded = reply.to_string();
+            assert!(!encoded.contains(SECRET));
+            assert!(encoded.contains("***"));
+            assert_eq!(
+                serde_json::from_str::<Value>(&encoded).unwrap()["id"],
+                "fixture-id"
+            );
+        }
+    }
+
+    #[test]
+    fn codex_install_preserves_an_invalid_or_incompatible_config() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".codex");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("config.toml");
+        for old in ["[mcp_servers.bay\ncommand = 'old'\n", "mcp_servers = 3\n"] {
+            std::fs::write(&path, old).unwrap();
+            assert!(install_mcp(McpAgent::Codex, Some(home.path())).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        }
+    }
+
+    #[test]
+    fn json_install_preserves_an_invalid_config_shape() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".cursor");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("mcp.json");
+        for old in [
+            "[]",
+            "null",
+            r#"{"mcpServers": ["existing"], "keep": true}"#,
+        ] {
+            std::fs::write(&path, old).unwrap();
+            assert!(install_mcp(McpAgent::Cursor, Some(home.path())).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        }
+    }
+
+    #[test]
     fn installing_updates_json_and_toml_preserving_other_entries() {
         let before = json!({
             "theme": "dark",
@@ -1030,12 +1130,19 @@ mod tests {
         );
 
         let toml_before = "model = \"o3\"\n\n[mcp_servers.bay]\ncommand = \"old\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let edited = with_toml_entry(toml_before, McpAgent::Codex).unwrap();
+        let edited = edited.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(edited["model"].as_str(), Some("o3"));
         assert_eq!(
-            with_toml_entry(toml_before, McpAgent::Codex),
-            "model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n[mcp_servers.bay]\ncommand = \"bay\"\nargs = [\"mcp\", \"serve\", \"--agent\", \"codex\"]\n"
+            edited["mcp_servers"]["other"]["command"].as_str(),
+            Some("x")
         );
         assert_eq!(
-            with_toml_entry("", McpAgent::Codex),
+            edited["mcp_servers"]["bay"]["command"].as_str(),
+            Some("bay")
+        );
+        assert_eq!(
+            with_toml_entry("", McpAgent::Codex).unwrap(),
             "[mcp_servers.bay]\ncommand = \"bay\"\nargs = [\"mcp\", \"serve\", \"--agent\", \"codex\"]\n"
         );
 

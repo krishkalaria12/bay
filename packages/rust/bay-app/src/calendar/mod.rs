@@ -292,7 +292,7 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             if !groups.is_empty() {
                 let out = meeting_groups::sweep(b, &mut groups, now);
                 if out.groups {
-                    write_groups(doc.as_deref(), &groups);
+                    write_groups(b, doc.as_deref(), &groups);
                 }
                 changed |= out.store;
             }
@@ -304,8 +304,9 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
     changed
 }
 
-fn write_groups(doc: Option<&str>, groups: &MeetingGroups) {
-    write_live(&live_doc::with_meeting_groups(doc, groups));
+fn write_groups(b: &Browser, doc: Option<&str>, groups: &MeetingGroups) {
+    let groups = meeting_groups::regular_groups(b, groups);
+    write_live(&live_doc::with_meeting_groups(doc, &groups));
 }
 
 /// Whether the tab group is a call's.
@@ -329,7 +330,7 @@ pub fn follow(b: &mut Browser, cx: &mut App) {
         meeting_groups::follow(b, &mut groups, &mut cal.seen, &cal.events, prompted)
     });
     if out.groups {
-        write_groups(doc.as_deref(), &groups);
+        write_groups(b, doc.as_deref(), &groups);
     }
     if out.offer_alerts.is_some() {
         offer_alerts(cx);
@@ -414,21 +415,33 @@ pub fn join(
     let Some((url, _)) = meetings::join_link(event) else {
         return;
     };
-    let event2 = event.clone();
-    update_store(shell, cx, move |b| {
-        let Some(window) = window.or_else(|| front_window(b)) else {
-            return;
-        };
-        join_in(b, &window, &event2, &url, open_all);
+    let mut joined = false;
+    update_store(shell, cx, |b| {
+        let window = window
+            .filter(|id| is_main(b, id))
+            .or_else(|| front_window(b))
+            .unwrap_or_else(|| b.create_window(CreateWindow::default()));
+        joined = join_in(b, &window, event, &url, open_all);
     });
-    dismiss(event, cx);
+    if joined {
+        dismiss(event, cx);
+    }
 }
 
-fn join_in(b: &mut Browser, window: &str, event: &CalendarEvent, url: &str, open_all: bool) {
+fn join_in(
+    b: &mut Browser,
+    window: &str,
+    event: &CalendarEvent,
+    url: &str,
+    open_all: bool,
+) -> bool {
     let doc = live_text();
     let mut groups = live_doc::meeting_groups(doc.as_deref());
-    meeting_groups::join_meeting(b, &mut groups, window, event, url, open_all);
-    write_groups(doc.as_deref(), &groups);
+    if meeting_groups::join_meeting(b, &mut groups, window, event, url, open_all).is_none() {
+        return false;
+    }
+    write_groups(b, doc.as_deref(), &groups);
+    true
 }
 
 /// The meeting ⌃⌘J would join now (meetingToJoin).
@@ -455,7 +468,9 @@ pub fn join_now_in(b: &mut Browser, window: Option<String>, cx: &mut App) -> boo
     let window = window
         .filter(|id| is_main(b, id))
         .unwrap_or_else(|| b.create_window(CreateWindow::default()));
-    join_in(b, &window, &event, &url, false);
+    if !join_in(b, &window, &event, &url, false) {
+        return false;
+    }
     dismiss(&event, cx);
     true
 }

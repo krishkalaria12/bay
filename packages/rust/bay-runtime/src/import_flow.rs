@@ -377,20 +377,40 @@ pub fn kinds_without_unlock(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The profiles an import covers: those chosen, and an Arc profile with a chosen space.
+/// Arc's advertised spaces determine its profiles; browsers without spaces use profile selections.
 pub fn selected_profiles<'a>(
     source: &'a BrowserSource,
     profiles: &[String],
     spaces: &[String],
 ) -> Vec<&'a BrowserProfile> {
+    let by_space = source.is_arc()
+        && source
+            .profiles
+            .iter()
+            .any(|p| p.spaces.as_ref().is_some_and(|s| !s.is_empty()));
     source
         .profiles
         .iter()
         .filter(|p| {
-            profiles.contains(&p.id)
-                || (source.is_arc() && p.spaces.iter().flatten().any(|s| spaces.contains(&s.id)))
+            if by_space {
+                p.spaces.iter().flatten().any(|s| spaces.contains(&s.id))
+            } else {
+                profiles.contains(&p.id)
+            }
         })
         .collect()
+}
+
+/// Replacing an existing space requires confirmation; Cancel and Esc import into a new one.
+pub fn space_clash_prompt() -> crate::prompts::dialog::ConfirmOptions {
+    let mut options = crate::prompts::dialog::ConfirmOptions::new(
+        "Replace this Space?",
+        "If you replace a Space, your passwords, cookies, and payment info will be replaced, while your bookmarks and history will be combined. Import as a new Space to avoid data loss.",
+        "Replace this Space",
+    )
+    .destructive();
+    options.cancel_title = Some("Import as new Space".into());
+    options
 }
 
 /// The done step's lines for what failed (DoneStep).
@@ -922,6 +942,66 @@ mod tests {
                 .map(|p| p.id.as_str())
                 .collect::<Vec<_>>(),
             ["Default"]
+        );
+    }
+
+    #[test]
+    fn arc_deselected_spaces_do_not_import_the_default_profile() {
+        let mut arc = chrome();
+        arc.family = "arc".into();
+        for (p, id) in arc.profiles.iter_mut().zip(["personal", "work"]) {
+            p.spaces = Some(vec![SpaceSummary {
+                id: id.into(),
+                ..Default::default()
+            }]);
+        }
+        let defaults = default_profiles(&arc);
+        assert_eq!(defaults, ["Default"]);
+        assert_eq!(
+            selected_profiles(&arc, &defaults, &["work".into()])
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            ["Profile 1"]
+        );
+        assert!(selected_profiles(&arc, &defaults, &[]).is_empty());
+
+        for p in &mut arc.profiles {
+            p.spaces = Some(Vec::new());
+        }
+        assert_eq!(
+            selected_profiles(&arc, &defaults, &[])
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            ["Default"]
+        );
+    }
+
+    #[test]
+    fn dismissing_a_space_clash_does_not_confirm_replacement() {
+        use crate::prompts::dialog::{DialogAnswer, DialogKind, DialogRequest};
+
+        let request = DialogRequest {
+            id: 1,
+            window_id: "import".into(),
+            kind: DialogKind::Confirm(space_clash_prompt()),
+        };
+        assert_eq!(request.confirm_title(), "Replace this Space");
+        assert_eq!(request.cancel_title(), "Import as new Space");
+        assert_eq!(
+            request.cancelled(),
+            DialogAnswer::Confirm {
+                confirmed: false,
+                suppressed: false
+            }
+        );
+        assert_eq!(
+            request.accepted("", false),
+            DialogAnswer::Confirm {
+                confirmed: true,
+                suppressed: false
+            }
         );
     }
 

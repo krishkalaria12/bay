@@ -814,18 +814,14 @@ pub(super) fn attach_page(
         let recover = page.has_mount_recovery();
         page.attach(&adapter.chrome, id, move |result| {
             if let Some(adapter) = weak.upgrade() {
-                match result {
-                    Ok(()) => {
-                        if let Some(h) = adapter.handle() {
-                            h.resource_ready();
-                        }
+                if let Err(e) = result {
+                    adapter.operation_failed(anyhow::anyhow!(e));
+                    if !recover {
+                        adapter.detach();
                     }
-                    Err(e) => {
-                        adapter.operation_failed(anyhow::anyhow!(e));
-                        if !recover {
-                            adapter.detach();
-                        }
-                    }
+                }
+                if let Some(h) = adapter.handle() {
+                    h.resource_ready();
                 }
             }
         });

@@ -105,12 +105,14 @@ impl SidePanels {
         let Some(extension_id) = self.wanted.get(window_id).cloned() else {
             return false;
         };
-        // A tab whose page isn't there yet keeps the panel as it is.
+        // A page still loading can keep its panel only within the same authorized profiles.
         if context.browser_id == 0
-            && self
-                .shown
-                .get(window_id)
-                .is_some_and(|p| p.extension_id == extension_id)
+            && context.shown.is_some()
+            && self.shown.get(window_id).is_some_and(|p| {
+                p.extension_id == extension_id
+                    && p.profile == context.profile
+                    && p.page_profile == context.page_profile
+            })
         {
             return false;
         }

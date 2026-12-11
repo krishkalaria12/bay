@@ -98,6 +98,7 @@ class TabObserver final : public content::WebContentsObserver,
   base::ScopedObservation<zoom::ZoomController, zoom::ZoomObserver>
       zoom_observation_{this};
   bool initial_state_sent_ = false;
+  int document_epoch_ = 0;
   bool crashed_ = false;
   bool discarded_ = false;
   double pinch_scale_ = 1;

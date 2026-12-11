@@ -187,6 +187,29 @@ fn malformed_service_envelopes_never_succeed() {
     }
 }
 #[test]
+fn queued_page_events_never_retarget_a_replacement_view_with_the_same_key() {
+    setup();
+    let original =
+        shell::PageView::new(7, false, "", Some("about:blank"), None, "tab", false).unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let heard = events.clone();
+    shell::on_page_event(move |token, name, _| heard.borrow_mut().push((token, name.to_owned())));
+    shell::emit_page("tab".into(), "onWindowClose".into(), "{}".into());
+    shell::emit_page("tab".into(), "onDiscarded".into(), "{}".into());
+    let replacement =
+        shell::PageView::new(8, false, "", Some("about:blank"), None, "tab", false).unwrap();
+    drop(original);
+    drain(true);
+    assert!(events.borrow().is_empty());
+    assert!(!replacement.is_discarded());
+    shell::emit_page("tab".into(), "onReady".into(), "{}".into());
+    drain(true);
+    assert_eq!(*events.borrow(), [(8, "ready".into())]);
+    drop(replacement);
+    uninstall();
+}
+
+#[test]
 fn page_facts_use_shared_event_names_and_ignore_a_released_page() {
     setup();
     let page =

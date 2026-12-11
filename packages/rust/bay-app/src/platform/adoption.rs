@@ -216,9 +216,9 @@ impl PendingOffers {
             .map(|t| t.id.clone())
             .collect();
         let tokens: Vec<_> = tabs.iter().filter_map(|tab| self.reject(b, tab)).collect();
-        if !tokens.is_empty() || !b.windows.contains_key(window) {
-            windows.closed(b, window, false);
-        }
+        // Every failed opening must leave the planner and store settled, including
+        // ordinary windows without offers. Closing keeps regular tabs unloaded.
+        windows.closed(b, window, false);
         tokens
     }
 

@@ -193,6 +193,7 @@ class InputView final : public views::Textfield {
             output_drag_op = ui::mojom::DragOperation::kNone;
             return;
           }
+          window->session_->RecordFileDrop(files);
           window->root_->EmitFileDrop(NNCORE_GPUI_FILE_DROP_SUBMIT,
                                       drop_event.location_f(), files);
           output_drag_op = ui::mojom::DragOperation::kCopy;
@@ -1509,10 +1510,19 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
       break;
     }
   }
+  const uint32_t modifiers = ModifiersFromEventFlags(key.flags());
+  const bool native_ime =
+      !page_focused && root_ && root_->HasFocus() &&
+      ImeOwnsKey(root_->HasCompositionText(), key.key_code(), modifiers);
   const auto token =
       keys_.Offer({std::make_unique<ui::KeyEvent>(key), continuation,
-                   key_focus_.epoch()});
-  DispatchKey(key, page_focused, token);
+                   key_focus_.epoch(), native_ime});
+  if (native_ime) {
+    modifiers_ = modifiers;
+    ReplyKey(token, false);
+  } else {
+    DispatchKey(key, page_focused, token);
+  }
   return DiscardEvent(continuation);
 }
 void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
@@ -1599,7 +1609,8 @@ bool HostWindow::ReplyKey(uint64_t token, bool handled) {
     if (next->second && widget_ &&
         key_focus_.CanResume(next->first.focus_epoch, widget_->IsActive())) {
       // The bar takes keys, never their chars: those follow or drop with them.
-      if (menu_bar_ && !next->first.event->is_char() &&
+      if (menu_bar_ && !next->first.native_ime &&
+          !next->first.event->is_char() &&
           menu_bar_->HandleKey(*next->first.event)) {
         keys_.ConsumeFollowers();
         continue;

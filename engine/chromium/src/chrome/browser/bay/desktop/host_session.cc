@@ -78,6 +78,11 @@ std::string Text(const base::ListValue& values, size_t index) {
   return value && value->is_string() ? value->GetString() : "";
 }
 std::optional<std::string> EngineProfilePath(const std::string& id) {
+  if (Profile* loaded = WindowRegistry::Get().LoadedProfile(id)) {
+    if (loaded->IsSystemProfile() || loaded->IsGuestSession())
+      return std::nullopt;
+    return loaded->GetPath().AsUTF8Unsafe();
+  }
   const bool valid =
       id.empty() || (id.size() <= 128 &&
                      id.find_first_not_of(
@@ -504,6 +509,10 @@ void HostSession::SetMenuActionFactory(MenuActionFactory factory) {
 void HostSession::CancelMenu() {
   if (desktop_services_)
     desktop_services_->CancelMenu();
+}
+void HostSession::RecordFileDrop(std::vector<base::FilePath> paths) {
+  if (context_.is_window() && context_.window())
+    desktop_services().RecordFileDrop(std::move(paths));
 }
 void HostSession::PrepareDesktopServices(base::OnceClosure ready) {
   desktop_services().Prepare(std::move(ready));

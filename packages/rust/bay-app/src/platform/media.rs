@@ -6,6 +6,72 @@ pub(crate) use bay_engine::macos::media::*;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use chromium::*;
 
+/// Captures the private route watcher's exact window; regular profiles use the coordinator.
+pub(crate) fn watch_cast_routes(
+    parent: Option<&crate::platform::shell::ChromeWindow>,
+    profile: &str,
+    done: impl FnOnce(bool) + 'static,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = parent;
+        bay_engine::macos::media::cast_watch_routes(profile);
+        done(true);
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        use bay_engine::chromium::services;
+        let args = serde_json::json!([profile]);
+        if profile.starts_with("incognito:") {
+            services::call_parented(
+                parent.cloned(),
+                "BayChromeUI",
+                "watchCastRoutes",
+                &args,
+                move |answer| done(answer.is_ok()),
+            );
+        } else {
+            services::call("BayChromeUI", "watchCastRoutes", &args, move |answer| {
+                done(answer.is_ok())
+            });
+        }
+    }
+}
+
+pub(crate) fn stop_cast_route(
+    parent: Option<&crate::platform::shell::ChromeWindow>,
+    profile: &str,
+    route: &str,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (parent, profile);
+        bay_engine::macos::media::terminate_cast_route(route);
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if profile.starts_with("incognito:") {
+            bay_engine::chromium::services::call_parented(
+                parent.cloned(),
+                "BayChromeUI",
+                "terminateCastRoute",
+                &serde_json::json!([route]),
+                |answer| {
+                    if let Err(error) = answer {
+                        eprintln!("bay: terminateCastRoute failed: {error}");
+                    }
+                },
+            );
+        } else {
+            crate::platform::page_host::send(
+                "BayChromeUI",
+                "terminateCastRoute",
+                serde_json::json!([route]),
+            );
+        }
+    }
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod chromium {
     use bay_engine::chromium::services as host;
@@ -104,12 +170,6 @@ mod chromium {
     }
     pub(crate) fn cast_close(dialog_id: i64) {
         send("BayChromeUI", "closeCastDialog", json!([dialog_id]));
-    }
-    pub(crate) fn cast_watch_routes(profile: &str) {
-        send("BayChromeUI", "watchCastRoutes", json!([profile]));
-    }
-    pub(crate) fn terminate_cast_route(route: &str) {
-        send("BayChromeUI", "terminateCastRoute", json!([route]));
     }
     /// The capturing app's bundle path is a Mac idea; the share bar shows no app icon here.
     pub(crate) fn app_path(_pid: i64) -> Option<String> {

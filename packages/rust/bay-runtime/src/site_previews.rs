@@ -2,7 +2,9 @@
 //! knows shows what's new there on hover. The data comes from the site itself, asked from inside its own signed-in tab
 //! (no tokens): Gmail's unread feed, GitHub's pull requests.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use bay_state::model::Tab;
 use regex::Regex;
@@ -88,6 +90,98 @@ pub enum SitePreview {
     Unloaded,
     /// The page did not answer.
     Unreadable,
+}
+
+/// A live page token and its navigation generation, supplied by the host.
+pub type PreviewDocument = (u64, u64);
+
+struct PreviewEntry {
+    document: PreviewDocument,
+    answer: Option<(Instant, SitePreview)>,
+    pending: bool,
+}
+
+/// Preview answers and requests belong to a document, rather than its reusable tab ID.
+#[derive(Default)]
+pub struct PreviewCache {
+    entries: HashMap<String, PreviewEntry>,
+}
+
+impl PreviewCache {
+    pub fn get(&self, tab: &str, document: PreviewDocument) -> Option<&(Instant, SitePreview)> {
+        self.entries
+            .get(tab)
+            .filter(|entry| entry.document == document)?
+            .answer
+            .as_ref()
+    }
+
+    /// Returns false when this document already has a request in progress.
+    pub fn begin(&mut self, tab: &str, document: PreviewDocument) -> bool {
+        let entry = self.entries.entry(tab.to_owned()).or_insert(PreviewEntry {
+            document,
+            answer: None,
+            pending: false,
+        });
+        if entry.document != document {
+            *entry = PreviewEntry {
+                document,
+                answer: None,
+                pending: false,
+            };
+        }
+        if entry.pending {
+            return false;
+        }
+        entry.pending = true;
+        true
+    }
+
+    /// A stale completion cannot publish an answer or clear a newer document's request.
+    pub fn finish(
+        &mut self,
+        tab: &str,
+        document: PreviewDocument,
+        current: Option<PreviewDocument>,
+        preview: SitePreview,
+        at: Instant,
+    ) -> bool {
+        let Some(entry) = self.entries.get_mut(tab) else {
+            return false;
+        };
+        if entry.document != document || !entry.pending {
+            return false;
+        }
+        entry.pending = false;
+        if current != Some(document) {
+            entry.answer = None;
+            return false;
+        }
+        entry.answer = Some((at, preview));
+        true
+    }
+
+    /// Installs a harness answer for the document the host is currently showing.
+    pub fn prime(
+        &mut self,
+        tab: &str,
+        document: PreviewDocument,
+        preview: SitePreview,
+        at: Instant,
+    ) {
+        self.entries.insert(
+            tab.to_owned(),
+            PreviewEntry {
+                document,
+                answer: Some((at, preview)),
+                pending: false,
+            },
+        );
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.entries.retain(|tab, _| keep(tab));
+    }
 }
 
 fn host_of(url: &str) -> String {
@@ -483,6 +577,55 @@ pub fn ago(at: f64, now: f64) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn previews_reject_previous_documents_and_preserve_the_current_request() {
+        let mut cache = PreviewCache::default();
+        let first = (7, 1);
+        let other = (7, 2);
+        let returned = (7, 3);
+        let replaced = (8, 0);
+        let at = Instant::now();
+        let private = SitePreview::Ready(PreviewData::Gmail(GmailData {
+            unread: 12,
+            mails: Vec::new(),
+        }));
+        cache.prime("tab", first, private, at);
+        assert!(cache.get("tab", first).is_some());
+        assert!(cache.get("tab", other).is_none());
+        assert!(
+            cache.get("tab", returned).is_none(),
+            "returning to the same URL is a new document"
+        );
+        assert!(
+            cache.get("tab", replaced).is_none(),
+            "replacement page tokens cannot reuse the answer"
+        );
+
+        assert!(cache.begin("tab", first));
+        assert!(!cache.finish("tab", first, Some(other), SitePreview::Unreadable, at));
+        assert!(
+            cache.get("tab", first).is_none(),
+            "navigation rejects an in-flight answer"
+        );
+        assert!(cache.begin("tab", returned));
+        assert!(!cache.finish("tab", first, Some(returned), SitePreview::Unreadable, at));
+        assert!(
+            !cache.begin("tab", returned),
+            "the stale completion must not clear the newer request"
+        );
+        assert!(cache.finish("tab", returned, Some(returned), SitePreview::SignedOut, at));
+        assert_eq!(
+            cache.get("tab", returned).map(|(_, answer)| answer),
+            Some(&SitePreview::SignedOut)
+        );
+        assert!(cache.begin("tab", returned));
+        cache.retain(|_| false);
+        assert!(!cache.finish("tab", returned, None, SitePreview::Unreadable, at));
+        assert!(
+            cache.get("tab", returned).is_none(),
+            "a closed tab's late answer cannot recreate its preview"
+        );
+    }
     fn tab(pinned: bool, pinned_row: bool, url: &str, pinned_url: &str) -> Tab {
         let mut t: Tab = serde_json::from_value(json!({
             "id": "t", "windowId": "w", "spaceId": "s", "url": url, "title": "", "pinned": pinned,

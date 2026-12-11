@@ -3,18 +3,51 @@
 //! generation and does nothing. The app asks here what each step means, then runs the engine.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
 /// A picture the engine wrote (CapturedImage): its file and its size in pixels.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct CapturedImage {
     pub path: String,
     pub width: f64,
     pub height: f64,
+    file: Option<Arc<TemporaryFile>>,
+}
+
+#[derive(Debug)]
+struct TemporaryFile(String);
+
+impl Drop for TemporaryFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl PartialEq for CapturedImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.width == other.width && self.height == other.height
+    }
 }
 
 impl CapturedImage {
+    pub fn new(path: String, width: f64, height: f64) -> Self {
+        Self {
+            path,
+            width,
+            height,
+            file: None,
+        }
+    }
+
+    /// The engine wrote a temporary capture. It goes when its last image consumer does.
+    pub fn own_file(mut self) -> Self {
+        if self.file.is_none() {
+            self.file = Some(Arc::new(TemporaryFile(self.path.clone())));
+        }
+        self
+    }
     /// The engine's answer, `{path, width, height}`; nothing when it isn't one.
     pub fn from_json(value: &Value) -> Option<Self> {
         let path = value.get("path")?.as_str()?.to_owned();
@@ -24,6 +57,7 @@ impl CapturedImage {
             path,
             width,
             height,
+            file: None,
         })
     }
 }
@@ -390,6 +424,7 @@ mod tests {
             path: "/tmp/shot.png".into(),
             width: 100.,
             height: 80.,
+            file: None,
         }
     }
 
@@ -555,13 +590,43 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_a_capture_removes_its_file_after_the_last_viewer_finishes() {
+        let path = std::env::temp_dir().join(format!(
+            "bay-capture-owner-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, b"capture").unwrap();
+        let image = CapturedImage::new(path.to_string_lossy().into_owned(), 10., 10.).own_file();
+        let mut captures = Captures::default();
+        let generation = selecting(&mut captures);
+        captures.shooting(TAB);
+        captures.shot(TAB, generation, Some(image), None, "Capture".into());
+        let viewer = captures.ready(TAB).unwrap().clone();
+        captures.cancel(TAB);
+        assert!(
+            path.exists(),
+            "an active image consumer still owns the file"
+        );
+        drop(viewer);
+        assert!(
+            !path.exists(),
+            "the canceled capture leaves no temporary image"
+        );
+    }
+
+    #[test]
     fn the_engine_s_picture_is_read_from_its_answer() {
         assert_eq!(
             CapturedImage::from_json(&json!({"path": "/tmp/a.png", "width": 10, "height": 20})),
             Some(CapturedImage {
                 path: "/tmp/a.png".into(),
                 width: 10.,
-                height: 20.
+                height: 20.,
+                file: None,
             })
         );
         assert_eq!(CapturedImage::from_json(&json!(null)), None);

@@ -93,6 +93,9 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     open_then(shell, pane, space_id, cx, |_, _, _| {});
 }
 
+/// A Settings request received while GPUI is opening its window.
+pub(crate) type PendingOpen = Box<dyn FnOnce(&Entity<Shell>, &mut App)>;
+
 /// Opens Settings as [`open`] does, then runs `then` in it once GPUI has opened it.
 fn open_then(
     shell: &Entity<Shell>,
@@ -125,6 +128,14 @@ fn open_then(
         return;
     }
     if shell.read(cx).settings_opening {
+        let (pane, space_id) = (pane.map(str::to_owned), space_id.map(str::to_owned));
+        shell.update(cx, |shell, _| {
+            shell.settings_waiting.push(Box::new(move |shell, cx| {
+                if let Some(then) = then {
+                    open_then(shell, pane.as_deref(), space_id.as_deref(), cx, then);
+                }
+            }));
+        });
         return;
     }
     // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
@@ -163,12 +174,16 @@ fn open_then(
     cx.spawn(async move |cx| {
         let handle: Option<WindowHandle<SettingsWindow>> = opening.await.ok();
         cx.update(|cx| {
-            shell.update(cx, |shell, _| {
+            let waiting = shell.update(cx, |shell, _| {
                 shell.settings_opening = false;
                 shell.settings_window = handle;
+                std::mem::take(&mut shell.settings_waiting)
             });
             if let (Some(handle), Some(then)) = (handle, then) {
                 let _ = handle.update(cx, then);
+            }
+            for request in waiting {
+                request(&shell, cx);
             }
         });
     })
@@ -289,6 +304,10 @@ impl SettingsWindow {
     }
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|view, cx| {
+            view.cancel_live_connection(cx);
+        })
+        .detach();
         window.set_hover_suppression_on_keyboard(false);
         // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
         window
@@ -335,10 +354,12 @@ impl SettingsWindow {
         cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
             .detach();
         let shell_for_close = shell.clone();
+        let settings_for_close = cx.entity().downgrade();
         let id = window.window_handle().window_id();
         let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
             let current = shell_for_close.read(cx).settings_window;
             if current.is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id) {
+                let _ = settings_for_close.update(cx, |view, cx| view.cancel_live_connection(cx));
                 shell_for_close.update(cx, |shell, _| shell.settings_window = None);
                 crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
             }
@@ -369,6 +390,13 @@ impl SettingsWindow {
             asked_engine: false,
             data: Default::default(),
             pane_state: panes::PaneState::default(),
+        }
+    }
+
+    /// Closing the window ends the connection just as dismissing its sheet does.
+    fn cancel_live_connection(&mut self, cx: &mut App) {
+        if let Some(sheet) = self.pane_state.live_sheet.take() {
+            crate::live::accounts::cancel_flow(&self.shell, &sheet.source, cx);
         }
     }
 

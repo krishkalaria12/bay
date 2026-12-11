@@ -1,7 +1,75 @@
 //! What a download row says (components/downloads/DownloadRow.tsx).
 
-use bay_runtime::downloads::{download_status, matching, parse_download, progress};
+use bay_runtime::downloads::{
+    download_status, matching, parse_download, parse_engine_download, progress,
+};
 use serde_json::json;
+
+#[test]
+fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_manager() {
+    use bay_runtime::{PageEvent, Pages};
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, Effect, resolve_typed},
+    };
+
+    let mut b = Browser::new(resolve_typed);
+    let regular = b.create_window(CreateWindow::default());
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://private.example/".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&private, None).unwrap();
+    let owner = b.windows[&private].space_id.clone();
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    pages.apply(
+        &mut b,
+        &tab,
+        PageEvent::Ready {
+            browser_id: 1,
+            chrome_tab: 47,
+        },
+        false,
+    );
+    let mut report = json!({"id":"private-file", "sourceTabId":47, "offTheRecord":true, "url":"https://private.example/file.zip", "state":"downloading"});
+    assert!(parse_download(&report, "work").is_none());
+    let download = parse_engine_download(&report, "work", &b, &pages).unwrap();
+    assert_eq!(download.profile.as_deref(), Some(owner.as_str()));
+    b.upsert_download(download);
+    assert!(b.downloads_in(&regular).is_empty());
+    assert_eq!(b.downloads_in(&private).len(), 1);
+
+    let sibling = b.create_window(CreateWindow {
+        incognito: true,
+        private_context: Some(owner.clone()),
+        ..Default::default()
+    });
+    b.effects.clear();
+    b.close_window(&private);
+    report["sourceTabId"] = json!(0);
+    let update = parse_engine_download(&report, "work", &b, &pages).unwrap();
+    b.upsert_download(update);
+    assert_eq!(
+        b.downloads_in(&sibling).len(),
+        1,
+        "ownership survives the originating tab"
+    );
+    assert!(b.downloads_in(&regular).is_empty());
+    b.close_window(&sibling);
+    assert!(b.downloads.is_empty());
+    assert!(b.effects.contains(&Effect::CancelDownload {
+        id: "private-file".into(),
+        profile: "work".into()
+    }));
+    assert!(parse_engine_download(&report, "work", &b, &pages).is_none());
+    report["sourceTabId"] = json!(999);
+    assert!(
+        parse_engine_download(&report, "work", &b, &pages).is_none(),
+        "unresolved private ownership never falls back to a public profile"
+    );
+}
 
 #[test]
 fn a_reported_download_reads_its_state() {
