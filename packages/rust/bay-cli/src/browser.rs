@@ -460,6 +460,12 @@ impl Tab {
     pub async fn goto(&self, url: &str) -> Result<(), BrowserError> {
         let (_guard, mut events) = self.session.cdp.subscribe();
         self.send("Page.enable", &json!({}), 15_000).await?;
+        self.send(
+            "Page.setLifecycleEventsEnabled",
+            &json!({"enabled": true}),
+            15_000,
+        )
+        .await?;
         let session_id = self.attach().await?;
         let reply = self
             .send(
@@ -477,24 +483,38 @@ impl Tab {
             return Err(BrowserError(format!("couldn't open {url}: {error_text}")));
         }
 
-        let deadline = Instant::now() + Duration::from_millis(NAVIGATION_TIMEOUT_MS);
-
-        while Instant::now() < deadline {
-            while let Ok(event) = events.try_recv() {
-                if event.get("sessionId").and_then(Value::as_str) == Some(session_id.as_str())
-                    && event.get("method").and_then(Value::as_str) == Some("Page.loadEventFired")
-                {
-                    return Ok(());
+        // Same-document navigations have no loader. A new document must finish its own loader, not a load event
+        // or readyState left over from the page that was showing before Page.navigate answered.
+        let Some(loader) = reply
+            .get("loaderId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(());
+        };
+        let frame = reply
+            .get("frameId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BrowserError("Page.navigate returned no frameId".to_owned()))?;
+        let timeout = tokio::time::sleep(Duration::from_millis(NAVIGATION_TIMEOUT_MS));
+        tokio::pin!(timeout);
+        loop {
+            tokio::select! {
+                event = events.recv() => {
+                    let Some(event) = event else { return Err(CdpFailure::Lost.into()) };
+                    let params = &event["params"];
+                    if event["sessionId"].as_str() == Some(session_id.as_str())
+                        && event["method"] == "Page.lifecycleEvent"
+                        && params["name"] == "load"
+                        && params["frameId"].as_str() == Some(frame)
+                        && params["loaderId"].as_str() == Some(loader)
+                    {
+                        return Ok(());
+                    }
                 }
+                () = self.session.cdp.closed() => return Err(CdpFailure::Lost.into()),
+                () = &mut timeout => break,
             }
-
-            if let Ok(state) = self.evaluate("document.readyState", 3_000).await
-                && state.as_str() == Some("complete")
-            {
-                return Ok(());
-            }
-
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
 
         Err(BrowserError(format!(
