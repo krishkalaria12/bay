@@ -166,6 +166,11 @@ impl BrowserWindow {
             cx.notify();
         })
         .detach();
+        // The system turning dark or light changes what Adaptive Dark Mode darkens, and the menus' state.
+        cx.observe_window_appearance(window, |this, _, cx| {
+            this.shell.update(cx, |shell, cx| shell.changed(cx));
+        })
+        .detach();
         let find_field = cx.new(|cx| TextInput::new("Find on Page", cx));
         let replace_field = cx.new(|cx| TextInput::new("Replace", cx));
         cx.subscribe_in(

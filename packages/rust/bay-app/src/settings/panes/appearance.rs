@@ -180,6 +180,20 @@ pub(super) fn appearance(
             Some("Also in View › Appearance. Incognito windows are always dark."),
         ),
         row_of(modes.into_iter().collect()),
+        div()
+            .mt(px(14.))
+            .child(group(
+                theme,
+                vec![setting_toggle(
+                    &shell,
+                    theme,
+                    "adaptiveDarkMode",
+                    "Adaptive Dark Mode",
+                    Some("Darkens light websites while Bay is dark. Sites with their own dark style, or that ask to stay light, are left as they are. Turn it on or off for one site in Site Controls."),
+                    cx,
+                )],
+            ))
+            .into_any_element(),
         section_header(
             theme,
             "Density",

@@ -114,6 +114,12 @@
     "words": "dark light mode"
   },
   {
+    "id": "appearance.adaptiveDarkMode",
+    "pane": "appearance",
+    "title": "Adaptive Dark Mode",
+    "words": "dark websites dark pages force dark dark reader night mode invert darken web content color scheme"
+  },
+  {
     "id": "appearance.density",
     "pane": "appearance",
     "title": "Density",

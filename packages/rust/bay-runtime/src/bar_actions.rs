@@ -22,6 +22,8 @@ enum Needs {
     Spaces,
     /// A site a Boost can be made for.
     Boost,
+    /// A Chromium web page in a window that isn't private (Adaptive Dark Mode for This Site).
+    AdaptiveDarkSite,
 }
 
 /// Its title for the window's state.
@@ -106,6 +108,15 @@ fn pin_row_title(b: &Browser, tab_id: &str) -> String {
     let noun = if split.is_some() { "Split View" } else { "Tab" };
     format!("{} {noun}", if pinned { "Unpin" } else { "Pin" })
 }
+
+const ADAPTIVE_DARK_WORDS: &[&str] = &[
+    "dark websites",
+    "dark pages",
+    "force dark",
+    "dark reader",
+    "night mode",
+    "darken websites",
+];
 
 /// The actions in the order React lists them (DEFS; the Mac's menu bar holds the window menu's own).
 const DEFS: &[Def] = &[
@@ -319,6 +330,30 @@ const DEFS: &[Def] = &[
             "Show Full URL".into()
         }
     }),
+    def("toggleAdaptiveDarkMode", "", "circle.lefthalf.filled")
+        .titled(|b, _, _| {
+            if bay_state::store::adaptive_dark::everywhere(&b.settings) {
+                "Turn Off Adaptive Dark Mode".into()
+            } else {
+                "Turn On Adaptive Dark Mode".into()
+            }
+        })
+        .keywords(ADAPTIVE_DARK_WORDS),
+    def(
+        "toggleAdaptiveDarkModeForSite",
+        "",
+        "circle.lefthalf.filled",
+    )
+    .titled(|b, _, tab| {
+        let on =
+            tab.is_some_and(|t| bay_state::store::adaptive_dark::chosen_for(&b.settings, &t.url));
+        format!(
+            "Turn {} Adaptive Dark Mode for This Site",
+            if on { "Off" } else { "On" }
+        )
+    })
+    .keywords(ADAPTIVE_DARK_WORDS)
+    .needs(Needs::AdaptiveDarkSite),
     def("toggleSidebar", "Auto-Hide Tabs", "sidebar.left")
         .hint("⌘S")
         .keywords(&[
@@ -476,6 +511,11 @@ pub fn bar_actions(
             Needs::Split => tab.is_some_and(|t| pinnable_split(b, &t.id)),
             Needs::Spaces => !private,
             Needs::Boost => boosts && crate::library::boosts::boost_host(url).is_some(),
+            Needs::AdaptiveDarkSite => {
+                !private
+                    && tab.is_some_and(|t| b.tab_engine_str(&t.id) == bay_state::store::CHROMIUM)
+                    && bay_state::store::adaptive_dark::site_of(url).is_some()
+            }
         })
         .map(|d| BarAction {
             id: match d.arg {

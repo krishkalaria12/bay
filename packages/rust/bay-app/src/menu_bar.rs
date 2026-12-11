@@ -730,6 +730,11 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 cmd("Show Full URL", "toggleFullUrl"),
                 cmd("Show Address Bar in Sidebar", "toggleAddressBar"),
                 cmd("Show Sidebar on Right", "toggleSidebarPosition"),
+                cmd("Adaptive Dark Mode", "toggleAdaptiveDarkMode"),
+                cmd(
+                    "Adaptive Dark Mode for This Site",
+                    "toggleAdaptiveDarkModeForSite",
+                ),
                 cmd("Cast…", "cast"),
                 MenuItem::separator(),
                 key(cmd("Zoom to Actual Size", "zoomReset"), "0", CMD),

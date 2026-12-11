@@ -432,6 +432,8 @@ pub struct Shell {
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
     appearance: String,
+    /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
+    pub adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Windows a dragged tab opens, by id: where it was let go (screen points from the bottom-left), to grow from.
@@ -491,6 +493,7 @@ impl Shell {
             settings_opening: false,
             settings_request: None,
             appearance: String::new(),
+            adaptive_dark_sent: None,
             lights: Default::default(),
             nav_swipes: Default::default(),
             grow_from: Default::default(),
@@ -512,6 +515,7 @@ impl Shell {
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
+            app_dark: crate::adaptive_dark::app_dark(&self.store, cx),
         };
         self.menu.install(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
@@ -1093,6 +1097,7 @@ impl Shell {
             set_appearance(&appearance);
             self.appearance = appearance;
         }
+        crate::adaptive_dark::follow(self, cx);
         // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
         if let Some(pane) = self.settings_request.take() {
             let shell = cx.entity();
@@ -1251,6 +1256,7 @@ impl Shell {
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
+            app_dark: crate::adaptive_dark::app_dark(&self.store, cx),
         };
         self.menu.refresh(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())

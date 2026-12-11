@@ -42,6 +42,8 @@ const RUNS: &[&str] = &[
     "toggleSidebarPosition",
     "toggleAddressBar",
     "toggleFullUrl",
+    "toggleAdaptiveDarkMode",
+    "toggleAdaptiveDarkModeForSite",
     "zoomIn",
     "zoomOut",
     "zoomReset",
@@ -208,6 +210,15 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if command == "cast" {
         return crate::media::toggle_cast(shell, owner);
     }
+    if command == "toggleAdaptiveDarkModeForSite" {
+        let tab = target
+            .as_ref()
+            .and_then(|w| shell.store.active_tab_id(w, None));
+        if let Some(tab) = tab {
+            crate::adaptive_dark::toggle_site(shell, &tab, cx);
+        }
+        return;
+    }
     // Reopen in <the other engine>, and Always Open <site> in <engine> (pageEngines.ts).
     if command == "reopenInEngine" || command == "alwaysOpenSiteIn" {
         let tab = target
@@ -336,6 +347,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             return b.update_settings([("showFullUrl".to_owned(), json!(!full))]);
+        }
+        "toggleAdaptiveDarkMode" => {
+            let key = bay_state::store::adaptive_dark::SETTING_KEY;
+            let on = bay_state::store::adaptive_dark::everywhere(&b.settings);
+            return b.update_settings([(key.to_owned(), json!(!on))]);
         }
         _ => {}
     }
@@ -796,6 +812,8 @@ pub struct AppFacts<'a> {
     pub back_to_new_tab: &'a dyn Fn(&str) -> bool,
     /// Whether a window floats above the others (Keep Window on Top).
     pub on_top: &'a dyn Fn(&str) -> bool,
+    /// Whether the app is dark now (Adaptive Dark Mode for This Site needs it).
+    pub app_dark: bool,
 }
 
 /// Each id's state, in `ids`' order.
@@ -869,6 +887,9 @@ fn states_in(
                 "joinMeeting" => joining.is_some(),
                 "reopenInEngine" | "alwaysOpenSiteIn" => switch.is_some(),
                 "askPage" => tab.is_some_and(|t| crate::ask::can_ask(b, &t.id)),
+                "toggleAdaptiveDarkModeForSite" => {
+                    tab.is_some_and(|t| crate::adaptive_dark::offered(b, &t.id, app.app_dark))
+                }
                 _ => true,
             };
         let checked = if command == "toggleKeepOnTop" {
@@ -942,6 +963,10 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         "setAppearance" => b.settings.str("appearance").unwrap_or("auto") == arg?,
         "setBookmarksBar" => b.settings.str("bookmarksBar").unwrap_or("never") == arg?,
         "toggleFullUrl" => flag("showFullUrl"),
+        "toggleAdaptiveDarkMode" => flag(bay_state::store::adaptive_dark::SETTING_KEY),
+        "toggleAdaptiveDarkModeForSite" => window
+            .and_then(|w| b.active_tab_id(w, None))
+            .is_some_and(|id| crate::adaptive_dark::chosen(b, &id)),
         "toggleAddressBar" => b.settings.str("addressBar") == Some("sidebar"),
         "toggleSidebarPosition" => b.settings.str("sidebarPosition") == Some("right"),
         "toggleTabLayout" => tab_layout == "sidebar",

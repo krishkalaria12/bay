@@ -5,6 +5,7 @@
 //! capability adapters selected for each desktop.
 
 mod a11y;
+mod adaptive_dark;
 mod app;
 mod ask;
 mod boosts;

@@ -595,11 +595,44 @@ fn this_site(
                 ))
                 .build(theme),
         );
+    col = col.children(adaptive_dark_row(shell, theme, tab_id, cx));
     col = col.children(crate::page_engines::view::engine_row(
         shell, theme, tab_id, cx,
     ));
     col = col.children(boosts(shell, theme, tab_id, url, cx));
     col.into_any_element()
+}
+
+/// Adaptive Dark Mode for the site, while Bay is dark and the page can adapt: one click turns it the other way.
+fn adaptive_dark_row(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    cx: &mut Context<BrowserWindow>,
+) -> Option<AnyElement> {
+    let b = &shell.read(cx).store;
+    if !crate::adaptive_dark::offered(b, tab_id, crate::adaptive_dark::app_dark(b, cx)) {
+        return None;
+    }
+    let on = crate::adaptive_dark::chosen(b, tab_id);
+    let (shell, tab) = (shell.clone(), tab_id.to_owned());
+    let switch = toggle("site-adaptive-dark-toggle", on, theme)
+        .aria_label("Adaptive Dark Mode")
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            shell.update(cx, |shell, cx| {
+                crate::adaptive_dark::toggle_site(shell, &tab, cx);
+                shell.changed(cx);
+            });
+        })
+        .into_any_element();
+    Some(
+        row("site-adaptive-dark", "Adaptive Dark Mode")
+            .icon("circle.lefthalf.filled")
+            .accessory(Some(switch))
+            .build(theme)
+            .into_any_element(),
+    )
 }
 
 /// The site's Boosts, each switched here, and New Boost (BoostRows).
