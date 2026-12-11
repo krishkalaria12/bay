@@ -503,8 +503,13 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     var next = 1.0
     if direction > 0 { next = Self.zoomLevels.first { $0 > current + 0.001 } ?? current }
     if direction < 0 { next = Self.zoomLevels.last { $0 < current - 0.001 } ?? current }
-    view.pageZoom = next
-    if !host.isEmpty { WebKitHub.shared.setZoom(next, profile: profile, host: host) }
+    setZoom(next)
+  }
+
+  func setZoom(_ zoom: Double) {
+    guard let view = webView else { return }
+    view.pageZoom = zoom
+    if !host.isEmpty { WebKitHub.shared.setZoom(zoom, profile: profile, host: host) }
     emitZoom()
   }
 
@@ -573,7 +578,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
 
   func evaluate(_ code: String, completion: @escaping (String?) -> Void) {
     guard let view = webView else { return completion(nil) }
-    let body = "return await new Promise((resolve) => { const post = (kind, json) => { if (kind === \"result\") resolve(json); }; setTimeout(() => resolve(null), 3000); try {\n\(code)\n} catch (e) { resolve(null); } });"
+    let body = "return await new Promise((resolve) => { const post = (kind, json) => { if (kind === \"result\") return resolve(json); try { window.webkit.messageHandlers.bay.postMessage({ kind, data: JSON.parse(json), frame: \"\" }); } catch (e) {} }; setTimeout(() => resolve(null), 3000); try {\n\(code)\n} catch (e) { resolve(null); } });"
     view.callAsyncJavaScript(body, arguments: [:], in: nil, in: WebKitHub.world) { result in
       if case .success(let value) = result { completion(value as? String) } else { completion(nil) }
     }
@@ -732,6 +737,10 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     case "scroll":
       guard main, let state = dict?["state"] as? String, ["down", "up", "top"].contains(state) else { return }
       emit("pageMessage", ["kind": "scroll", "data": ["state": state]])
+    case "capture":
+      // Capture's selection, which the app put in the page (captureScript.ts), as Chromium's page sends it.
+      guard main, let dict else { return }
+      emit("pageMessage", ["kind": "capture", "data": dict])
     default: break
     }
   }

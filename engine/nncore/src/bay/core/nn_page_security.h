@@ -1,7 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 // A page's connection security as both desktop hosts report it (JS
 // SecurityInfo): macOS (nn_tab_info.mm) and Windows and Linux
-// (webui/page_services.cc).
+// (desktop/page_services.cc).
 #ifndef BAY_CORE_NN_PAGE_SECURITY_H_
 #define BAY_CORE_NN_PAGE_SECURITY_H_
 

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::bytes::base64;
 use super::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Relay};
+use bay_sync::base64;
 
 #[derive(Default)]
 struct Chain {

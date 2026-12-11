@@ -31,12 +31,12 @@ permissions:
   actions: read
 concurrency:
   # A test build replaces the one before it, but never cancels a release.
-  group: linux-build${{ inputs.publish && '-release' || '' }}
+  group: linux-build-gpui${{ inputs.publish && '-release' || '' }}
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: linux-engine-state-2
-  ENGINE_ARTIFACT: linux-engine
+  STATE_ARTIFACT: linux-engine-state-3-gpui
+  ENGINE_ARTIFACT: linux-engine-gpui
   # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.
   ENGINE_ROOT: /engine/be
   STATE_DIR: /engine/state
@@ -95,7 +95,7 @@ jobs:
           newest='[.artifacts[] | select(.expired | not) | select(.workflow_run.repository_id == .workflow_run.head_repository_id)] | sort_by(.created_at) | last | .workflow_run.id // empty'
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$STATE_ARTIFACT&per_page=100" --jq "$newest")
           echo "run=$run" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.DONE != 'true'
       - uses: actions/setup-python@v5
         if: env.DONE != 'true'
@@ -130,17 +130,17 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q git patch pkg-config binutils tar xz-utils zstd file lsb-release
-      - name: Install Rust for the native content blocker
+      - name: Install Rust for the desktop runtime
         if: env.DONE != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: x86_64-unknown-linux-gnu
       - name: Verify state archive support
-        if: env.DONE != 'true'
+        if: env.DONE != 'true' && matrix.stage == 1
         run: python -m unittest scripts/windows/test_engine_state.py -v
       - name: Download saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ env.STATE_ARTIFACT }}
           path: ${{ env.STATE_DIR }}
@@ -148,9 +148,21 @@ jobs:
           github-token: ${{ github.token }}
       - name: Restore saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
+        env:
+          STATE_RUN: ${{ steps.state.outputs.run }}
         run: |
-          python scripts/windows/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"
-          rm -rf "$STATE_DIR"
+          # The download can stop short without failing. A restore refuses an archive that doesn't match its recorded
+          # size, or that ends early, and leaves the tree empty, so fetch it again rather than compile from scratch.
+          for attempt in 1 2 3; do
+            if python scripts/windows/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"; then
+              rm -rf "$STATE_DIR"
+              exit 0
+            fi
+            (( attempt == 3 )) && exit 1
+            echo "::warning::the saved state didn't restore (attempt $attempt); downloading it again"
+            rm -rf "$STATE_DIR"
+            gh run download "$STATE_RUN" -R "$GITHUB_REPOSITORY" -n "$STATE_ARTIFACT" -D "$STATE_DIR" || true
+          done
       - name: Download sources
         if: env.DONE != 'true' && steps.state.outputs.run == ''
         run: python scripts/engine.py --platform linux download --root "$ENGINE_ROOT"
@@ -188,7 +200,7 @@ jobs:
         run: python scripts/engine.py --platform linux archive --root "$ENGINE_ROOT" --output dist/engine
       - name: Upload engine
         if: steps.reuse.outputs.reused == 'true' || (env.DONE != 'true' && steps.compile.outputs.code == '0')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ENGINE_ARTIFACT }}
           path: dist/engine/*
@@ -212,10 +224,13 @@ jobs:
           ls -lh "$STATE_DIR/state.tar.zst"
       - name: Upload state
         if: ${{ !cancelled() && steps.compile.outputs.code != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.STATE_ARTIFACT }}
-          path: ${{ env.STATE_DIR }}/state.tar.zst
+          # The size record lets the next stage refuse a download that stopped short.
+          path: |
+            ${{ env.STATE_DIR }}/state.tar.zst
+            ${{ env.STATE_DIR }}/state.tar.zst.size
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -229,20 +244,15 @@ jobs:
       # Runners have no FUSE: appimagetool and the AppImage under test unpack themselves instead of mounting.
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          cache: pnpm
+          package-manager-cache: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ env.ENGINE_ARTIFACT }}
           path: dist/engine
@@ -253,11 +263,20 @@ jobs:
           # Both Qt shims are checked; Widgets pulls in each version's Core and Gui libraries.
           sudo apt-get install -y -q zstd zsync rpm xvfb xdotool fonts-liberation libasound2t64 libatk-bridge2.0-0t64 \
             libatk1.0-0t64 libcups2t64 libgbm1 libgtk-3-0t64 libnss3 libsecret-1-0 libvulkan1 libxkbcommon0 \
-            libxcomposite1 libxdamage1 libxrandr2 libqt5widgets5t64 libqt6widgets6t64
+            libxcomposite1 libxdamage1 libxrandr2 libqt5widgets5t64 libqt6widgets6t64 \
+            libegl1 libfontconfig1 libfreetype6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon-x11-0
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
             https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
           sudo install -m 0755 "$RUNNER_TEMP/appimagetool" /usr/local/bin/appimagetool
+      - name: Rust toolchain for bay-cli
+        working-directory: packages/rust
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: linux-bay-cli-release
+          cache-on-failure: true
       - name: Build app
         run: |
           # The engine must be the one this checkout's sources build.
@@ -321,7 +340,7 @@ jobs:
           path: dist/linux-release/bay-browser_${{ needs.plan.outputs.version }}_amd64.snap
           archive: false
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bay-linux-packages
           path: dist/linux-release/
@@ -341,8 +360,8 @@ jobs:
       cancel-in-progress: false
     steps:
       # Only the scripts: nothing the build installed runs next to the keys.
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: bay-linux-packages
           path: dist/linux-release

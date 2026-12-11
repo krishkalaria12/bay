@@ -1,0 +1,55 @@
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3914,6 +3914,12 @@
+   return main_page_url.SchemeIs(dom_distiller::kDomDistillerScheme);
+ }
+ #endif
++
++// Bay's Adaptive Dark Mode (chrome/browser/bay/nn_adaptive_dark.cc): whether a
++// page is darkened. Null until the app first sets the policy.
++extern bool (*g_bay_adaptive_dark_web_content)(content::WebContents* contents);
++bool (*g_bay_adaptive_dark_web_content)(content::WebContents* contents) =
++    nullptr;
+ 
+ namespace {
+ 
+@@ -4060,6 +4066,12 @@
+                                  : blink::mojom::PreferredColorScheme::kLight;
+       }
+     }
++  }
++  // A darkened page prefers dark, so one with its own dark style shows it and
++  // Blink's forced darkening leaves it alone.
++  if (g_bay_adaptive_dark_web_content &&
++      g_bay_adaptive_dark_web_content(web_contents)) {
++    preferred_color_scheme = blink::mojom::PreferredColorScheme::kDark;
+   }
+   return {preferred_color_scheme, preferred_root_scrollbar_color_scheme};
+ }
+@@ -4890,6 +4902,11 @@
+   web_prefs->is_indigo_onboarding =
+       indigo::IndigoOnboardingDialog::IsOnboardingWebContents(web_contents);
+ #endif
++
++  if (g_bay_adaptive_dark_web_content) {
++    web_prefs->force_dark_mode_enabled =
++        g_bay_adaptive_dark_web_content(web_contents);
++  }
+ }
+ 
+ bool ChromeContentBrowserClientParts::OverrideWebPreferencesAfterNavigation(
+@@ -4963,6 +4980,14 @@
+       web_prefs->preferred_color_scheme != old_preferred_color_scheme ||
+       web_prefs->preferred_root_scrollbar_color_scheme !=
+           old_preferred_root_scrollbar_color_scheme;
++
++  // Decided again on every committed navigation, so a site's own choice
++  // applies from the new page's first style.
++  if (g_bay_adaptive_dark_web_content) {
++    const bool adaptive_dark = g_bay_adaptive_dark_web_content(web_contents);
++    prefs_changed |= web_prefs->force_dark_mode_enabled != adaptive_dark;
++    web_prefs->force_dark_mode_enabled = adaptive_dark;
++  }
+ 
+ #if BUILDFLAG(IS_ANDROID)
+   if (auto* theme_client =

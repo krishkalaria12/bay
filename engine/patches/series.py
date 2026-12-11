@@ -6,6 +6,9 @@
                                                  compare the result with the tree, byte for byte
   series.py capture-base [--phase cef|chromium]  record the files the series touches as they are now (run
                                                  just before applying that phase to a fresh or rebased tree)
+  series.py refresh                              bring a built tree up to the series after a step changed: write
+                                                 each touched file the series leaves differently, and put back
+                                                 the base of each file no step touches any more
   series.py materialize --until NAME DIR         the touched files as the series leaves them after NAME (to
                                                  remake a patch: edit there, diff against --until the line above)
   series.py files                                every path the series touches, by step
@@ -385,6 +388,56 @@ def cmd_check(args):
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+def cmd_refresh(args):
+    """A saved tree carries the series it was built with. A step whose patch changed since then neither applies
+    nor reverses there, so write the files as the series leaves them now; files the series no longer touches go
+    back to the base. Only files that differ are written, so the next build recompiles only what they feed. Each
+    written file takes the current time: a copy keeps its source's, which ninja would read as older than the
+    objects built from the old contents."""
+    if not os.path.isdir(BASE):
+        sys.exit(f"no base at {BASE}: run `series.py capture-base` on a tree before its series is applied")
+    steps = read_series(args.platform)
+    with tempfile.TemporaryDirectory(prefix="nn-refresh-") as scratch:
+        errors = materialize(steps, scratch)
+        if errors:
+            # Leave the tree alone; apply and check report each problem.
+            print("refresh skipped: the series doesn't apply to the base cleanly")
+            return 0
+        touched_files = {path for path, is_dir in touched(steps) if not is_dir}
+        written = []
+        for path in sorted(touched_files):
+            source = os.path.join(scratch, path)
+            if os.path.exists(source) and not same_file(source, os.path.join(SRC, path)):
+                write_now(scratch, path)
+                written.append(path)
+        for directory, _, names in os.walk(BASE):
+            for name in names:
+                base = os.path.join(directory, name)
+                path = os.path.relpath(base, BASE).replace(os.sep, "/")
+                # A file put back with the base's own time (by an earlier refresh) never rebuilt what it feeds.
+                if path not in touched_files and (not same_file(base, os.path.join(SRC, path)) or
+                                                  not newer(os.path.join(SRC, path), base)):
+                    write_now(BASE, path)
+                    written.append(path)
+    for path in written:
+        print(f"refreshed {path}")
+    print(f"refresh: {len(written)} files written")
+    return 0
+
+
+def same_file(a, b):
+    return os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+
+
+def newer(path, than):
+    return os.stat(path).st_mtime_ns > os.stat(than).st_mtime_ns
+
+
+def write_now(root, path):
+    copy_path(root, SRC, path, False)
+    os.utime(os.path.join(SRC, path))
+
+
 def tree_differs(cmp):
     if cmp.left_only or cmp.right_only or cmp.funny_files:
         return True
@@ -402,6 +455,7 @@ def main():
     p = sub.add_parser("check")
     p.add_argument("--keep", metavar="DIR", help="scratch directory to keep")
     p.add_argument("-v", "--verbose", action="store_true")
+    sub.add_parser("refresh")
     p = sub.add_parser("capture-base")
     p.add_argument("--phase", choices=["cef", "chromium"])
     p.add_argument("--force", action="store_true", help="replace files already captured")
@@ -413,7 +467,7 @@ def main():
     for command_parser in sub.choices.values():
         command_parser.add_argument("--platform", choices=list(PLATFORMS), default=host_platform())
     args = parser.parse_args()
-    handler = {"apply": cmd_apply, "check": cmd_check, "capture-base": cmd_capture_base,
+    handler = {"apply": cmd_apply, "check": cmd_check, "capture-base": cmd_capture_base, "refresh": cmd_refresh,
                "materialize": cmd_materialize, "files": cmd_files}[args.command]
     sys.exit(handler(args) or 0)
 

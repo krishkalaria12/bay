@@ -1,0 +1,597 @@
+[
+  {
+    "id": "general.launchAtLogin",
+    "pane": "general",
+    "title": "Open Bay at login",
+    "words": "startup launch"
+  },
+  {
+    "id": "general.warnBeforeQuitting",
+    "pane": "general",
+    "title": "Warn before quitting",
+    "words": "cmd q confirm"
+  },
+  {
+    "id": "general.warnBeforeClosingWindow",
+    "pane": "general",
+    "title": "Warn before closing a window with multiple tabs",
+    "words": "confirm"
+  },
+  {
+    "id": "general.launchTab",
+    "pane": "general",
+    "title": "Start on",
+    "words": "launch startup open new tab last tab blank restore"
+  },
+  {
+    "id": "general.restoreSession",
+    "pane": "general",
+    "title": "Windows and tabs",
+    "words": "quit restore session preserve start fresh"
+  },
+  {
+    "id": "general.commandBarPreference",
+    "pane": "general",
+    "title": "When input looks like a website",
+    "words": "command bar search url"
+  },
+  {
+    "id": "general.automaticUpdateChecks",
+    "pane": "general",
+    "title": "Check for updates automatically",
+    "words": "updates"
+  },
+  {
+    "id": "general.automaticUpdateDownloads",
+    "pane": "general",
+    "title": "Automatically update Bay",
+    "words": "updates install"
+  },
+  {
+    "id": "general.updateChannel",
+    "pane": "general",
+    "title": "Update channel",
+    "words": "updates nightly stable beta"
+  },
+  {
+    "id": "general.libraryIn",
+    "pane": "general",
+    "title": "Open Library in",
+    "words": "library media downloads easels archive sidebar page"
+  },
+  {
+    "id": "general.tidyDownloads",
+    "pane": "general",
+    "title": "Tidy Downloads",
+    "words": "tidy downloads rename readable file name apple intelligence arc max on device"
+  },
+  {
+    "id": "general.spellCheck",
+    "pane": "general",
+    "title": "Check spelling as you type",
+    "words": "spelling spell check dictionary languages typos"
+  },
+  {
+    "id": "general.importBrowser",
+    "pane": "general",
+    "title": "Import from another browser",
+    "words": "chrome arc safari firefox bookmarks passwords history"
+  },
+  {
+    "id": "search.searchEngine",
+    "pane": "search",
+    "title": "Default search engine",
+    "words": "google duckduckgo bing custom"
+  },
+  {
+    "id": "search.searchShortcutMode",
+    "pane": "search",
+    "title": "Shortcut mode",
+    "words": "arc duckduckgo bangs site search tab"
+  },
+  {
+    "id": "search.otherSearchEngines",
+    "pane": "search",
+    "title": "Other search engines",
+    "words": "custom shortcuts bang configuration url"
+  },
+  {
+    "id": "search.searchSuggestions",
+    "pane": "search",
+    "title": "Show search suggestions",
+    "words": "autocomplete"
+  },
+  {
+    "id": "search.calculatorEnabled",
+    "pane": "search",
+    "title": "Calculator",
+    "words": "command bar math arithmetic units conversion currency exchange rates"
+  },
+  {
+    "id": "appearance.appearance",
+    "pane": "appearance",
+    "title": "Appearance Theme",
+    "words": "dark light mode"
+  },
+  {
+    "id": "appearance.adaptiveDarkMode",
+    "pane": "appearance",
+    "title": "Adaptive Dark Mode",
+    "words": "dark websites dark pages force dark dark reader night mode invert darken web content color scheme"
+  },
+  {
+    "id": "appearance.density",
+    "pane": "appearance",
+    "title": "Density",
+    "words": "comfortable compact rows icons size"
+  },
+  {
+    "id": "appearance.windowMaterial",
+    "pane": "appearance",
+    "title": "Window",
+    "words": "solid glass transparent material background"
+  },
+  {
+    "id": "appearance.sidebarPosition",
+    "pane": "appearance",
+    "title": "Sidebar",
+    "words": "left right position side"
+  },
+  {
+    "id": "appearance.showSidebarOnOption",
+    "pane": "appearance",
+    "title": "Hold Option to show the hidden sidebar",
+    "words": "alt option key peek auto-hide reveal"
+  },
+  {
+    "id": "appearance.hideSingleSpaceHeader",
+    "pane": "appearance",
+    "title": "Hide the space header with only one space",
+    "words": "space name title sidebar"
+  },
+  {
+    "id": "appearance.addressBar",
+    "pane": "appearance",
+    "title": "Address Bar",
+    "words": "url toolbar location"
+  },
+  {
+    "id": "appearance.appIcon",
+    "pane": "appearance",
+    "title": "App Icon",
+    "words": "dock"
+  },
+  {
+    "id": "tabs.tabLayout",
+    "pane": "tabs",
+    "title": "Tab layout",
+    "words": "sidebar top vertical horizontal"
+  },
+  {
+    "id": "tabs.hideToolbarWhileScrolling",
+    "pane": "tabs",
+    "title": "Hide toolbar while scrolling",
+    "words": "auto hide"
+  },
+  {
+    "id": "tabs.newTabPosition",
+    "pane": "tabs",
+    "title": "Add new tabs to the top",
+    "words": "position order bottom left right",
+    "topTabsTitle": "Add new tabs to the left"
+  },
+  {
+    "id": "tabs.warnBeforeClosingLastTab",
+    "pane": "tabs",
+    "title": "Warn before closing last tab in a Space",
+    "words": "confirm"
+  },
+  {
+    "id": "tabs.tabReorderHaptics",
+    "pane": "tabs",
+    "title": "Haptic feedback when reordering tabs",
+    "words": "trackpad drag"
+  },
+  {
+    "id": "tabs.extendWebsiteColor",
+    "pane": "tabs",
+    "title": "Extend website color into tab bar",
+    "words": "colour tint"
+  },
+  {
+    "id": "tabs.autoPictureInPicture",
+    "pane": "tabs",
+    "title": "Automatic Picture in Picture",
+    "words": "pip video call"
+  },
+  {
+    "id": "tabs.autoGroupMeetingTabs",
+    "pane": "tabs",
+    "title": "Automatically group tabs for meetings",
+    "words": "tab groups"
+  },
+  {
+    "id": "tabs.tidyTabTitles",
+    "pane": "tabs",
+    "title": "Tidy tab titles when pinning",
+    "words": "tidy short name rename pinned arc max"
+  },
+  {
+    "id": "tabs.tidyTabs",
+    "pane": "tabs",
+    "title": "Tidy Tabs",
+    "words": "tidy tabs sort group today topic organize broom apple intelligence arc max on device"
+  },
+  {
+    "id": "tabs.awakeSites",
+    "pane": "tabs",
+    "title": "Always keep these sites awake",
+    "words": "sleep memory idle whatsapp telegram slack discord gmail spotify"
+  },
+  {
+    "id": "tabs.unreadBadges",
+    "pane": "tabs",
+    "title": "Show unread counts on favorites",
+    "words": "badge notification count gmail slack x discord unread"
+  },
+  {
+    "id": "tabs.previews",
+    "pane": "tabs",
+    "title": "Previews",
+    "words": "hover folders groups gmail github calendar"
+  },
+  {
+    "id": "tabs.cleanUpInactiveTabsAfterHours",
+    "pane": "tabs",
+    "title": "Clean up",
+    "words": "archive inactive close unused tabs"
+  },
+  {
+    "id": "sync.syncFolder",
+    "pane": "sync",
+    "title": "Sync folder",
+    "words": "icloud drive"
+  },
+  {
+    "id": "sync.syncContents",
+    "pane": "sync",
+    "title": "What Syncs",
+    "words": "bookmarks history passwords"
+  },
+  {
+    "id": "sync.syncDevices",
+    "pane": "sync",
+    "title": "Devices",
+    "words": "mac connect"
+  },
+  {
+    "id": "spaces.defaultSpaceId",
+    "pane": "spaces",
+    "title": "Default space",
+    "words": "new windows profile"
+  },
+  {
+    "id": "links.openLinksInLittleBay",
+    "pane": "links",
+    "title": "Default",
+    "words": "links from other apps little bay discord slack mail default most recent space destination"
+  },
+  {
+    "id": "links.externalLinkRules",
+    "pane": "links",
+    "title": "Link rules",
+    "words": "air traffic routing url contains equal exact query fragment wildcard domain source app bundle id space little bay new window default most recent discord slack mail peek"
+  },
+  {
+    "id": "links.littleBayShortcut",
+    "pane": "links",
+    "title": "Open Little Bay from any app",
+    "words": "little bay global shortcut hotkey keyboard option command n background"
+  },
+  {
+    "id": "links.littleBayMenuBarItem",
+    "pane": "links",
+    "title": "Show Little Bay in the menu bar",
+    "words": "little bay menu bar status item icon tray"
+  },
+  {
+    "id": "links.littleBayPutAwayAfterHours",
+    "pane": "links",
+    "title": "Put away Little Bay windows",
+    "words": "little bay close archive idle hours"
+  },
+  {
+    "id": "links.peekLinksFromPinnedTabs",
+    "pane": "links",
+    "title": "Open a Peek window when clicking links to other sites",
+    "words": "peek pinned favorites"
+  },
+  {
+    "id": "links.cmdClickCreatesTabGroup",
+    "pane": "links",
+    "title": "⌘-clicking links creates tab groups",
+    "words": "cmd command click"
+  },
+  {
+    "id": "links.optShiftClickOpensInGroup",
+    "pane": "links",
+    "title": "⌥⇧-click opens tab in group",
+    "words": "option shift click split"
+  },
+  {
+    "id": "passwords.passwordManager",
+    "pane": "passwords",
+    "title": "Password manager",
+    "words": "save fill autofill offer extension 1password bitwarden none"
+  },
+  {
+    "id": "privacy.secureDns",
+    "pane": "privacy",
+    "title": "Secure DNS",
+    "words": "dns over https doh encrypted dns cloudflare quad9 nextdns mullvad resolver"
+  },
+  {
+    "id": "privacy.ownFilterLists",
+    "pane": "privacy",
+    "title": "Your lists and filters",
+    "words": "custom filter list url subscribe adblock add list"
+  },
+  {
+    "id": "privacy.myFilters",
+    "pane": "privacy",
+    "title": "My filters",
+    "words": "custom rules adblock syntax own filters user filters import export"
+  },
+  {
+    "id": "passwords.importPasswords",
+    "pane": "passwords",
+    "title": "Import passwords",
+    "words": "csv"
+  },
+  {
+    "id": "passwords.exportPasswords",
+    "pane": "passwords",
+    "title": "Export passwords",
+    "words": "csv"
+  },
+  {
+    "id": "passwords.passwordManagerApps",
+    "pane": "passwords",
+    "title": "Password manager apps",
+    "words": "1password bitwarden"
+  },
+  {
+    "id": "autofill.saveAddresses",
+    "pane": "autofill",
+    "title": "Save and fill addresses",
+    "words": "names email phone forms"
+  },
+  {
+    "id": "autofill.saveCreditCards",
+    "pane": "autofill",
+    "title": "Save and fill credit cards",
+    "words": "payment"
+  },
+  {
+    "id": "privacy.blockAds",
+    "pane": "privacy",
+    "title": "Block ads",
+    "words": "ad blocker content"
+  },
+  {
+    "id": "privacy.blockTrackers",
+    "pane": "privacy",
+    "title": "Block trackers",
+    "words": "tracking content"
+  },
+  {
+    "id": "privacy.contentBlockerFilters",
+    "pane": "privacy",
+    "title": "Advanced Settings",
+    "words": "filter lists easylist content blocking"
+  },
+  {
+    "id": "privacy.sitePermissions",
+    "pane": "privacy",
+    "title": "Site permissions",
+    "words": "camera microphone location pop-ups notifications"
+  },
+  {
+    "id": "privacy.externalAppAllowances",
+    "pane": "privacy",
+    "title": "Apps allowed to open links",
+    "words": "external"
+  },
+  {
+    "id": "privacy.zoomLevels",
+    "pane": "privacy",
+    "title": "Zoom levels",
+    "words": "sites"
+  },
+  {
+    "id": "privacy.diagnostics",
+    "pane": "privacy",
+    "title": "Crash reports and usage",
+    "words": "diagnostics analytics telemetry"
+  },
+  {
+    "id": "extensions.chromeWebStore",
+    "pane": "extensions",
+    "title": "Chrome Web Store",
+    "words": "add install"
+  },
+  {
+    "id": "extensions.addExtensionLink",
+    "pane": "extensions",
+    "title": "Add from a link",
+    "words": "install id"
+  },
+  {
+    "id": "extensions.loadUnpackedExtension",
+    "pane": "extensions",
+    "title": "Load unpacked extension",
+    "words": "developer folder manifest"
+  },
+  {
+    "id": "calendar.calendarAccess",
+    "pane": "calendar",
+    "title": "Calendar access",
+    "words": "connect"
+  },
+  {
+    "id": "calendar.calendarAlertLead",
+    "pane": "calendar",
+    "title": "Show next meeting alert",
+    "words": "notification"
+  },
+  {
+    "id": "calendar.calendarAlertMode",
+    "pane": "calendar",
+    "title": "Show alerts",
+    "words": "notification center"
+  },
+  {
+    "id": "calendar.calendarPreview",
+    "pane": "calendar",
+    "title": "Show calendar preview",
+    "words": "hover pinned"
+  },
+  {
+    "id": "calendar.calendarTimeToNext",
+    "pane": "calendar",
+    "title": "Show time to next meeting",
+    "words": "badge countdown"
+  },
+  {
+    "id": "advanced.showFullUrl",
+    "pane": "advanced",
+    "title": "Show full URL in the address bar",
+    "words": "address"
+  },
+  {
+    "id": "advanced.warnBeforeMovingTabsToSpace",
+    "pane": "advanced",
+    "title": "Warn before moving tabs between spaces",
+    "words": "confirm"
+  },
+  {
+    "id": "advanced.showBookmarksImport",
+    "pane": "advanced",
+    "title": "Show the Import bookmarks button",
+    "words": "bookmarks bar"
+  },
+  {
+    "id": "advanced.boosts",
+    "pane": "advanced",
+    "title": "Boosts",
+    "words": "boost zap custom css site style javascript arc"
+  },
+  {
+    "id": "advanced.cliControl",
+    "pane": "advanced",
+    "title": "Let the bay command control Bay",
+    "words": "cli terminal automation agents scripts userscripts"
+  },
+  {
+    "id": "advanced.mcpAgents",
+    "pane": "advanced",
+    "title": "Coding agents (MCP)",
+    "words": "mcp model context protocol claude code codex cursor vscode agent ai"
+  },
+  {
+    "id": "advanced.installCli",
+    "pane": "advanced",
+    "title": "Install the bay command",
+    "words": "cli terminal command path"
+  },
+  {
+    "id": "advanced.history",
+    "pane": "advanced",
+    "title": "History",
+    "words": "visited pages"
+  },
+  {
+    "id": "advanced.downloads",
+    "pane": "advanced",
+    "title": "Downloads",
+    "words": "files"
+  },
+  {
+    "id": "advanced.chromium",
+    "pane": "advanced",
+    "title": "Chromium",
+    "words": "web engine version"
+  },
+  {
+    "id": "liveFolders.liveFolders",
+    "pane": "liveFolders",
+    "title": "Live folders",
+    "words": "refresh"
+  },
+  {
+    "id": "plugins.plugins",
+    "pane": "plugins",
+    "title": "Plugins",
+    "words": "plugin add install script manifest commands toolbar sidebar view theme"
+  },
+  {
+    "id": "engines.engineMode",
+    "pane": "engines",
+    "title": "Pages open in",
+    "words": "engine webkit chromium safari automatic browser engine rendering"
+  },
+  {
+    "id": "engines.defaultEngine",
+    "pane": "engines",
+    "title": "Default engine",
+    "words": "engine webkit chromium safari"
+  },
+  {
+    "id": "engines.siteEngines",
+    "pane": "engines",
+    "title": "Site rules",
+    "words": "engine webkit chromium safari website per site always open"
+  },
+  {
+    "id": "engines.protectedMedia",
+    "pane": "engines",
+    "title": "Streaming sites",
+    "words": "engine webkit safari netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine"
+  },
+  {
+    "id": "engines.protectedVideoFallback",
+    "pane": "engines",
+    "title": "When protected video won't play",
+    "words": "drm widevine fairplay video move webkit ask"
+  },
+  {
+    "id": "engines.engineSwitchKeepsPage",
+    "pane": "engines",
+    "title": "Keep the page in view while the other engine loads",
+    "words": "switch engine reopen scroll zoom"
+  },
+  {
+    "id": "engines.engineSignIns",
+    "pane": "engines",
+    "title": "Bring sign-ins along",
+    "words": "cookies site data sign in logged out webkit carry copy"
+  },
+  {
+    "id": "engines.webKitFraudWarnings",
+    "pane": "engines",
+    "title": "Warn about deceptive sites",
+    "words": "safe browsing phishing malware fraud webkit"
+  },
+  {
+    "id": "engines.passkeys",
+    "pane": "engines",
+    "title": "Passkeys",
+    "words": "passkey webauthn sign in webkit security key"
+  },
+  {
+    "id": "engines.engineDifferences",
+    "pane": "engines",
+    "title": "How engines differ",
+    "words": "extensions ad blocking devtools passkeys sign ins webkit chromium"
+  }
+]

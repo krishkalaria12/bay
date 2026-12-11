@@ -2,6 +2,7 @@
 #include "chrome/browser/bay/nn_dispatch.h"
 #include "chrome/browser/bay/nn_engine.h"
 
+NN_ENGINE_CALL(nn_adaptive_dark_set);
 NN_ENGINE_CALL(nn_autofill_addresses);
 NN_ENGINE_CALL(nn_autofill_card_number);
 NN_ENGINE_CALL(nn_autofill_cards);
@@ -18,19 +19,14 @@ NN_ENGINE_CALL(nn_cli_agent_revoke);
 NN_ENGINE_CALL(nn_cli_agents);
 NN_ENGINE_CALL(nn_cli_control);
 NN_ENGINE_CALL(nn_components_list);
-NN_ENGINE_CALL(nn_cookies_apply);
 NN_ENGINE_CALL(nn_cookies_import);
-NN_ENGINE_CALL(nn_cookies_site);
 NN_ENGINE_CALL(nn_downloads_cancel);
-NN_ENGINE_CALL(nn_downloads_keep);
 NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_pause);
-NN_ENGINE_CALL(nn_downloads_remove);
 NN_ENGINE_CALL(nn_downloads_resume);
 NN_ENGINE_CALL(nn_extensions_configure);
 NN_ENGINE_CALL(nn_extensions_import);
 NN_ENGINE_CALL(nn_extensions_install);
-NN_ENGINE_CALL(nn_extensions_install_crx);
 NN_ENGINE_CALL(nn_extensions_list);
 NN_ENGINE_CALL(nn_extensions_reload);
 NN_ENGINE_CALL(nn_extensions_set_enabled);
@@ -66,12 +62,6 @@ NN_ENGINE_CALL(nn_spare_warmup);
 NN_ENGINE_CALL(nn_spell_word);
 NN_ENGINE_CALL(nn_spell_words);
 NN_ENGINE_CALL(nn_tab_restore_load);
-NN_ENGINE_CALL(nn_tab_restore_tag);
-NN_ENGINE_CALL(nn_tab_restore_take);
-NN_ENGINE_CALL(nn_tabs_group);
-NN_ENGINE_CALL(nn_tabs_watch);
-NN_ENGINE_CALL(nn_tasks_kill);
-NN_ENGINE_CALL(nn_tasks_list);
 NN_ENGINE_CALL(nn_zoom_list);
 NN_ENGINE_CALL(nn_zoom_set);
 
@@ -86,6 +76,7 @@ bool DispatchEngineCall(std::string_view name,
     nn_engine_call_t call;
   };
   static constexpr Entry calls[] = {
+      {"nn_adaptive_dark_set", &nn_adaptive_dark_set},
       {"nn_autofill_addresses", &nn_autofill_addresses},
       {"nn_autofill_card_number", &nn_autofill_card_number},
       {"nn_autofill_cards", &nn_autofill_cards},
@@ -102,19 +93,14 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_cli_agents", &nn_cli_agents},
       {"nn_cli_control", &nn_cli_control},
       {"nn_components_list", &nn_components_list},
-      {"nn_cookies_apply", &nn_cookies_apply},
       {"nn_cookies_import", &nn_cookies_import},
-      {"nn_cookies_site", &nn_cookies_site},
       {"nn_downloads_cancel", &nn_downloads_cancel},
-      {"nn_downloads_keep", &nn_downloads_keep},
       {"nn_downloads_list", &nn_downloads_list},
       {"nn_downloads_pause", &nn_downloads_pause},
-      {"nn_downloads_remove", &nn_downloads_remove},
       {"nn_downloads_resume", &nn_downloads_resume},
       {"nn_extensions_configure", &nn_extensions_configure},
       {"nn_extensions_import", &nn_extensions_import},
       {"nn_extensions_install", &nn_extensions_install},
-      {"nn_extensions_install_crx", &nn_extensions_install_crx},
       {"nn_extensions_list", &nn_extensions_list},
       {"nn_extensions_reload", &nn_extensions_reload},
       {"nn_extensions_set_enabled", &nn_extensions_set_enabled},
@@ -150,12 +136,6 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_spell_word", &nn_spell_word},
       {"nn_spell_words", &nn_spell_words},
       {"nn_tab_restore_load", &nn_tab_restore_load},
-      {"nn_tab_restore_tag", &nn_tab_restore_tag},
-      {"nn_tab_restore_take", &nn_tab_restore_take},
-      {"nn_tabs_group", &nn_tabs_group},
-      {"nn_tabs_watch", &nn_tabs_watch},
-      {"nn_tasks_kill", &nn_tasks_kill},
-      {"nn_tasks_list", &nn_tasks_list},
       {"nn_zoom_list", &nn_zoom_list},
       {"nn_zoom_set", &nn_zoom_set},
   };
@@ -167,8 +147,16 @@ bool DispatchEngineCall(std::string_view name,
   }
   return false;
 }
-bool IsWebEngineCall(std::string_view name) {
+bool IsAppEngineCall(std::string_view name) {
   static constexpr std::string_view names[] = {
+      "nn_adaptive_dark_set",
+      "nn_autofill_addresses",
+      "nn_autofill_card_number",
+      "nn_autofill_cards",
+      "nn_autofill_import",
+      "nn_autofill_remove",
+      "nn_autofill_save_address",
+      "nn_autofill_save_card",
       "nn_bookmarks_apply",
       "nn_bookmarks_tree",
       "nn_bookmarks_watch",
@@ -176,6 +164,20 @@ bool IsWebEngineCall(std::string_view name) {
       "nn_cli_agent_revoke",
       "nn_cli_agents",
       "nn_cli_control",
+      "nn_cookies_import",
+      "nn_downloads_cancel",
+      "nn_downloads_list",
+      "nn_downloads_pause",
+      "nn_downloads_resume",
+      "nn_extensions_configure",
+      "nn_extensions_import",
+      "nn_extensions_install",
+      "nn_extensions_list",
+      "nn_extensions_reload",
+      "nn_extensions_set_enabled",
+      "nn_extensions_uninstall",
+      "nn_external_apps_allowances",
+      "nn_external_apps_remove",
       "nn_favicons_get",
       "nn_favicons_set",
       "nn_history_add",
@@ -183,13 +185,28 @@ bool IsWebEngineCall(std::string_view name) {
       "nn_history_import",
       "nn_history_query",
       "nn_history_watch",
+      "nn_passwords_add",
+      "nn_passwords_allow",
+      "nn_passwords_exceptions",
+      "nn_passwords_list",
+      "nn_passwords_remove",
+      "nn_passwords_reveal",
+      "nn_passwords_unlock",
+      "nn_passwords_update",
       "nn_prefs_get",
       "nn_prefs_set",
       "nn_search_suggestions",
+      "nn_site_data_clear",
+      "nn_site_settings_get",
+      "nn_site_settings_origins",
+      "nn_site_settings_reset",
+      "nn_site_settings_set",
       "nn_spare_warmup",
       "nn_spell_word",
       "nn_spell_words",
       "nn_tab_restore_load",
+      "nn_zoom_list",
+      "nn_zoom_set",
   };
   for (auto allowed : names) {
     if (name == allowed)

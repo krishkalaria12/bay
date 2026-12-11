@@ -3,7 +3,7 @@
 
 Everything here is invented: no real profile, Keychain item or browsing data is involved.
 Encryption goes through the system `openssl` CLI (and Python's hashlib), so the fixtures are
-produced by code independent of the Swift decryptors they test.
+produced by code independent of the Rust decryptors they test.
 
 Run from anywhere: `python3 packages/import/fixtures/generate.py`. Output is deterministic
 (fixed salts, IVs and timestamps) apart from zip/sqlite page layout.

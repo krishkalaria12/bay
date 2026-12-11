@@ -11,7 +11,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 +      deps += [
 +        "//bay/core",
 +        "//chrome/browser/bay:exports",
-+        "//chrome/browser/bay/webui:impl",
++        "//chrome/browser/bay/desktop:impl",
 +      ]
      }
  

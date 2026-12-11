@@ -1,0 +1,133 @@
+//! What a download row says (components/downloads/DownloadRow.tsx).
+
+use bay_runtime::downloads::{
+    download_status, matching, parse_download, parse_engine_download, progress,
+};
+use serde_json::json;
+
+#[test]
+fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_manager() {
+    use bay_runtime::{PageEvent, Pages};
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, Effect, resolve_typed},
+    };
+
+    let mut b = Browser::new(resolve_typed);
+    let regular = b.create_window(CreateWindow::default());
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://private.example/".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&private, None).unwrap();
+    let owner = b.windows[&private].space_id.clone();
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    pages.apply(
+        &mut b,
+        &tab,
+        PageEvent::Ready {
+            browser_id: 1,
+            chrome_tab: 47,
+        },
+        false,
+    );
+    let mut report = json!({"id":"private-file", "sourceTabId":47, "offTheRecord":true, "url":"https://private.example/file.zip", "state":"downloading"});
+    assert!(parse_download(&report, "work").is_none());
+    let download = parse_engine_download(&report, "work", &b, &pages).unwrap();
+    assert_eq!(download.profile.as_deref(), Some(owner.as_str()));
+    b.upsert_download(download);
+    assert!(b.downloads_in(&regular).is_empty());
+    assert_eq!(b.downloads_in(&private).len(), 1);
+
+    let sibling = b.create_window(CreateWindow {
+        incognito: true,
+        private_context: Some(owner.clone()),
+        ..Default::default()
+    });
+    b.effects.clear();
+    b.close_window(&private);
+    report["sourceTabId"] = json!(0);
+    let update = parse_engine_download(&report, "work", &b, &pages).unwrap();
+    b.upsert_download(update);
+    assert_eq!(
+        b.downloads_in(&sibling).len(),
+        1,
+        "ownership survives the originating tab"
+    );
+    assert!(b.downloads_in(&regular).is_empty());
+    b.close_window(&sibling);
+    assert!(b.downloads.is_empty());
+    assert!(b.effects.contains(&Effect::CancelDownload {
+        id: "private-file".into(),
+        profile: "work".into()
+    }));
+    assert!(parse_engine_download(&report, "work", &b, &pages).is_none());
+    report["sourceTabId"] = json!(999);
+    assert!(
+        parse_engine_download(&report, "work", &b, &pages).is_none(),
+        "unresolved private ownership never falls back to a public profile"
+    );
+}
+
+#[test]
+fn a_reported_download_reads_its_state() {
+    let d = parse_download(
+        &json!({"id": "7", "url": "https://x.example/a.zip", "filename": "a.zip", "path": "/tmp/a.zip", "state": "downloading",
+                 "paused": false, "received": 500_000, "total": 2_000_000, "speed": 250_000, "mimeType": "application/zip"}),
+        "",
+    )
+    .unwrap();
+    assert_eq!(d.profile.as_deref(), Some(""));
+    assert_eq!(
+        download_status(&d, true),
+        "500 KB of 2.0 MB, 250 KB/s \u{2014} 6 sec left"
+    );
+    assert!((progress(&d) - 0.25).abs() < 1e-9);
+    let paused = bay_state::model::Download {
+        paused: Some(true),
+        ..d.clone()
+    };
+    assert_eq!(
+        download_status(&paused, true),
+        "500 KB of 2.0 MB \u{2014} Paused"
+    );
+    let done = bay_state::model::Download {
+        state: "finished".into(),
+        ..d.clone()
+    };
+    assert_eq!(download_status(&done, true), "2.0 MB");
+    assert_eq!(download_status(&done, false), "Deleted");
+    let failed = bay_state::model::Download {
+        state: "failed".into(),
+        ..d.clone()
+    };
+    assert_eq!(download_status(&failed, true), "Failed to Download");
+    assert_eq!(matching(&[&d], "zip").len(), 1);
+    assert!(matching(&[&d], "pdf").is_empty());
+    assert!(parse_download(&json!({"id": ""}), "").is_none());
+}
+
+#[test]
+fn the_panel_filters_by_kind_and_picks_the_return_action() {
+    use bay_runtime::downloads::{Filter, Primary, kind_of, primary_of, shown_in};
+    let make = |name: &str, mime: &str, state: &str| {
+        parse_download(&json!({"id": name, "url": format!("https://x.example/{name}"), "filename": name, "path": format!("/tmp/{name}"),
+                                "state": state, "mimeType": mime}), "").unwrap()
+    };
+    let photo = make("a.bin", "image/png", "finished");
+    let zip = make("b.ZIP", "application/octet-stream", "finished");
+    let running = make("c.mp3", "", "downloading");
+    assert_eq!(kind_of(&photo), Some(Filter::Images));
+    assert_eq!(kind_of(&zip), Some(Filter::Archives));
+    assert_eq!(kind_of(&running), Some(Filter::Audio));
+    let all = [&photo, &zip, &running];
+    assert_eq!(shown_in(&all, "", Filter::All).len(), 3);
+    assert_eq!(shown_in(&all, "", Filter::Archives)[0].id, "b.ZIP");
+    assert!(shown_in(&all, "zzz", Filter::All).is_empty());
+    assert_eq!(primary_of(None, false), Primary::Folder);
+    assert_eq!(primary_of(Some(&running), true), Primary::Pause);
+    assert_eq!(primary_of(Some(&zip), true), Primary::Open);
+    assert_eq!(primary_of(Some(&zip), false), Primary::Remove);
+}

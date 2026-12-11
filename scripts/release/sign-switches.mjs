@@ -5,7 +5,7 @@
 //   node scripts/release/sign-switches.mjs [--key <private.pem>]
 //
 // The key defaults to ~/Documents/bay-switches-key/switches-private.pem (Ed25519, PKCS#8). Its public half is in
-// packages/rust/bay-switches/src/lib.rs (PUBLIC_KEYS); `cargo test -p bay-switches` checks the shipped feed with it.
+// packages/rust/bay-runtime/src/kill_switches.rs (PUBLIC_KEYS); `cargo test -p bay-runtime kill_switches` checks the shipped feed with it.
 import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

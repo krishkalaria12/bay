@@ -1,0 +1,1056 @@
+//! The tabs' web pages (components/window/TabPageCard.tsx, lib/tabNavigation.ts). A tab that wants a page has one
+//! view of it, in the window that shows the tab; this side keeps which views exist and plans what changes them. A view
+//! that goes while its tab keeps the page (the tab moved to another window, or its space to another of the same
+//! profile) hands the page off: the engine parks it under the tab's id until the tab's next view takes it.
+//!
+//! Addresses cross here: the store names the app's pages `bay://`, the engine `chrome://` (bay-core's app URLs).
+
+use std::collections::{HashMap, HashSet};
+
+use bay_core::input::app_urls::{to_app_url, to_engine_url};
+use bay_state::Browser;
+use bay_state::store::{CreateWindow, LivePatch, NewTab, OpenPane, TabPatch};
+use serde::Deserialize;
+use serde_json::Value;
+
+/// A page view to make.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageSpec {
+    pub tab_id: String,
+    pub window_id: String,
+    pub profile: String,
+    /// "chromium" or "webkit": the engine whose view it is.
+    pub engine: String,
+    /// What it loads first, as the engine names it.
+    pub url: Option<String>,
+    /// A page the engine already made, to adopt (a link opened in a new tab, a restored tab's).
+    pub adopt_id: Option<String>,
+    /// A link to another site comes back as a peek instead of navigating (store/peeks.ts).
+    pub peek_links: bool,
+    pub muted: bool,
+    /// A neighbouring space's shown tab: hidden, but kept painting so a switch or swipe shows it at once.
+    pub warm: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageOp {
+    /// The view goes. `hand_off`: its tab keeps the page, parked for its next view (prepareTransfer first).
+    Remove {
+        tab_id: String,
+        window_id: String,
+        hand_off: bool,
+    },
+    Create(PageSpec),
+    Load {
+        tab_id: String,
+        url: String,
+        user_initiated: bool,
+    },
+    SetMuted {
+        tab_id: String,
+        muted: bool,
+    },
+    SetPeekLinks {
+        tab_id: String,
+        peek_links: bool,
+    },
+    SetWarm {
+        tab_id: String,
+        warm: bool,
+    },
+    /// The tab no longer wants the page it handed off: the parked page closes (releaseTransfer).
+    Release {
+        tab_id: String,
+    },
+}
+
+/// What a page says of itself that the store doesn't keep (components/window/pageState.ts): shown by its pane.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageFacts {
+    /// The link under the pointer.
+    pub status: String,
+    /// The page's own full screen (a video's).
+    pub fullscreen: bool,
+    pub crashed: bool,
+    pub browser_id: i64,
+    /// Chrome's own id of its tab, for the bay command (crate::cli); 0 until its page exists, and while it sleeps.
+    pub chrome_tab: i64,
+    /// It was a new tab's when it was first shown: a download it starts leaves it blank, not closed.
+    pub was_new_tab: bool,
+    /// The page stopped answering: "Page Unresponsive" shows over it.
+    pub unresponsive: bool,
+    /// The content blocker stopped this page (its address): "Bay blocked this page" shows over it.
+    pub blocked_page: Option<String>,
+    /// Requests the content blocker stopped on the page.
+    pub blocked_count: u32,
+    /// It was opened from a New Tab page: Back past its first page shows that New Tab page again (historyMenu.ts).
+    pub back_to_new_tab: bool,
+    /// A link moved the tab to its site's engine: Back reopens this page (its engine, its address) in that one.
+    pub engine_back: Option<(String, String)>,
+    /// "Play <host> in WebKit?": the page's protected video stalled in Chromium.
+    pub engine_offer: Option<String>,
+}
+
+impl PageFacts {
+    /// Whether Back goes somewhere past the page's own history.
+    pub fn leads_back(&self) -> bool {
+        self.back_to_new_tab || self.engine_back.is_some()
+    }
+}
+
+/// How far a page's report reached, least to most: the app redraws the tab's pane, or follows the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Change {
+    /// Nothing: the report said what was known.
+    Nothing,
+    /// The page's facts, which only its pane draws.
+    Facts,
+    /// The load's progress: in the store, drawn only by the tab's pane.
+    Progress,
+    /// The store, and whatever follows it.
+    Store,
+}
+
+struct Mounted {
+    window_id: String,
+    space_id: String,
+    profile: String,
+    engine: String,
+    /// The last navigation this view was sent.
+    seq: Option<u64>,
+    muted: bool,
+    peek_links: bool,
+    /// The address it was sent and hasn't reported yet: a fresh view reports about:blank first.
+    pending: Option<String>,
+    warm: bool,
+}
+
+/// The tabs' page views, across every window.
+#[derive(Default)]
+pub struct Pages {
+    mounted: HashMap<String, Mounted>,
+    /// Pages handed off, by tab, with the profile and engine they're of.
+    handed_off: HashMap<String, (String, String)>,
+    facts: HashMap<String, PageFacts>,
+}
+
+struct Wanted<'a> {
+    window_id: &'a str,
+    space_id: &'a str,
+    profile_idx: usize,
+    warm: bool,
+}
+
+impl Pages {
+    /// The window a tab's view is in.
+    pub fn window_of(&self, tab_id: &str) -> Option<&str> {
+        self.mounted.get(tab_id).map(|m| m.window_id.as_str())
+    }
+
+    pub fn facts(&self, tab_id: &str) -> PageFacts {
+        self.facts.get(tab_id).cloned().unwrap_or_default()
+    }
+
+    pub fn facts_mut(&mut self, tab_id: &str) -> &mut PageFacts {
+        self.facts.entry(tab_id.to_owned()).or_default()
+    }
+
+    /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows. Only windows that
+    /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
+    fn wanted<'a>(
+        b: &'a Browser,
+        ready: &dyn Fn(&str) -> bool,
+    ) -> (HashMap<&'a str, Wanted<'a>>, Vec<String>) {
+        let mut wanted: HashMap<&'a str, Wanted<'a>> = HashMap::with_capacity(b.tabs.len());
+        // Each space's profile, worked out once and stored by index to avoid cloning per tab.
+        let mut profiles: Vec<String> = Vec::with_capacity(b.spaces.len().max(4));
+        let mut space_profile: HashMap<&'a str, usize> =
+            HashMap::with_capacity(b.spaces.len().max(4));
+        let mut profile_of = |space: &'a str| -> usize {
+            if let Some(&idx) = space_profile.get(space) {
+                return idx;
+            }
+            let idx = profiles.len();
+            profiles.push(b.engine_profile(space));
+            space_profile.insert(space, idx);
+            idx
+        };
+        let on_screen: HashSet<&'a str> = b
+            .windows
+            .keys()
+            .map(String::as_str)
+            .filter(|id| ready(id))
+            .collect();
+        // Every list once: a tab's window is its own, and only its window's tabs are in its lists.
+        let peeks = on_screen
+            .iter()
+            .filter_map(|id| Some((b.shown_peek(id)?.tab_id.as_str(), *id)));
+        let listed = b.tab_lists.values().flatten().filter_map(|id| {
+            let window = b.tabs.get(id)?.window_id.as_str();
+            on_screen.contains(window).then_some((id.as_str(), window))
+        });
+        for (tab_id, window_id) in listed.chain(peeks) {
+            let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
+                continue;
+            };
+            wanted.insert(
+                tab_id,
+                Wanted {
+                    window_id,
+                    space_id: t.space_id.as_str(),
+                    profile_idx: profile_of(t.space_id.as_str()),
+                    warm: false,
+                },
+            );
+        }
+        // The spaces either side of each main window's: their shown tabs paint, hidden, for a swipe (ContentCard's
+        // warm pages). A tab another window shows stays its.
+        for (window_id, w) in b
+            .windows
+            .iter()
+            .filter(|(id, w)| ready(id) && !w.incognito && !w.is_small())
+        {
+            let Some(at) = b.space_order.iter().position(|id| *id == w.space_id) else {
+                continue;
+            };
+            let neighbours = [at.checked_sub(1), Some(at + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| b.space_order.get(i));
+            for space in neighbours {
+                let Some(tab_id) = w.active_tab_ids.get(space) else {
+                    continue;
+                };
+                let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
+                    continue;
+                };
+                // The window holds the tab's view already (its own tabs all have one): it just keeps painting.
+                if let Some(entry) = wanted.get_mut(tab_id.as_str()) {
+                    if entry.window_id == window_id.as_str() {
+                        entry.warm = true;
+                    }
+                    continue;
+                }
+                if t.window_id != *window_id && b.windows.contains_key(&t.window_id) {
+                    continue;
+                }
+                wanted.insert(
+                    tab_id.as_str(),
+                    Wanted {
+                        window_id: window_id.as_str(),
+                        space_id: t.space_id.as_str(),
+                        profile_idx: profile_of(t.space_id.as_str()),
+                        warm: true,
+                    },
+                );
+            }
+        }
+        (wanted, profiles)
+    }
+
+    /// What the engine must do so the page views are the store's: views that go first (handing their pages off),
+    /// then new ones, then navigations, then the parked pages no tab wants now. `quitting`: views go with the app, and
+    /// none hands its page off. `ready` says which windows can hold pages now.
+    pub fn plan(
+        &mut self,
+        b: &Browser,
+        quitting: bool,
+        ready: &dyn Fn(&str) -> bool,
+    ) -> Vec<PageOp> {
+        let (wanted, profiles) = Self::wanted(b, ready);
+        let mut ops = Vec::new();
+        // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
+        for window_id in b.windows.keys() {
+            if let Some(id) = b.active_tab_id_ref(window_id, None)
+                && b.tabs.get(id).is_some_and(|t| {
+                    t.url.is_empty() && t.adopt_id.is_none() && t.new_tab_history.is_none()
+                })
+                && !self.mounted.contains_key(id)
+            {
+                self.facts_mut(id).was_new_tab = true;
+            }
+        }
+
+        // A view whose window, space, profile or engine changed is another view (TabPageCard's keys).
+        let mut gone: Vec<String> = Vec::new();
+        for (id, m) in &self.mounted {
+            let stale = wanted.get(id.as_str()).is_none_or(|w| {
+                w.window_id != m.window_id
+                    || w.space_id != m.space_id
+                    || profiles[w.profile_idx] != m.profile
+            }) || b.tab_engine_str(id) != m.engine;
+            if stale {
+                gone.push(id.clone());
+            }
+        }
+        gone.sort();
+        for tab_id in gone {
+            let Some(m) = self.mounted.remove(&tab_id) else {
+                continue;
+            };
+            let keeps = !quitting && keeps_page(b, &tab_id, &m.profile, &m.engine);
+            if keeps {
+                self.handed_off
+                    .insert(tab_id.clone(), (m.profile, m.engine));
+            }
+            ops.push(PageOp::Remove {
+                tab_id,
+                window_id: m.window_id,
+                hand_off: keeps,
+            });
+        }
+
+        let mut new: Vec<(&str, &Wanted<'_>)> = wanted
+            .iter()
+            .filter(|(id, _)| !self.mounted.contains_key(**id))
+            .map(|(&id, w)| (id, w))
+            .collect();
+        // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
+        new.sort_by(|a, b2| {
+            let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
+            at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
+        });
+        for (tab_id, w) in new {
+            let t = &b.tabs[tab_id];
+            let url = t
+                .navigation
+                .as_ref()
+                .map(|n| n.url.clone())
+                .or_else(|| t.adopt_id.as_ref().map(|_| t.url.clone()))
+                .filter(|u| !u.is_empty());
+            let peek_links = b.peeks_links(tab_id);
+            let engine = b.tab_engine(tab_id);
+            let profile = profiles[w.profile_idx].clone();
+            self.mounted.insert(
+                tab_id.to_owned(),
+                Mounted {
+                    window_id: w.window_id.to_owned(),
+                    space_id: w.space_id.to_owned(),
+                    profile: profile.clone(),
+                    engine: engine.clone(),
+                    seq: t.navigation.as_ref().map(|n| n.seq),
+                    muted: t.muted,
+                    peek_links,
+                    pending: url.clone(),
+                    warm: w.warm,
+                },
+            );
+            ops.push(PageOp::Create(PageSpec {
+                tab_id: tab_id.to_owned(),
+                window_id: w.window_id.to_owned(),
+                profile,
+                engine,
+                url: url.map(|u| to_engine_url(&u)),
+                adopt_id: t.adopt_id.clone(),
+                peek_links,
+                muted: t.muted,
+                warm: w.warm,
+            }));
+        }
+
+        let update_start = ops.len();
+        let peek_setting = b
+            .settings
+            .value("peekLinksFromPinnedTabs")
+            .and_then(Value::as_bool)
+            == Some(true);
+        for (tab_id, m) in &mut self.mounted {
+            let Some(t) = b.tabs.get(tab_id.as_str()) else {
+                continue;
+            };
+            if let Some(n) = t.navigation.as_ref().filter(|n| Some(n.seq) != m.seq) {
+                m.seq = Some(n.seq);
+                m.pending = Some(n.url.clone());
+                ops.push(PageOp::Load {
+                    tab_id: tab_id.clone(),
+                    url: to_engine_url(&n.url),
+                    user_initiated: n.user_initiated,
+                });
+            }
+            if t.muted != m.muted {
+                m.muted = t.muted;
+                ops.push(PageOp::SetMuted {
+                    tab_id: tab_id.clone(),
+                    muted: t.muted,
+                });
+            }
+            let warm = wanted.get(tab_id.as_str()).is_some_and(|w| w.warm);
+            if warm != m.warm {
+                m.warm = warm;
+                ops.push(PageOp::SetWarm {
+                    tab_id: tab_id.clone(),
+                    warm,
+                });
+            }
+            let peek_links = peek_setting && b.peeks_links(tab_id);
+            if peek_links != m.peek_links {
+                m.peek_links = peek_links;
+                ops.push(PageOp::SetPeekLinks {
+                    tab_id: tab_id.clone(),
+                    peek_links,
+                });
+            }
+        }
+        fn op_key(op: &PageOp) -> (&str, u8) {
+            match op {
+                PageOp::Load { tab_id, .. } => (tab_id.as_str(), 0),
+                PageOp::SetMuted { tab_id, .. } => (tab_id.as_str(), 1),
+                PageOp::SetWarm { tab_id, .. } => (tab_id.as_str(), 2),
+                PageOp::SetPeekLinks { tab_id, .. } => (tab_id.as_str(), 3),
+                _ => ("", 4),
+            }
+        }
+        ops[update_start..].sort_by(|a, b2| op_key(a).cmp(&op_key(b2)));
+
+        let mut released: Vec<String> = self
+            .handed_off
+            .iter()
+            .filter(|(id, (profile, engine))| !keeps_page(b, id, profile, engine))
+            .map(|(id, _)| id.clone())
+            .collect();
+        released.sort();
+        for tab_id in released {
+            self.handed_off.remove(&tab_id);
+            ops.push(PageOp::Release { tab_id });
+        }
+        self.facts.retain(|id, _| b.tabs.contains_key(id));
+        ops
+    }
+
+    /// What the page's report changes in the store (TabPageCard's handlers), and how far the change reaches.
+    /// `quitting`: the engine closes pages as the app quits, and the session keeps their tabs.
+    pub fn apply(
+        &mut self,
+        b: &mut Browser,
+        tab_id: &str,
+        event: PageEvent,
+        quitting: bool,
+    ) -> Change {
+        if !b.tabs.contains_key(tab_id) {
+            return Change::Nothing;
+        }
+        match event {
+            PageEvent::Navigation(n) => self.navigated(b, tab_id, n),
+            // The reports a page sends most say only what its pane draws, and often what was known.
+            PageEvent::Progress(progress) => {
+                let Some(live) = b.live.get_mut(tab_id).filter(|l| l.progress != progress) else {
+                    return Change::Nothing;
+                };
+                live.progress = progress;
+                return Change::Progress;
+            }
+            PageEvent::Status(text) => return self.set_fact(tab_id, |f| &mut f.status, text),
+            PageEvent::ContentBlocked { count } => {
+                return self.set_fact(tab_id, |f| &mut f.blocked_count, count);
+            }
+            PageEvent::Unresponsive(unresponsive) => {
+                return self.set_fact(tab_id, |f| &mut f.unresponsive, unresponsive);
+            }
+            PageEvent::Fullscreen(fullscreen) => {
+                return self.set_fact(tab_id, |f| &mut f.fullscreen, fullscreen);
+            }
+            PageEvent::Favicon(url) => {
+                b.favicon_changed(tab_id, &url);
+            }
+            PageEvent::Media { playing, .. } => {
+                b.update_live(
+                    tab_id,
+                    LivePatch {
+                        playing_audio: Some(playing),
+                        ..Default::default()
+                    },
+                );
+            }
+            PageEvent::Zoom(zoom) => b.update_tab(
+                tab_id,
+                TabPatch {
+                    zoom: Some(zoom),
+                    ..Default::default()
+                },
+                None,
+            ),
+            PageEvent::Find { count, active } => b.set_find(tab_id, |find| {
+                find.count = Some(count);
+                find.active = active;
+            }),
+            PageEvent::OpenWindow(request) => open_from_page(b, tab_id, request),
+            PageEvent::WindowClose => {
+                if !quitting {
+                    b.close_tab(tab_id);
+                }
+            }
+            PageEvent::LoadError { url, blocked_page } => {
+                self.clear_pending(tab_id);
+                if blocked_page {
+                    self.facts_mut(tab_id).blocked_page = Some(url);
+                }
+            }
+            PageEvent::DownloadNavigation {
+                committed_url,
+                skipped,
+            } => self.download_navigation(b, tab_id, &committed_url, skipped),
+            PageEvent::Discarded { url } => {
+                if let Some(m) = self.mounted.get_mut(tab_id) {
+                    m.pending = Some(url);
+                }
+                let facts = self.facts_mut(tab_id);
+                facts.status.clear();
+                facts.chrome_tab = 0;
+                facts.was_new_tab = false;
+                b.update_live(
+                    tab_id,
+                    LivePatch {
+                        is_loading: Some(false),
+                        progress: Some(0.0),
+                        can_go_back: Some(false),
+                        can_go_forward: Some(false),
+                        playing_audio: Some(false),
+                        ..Default::default()
+                    },
+                );
+            }
+            PageEvent::Ready {
+                browser_id,
+                chrome_tab,
+            } => {
+                let facts = self.facts_mut(tab_id);
+                facts.browser_id = browser_id;
+                facts.chrome_tab = chrome_tab;
+            }
+            PageEvent::Crashed => {
+                if !quitting {
+                    let facts = self.facts_mut(tab_id);
+                    facts.crashed = true;
+                    facts.fullscreen = false;
+                    facts.status.clear();
+                }
+            }
+            PageEvent::Focus => {
+                // A click into a split's other pane makes it the shown one.
+                let t = &b.tabs[tab_id];
+                let shown = b
+                    .windows
+                    .get(&t.window_id)
+                    .and_then(|w| w.active_tab_ids.get(&t.space_id));
+                if b.split_of(tab_id).is_some() && shown.map(String::as_str) != Some(tab_id) {
+                    b.activate(tab_id, None);
+                }
+            }
+            PageEvent::ActivateRequest => {
+                let window_id = b.tabs[tab_id].window_id.clone();
+                b.activate(tab_id, None);
+                b.set_focused_window(&window_id);
+            }
+            PageEvent::PeekLink { url, point } => {
+                if !url.starts_with("http:") && !url.starts_with("https:") {
+                    return Change::Nothing;
+                }
+                if b.peeks_links(tab_id) {
+                    b.open_peek(tab_id, &url, None, point);
+                } else {
+                    b.navigate(tab_id, &url, false);
+                }
+            }
+            // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
+            // commands).
+            PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
+                return Change::Nothing;
+            }
+        }
+        Change::Store
+    }
+
+    /// One of the page's facts is set: a change only if it was something else.
+    fn set_fact<T: PartialEq>(
+        &mut self,
+        tab_id: &str,
+        field: impl FnOnce(&mut PageFacts) -> &mut T,
+        to: T,
+    ) -> Change {
+        let slot = field(self.facts_mut(tab_id));
+        if *slot == to {
+            return Change::Nothing;
+        }
+        *slot = to;
+        Change::Facts
+    }
+
+    fn clear_pending(&mut self, tab_id: &str) {
+        if let Some(m) = self.mounted.get_mut(tab_id) {
+            m.pending = None;
+        }
+    }
+
+    fn navigated(&mut self, b: &mut Browser, tab_id: &str, n: Navigation) {
+        let url = to_app_url(&n.url);
+        let pending = self.mounted.get(tab_id).and_then(|m| m.pending.clone());
+        // A fresh view reports about:blank before the navigation it was sent commits.
+        if let Some(target) = pending
+            && is_blank(&url)
+            && !target.starts_with("about:")
+        {
+            b.update_live(
+                tab_id,
+                LivePatch {
+                    is_loading: Some(true),
+                    ..Default::default()
+                },
+            );
+            return;
+        }
+        self.clear_pending(tab_id);
+        let live = LivePatch {
+            is_loading: Some(n.is_loading),
+            can_go_back: Some(n.can_go_back),
+            can_go_forward: Some(n.can_go_forward),
+            theme_color: Some(n.theme_color),
+            ..Default::default()
+        };
+        let behind_new_tab = b
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.new_tab_history.as_ref())
+            .is_some_and(|kept| kept.url == url);
+        b.navigated(tab_id, &url, &n.title, live);
+        let facts = self.facts_mut(tab_id);
+        if facts.was_new_tab && !behind_new_tab && !url.is_empty() && !is_blank(&url) {
+            facts.back_to_new_tab = true;
+        }
+        // A page that loads somewhere else is no longer the blocked one.
+        if facts
+            .blocked_page
+            .as_ref()
+            .is_some_and(|blocked| *blocked != url)
+            && !n.is_loading
+        {
+            facts.blocked_page = None;
+        }
+        if facts.crashed && !is_blank(&url) {
+            facts.crashed = false;
+        }
+    }
+
+    /// The page's navigation became a download (TabPageCard's onDownloadNavigation): the tab keeps the page it had; one
+    /// opened just for the download, with others beside it, closes; a blank one stays a new tab.
+    fn download_navigation(
+        &mut self,
+        b: &mut Browser,
+        tab_id: &str,
+        committed_url: &str,
+        skipped: bool,
+    ) {
+        self.clear_pending(tab_id);
+        b.update_live(
+            tab_id,
+            LivePatch {
+                is_loading: Some(false),
+                ..Default::default()
+            },
+        );
+        let t = b.tabs[tab_id].clone();
+        if !committed_url.is_empty() {
+            let committed = to_app_url(committed_url);
+            if t.url != committed {
+                b.update_tab(
+                    tab_id,
+                    TabPatch {
+                        url: Some(committed),
+                        ..Default::default()
+                    },
+                    None,
+                );
+            }
+            return;
+        }
+        let others = b
+            .view_tab_ids(&t.window_id, Some(&t.space_id))
+            .iter()
+            .any(|id| id != tab_id);
+        let opened =
+            (t.opener_id.is_some() || t.adopt_id.is_some()) && !self.facts(tab_id).was_new_tab;
+        let could_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
+        if !skipped && opened && !could_go_back && others {
+            b.close_tab(tab_id);
+            return;
+        }
+        b.update_tab(
+            tab_id,
+            TabPatch {
+                url: Some(String::new()),
+                title: Some(String::new()),
+                favicon: Some(None),
+                new_tab_history: Some(None),
+                ..Default::default()
+            },
+            None,
+        );
+    }
+}
+
+/// Whether the tab still wants the page it had, of this profile and engine.
+fn keeps_page(b: &Browser, tab_id: &str, profile: &str, engine: &str) -> bool {
+    b.tabs
+        .get(tab_id)
+        .is_some_and(|t| t.wants_page() && b.engine_profile(&t.space_id) == profile)
+        && b.tab_engine(tab_id) == engine
+}
+
+fn is_blank(url: &str) -> bool {
+    url.is_empty() || url == "about:blank"
+}
+
+/// The engine's report of the page (NNCoreWebView's "navigation").
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Navigation {
+    pub url: String,
+    pub title: String,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub is_loading: bool,
+    pub theme_color: Option<String>,
+    /// The page the view has committed to (WebKit's only): not `url` while a navigation is pending.
+    pub committed_url: String,
+    /// Native document starts, when supported. Title/theme reports keep this unchanged.
+    pub document_epoch: Option<u64>,
+}
+
+/// Distinguishes documents without treating every navigation-state report as a new document.
+#[derive(Default)]
+pub struct DocumentEpoch {
+    epoch: u64,
+    native: Option<u64>,
+    url: String,
+    loading: bool,
+}
+
+impl DocumentEpoch {
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// A requested load invalidates work before the engine starts navigating.
+    pub fn requested(&mut self) {
+        self.epoch += 1;
+    }
+
+    pub fn observe(&mut self, report: &Navigation) {
+        // SPA route changes can switch account context without replacing the DOM.
+        let changed_url = !self.url.is_empty()
+            && !report.url.is_empty()
+            && crate::capture::page_key(&self.url) != crate::capture::page_key(&report.url);
+        let changed = changed_url
+            || match report.document_epoch {
+                Some(next) => self.native.is_some_and(|previous| previous != next),
+                None => report.is_loading && !self.loading,
+            };
+        if changed {
+            self.epoch += 1;
+        }
+        self.native = report.document_epoch;
+        self.url.clone_from(&report.url);
+        self.loading = report.is_loading;
+    }
+}
+
+/// A page's request for a new tab or window (NNCoreWebView's "openWindow").
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OpenRequest {
+    pub url: String,
+    /// "foreground", "background", "window", "popup", "incognito", "current" or "split".
+    pub disposition: String,
+    pub adopt_id: Option<String>,
+    pub point: Option<Point>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// What a page view reports, by NNCoreWebView's event names (CefModule.swift turns them into the TS handlers).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageEvent {
+    Navigation(Navigation),
+    Progress(f64),
+    Favicon(String),
+    Media {
+        playing: bool,
+        muted: bool,
+    },
+    Zoom(f64),
+    Find {
+        count: u32,
+        active: u32,
+    },
+    OpenWindow(OpenRequest),
+    WindowClose,
+    LoadError {
+        url: String,
+        blocked_page: bool,
+    },
+    DownloadNavigation {
+        committed_url: String,
+        skipped: bool,
+    },
+    Discarded {
+        url: String,
+    },
+    Ready {
+        browser_id: i64,
+        chrome_tab: i64,
+    },
+    Status(String),
+    Fullscreen(bool),
+    Crashed,
+    /// A click into the page.
+    Focus,
+    /// The page asked to be shown (its picture in picture's "back to tab").
+    ActivateRequest,
+    PeekLink {
+        url: String,
+        point: Option<(f64, f64)>,
+    },
+    Unresponsive(bool),
+    ContentBlocked {
+        count: u32,
+    },
+    /// A key the page left that the app acts on: "escape", or "search" with the selection.
+    Command {
+        command: String,
+        text: String,
+    },
+    /// Two fingers across the page (NNSwipe): Back or Forward, for the app's overlay. `phase` is began, changed,
+    /// ended, cancelled, or swipe (a quick flick, done at once); `distance` runs along the direction.
+    Swipe {
+        phase: String,
+        back: bool,
+        distance: f64,
+        /// Vertical travel since it began: it picks a row once the history list shows.
+        dy: f64,
+    },
+    /// One the app doesn't act on yet.
+    Other,
+}
+
+impl PageEvent {
+    pub fn parse(name: &str, payload: &Value) -> Self {
+        let text = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let flag = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_bool)
+                .unwrap_or_default()
+        };
+        let number = |key: &str| payload.get(key).and_then(Value::as_f64).unwrap_or_default();
+        match name {
+            "navigation" => {
+                Self::Navigation(serde_json::from_value(payload.clone()).unwrap_or_default())
+            }
+            "progress" => Self::Progress(number("progress")),
+            "favicon" => Self::Favicon(text("url")),
+            "media" => Self::Media {
+                playing: flag("playing"),
+                muted: flag("muted"),
+            },
+            "zoom" => Self::Zoom(number("zoom")),
+            "find" => Self::Find {
+                count: number("count") as u32,
+                active: number("active") as u32,
+            },
+            "openWindow" => {
+                let mut request: OpenRequest =
+                    serde_json::from_value(payload.clone()).unwrap_or_default();
+                request.url = to_app_url(&request.url);
+                Self::OpenWindow(request)
+            }
+            "windowClose" => Self::WindowClose,
+            "loadError" => Self::LoadError {
+                url: to_app_url(&text("url")),
+                blocked_page: flag("blockedPage"),
+            },
+            "downloadNavigation" => Self::DownloadNavigation {
+                committed_url: text("committedUrl"),
+                skipped: flag("skipped"),
+            },
+            "discarded" => Self::Discarded {
+                url: to_app_url(&text("url")),
+            },
+            "ready" => Self::Ready {
+                browser_id: number("browserId") as i64,
+                chrome_tab: number("tabId") as i64,
+            },
+            "status" => Self::Status(text("text")),
+            "fullscreen" => Self::Fullscreen(flag("fullscreen")),
+            "crashed" => Self::Crashed,
+            "unresponsive" => Self::Unresponsive(true),
+            "responsive" => Self::Unresponsive(false),
+            "contentBlocked" => Self::ContentBlocked {
+                count: number("count") as u32,
+            },
+            "swipe" => Self::Swipe {
+                phase: text("phase"),
+                back: text("direction") == "back",
+                distance: number("distance"),
+                dy: number("dy"),
+            },
+            "command" => Self::Command {
+                command: text("command"),
+                text: text("text"),
+            },
+            "focus" => Self::Focus,
+            "activateRequest" => Self::ActivateRequest,
+            "peekLink" => Self::PeekLink {
+                url: to_app_url(&text("url")),
+                point: payload
+                    .get("point")
+                    .and_then(|p| Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))),
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Where a page's new tab, window or split goes (components/window/openFromPage.ts).
+pub fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
+    let OpenRequest {
+        url,
+        disposition,
+        adopt_id,
+        point,
+    } = request;
+    let from = b.tabs[tab_id].clone();
+    let Some(w) = b.windows.get(&from.window_id).cloned() else {
+        return;
+    };
+    let new_tab = |background: bool| NewTab {
+        url: Some(url.clone()),
+        adopt_id: adopt_id.clone(),
+        opener_id: Some(tab_id.to_owned()),
+        space_id: Some(from.space_id.clone()),
+        background,
+        ..Default::default()
+    };
+    match disposition.as_str() {
+        "current" => b.navigate(tab_id, &url, false),
+        // Links stay in Little Bay; its new tabs open behind, in a main window.
+        _ if w.is_small() && disposition != "window" && disposition != "incognito" => {
+            b.new_tab(&w.id, new_tab(true));
+        }
+        "split" => {
+            let pane = OpenPane {
+                url: Some(url.clone()),
+                anchor_tab_id: Some(tab_id.to_owned()),
+                adopt_id: adopt_id.clone(),
+                ..Default::default()
+            };
+            let _ = b.open_split_pane(&w.id, pane);
+        }
+        // A private tab Chrome already made moves in live; anything else loads afresh in the private window.
+        "incognito" => {
+            let adopt = adopt_id.filter(|a| a.starts_with("tab:"));
+            b.create_window(CreateWindow {
+                incognito: true,
+                url: Some(url),
+                adopt_id: adopt,
+                ..Default::default()
+            });
+        }
+        // A private window's new window is private too, and loads afresh.
+        "window" => {
+            let options = if w.incognito {
+                CreateWindow {
+                    incognito: true,
+                    url: Some(url),
+                    ..Default::default()
+                }
+            } else {
+                CreateWindow {
+                    space_id: Some(from.space_id.clone()),
+                    url: Some(url),
+                    adopt_id,
+                    ..Default::default()
+                }
+            };
+            b.create_window(options);
+        }
+        // A pinned tab's or a favourite's link to another site opens in front as a peek over it.
+        "foreground" if b.opens_in_peek(tab_id, &url) => {
+            b.open_peek(tab_id, &url, adopt_id.as_deref(), point.map(|p| (p.x, p.y)));
+        }
+        _ => {
+            let background = disposition == "background";
+            // A site that asks for the other engine loads afresh there, not in the page this engine made for it.
+            let engine = (disposition != "popup")
+                .then(|| b.chosen_engine(&url))
+                .flatten();
+            if let Some(engine) = engine.filter(|e| *e != b.tab_engine(tab_id)) {
+                let options = NewTab {
+                    adopt_id: None,
+                    ..new_tab(background)
+                };
+                if let Some(id) = b.new_tab(&w.id, options) {
+                    b.update_tab(
+                        &id,
+                        TabPatch {
+                            engine: Some(Some(engine)),
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                }
+                return;
+            }
+            b.new_tab(&w.id, new_tab(background));
+        }
+    }
+}
+
+/// A tab going to one of the app's pages takes its address and title, with nothing loading and no Back or Forward
+/// (tabCommands.ts syncInternalPage). False when it already had them, or isn't going to one. An Easel keeps the page's
+/// own title until the Library comes.
+pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
+    let Some(tab) = b.tabs.get(tab_id) else {
+        return false;
+    };
+    let url = tab.destination().to_owned();
+    let Some(page) = bay_state::model::internal_page_of(&url) else {
+        return false;
+    };
+    let title = bay_state::model::INTERNAL_PAGES
+        .iter()
+        .find(|(id, _)| *id == page)
+        .map_or(page, |(_, title)| title)
+        .to_owned();
+    let live = b.live.get(tab_id);
+    let settled = live
+        .is_none_or(|l| !l.is_loading && !l.can_go_back && !l.can_go_forward && l.progress == 0.);
+    if tab.url == url && tab.title == title && tab.favicon.is_none() && settled {
+        return false;
+    }
+    b.update_tab(
+        tab_id,
+        TabPatch {
+            url: Some(url),
+            title: Some(title),
+            favicon: Some(None),
+            ..Default::default()
+        },
+        Some(LivePatch {
+            is_loading: Some(false),
+            progress: Some(0.),
+            can_go_back: Some(false),
+            can_go_forward: Some(false),
+            ..Default::default()
+        }),
+    );
+    true
+}

@@ -85,6 +85,7 @@ __pycache__/
 .*.bun-build
 
 # Rust build output
+apps/sync-relay/target/
 packages/adblock/target/
 packages/rust/target/
 __pycache__/

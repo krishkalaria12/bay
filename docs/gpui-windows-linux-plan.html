@@ -1,0 +1,1633 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Bay GPUI · Windows and Linux implementation plan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --background: #fbfaf8;
+        --foreground: #24231f;
+        --muted: #625f57;
+        --card: #f1efe9;
+        --border: #d7d3c9;
+        --primary: #315ac5;
+        --warning: #93600c;
+        --code-background: #eeece6;
+        --radius: 8px;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
+        --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #171716;
+          --foreground: #ecebe7;
+          --muted: #b8b3a9;
+          --card: #252420;
+          --border: #45423a;
+          --primary: #a3baff;
+          --warning: #e9bc70;
+          --code-background: #2c2a25;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground);
+        font: 15px/1.62 var(--font-sans);
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+      }
+      header {
+        padding: 28px 0 24px;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.25;
+        text-wrap: balance;
+      }
+      h1 {
+        max-width: 24ch;
+        font-size: clamp(1.9rem, 4.5vw, 2.9rem);
+        letter-spacing: -0.04em;
+        margin: 8px 0 18px;
+      }
+      h2 {
+        font-size: 1.55rem;
+        letter-spacing: -0.025em;
+        margin: 0 0 18px;
+      }
+      h3 {
+        font-size: 1.1rem;
+        margin: 0 0 12px;
+      }
+      h4 {
+        font-size: 1rem;
+        margin: 22px 0 8px;
+      }
+      p {
+        margin: 0 0 14px;
+        max-width: 86ch;
+      }
+      .lead {
+        font-size: 1.12rem;
+        max-width: 72ch;
+      }
+      .meta,
+      .note,
+      .source {
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .meta {
+        margin-bottom: 4px;
+      }
+      .section-no {
+        color: var(--muted);
+        font: 0.78em var(--font-mono);
+        margin-right: 10px;
+      }
+      a {
+        color: var(--primary);
+        text-underline-offset: 3px;
+      }
+      code {
+        font: 0.86em/1.5 var(--font-mono);
+        background: var(--code-background);
+        border-radius: 3px;
+        padding: 2px 4px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        margin: 14px 0;
+        padding: 16px;
+        background: var(--card);
+        border-radius: var(--radius);
+        overflow: auto;
+      }
+      pre code {
+        padding: 0;
+        background: transparent;
+        white-space: pre;
+      }
+      :focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 4px;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 22px;
+        border-block: 1px solid var(--border);
+        padding: 14px 0;
+        margin-bottom: 22px;
+        font-size: 0.9rem;
+      }
+      section {
+        padding: 27px 0 30px;
+        border-bottom: 1px solid var(--border);
+        scroll-margin-top: 16px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+        margin: 8px 0 16px;
+      }
+      li {
+        margin: 7px 0;
+      }
+      .callout {
+        background: var(--card);
+        border-radius: var(--radius);
+        padding: 16px;
+        margin: 20px 0;
+      }
+      .callout p:last-child {
+        margin-bottom: 0;
+      }
+      .table-wrap {
+        overflow-x: auto;
+        margin: 18px 0;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 0.91rem;
+      }
+      th,
+      td {
+        padding: 13px 14px;
+        vertical-align: top;
+        border-bottom: 1px solid var(--border);
+        overflow-wrap: anywhere;
+      }
+      th {
+        font-weight: 600;
+        background: var(--card);
+      }
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      td:first-child {
+        min-width: 130px;
+        font-weight: 550;
+      }
+      .wide {
+        min-width: 630px;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 9px;
+        padding-bottom: 8px;
+      }
+      .controls span {
+        color: var(--muted);
+        margin-right: 4px;
+        font-size: 0.9rem;
+      }
+      button {
+        font: inherit;
+        font-size: 0.9rem;
+        border: 1px solid var(--border);
+        color: var(--foreground);
+        background: transparent;
+        padding: 6px 12px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        border-color: var(--primary);
+        color: var(--primary);
+        background: var(--card);
+      }
+      button:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      #filter-status {
+        font-size: 0.83rem;
+        color: var(--muted);
+        margin: 6px 0 0;
+      }
+      .architecture {
+        margin: 22px 0;
+      }
+      .shared {
+        border: 1px solid var(--primary);
+        padding: 18px;
+        border-radius: var(--radius);
+      }
+      .shared p {
+        margin: 0;
+      }
+      .join {
+        text-align: center;
+        color: var(--muted);
+        font-size: 0.84rem;
+        padding: 10px;
+      }
+      .targets {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .target {
+        padding: 16px;
+        background: var(--card);
+        border-radius: var(--radius);
+      }
+      .target p {
+        font-size: 0.9rem;
+        margin: 0;
+      }
+      .targets.filtered {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .phase {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr);
+        gap: 16px;
+        padding: 25px 0;
+        border-top: 1px solid var(--border);
+      }
+      .phase:first-of-type {
+        margin-top: 22px;
+      }
+      .phase-id {
+        font: 1.5rem var(--font-mono);
+        color: var(--primary);
+        padding-top: 1px;
+      }
+      .phase p {
+        margin-bottom: 10px;
+      }
+      .deliverable {
+        border-left: 2px solid var(--primary);
+        padding-left: 13px;
+        margin: 16px 0;
+      }
+      .deliverable strong {
+        font-weight: 650;
+      }
+      .owner {
+        font-size: 0.83rem;
+        color: var(--muted);
+      }
+      details {
+        margin: 18px 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        color: var(--primary);
+        padding: 7px 0;
+      }
+      details[open] summary {
+        margin-bottom: 10px;
+      }
+      .sources {
+        font-size: 0.88rem;
+      }
+      .sources li {
+        margin: 11px 0;
+      }
+      footer {
+        padding: 24px 0 36px;
+        color: var(--muted);
+        font-size: 0.86rem;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 650px) {
+        body {
+          font-size: 14px;
+        }
+        header {
+          padding-top: 20px;
+        }
+        section {
+          padding: 23px 0;
+        }
+        .targets {
+          grid-template-columns: 1fr;
+        }
+        .phase {
+          grid-template-columns: 28px minmax(0, 1fr);
+          gap: 10px;
+        }
+        .phase-id {
+          font-size: 1.15rem;
+        }
+        th,
+        td {
+          padding: 11px 10px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+      @media print {
+        :root {
+          color-scheme: light;
+          --foreground: #111;
+          --muted: #444;
+          --card: #f4f4f4;
+          --border: #ccc;
+          --primary: #234580;
+          --code-background: #eee;
+          --warning: #704500;
+        }
+        nav,
+        .controls,
+        #filter-status,
+        .print-button {
+          display: none;
+        }
+        [data-platform][hidden] {
+          display: block !important;
+        }
+        tr[data-platform][hidden] {
+          display: table-row !important;
+        }
+        .targets,
+        .targets.filtered {
+          display: block;
+        }
+        .target {
+          margin-bottom: 10px;
+        }
+        .table-wrap {
+          overflow: visible;
+        }
+        .wide {
+          min-width: 0;
+        }
+        h2,
+        h3,
+        h4 {
+          break-after: avoid;
+        }
+        tr,
+        .deliverable {
+          break-inside: avoid;
+        }
+        details > * {
+          display: block !important;
+        }
+        a {
+          color: inherit;
+        }
+        header,
+        footer {
+          padding-block: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="top">
+      <header>
+        <p class="meta">Bay / GPUI desktop / implementation plan</p>
+        <h1>Bring the same app to Windows and Linux</h1>
+        <p class="lead">
+          Reuse the macOS GPUI UI, store and runtime. Keep Chromium's existing browser host and native services. Add the window, composition and OS adapters
+          needed to connect them.
+        </p>
+        <p class="note">
+          Branch <code>refactor/gpui-win-lin</code> · Stacked on PR #41 · GPUI source baseline <code>aa5eb4fac</code> · Inspected 6 December 2026
+        </p>
+        <p class="note">
+          This expands
+          <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/docs/gpui-desktop-plan.html#L1634"
+            >Phase 6 of the desktop plan</a
+          >. The macOS GPUI port is complete. Develop the full Windows and Linux port on macOS, then build and test both platforms once implementation is
+          complete.
+        </p>
+        <div class="callout">
+          <p>
+            <strong>Development workflow:</strong> implement both platforms from the Mac, reuse the existing app and native backends, finish build and packaging
+            integration, then run Windows and Linux testing and fix the issues it finds. Native platform access is needed for that later testing phase, not to
+            begin or continue implementation.
+          </p>
+        </div>
+      </header>
+
+      <nav aria-label="Plan sections">
+        <a href="#reuse">Reuse map</a><a href="#hosting">Host design</a><a href="#sequence">Implementation order</a><a href="#services">OS services</a
+        ><a href="#acceptance">Testing after implementation</a><a href="#decisions">Implementation choices</a><a href="#evidence">Sources and checks</a>
+      </nav>
+      <div class="controls" role="group" aria-label="Platform scope">
+        <span>Read for</span>
+        <button type="button" data-filter="all" aria-pressed="true">Both platforms</button>
+        <button type="button" data-filter="windows" aria-pressed="false">Windows</button>
+        <button type="button" data-filter="linux" aria-pressed="false">Linux</button>
+        <button type="button" class="print-button" id="print-plan">Print / save PDF</button>
+      </div>
+      <p id="filter-status" role="status">Showing shared work and both platform tracks.</p>
+
+      <section id="reuse" aria-labelledby="reuse-title">
+        <h2 id="reuse-title"><span class="section-no">01</span>Keep what already works</h2>
+        <p>
+          One GPUI app should own browser behavior on all three desktops. Platform modules should handle native calls and handles. Keep existing store formats,
+          service verbs, profile identities and the current Chromium revision unless a measured blocker requires a change.
+        </p>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead>
+              <tr>
+                <th scope="col">Existing code</th>
+                <th scope="col">Reuse</th>
+                <th scope="col">Work still needed</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>bay-state</code><br /><code>bay-runtime</code></td>
+                <td>Browser commands, tabs, spaces, folders, splits, lifecycle plans, persistence and their tests.</td>
+                <td>Supply the current OS's document and profile directories. Audit OS-sensitive helpers. Keep shared behavior in these crates.</td>
+              </tr>
+              <tr>
+                <td><code>bay-app</code></td>
+                <td>Sidebar, command bar, settings, library, new tab, prompts, page chrome and event queues.</td>
+                <td>
+                  Remove whole-app macOS gates after introducing narrow host interfaces. Replace direct <code>bay_engine::macos</code> and Swift calls by
+                  capability area.
+                </td>
+              </tr>
+              <tr>
+                <td><code>bay-widgets</code><br /><code>bay-theme</code></td>
+                <td>Layout, text editing, virtual lists, menus, theme tokens, motion and a11y descriptions where independent of the OS.</td>
+                <td>
+                  Enable real widget builds on both targets. Add icon rendering, menu presentation and material fallbacks. Preserve the shared input model.
+                </td>
+              </tr>
+              <tr>
+                <td><code>bay-engine-api</code></td>
+                <td><code>Engine</code>, calls, events, routing, service allowlist, ABI version checks and <code>StandIn</code>.</td>
+                <td>Add a Chromium-host transport with the same semantics. Window hosting is a separate contract; the service ABI does not implement it.</td>
+              </tr>
+              <tr>
+                <td>Chromium Bay code</td>
+                <td>
+                  <code>//chrome/browser/bay:bay</code>, existing <code>nn_*</code> services, profiles, WebContents, permissions, extensions, downloads and
+                  browser subprocesses.
+                </td>
+                <td>
+                  Connect the existing implementations to GPUI. Extract service logic from WebUI controllers only where a document or Mojo connection is
+                  required.
+                </td>
+              </tr>
+              <tr>
+                <td>Shared feature crates</td>
+                <td>
+                  <code>bay-import</code>, <code>bay-sync</code>, <code>bay-sync-engine</code>, <code>bay-live</code>, <code>bay-plugins</code>, lists and
+                  switches.
+                </td>
+                <td>
+                  Reuse parsing, merge, crypto, scheduling decisions and fixtures. Supply HTTP, file watches, secrets and OS integration through the host.
+                </td>
+              </tr>
+              <tr>
+                <td>Build and distribution</td>
+                <td>Engine locks, verified archives, CLI bundling, installers, Linux packages, updates and packaging tests.</td>
+                <td>
+                  Add a GPUI runtime choice and payload manifest. Current staging scripts require WebUI assets and cannot simply accept a replacement
+                  executable.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="source">
+          Evidence: <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/Cargo.toml">workspace</a>,
+          <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-app/src/main.rs">app gates</a>,
+          <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-widgets/src/lib.rs">widget gates</a>,
+          <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine-api/src/lib.rs"
+            >engine contract</a
+          >.
+        </p>
+        <div class="callout">
+          <p>
+            Share backend implementations while replacing the WebUI UI with GPUI. Keep the existing runtime available for the later compatibility tests. When
+            cleaning up desktop TypeScript, retain remaining consumers, including mobile code and page scripts extracted by <code>bay-app/build.rs</code>.
+          </p>
+        </div>
+      </section>
+
+      <section id="hosting" aria-labelledby="hosting-title">
+        <h2 id="hosting-title"><span class="section-no">02</span>Implement the native host adapters</h2>
+        <p>
+          Follow the macOS app's ownership model on all three platforms. Chromium owns the native windows and pages; GPUI draws the shared browser UI and runs
+          inside Chromium's main loop. Keep Chromium's executable entry, sandbox, profile manager and subprocess dispatch; call a Rust GPUI library from the
+          browser process after startup.
+        </p>
+        <p>
+          Use a Rust app library inside the existing Chromium host as the implementation direction. Add linking, executor wakeups and native window attachment
+          as part of the port. The existing Windows and Linux GPUI backends provide standalone windows; extend them with the hosted-window integration that
+          macOS already has. Validate the completed adapters during the final platform-testing phase.
+        </p>
+        <div class="architecture" role="group" aria-label="Shared app and native host boundaries">
+          <div class="shared">
+            <h3>Shared Rust app</h3>
+            <p>
+              <code>bay-app</code> + <code>bay-widgets</code> + <code>bay-theme</code><br /><code>bay-state</code> → <code>bay-runtime</code> →
+              <code>bay-engine-api</code>
+            </p>
+          </div>
+          <div class="join">Typed host operations for windows and input · existing calls and events for services</div>
+          <div class="targets" id="target-grid">
+            <div class="target">
+              <h3>macOS reference</h3>
+              <p>Keep the NNCore host, attached GPUI loop, AppKit window and native page view. Refactoring must pass the existing macOS checks.</p>
+            </div>
+            <div class="target" data-platform="windows">
+              <h3>Windows adapter</h3>
+              <p>
+                Chromium owns the top-level HWND and Aura page views. Attach GPUI dispatch and share page composition. Reuse Windows services and packaging.
+              </p>
+            </div>
+            <div class="target" data-platform="linux">
+              <h3>Linux adapter</h3>
+              <p>
+                Chromium/Ozone owns the top-level window, display connection and Aura page views. Share GPUI rendering and composition across X11 and Wayland.
+              </p>
+            </div>
+          </div>
+        </div>
+        <p>
+          Render one transparent GPUI frame above the ordered native page views, matching the macOS implementation. Erase page openings at their GPUI draw order
+          and submit the complete page placements with the frame. Chromium applies clipping, transforms, opacity and stacking to its existing Aura views. Page
+          views are not separate HWNDs, X11 windows or Wayland subsurfaces owned by GPUI.
+        </p>
+        <p>
+          Keep coordinator and service state in a browser-owned host session. Replace the WebUI shell and its JavaScript coordinator for this path; GPUI must
+          not depend on a hidden <code>chrome://bay</code> document. Preserve Chromium's profile, tab and service implementations.
+        </p>
+        <ul>
+          <li>
+            Extract a library entry from <code>bay-app/src/main.rs</code> and keep the macOS binary as a thin caller. Integrate its static library into the
+            Windows/Linux GN host as part of implementation. Keep Bay's pure <code>bay-desktop</code> library separate from GPUI dependencies.
+          </li>
+          <li>
+            Define the smallest shared host API from actual call sites in <code>app.rs</code>, <code>engine.rs</code> and <code>routes.rs</code>. Cover
+            window/page lifetime, bounds, focus, input hooks, event delivery and shutdown. Keep native handles in platform modules and use explicit
+            retain/release ownership.
+          </li>
+          <li>
+            Keep calls on the browser UI thread. Queue incoming events before changing GPUI entities, as macOS already does. Define cancellation and late-reply
+            behavior when a page, profile or window closes.
+          </li>
+          <li>
+            Use typed calls for frame updates, hit testing and keyboard routing. Keep JSON service verbs for browser services. Adapt default-profile names and
+            profile paths at the boundary rather than changing shared callers.
+          </li>
+          <li>
+            Preserve ABI 1 behavior and check required calls at startup. Direct linking can reuse the existing functions; runtime lookup also needs verified
+            Windows exports and Linux symbol visibility. Do not assume macOS export lists cover other targets.
+          </li>
+        </ul>
+        <div class="callout">
+          <p>
+            <strong>Composition code to add:</strong> implement native-view attachment, rendering, clipping and focus in the Windows/Linux backends.
+            <code>PlatformWindow::attach_native_view</code> currently defaults to <code>None</code>, and the Windows renderer ignores
+            <code>PrimitiveBatch::NativeViews</code>. These are specific missing implementations to complete alongside the host adapters.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead>
+              <tr>
+                <th scope="col">Track</th>
+                <th scope="col">Adapter to implement</th>
+                <th scope="col">Behavior to support</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-platform="windows">
+                <td>Windows</td>
+                <td>Attach GPUI dispatch to Chromium's loop. Submit transparent GPUI frames and Aura page placements to Chromium's existing compositor.</td>
+                <td>
+                  Support GPUI overlays above the live page, clipping, page popups, drag capture, IME and per-monitor DPI. Include these cases in the later
+                  Windows test pass.
+                </td>
+              </tr>
+              <tr data-platform="linux">
+                <td>Linux / X11</td>
+                <td>Let Ozone own the X11 connection and window. Use the shared frame/page compositor and host-driven GPUI executor.</td>
+                <td>Implement stacking, focus, selection clipboard, XIM input, scaling and multiple windows under the same event-loop owner.</td>
+              </tr>
+              <tr data-platform="linux">
+                <td>Linux / Wayland</td>
+                <td>
+                  Let Ozone own the Wayland connection, surface roles and input queue. Use the same frame/page compositor without a second GPUI display
+                  connection.
+                </td>
+                <td>
+                  Implement native Wayland page composition, popup parenting, input and scale changes. Keep X11 and native Wayland as separate cases in the
+                  later Linux test pass.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="sequence" aria-labelledby="sequence-title">
+        <h2 id="sequence-title"><span class="section-no">03</span>Implementation on Mac, then platform testing</h2>
+        <p>
+          Complete Phases 0 through 4 for both Windows and Linux from macOS. The order follows code dependencies. Each phase ends with an implementation
+          deliverable; Windows/Linux execution is scheduled together in Phase 5 after the full port is implemented.
+        </p>
+        <div class="callout" id="commit-workflow">
+          <h3>Commit completed chunks as work progresses</h3>
+          <p>
+            Make a focused commit once a coherent, substantial piece is implemented and checked. Commit shared host contracts, widget portability, app
+            extraction and later native adapters as separate changes where they can stand on their own. Keep required dependency or lockfile updates with the
+            change that needs them.
+          </p>
+          <p>
+            Workers edit source files directly in isolated worktrees and commit their completed chunks. Integrate those commits through Git, then run combined
+            checks. Move reusable logic into shared files; keep platform modules limited to host and OS operations. Use established Rust libraries where they
+            remove duplication while preserving existing behavior and data locations. Remove completed worktrees after integrating their changes, and keep
+            reusable build caches outside those checkouts.
+          </p>
+          <p>
+            Run repository lint, type checking and anti-slop checks before every commit, plus the relevant Rust formatting, Clippy and shared tests. Use a
+            short, single-line conventional commit message. Record completed chunks and remaining work here as they land; keep Windows/Linux runtime testing
+            scheduled after the full implementation.
+          </p>
+        </div>
+        <article class="phase" id="phase-0">
+          <div class="phase-id" aria-hidden="true">0</div>
+          <div>
+            <h3>Share the existing GPUI app and widgets</h3>
+            <p class="owner">Work area: shared app and widgets · Starting point: completed macOS port</p>
+            <p>
+              Extract an app library entry from <code>bay-app/src/main.rs</code> and retain the macOS binary as its thin caller. Move common window, page and
+              event types out of <code>bay-engine::macos</code>. Introduce narrow host interfaces around actual calls in <code>app.rs</code>,
+              <code>engine.rs</code> and <code>routes.rs</code>.
+            </p>
+            <p>
+              Replace whole-module macOS conditional compilation with target-specific implementations at those boundaries. Reuse the UI modules, store, runtime,
+              theme, text-editing model and virtual lists. Keep the macOS adapters as the reference implementation.
+            </p>
+            <p>
+              Enable real app and widget dependencies for Windows/Linux. Select Linux <code>x11</code> and <code>wayland</code> features explicitly in
+              <code>gpui_platform</code>, whose Linux dependency currently disables defaults. Keep OS-specific imports and linker settings under the correct
+              target configuration.
+            </p>
+            <h4>Initial implementation chunks</h4>
+            <ul>
+              <li>
+                Shared engine event, geometry and system-state contracts, with compatible macOS re-exports and six host-protocol tests.
+                <a href="https://github.com/krishkalaria12/bay/commit/2d9d8b4d6949525bd1c0266839981962eddc8ea7"><code>2d9d8b4d6</code></a>
+              </li>
+              <li>
+                Portable widget exports, bundled Lucide vectors, platform editing shortcuts, opaque material fallback and a native-menu backend contract.
+                <a href="https://github.com/krishkalaria12/bay/commit/939b52cc2ac4f37cf872171f02f0ac33532257cf"><code>939b52cc2</code></a>
+              </li>
+              <li>
+                A shared app library and thin binary, with macOS attachment/routing behind the platform adapter and target-specific desktop backend
+                dependencies. <a href="https://github.com/krishkalaria12/bay/commit/f16599b31ba7e70e3365ba21994d5994a37912ae"><code>f16599b31</code></a>
+              </li>
+            </ul>
+            <p>
+              Mac-side validation for these chunks passed with the pinned Rust toolchain: workspace formatting, Clippy with warnings denied, and 1,191 passing
+              Rust tests with one ignored. The five bundle/build-script checks also passed. These checks use the existing missing-NNCore configuration in this
+              checkout; native Windows/Linux execution remains scheduled for Phase 5.
+            </p>
+            <p>
+              <strong>Shared UI adapters integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/a0862b3e3"><code>a0862b3e3</code></a> defines portable service routes and host values;
+              <a href="https://github.com/krishkalaria12/bay/commit/db1e4d103"><code>db1e4d103</code></a> removes shared UI module gates, introduces capability
+              adapters and converts asynchronous native callers while retaining the macOS implementation. Shared file/notification logic now lives in
+              <code>desktop</code>. Apple integration stays gated, and unavailable capabilities preserve stored preferences.
+              <a href="https://github.com/krishkalaria12/bay/commit/d0f4e4d39"><code>d0f4e4d39</code></a> records the
+              <a href="../packages/rust/bay-app/src/platform/SERVICES.md">complete service inventory and remaining gaps</a>, including 97 literal call/event
+              names.
+            </p>
+            <p>
+              Facade validation passed workspace formatting, strict Clippy, repository checks, 1,208 Rust tests with one ignored, and the macOS app-profile
+              build. Windows checking stopped in SQLite before reaching the app because the Windows SDK headers were unavailable; Linux cross-checking was not
+              run without its C toolchain. The build-script relocation fix in
+              <a href="https://github.com/krishkalaria12/bay/commit/1a92d760c"><code>1a92d760c</code></a> reads Cargo's runtime checkout path; its regression
+              passed again in the integration worktree. The Chromium host companion, native services, menus and page-operation wiring are now integrated in
+              Phases 1 and 2 below, completing Phase 0 on Mac; native Windows/Linux compilation and runtime runs remain deferred to Phase 5.
+            </p>
+            <p>
+              <strong>Facade review corrections:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/16b63aa6c"><code>16b63aa6c</code></a> preserves pinned child-file paths in native drag
+              requests, including the empty relative path for a pinned root and null for an unpinned file.
+              <a href="https://github.com/krishkalaria12/bay/commit/87fb2dc38"><code>87fb2dc38</code></a> shares pending-menu completion between engine and file
+              actions, retaining failures and ignoring replies for a replaced or dismissed menu. Later UI acceptance must cover a refused Trash operation and a
+              reply arriving after another menu opens. The combined Mac tree passed formatting, strict Clippy, repository checks and 1,214 Rust tests with one
+              ignored. Cached fixture binaries no longer depend on removed worktrees after
+              <a href="https://github.com/krishkalaria12/bay/commit/d7793113b"><code>d7793113b</code></a
+              >; the same import-test binaries passed against two copied fixture roots. Native Windows/Linux execution remains deferred.
+            </p>
+            <p class="deliverable">
+              <strong>Deliverable:</strong> one shared app and widget implementation, with explicit macOS, Windows and Linux host modules and Cargo
+              configuration.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-1">
+          <div class="phase-id" aria-hidden="true">1</div>
+          <div>
+            <h3>Implement Windows and Linux engine/window hosting</h3>
+            <p class="owner">Work area: engine host and vendored GPUI · Depends on: shared host interfaces</p>
+            <p>
+              Link the Rust app library into the existing Chromium GN host. Preserve its executable entry, browser/subprocess dispatch, sandbox and profile
+              manager. Add the Windows/Linux <code>bay-engine</code> transport using the existing <code>nn_*</code> services, service allowlist and event
+              contract.
+            </p>
+            <p>
+              Implement attached GPUI dispatch, executor wakeups, frame scheduling and shutdown inside Chromium's loop. Add native-view attachment, composition,
+              clipping, focus and input routing to the Windows, X11 and Wayland backends. Record changes with the existing vendored GPUI patch documentation.
+            </p>
+            <p>
+              Extracted browser-owned <code>HostSession</code> in
+              <a href="https://github.com/krishkalaria12/bay/commit/14f387d4801e33567476d9f7dbfa000005addb92"><code>14f387d</code></a
+              >. Existing WebUI adapters now call the same session for shared services, engine replies and window operations. The registry accepts native
+              sessions without requiring a renderer document. Mac syntax checks cover the new session and twelve test cases; Chromium test binaries have not
+              run. Native coordinator startup and GPUI transport still need integration.
+            </p>
+            <h4>Completed host and rendering chunks</h4>
+            <ul>
+              <li>
+                Session-owned page leases, validated lookup, focus and transfer cleanup reuse the existing tab broker.
+                <a href="https://github.com/krishkalaria12/bay/commit/df50e1e03e0fdee081e076883aa5517d50d485f6"><code>df50e1e</code></a>
+              </li>
+              <li>
+                Windows attached dispatch uses Chromium's message pump, preserves HWND/OLE ownership and yields continued foreground work through a one-shot
+                timer. Rendering remains separate.
+                <a href="https://github.com/krishkalaria12/bay/commit/fcd97c8b077e48cab977310f1a81b1055126d279"><code>fcd97c8</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/243ed1354c21415827ec374b322aba44b0a87573"><code>243ed13</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/0ef5db143820527f6ec0cfc79c88c1805334a848"><code>0ef5db1</code></a>
+              </li>
+              <li>
+                Linux attached dispatch exposes readiness and exact deadlines, bounds work per turn and leaves Ozone's display connections untouched. Eight
+                portable scheduling/lifecycle tests pass.
+                <a href="https://github.com/krishkalaria12/bay/commit/81d8c367132f9626204af3539e72d03e7f998619"><code>81d8c36</code></a>
+              </li>
+              <li>
+                The shared frame ABI validates complete page placements and resource limits. Chromium composes its Aura page views beneath one transparent
+                texture and repaints every accepted frame, including consecutive frames of the same size with no pages.
+                <a href="https://github.com/krishkalaria12/bay/commit/148178bcdb44cef92a598a7d92a6e21e5b60ec3d"><code>148178bcd</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/49ccc2d7c952ee3e6c09171179a717ee6cd4b25a"><code>49ccc2d7c</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/359fe15a308bb084db047a1328803c1b3d6fd54a"><code>359fe15a3</code></a>
+              </li>
+              <li>
+                A vendored renderer from the existing pinned GPUI revision supplies transparent offscreen RGBA frames and native-page cutouts. All 55 renderer
+                tests pass on Mac Metal. Readback and Chromium upload are a blocking baseline; shared GPU resources remain later optimization work.
+                <a href="https://github.com/krishkalaria12/bay/commit/9b93496d82e11590d2b27d556ba2dd40cfaa7191"><code>9b93496d8</code></a>
+              </li>
+              <li>
+                Chromium reserves frame capacity before GPUI paints, binds the exact generation/size/scale, and consumes that lease during submission. Lease
+                release posts a coalesced readiness callback. Cancellation and queued focus delivery check host lifetime and stale tokens.
+                <a href="https://github.com/krishkalaria12/bay/commit/cacc9e0be884c33679e04b7f42e294a2aa8ddd36"><code>cacc9e0</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/8cd854281a5ed97f2619f587b7f8ed3c0f4f896b"><code>8cd8542</code></a>
+              </li>
+              <li>
+                The shared hosted window accepts supplied platform windows, typed page attachments, pre-paint reservations and immutable hit-test snapshots. Its
+                production adapter reuses the WGPU renderer.
+                <a href="https://github.com/krishkalaria12/bay/commit/71e63e5fbcdbe68ecdafe25b4ae35eaac21e2aa2"><code>71e63e5</code></a
+                >, <a href="https://github.com/krishkalaria12/bay/commit/617788754faa6a3c2fe337a7f31b12560b843aa8"><code>6177887</code></a
+                >,
+                <a href="https://github.com/krishkalaria12/bay/commit/25266272419d3c92584c0af560782274381ef598"><code>2526627</code></a>
+              </li>
+              <li>
+                Review fixes release unused reservations after callbacks produce no draw and retain presentation demand until submission succeeds. Regression
+                tests fail on the reviewed code and pass after the fixes, including a retry with default frame options.
+                <a href="https://github.com/krishkalaria12/bay/commit/35e2369ca5960eeb794ad7cb4ae9ef23a1233b7c"><code>35e2369</code></a>
+              </li>
+            </ul>
+            <p>
+              Combined Mac validation passes with 1,196 workspace tests and one ignored, workspace Clippy with warnings denied, and Windows cross-target Clippy
+              for dispatch and the platform facade. Focused Mac checks pass 11 hosted-window tests and 29 native-view regressions. Composition has 21 sanitized
+              tests and C ABI checks. Native Windows/Linux builds and execution remain scheduled for Phase 5. The Linux cross-check still needs its C toolchain.
+            </p>
+            <p>
+              <strong>Native host companion integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/8fbff7054"><code>8fbff7054</code></a> defines the C host contract;
+              <a href="https://github.com/krishkalaria12/bay/commit/acc172d6a"><code>acc172d6a</code></a> adds browser-owned windows and page leases;
+              <a href="https://github.com/krishkalaria12/bay/commit/52436fe7e"><code>52436fe7e</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/946b49a26"><code>946b49a26</code></a> handle pre-IME key continuations, UTF-16 text
+              snapshots, caret coordinates and teardown. Rust transport and the shared hosted-window adapter are in
+              <a href="https://github.com/krishkalaria12/bay/commit/d8837df46"><code>d8837df46</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/1e5b1095b"><code>1e5b1095b</code></a
+              >. Chromium owns the loop, profiles and native pages; GPUI supplies the shared UI and transparent frames.
+            </p>
+            <p>
+              <strong>Host review corrections:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/9cc880849"><code>9cc880849</code></a> preserves native engine-call arguments;
+              <a href="https://github.com/krishkalaria12/bay/commit/94f7052e8"><code>94f7052e8</code></a> decodes the nested engine-event JSON before delivery;
+              <a href="https://github.com/krishkalaria12/bay/commit/063772aa3"><code>063772aa3</code></a> rejects deferred keys after their original focus
+              changes; <a href="https://github.com/krishkalaria12/bay/commit/303d82f8a"><code>303d82f8a</code></a> checks actual focus before IME edits or
+              snapshot reads; <a href="https://github.com/krishkalaria12/bay/commit/2d4357ea1"><code>2d4357ea1</code></a> resumes saving, sync and lifecycle
+              work after cancelled quit. Sync pauses through beforeunload and closes only after committed host shutdown.
+            </p>
+            <p>
+              The reviewed host passed 1,228 Mac workspace unit tests with one ignored and strict Clippy with the Chromium test feature. Workspace doctests
+              passed on retry after a missing cached dependency artifact. Normal pre-push gates also passed. The event correction passes 14 focused engine
+              tests; native input bookkeeping passes 11 tests under ASan/UBSan. C ABI and pinned Chromium parser checks pass. Mac checks use the missing-NNCore
+              configuration; the parser uses the documented temporary Aura guard overlay. Native linking, exported symbol verification, actual Views/Viz
+              scheduling and Windows/Linux IME execution remain Phase 5 work.
+            </p>
+            <p>
+              <strong>Phase 1 Mac-side implementation complete:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/1f67b62c9"><code>1f67b62c9</code></a> adds Views file-drop ingress (<code
+                >nncore_gpui_file_drop_event</code
+              >
+              + <code>HostSession::RecordFileDrop</code>), requested popup <code>frame</code>/<code>size</code> delivery in <code>Host::OfferPage</code> and
+              <code>TabBroker::SetContentsReplacedCallback</code> -> <code>CompositionHost::ReplacePage</code> for in-place
+              <code>WebContents</code> replacement. <a href="https://github.com/krishkalaria12/bay/commit/37263d8ac"><code>37263d8ac</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/89ede69b8"><code>89ede69b8</code></a> wire
+              <code>WindowEventKind::RendererLost</code> recovery (bounded to 3 retries per 30 s per window, parking live tabs through
+              <code>shell::prepare_transfer</code> across window reopen), popup bounds in <code>CreateWindow</code>, native file-drop delivery,
+              <code>PageView::activate</code> and <code>PageView::backing_scale</code> (used by <code>capture::backing_scale</code>). C11 ABI checks, Linux/Aura
+              syntax checks and Mac Rust workspace/host-feature checks pass; native Windows/Linux linking, rendering and runtime acceptance remain scheduled for
+              Phase 5.
+            </p>
+            <p>
+              Implement window/page creation and lifetime, show-after-first-frame, close/save ordering, bounds, splits, peeks, popups, tab tear-off, renderer
+              recovery and multiple/private windows. Preserve typed frame/input operations, queued callbacks and a single owner for profile and tab/session
+              writes.
+            </p>
+            <p class="deliverable">
+              <strong>Deliverable:</strong> complete host, page-composition and service-transport code for Windows, X11 and native Wayland, including GN linkage
+              and target-specific symbol handling.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-2">
+          <div class="phase-id" aria-hidden="true">2</div>
+          <div>
+            <h3>Connect existing OS services and preserve data</h3>
+            <p class="owner">Work area: native services and persistence · Depends on: host transport</p>
+            <p>
+              Wrap the Windows/Linux native services already in the engine. Separate backend operations from WebUI controllers where they depend on a document
+              or Mojo connection, then call the same backend from GPUI. Use the service matrix below as the implementation checklist.
+            </p>
+            <p>
+              Resolve document/profile paths through Chromium. Windows/Linux documents already live in <code>chrome::DIR_USER_DATA/BayDocuments</code>; supply
+              that resolved directory through <code>DataDir::from_host</code>. Chromium already applies <code>BAY_DATA_DIR</code> to its user-data root before
+              adding <code>BayDocuments</code>. The macOS adapter keeps its direct document-folder override. Preserve file formats, profile layout, app identity
+              and single-instance behavior.
+            </p>
+            <p>
+              Implemented the host-resolved document-root API and macOS adapter in
+              <a href="https://github.com/krishkalaria12/bay/commit/5401d5d130289cfed97e9eca93adb39d02d34d4c"><code>5401d5d13</code></a
+              >. Shared persistence no longer reads macOS settings. Thirteen document tests and three macOS path tests cover existing fixtures, atomic writes,
+              production/development identities and scratch overrides. The integrated Chromium host now supplies its resolved document root directly to the
+              Windows/Linux adapter, separately from the user-data root used for Linux sync-key namespacing.
+            </p>
+            <p>
+              Replace non-macOS <code>bay-secrets</code> stubs with adapters to existing credential and sync-key storage. Preserve names, encodings and unlock
+              behavior. Reuse import readers, OS decryption, encrypted-folder/recovery formats and the Rust sync engine. Keep connected-account secrets, sync
+              keys and Chromium Safe Storage distinct.
+            </p>
+            <p>
+              Implemented the Windows Credential Manager and Linux Secret Service adapters in
+              <a href="https://github.com/krishkalaria12/bay/commit/13945b4066e6f57e6565a5731e579e5fda545da4"><code>13945b406</code></a
+              >. Item names and encodings match the engine's existing items, and the macOS ones match the Mac app's. A shared fixture records each platform's
+              names; its Windows sync-key targets come from the engine's own C++ hashing code. Linux loads libsecret at run time. <code>try_account</code> and
+              <code>try_sync_key</code> distinguish locked or unavailable storage from a missing item; the existing methods are unchanged. Windows and Linux
+              Clippy pass for the crate; neither store has run natively.
+            </p>
+            <p>
+              <strong>Linux secrets and sync unlock hardened:</strong> The integrated host calls <code>set_sync_key_namespace</code> with Chromium's user-data
+              directory before Linux sync keys resolve. <a href="https://github.com/krishkalaria12/bay/commit/52085aa2f"><code>52085aa2f</code></a> adds a
+              zeroized session-memory fallback in <code>bay-secrets</code> when Secret Service is <code>Unavailable</code> while preserving
+              <code>Locked</code> and unset-namespace errors (six cross-platform tests).
+              <a href="https://github.com/krishkalaria12/bay/commit/2d55e7cf6"><code>2d55e7cf6</code></a> updates <code>bay-sync-engine</code>
+              <code>KeyStore::load</code> to call <code>try_sync_key</code> and return <code>Result&lt;Option&lt;Vec&lt;u8&gt;&gt;, SecretError&gt;</code> so
+              locked or unavailable keyrings are never treated as missing keys.
+              <a href="https://github.com/krishkalaria12/bay/commit/c2a384511"><code>c2a384511</code></a> moves <code>bay-app</code> <code>live/</code> and
+              <code>plugins/</code> secret calls onto background FIFO executors off the UI thread (<code>sync/</code> and <code>sharing/easels.rs</code> were
+              already off-thread).
+            </p>
+            <p>
+              <strong>Native desktop services integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/9145d3f15"><code>9145d3f15</code></a> moves desktop-service ownership and dispatch into
+              <code>HostSession</code>, shared with the existing WebUI host. It reuses shell dialogs/files, clipboard, appearance, platform snapshots,
+              credential storage, import/sync dispatch, notifications, updater and engine information. The review correction in
+              <a href="https://github.com/krishkalaria12/bay/commit/b9fbcaefd"><code>b9fbcaefd</code></a> waits for backend readiness before app startup and
+              connects notification delivery after the Rust app table is installed. Repository checks and pinned Chromium parser checks pass. Five native
+              regression tests were added; the native test binaries have not run on Windows/Linux.
+            </p>
+            <p>
+              <strong>Portable import jobs integrated:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/568a32cbc"><code>568a32cbc</code></a> retains single-use staged snapshots through successor
+              tokens and uses the existing verified extension writer.
+              <a href="https://github.com/krishkalaria12/bay/commit/286caab7d"><code>286caab7d</code></a> adapts shared import jobs, discovery, onboarding and
+              HTML/CSV picker paths to native services. <a href="https://github.com/krishkalaria12/bay/commit/6fa948817"><code>6fa948817</code></a> cancels
+              writes between native batches; <a href="https://github.com/krishkalaria12/bay/commit/1a8829f6b"><code>1a8829f6b</code></a> preserves staging after
+              destination rejection. The review correction in <a href="https://github.com/krishkalaria12/bay/commit/1c647bfa6"><code>1c647bfa6</code></a> loads
+              and registers validated destination profiles before token consumption, retaining the profile through completion.
+              <a href="https://github.com/krishkalaria12/bay/commit/ba06f6975"><code>ba06f6975</code></a> compiles the portable service runtime in Mac host
+              checks. Focused Rust checks and native staging/expiry/cancellation/extension fixtures passed on Mac; shared readers passed with two fixture roots.
+              Safari/Dia and unavailable protected-source or extension operations remain explicitly unsupported.
+            </p>
+            <p>
+              <strong>HTTP and captured dialog parents integrated:</strong>
+              <code>4b76ce1c3</code> adds HostSession-owned binary HTTP requests and real cancellation. It retains explicit body/header/pending limits; disabled
+              redirects return empty 3xx bodies and GET/HEAD uploads are rejected. The HTTP review found no introduced issues. <code>0e9f94c76</code> and
+              <code>da3f14bd0</code> capture exact picker/dialog parents before async work and reject closed or unregistered handles. Their independent review
+              found no introduced issues. No operation borrows the coordinator's last-active window.
+            </p>
+            <p>
+              <strong>Original-page adoption integrated:</strong> <code>d385987c1</code> preserves WebContents, POST/opener state, exact private contexts and
+              separate private-frame tab lists. <code>0ca790ab3</code> corrects reviewed failure paths: expired external offers cancel their provisional tab
+              without detaching the destination frame, and failed window creation releases offers and reconciles the store/window planner. Follow-up cleanup
+              checks that a retained tab still holds its tracked adoption token: closing a regular window unloads the tab but releases the abandoned offer
+              exactly once. Seventeen pure adoption regressions and C11 ABI checks pass on Mac. Requested popup geometry still uses the default GPUI frame.
+              Native Windows/Linux acceptance remains scheduled after implementation.
+            </p>
+            <p>
+              <strong>Auxiliary windows integrated:</strong> <code>4a8851046</code> and <code>31d3262aa</code> host Settings and Import through the existing
+              native Adapter and window registration, with exact owned-utility closure, close approval, forced-detach cleanup and singleton reuse.
+              <code>fc67acbd9</code> preserves independent width/height minimum constraints. Four production-adapter mock tests and 25 engine tests pass. Before
+              the menu migration, the combined Mac workspace including doc tests passes 1,294 tests with zero failures and one ignored; strict all-target
+              host-feature Clippy passes. Native window, focus, picker and sizing acceptance still needs Windows/Linux execution.
+            </p>
+            <p>
+              <strong>Folder and local-file backends integrated:</strong> <code>bbfbb2ca6</code> moves canonical actions, watchers/events, grants and reconnect
+              into native sessions. Trusted drop tokens are bound to the exact live session, expire after two minutes and consume once. Independent source
+              review found no introduced issues. Mac object/parser checks pass with their documented platform overlays; C++ test binaries have not run.
+              <code>af65d2bcf</code> captures the reconnect picker parent and adapts descriptor/cancel/error replies without changing the saved root alias; 28
+              routing/protocol tests and targeted Clippy pass. Native incoming drop-event injection and document-free outgoing drag remain unwired.
+            </p>
+            <p>
+              <strong>Popup menus integrated:</strong> <code>d2d30b948</code>, <code>414ce1969</code> and <code>007d1936a</code> add the queued popup API and
+              core browser continuations; <code>2ab8f7160</code>, <code>ec5582535</code> and <code>8d553b581</code> migrate the remaining 40 consumers;
+              <code>7d21678eb</code> shares the native popup model and cancellation. Review fixes: <code>5e66ad717</code> keeps an item whose shortcut has no
+              Control/Alt equivalent and drops only its hint; <code>0f7585689</code> rechecks shared-space tabs by their space and history by the window that
+              asked; <code>9864c0889</code> drops stale Sync pane choices; <code>eb83fafc8</code> compares split panes with their owner at open time;
+              <code>a4c9558d9</code> parents page menus on the clicked window. <code>effe6fac4</code> removes the blocking popup path. Native C++ popup review
+              fixes are also integrated: <code>1dca28f71</code> reveals alternates by the Alt/Shift modifiers they add; <code>39c92dd10</code> watches popup
+              keys ahead of the running Views menu and toggles alternate visibility in place; <code>124c659f0</code> keeps Windows popups open on Alt when Alt
+              reveals alternates; <code>82d4ddc69</code> keeps a single copy of subtrees and decoded images; <code>96c4598d9</code> adds Shift to uppercase key
+              equivalents; <code>874ea6b1f</code> documents hidden title updates; <code>a065a1995</code> ignores Windows char events and normalizes Wayland
+              pre-event modifier transitions. <strong>Native menu bars integrated:</strong> <code>cd43faf14</code> shares
+              <code>desktop-shortcuts.json</code> and its override-first rules between TypeScript and <code>bay-runtime</code>; <code>804ca6e62</code> hosts
+              per-window Views <code>NativeMenuBar</code> controls with keyboard/mnemonic navigation, accelerator registration, cached page standard actions and
+              popup forwarding; <code>e73a5e4bf</code> drives each window's native bar from its own state with exact-window commands and generation-checked
+              replies; <code>729cde236</code> clears menu raw pointers before teardown and preserves open-menu keyboard ownership. Combined Mac checks pass Rust
+              fmt, strict Clippy (plain and <code>chromium-host-tests</code>), <code>bay-runtime</code>/<code>bay-app</code> tests,
+              <code>@bay/platform</code> (108) and <code>@bay/browser</code> (1,541) JS tests, <code>pnpm lint</code>/<code>typecheck</code>/<code>slop</code>,
+              <code>gn format</code> and Linux/Aura C++ syntax checks. Native Windows/Linux builds, linking/running <code>bay_core_unittests</code> and
+              <code>shell_menu_keys_unittests</code>, live menu/bar/fullscreen/Wayland acceptance, a GPUI text-field edit bridge and minor bar polish (Settings
+              › Shortcuts defaults, underlined mnemonics, Little Bay bar filtering) remain open for Phase 5.
+            </p>
+            <p>
+              <strong>Shared page hooks and page operations integrated (Phase 2 Mac-side implementation complete):</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/834eabb6d"><code>834eabb6d</code></a> moves all ten browser-wide singleton event bridges
+              (install prompts, display-media picker, external-app prompts, context search, form prompts, page messages/lifecycle/menu, device choosers and cast
+              dialogs) from <code>NativeHost</code> into <code>HostSession</code> with WebUI deduplication, enables <code>PageInteractionEvents</code> and mount
+              replays for GPUI, and allows GPUI sessions to call <code>displayMediaSources</code> and <code>BayChromeUI</code> tab methods.
+              <a href="https://github.com/krishkalaria12/bay/commit/bd0c54d23"><code>bd0c54d23</code></a> adds per-page <code>setAutoPictureInPicture</code>,
+              <code>executeExtensionAction</code> and <code>setExtensionHost</code> in <code>page_services.cc</code>.
+              <a href="https://github.com/krishkalaria12/bay/commit/b67cfa964"><code>b67cfa964</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/4cb1c3888"><code>4cb1c3888</code></a> switch <code>extensions/pages.rs</code> to
+              <code>attach_page</code>, wire notifications, prompts (including <code>make_active</code>), cast/capture-source media replies and async extension
+              actions, and update <a href="../packages/rust/bay-app/src/platform/SERVICES.md"><code>SERVICES.md</code></a
+              >. Mac Rust formatting, strict Clippy (plain and <code>chromium-host-tests</code>), full <code>bay-app</code> host-feature tests, repository
+              lint/typecheck/slop and Linux/Aura C++ syntax checks pass; UI/chrome polish (Phase 3) and Windows/Linux native builds and runtime acceptance
+              (Phase 5) remain open.
+            </p>
+            <p class="deliverable">
+              <strong>Deliverable:</strong> real native-service implementations behind every supported shared call, with existing data and credential identities
+              preserved.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-3">
+          <div class="phase-id" aria-hidden="true">3</div>
+          <div>
+            <h3>Finish the shared UI and platform behavior</h3>
+            <p class="owner">Work area: app UI and platform adapters · Depends on: host and services</p>
+            <p>
+              Use the existing GPUI parity checklist to finish onboarding/import, spaces, sidebar modes, command bar, settings, library, live folders, sync,
+              boosts, extensions, capture, sharing, find, site controls and downloads. Reuse the macOS Rust UI and feature orchestration throughout.
+            </p>
+            <p>
+              Generate and bundle Lucide SVGs using the existing symbol mapping/generator. Preserve saved SF Symbol names as identifiers, support unmapped user
+              choices and retain attribution. Reuse theme and motion logic with appropriate Windows/Linux fonts, decorations, materials and opaque fallbacks.
+            </p>
+            <p>
+              Implement Windows caption hit testing, snap/maximize and system menus. Implement Linux decoration/button preferences and desktop settings. Connect
+              accelerators, input, accessibility, high contrast and reduced motion to the shared widgets.
+            </p>
+            <p>
+              Inventory Apple-specific calls for WebKit, EventKit, translation and Finder integration. Reuse existing Windows/Linux equivalents where available
+              and expose accurate capabilities for OS-specific behavior. Preserve stored preferences.
+            </p>
+            <p>
+              <strong>Mac-side implementation complete:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/b4dcec38a"><code>b4dcec38a</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/41d1277dd"><code>41d1277dd</code></a> wire interactive window move loops, native system
+              menus, Windows snap/maximize caption sync and auto-reveal, Linux button-layout preferences, GPUI text-field standard edit bridging
+              (<code>Undo</code>/<code>Redo</code>/cut/copy/paste/select-all), menu-bar mnemonic underline/deferred rebuild polish, Little Bay menu filtering,
+              and desktop shortcut defaults/formatting. <a href="https://github.com/krishkalaria12/bay/commit/ea0cb1f5b"><code>ea0cb1f5b</code></a> migrates all
+              GPUI keybindings and shortcut hints to platform-aware specs/labels.
+              <a href="https://github.com/krishkalaria12/bay/commit/59dde930b"><code>59dde930b</code></a> completes platform UI/monospace font helpers, missing
+              Lucide icon vectors with ISC attribution, non-macOS material/glass fallbacks, and macOS-copy parity.
+              <a href="https://github.com/krishkalaria12/bay/commit/53b55a7df"><code>53b55a7df</code></a> and
+              <a href="https://github.com/krishkalaria12/bay/commit/6f7bba6d9"><code>6f7bba6d9</code></a> expose Windows/Linux <code>reduceMotion</code> and
+              <code>increaseContrast</code> preferences via <code>ShellAccessibility</code> and bridge GPUI AccessKit trees and assistive-tech actions onto
+              Chromium Views <code>AXVirtualView</code> (<code>GpuiA11y</code>), with cleanup in
+              <a href="https://github.com/krishkalaria12/bay/commit/29b391b9b"><code>29b391b9b</code></a
+              >. C11 ABI checks, GN formatting, Linux/Aura C++23 syntax checks, full Rust workspace formatting/strict Clippy (plain and
+              <code>chromium-host-tests</code>)/tests, and repository lint/typecheck/slop/contracts checks all pass on Mac; Windows/Linux native builds and
+              runtime acceptance remain deferred to Phase 5.
+            </p>
+            <p class="deliverable">
+              <strong>Deliverable:</strong> the full Windows/Linux app is implemented, with icons, controls, feature services and OS behavior connected.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-4">
+          <div class="phase-id" aria-hidden="true">4</div>
+          <div>
+            <h3>Finish build, packaging and test tooling</h3>
+            <p class="owner">Work area: build scripts, distribution and tooling · Depends on: complete app integration</p>
+            <p>
+              <strong>Build integration in progress:</strong> runtime selection and the combined Rust archive are integrated in
+              <a href="https://github.com/krishkalaria12/bay/commit/b88719126"><code>b88719126</code></a
+              >, GPUI payload validation in <a href="https://github.com/krishkalaria12/bay/commit/745b3ee04"><code>745b3ee04</code></a
+              >, pinned-sysroot XKB linkage in <a href="https://github.com/krishkalaria12/bay/commit/e36c04e9f"><code>e36c04e9f</code></a
+              >, packaging dependencies in <a href="https://github.com/krishkalaria12/bay/commit/ebab384e0"><code>ebab384e0</code></a> and CI runtime selection
+              in <a href="https://github.com/krishkalaria12/bay/commit/96404ed13"><code>96404ed13</code></a
+              >. GPUI and WebUI have distinct artifact and cache identities; GPUI payloads require the CLI, locale resources and GPU fallbacks and reject a
+              mixed WebUI bundle. The combined branch's engine, staging, packaging and overlay fixture run passed 92 tests and skipped 17 on Mac. Native host
+              export verification and actual Windows/Linux linking and execution remain pending. No native workflow was started.
+            </p>
+            <p>
+              <strong>Phase 5 tooling prepared:</strong> native launch and process accounting are integrated in
+              <a href="https://github.com/krishkalaria12/bay/commit/8e67d781d"><code>8e67d781d</code></a
+              >; benchmark, scratch roundtrip, AccessKit and runtime-aware smoke tooling in
+              <a href="https://github.com/krishkalaria12/bay/commit/e71bbba0b"><code>e71bbba0b</code></a
+              >. Review corrected native fixture seeding to use the host's <code>BayDocuments</code> directory while retaining the process/harness root in
+              <a href="https://github.com/krishkalaria12/bay/commit/7b15f5989"><code>7b15f5989</code></a
+              >. Fifteen JavaScript tests and five GPUI tooling tests passed on Mac.
+              <a href="gpui-platform-tooling.md">Commands and measurement limitations</a> separate process CPU/RSS evidence from unverified presentation,
+              wakeup, energy and native accessibility behavior. Windows/Linux scenarios have not been executed.
+            </p>
+            <p>
+              <strong>Build/tooling review fixes:</strong>
+              <a href="https://github.com/krishkalaria12/bay/commit/3d35e9d65"><code>3d35e9d65</code></a> includes shared <code>bay-core</code> source and
+              workspace configuration in engine cache identities;
+              <a href="https://github.com/krishkalaria12/bay/commit/846159345"><code>846159345</code></a> measures WebUI controls in the rendered browser
+              window, retaining coordinator reads for authoritative state;
+              <a href="https://github.com/krishkalaria12/bay/commit/a29ad5d17"><code>a29ad5d17</code></a> identifies signed Windows GPUI payloads using retained
+              engine provenance or an explicit runtime, without expecting the removed unsigned-input manifest. The updated Mac run passed 93 build fixtures, 16
+              JavaScript tests and five GPUI tooling tests. Eighteen build fixtures were skipped, including the PowerShell packaged-smoke regression, which
+              still requires PowerShell execution. Native linking, packaging and runtime acceptance remain Phase 5 work.
+            </p>
+            <p>
+              Extend the existing Windows/Linux build/staging scripts and workflows to select the GPUI runtime and link/package the app library. Keep trusted
+              engine hashes, fresh output directories and payload manifests. Make GPUI payload validation reflect its assets while retaining current WebUI
+              validation for compatibility testing.
+            </p>
+            <p data-platform="windows">
+              Windows: reuse installer/MSIX identity, signing, CLI bundling, notification helpers and updater/restart integration. Include all required Chromium
+              and GPUI runtime files and configure the native build workflow.
+            </p>
+            <p data-platform="linux">
+              Linux: reuse tar, deb, rpm, AppImage and existing optional package formats. Preserve wrappers, desktop/MIME identity, sandbox setup, portals and
+              package-manager update policy. Add GPUI runtime and system-library dependencies to the packaging definitions.
+            </p>
+            <p>
+              Prepare native build jobs, launchers, <code>bay-dev</code> scenarios, benchmark adapters and data-roundtrip tooling for the later testing phase.
+              Keep the pinned Rust/GPUI revisions. Cross-compilation can be used where the required toolchain is available; it is not a prerequisite for
+              continuing development on the Mac.
+            </p>
+            <p class="deliverable">
+              <strong>Implementation complete:</strong> Windows and Linux app code, host adapters, native services, build/package integration and test tooling
+              are ready. Native builds and runtime behavior remain pending until Phase 5.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-5">
+          <div class="phase-id" aria-hidden="true">5</div>
+          <div>
+            <h3>Build and test the completed port on Windows and Linux</h3>
+            <p class="owner">Work area: target-platform validation · Starts after: Phases 0 through 4 are complete for both platforms</p>
+            <p>
+              Now use Windows and Linux machines or native runners. Build the actual GPUI app and widgets, resolve target compiler/linker/dependency issues,
+              produce packages and run the full test matrix below. Test Windows, Linux/X11 and Linux/native Wayland as separate native configurations.
+            </p>
+            <p>
+              Run existing shared fixtures and native-service checks, then exercise composition, input/IME, focus, accessibility, window management, features,
+              renderer recovery and shutdown. Check copied-profile WebUI → GPUI → WebUI compatibility, credentials and sync. Measure performance and verify
+              install, update, restart and uninstall.
+            </p>
+            <p>
+              Record results against the exact binary, engine revision, OS, graphics/display backend and hardware. Fix findings and rerun the affected checks.
+              Include macOS regression testing for shared changes.
+            </p>
+            <p class="deliverable">
+              <strong>Deliverable:</strong> tested Windows and Linux builds, with native build/runtime issues fixed and the full app checked before release.
+            </p>
+          </div>
+        </article>
+        <article class="phase" id="phase-6">
+          <div class="phase-id" aria-hidden="true">6</div>
+          <div>
+            <h3>Consolidate the desktop runtime</h3>
+            <p class="owner">Work area: shared app and distribution · Depends on: completed platform testing</p>
+            <p>
+              Make the tested GPUI runtime the Windows/Linux default. Remove retired desktop WebUI routes, UI controllers, React-bundle requirements and
+              obsolete CI paths. Preserve native backend services and everything still consumed by mobile, tooling or shared page scripts; check reverse
+              dependencies before deletion.
+            </p>
+            <p>Use the normal release process after the completed port has been tested and any issues fixed.</p>
+            <p class="deliverable">
+              <strong>Done:</strong> one shared GPUI desktop UI, thin native adapters, compatible data and tested Windows/Linux packages.
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <section id="services" aria-labelledby="services-title">
+        <h2 id="services-title"><span class="section-no">04</span>Reuse native services through thin adapters</h2>
+        <p>
+          Start with the implementations already in the Windows/Linux engine. Extract backend operations where needed, then wrap them for Rust. A second
+          implementation of key storage, import, updates or browser services would create avoidable compatibility work.
+        </p>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col">Existing implementation</th>
+                <th scope="col">GPUI integration</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Secrets and accounts</td>
+                <td><code>webui/keychain_{win,linux}.cc</code>, Linux secret storage, existing sync-key backends.</td>
+                <td>
+                  Reuse Windows Credential Manager and Linux libsecret account identities. Adapt <code>bay-secrets</code>, whose non-macOS production methods
+                  currently return failure. Surface locked/unavailable storage.
+                </td>
+              </tr>
+              <tr>
+                <td>Import and sync</td>
+                <td>
+                  <code>packages/import/portable</code>, <code>packages/import/linux</code>, <code>packages/sync/portable</code>,
+                  <code>packages/sync/linux</code> and Rust feature crates.
+                </td>
+                <td>
+                  Reuse readers, OS decryption and compatible wire formats. Connect them to the shared GPUI flow and include recovery-kit/encrypted-folder
+                  compatibility in Phase 5 testing.
+                </td>
+              </tr>
+              <tr>
+                <td>Files and clipboard</td>
+                <td><code>webui/shell_files.*</code>, <code>local_files.*</code>, <code>library_files.*</code>, <code>shell_clipboard.*</code>.</td>
+                <td>
+                  Keep picker, reveal, trash, clipboard and path policies. Attach dialogs to the right native window; preserve Linux portal grants and drag/drop
+                  formats.
+                </td>
+              </tr>
+              <tr>
+                <td>Prompts and media</td>
+                <td><code>webui/page_services.*</code>, form/install prompts, <code>display_media_picker.*</code>, Chromium PiP and media code.</td>
+                <td>
+                  Feed existing page and permission events into the shared GPUI prompt queue. Keep browser permission enforcement and platform screen/window
+                  capture.
+                </td>
+              </tr>
+              <tr>
+                <td>Notifications and launch</td>
+                <td>
+                  <code>webui/notifications.*</code>, <code>default_browser.*</code>, Linux <code>autostart_linux.*</code>, existing native host launch paths.
+                </td>
+                <td>
+                  Reuse registration and activation behavior. Route URL opens, notification clicks and second-instance launches into the shared app after
+                  startup.
+                </td>
+              </tr>
+              <tr data-platform="windows">
+                <td>Windows frame and updates</td>
+                <td><code>webui/frame_win.*</code>, <code>platform_services_win.*</code>, <code>updater_service_win.*</code>, <code>scripts/windows</code>.</td>
+                <td>
+                  Keep OS integration and update checks; replace document-dependent UI delivery. Adapt shared update state without importing Sparkle calls.
+                </td>
+              </tr>
+              <tr data-platform="linux">
+                <td>Linux desktop integration</td>
+                <td>
+                  <code>webui/frame_linux.*</code>, <code>window_button_layout_linux.*</code>, <code>app_services_linux.*</code>,
+                  <code>shell_appearance.*</code>, packaging.
+                </td>
+                <td>
+                  Reuse decoration preferences, portal/desktop behavior, theme changes, launch identity and existing update policy. Keep X11/Wayland differences
+                  behind the host.
+                </td>
+              </tr>
+              <tr>
+                <td>HTTP, watches and system state</td>
+                <td>Chromium networking/native services; existing Rust request interfaces and scheduling decisions.</td>
+                <td>
+                  Replace direct Swift requests with host-backed, cancellable operations. Feed file changes, power and memory events into the same Rust logic.
+                  Preserve demand-driven wakeups.
+                </td>
+              </tr>
+              <tr>
+                <td>Apple-specific capabilities</td>
+                <td><code>bay-engine/src/macos</code> and Swift services for WebKit, calendar, translation and capture.</td>
+                <td>
+                  Inventory every call. Keep portable orchestration; provide an existing Windows/Linux equivalent where one exists. Record unsupported
+                  capabilities and their UI behavior explicitly.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="acceptance" aria-labelledby="acceptance-title">
+        <h2 id="acceptance-title"><span class="section-no">05</span>Testing after implementation is complete</h2>
+        <p>
+          Run this matrix in Phase 5, after the full Windows and Linux implementation is complete on the Mac. Build and test on the target platforms, fix
+          findings and rerun affected checks before release. Record the exact packaged binary, engine revision, OS, display backend and graphics configuration.
+        </p>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead>
+              <tr>
+                <th scope="col">Test area</th>
+                <th scope="col">Checks</th>
+                <th scope="col">Targets</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Composition</td>
+                <td>
+                  Live page resize without persistent tearing or stale content; GPUI command bar and menus draw above the page and take input; splits, peek,
+                  rounded clips, native context menus, extension popups and DevTools coexist.
+                </td>
+                <td>Windows, X11, native Wayland</td>
+              </tr>
+              <tr>
+                <td>Input and focus</td>
+                <td>
+                  Japanese/Chinese composition in GPUI and pages; candidate windows positioned correctly; shortcuts consumed once; focus returns after overlays;
+                  clipboard, pointer capture, drag/drop and touchpad navigation pass. Focus page B, submit another frame retaining B, then drain queued focus
+                  callbacks: GPUI must report B. Repeat after moving focus elsewhere, removing B or replacing its mount; stale notifications must not restore B.
+                </td>
+                <td>Every native host</td>
+              </tr>
+              <tr>
+                <td>Accessibility</td>
+                <td>
+                  A screen reader reads and activates sidebar rows and command-bar results, then enters the web page without a focus trap. Verify names, roles,
+                  state and keyboard navigation with Windows UIA/Narrator and Linux AT-SPI/Orca.
+                </td>
+                <td>Windows and both Linux display modes</td>
+              </tr>
+              <tr>
+                <td>Window and scale</td>
+                <td>
+                  Open two windows, tear off a tab, minimize/restore, fullscreen, snap/maximize and close while saving. Move between monitors with different
+                  scale factors; verify page bounds, hit testing and IME location.
+                </td>
+                <td>Native multi-monitor sessions</td>
+              </tr>
+              <tr>
+                <td>Data and secrets</td>
+                <td>
+                  Copied WebUI profile opens in GPUI, changes persist, and WebUI reads them back. Verify tabs, spaces, folders, settings, cookies/sign-ins,
+                  account credentials, sync keys and recovery. Private windows leave no persisted page/session data.
+                </td>
+                <td>Same-OS round trips, separately per platform</td>
+              </tr>
+              <tr>
+                <td>Parity and failure</td>
+                <td>
+                  Run the existing desktop parity checklist. Include renderer crash, failed download, closed popup, locked credential store, network loss and
+                  quit with pending replies. Preserve errors rather than acknowledging unfinished work.
+                </td>
+                <td>Real Chromium plus stand-in tests</td>
+              </tr>
+              <tr>
+                <td>Performance</td>
+                <td>
+                  Use the original 500-row sidebar target of 8.3 ms per frame on suitable 120 Hz hardware. Measure frame time, input delay, startup, memory,
+                  idle CPU and wakeups against the same-OS WebUI baseline and macOS shared-code baseline; retain raw traces and hardware details.
+                </td>
+                <td>Supported hardware and render paths</td>
+              </tr>
+              <tr>
+                <td>Distribution</td>
+                <td>
+                  Fresh install, existing-profile upgrade, URL/default-browser handling, notification activation, CLI, update, restart, rollback and uninstall.
+                  Verify Chromium sandboxing, helpers, resources, locales, codecs and GPU fallbacks in the actual package.
+                </td>
+                <td>Each supported installer/package format</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          Run native Windows/Linux CI and packaged app checks in the platform-testing phase. Build the actual GPUI modules rather than the old conditional
+          entrypoint. Cover X11 and native Wayland sessions explicitly, then run the macOS regression checks for shared changes.
+        </p>
+        <p class="note">
+          Reuse <code>bay-dev</code> command fixtures and port the existing benchmark scenarios. The current <code>scripts/gpui/bench.mjs</code>, a11y script
+          and state-roundtrip launcher contain macOS process/bundle assumptions; they need target launch and measurement adapters before their results apply
+          here.
+        </p>
+      </section>
+
+      <section id="decisions" aria-labelledby="decisions-title">
+        <h2 id="decisions-title"><span class="section-no">06</span>Implementation choices</h2>
+        <p>
+          Use these directions while developing on the Mac. Resolve API and code-ownership details during implementation, then verify native behavior with the
+          completed port in Phase 5.
+        </p>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col">Direction</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Process and loop ownership</td>
+                <td>
+                  Keep Chromium's host and browser/subprocess lifecycle. Attach the shared Rust GPUI library with one main-loop owner and queued native events.
+                </td>
+              </tr>
+              <tr data-platform="windows">
+                <td>Windows composition</td>
+                <td>
+                  Implement HWND/compositor integration that supports GPUI overlays, native pages, clipping and input together. Keep this code in the Windows
+                  host/backend.
+                </td>
+              </tr>
+              <tr data-platform="linux">
+                <td>Linux display backends</td>
+                <td>
+                  Implement X11 and native Wayland. Align GPUI/Ozone connection ownership and keep backend-specific composition, popup and input code behind the
+                  Linux adapter.
+                </td>
+              </tr>
+              <tr>
+                <td>Feature availability</td>
+                <td>
+                  Reuse existing Windows/Linux capabilities and shared GPUI behavior. Keep OS-specific features behind explicit capabilities with connected
+                  controls and preserved preferences.
+                </td>
+              </tr>
+              <tr>
+                <td>Support matrix</td>
+                <td>
+                  Target the architectures, OS baselines and package formats currently shipped. Include GPUI renderer/system dependencies in build and package
+                  definitions.
+                </td>
+              </tr>
+              <tr>
+                <td>Work sequence</td>
+                <td>
+                  Complete both implementations and their build/package tooling on macOS, then perform Windows/Linux builds, testing and fixes. Use the normal
+                  release process afterward.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="evidence" aria-labelledby="evidence-title">
+        <h2 id="evidence-title"><span class="section-no">07</span>Source map and validation</h2>
+        <p>
+          This plan is based on repository inspection, not a successful Windows/Linux GPUI run. Source links are pinned to the inspected GPUI revision so they
+          remain accurate while this plan is stacked on PR #41. Line numbers below refer to that baseline.
+        </p>
+        <details>
+          <summary>Open the source map</summary>
+          <ol class="sources">
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/docs/gpui-desktop-plan.html#L1634"
+                >Original desktop plan, Phase 6</a
+              >, line 1634. Engine transports and WebUI retirement.
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/docs/gpui-desktop-plan.html#L1483"
+                >Original Phase 0</a
+              >
+              lists input, composition and performance checks. This plan follows the requested development order: complete the port on macOS, then run native
+              testing.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/docs/shared-desktop-core-plan.html"
+                >Shared desktop core plan</a
+              >
+              and <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/AGENTS.md">project rules</a>. Reuse native logic
+              and keep OS adapters thin. The GPUI request supersedes the older TypeScript UI direction for this work.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-app/Cargo.toml">App manifest</a>
+              and <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-app/src/main.rs">main.rs</a>,
+              lines 4 through 119. Dependencies/modules are macOS-gated; other targets currently print an unsupported message.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-app/src/app.rs"
+                >App orchestration</a
+              >, line 184, and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-app/src/routes.rs">routing</a>.
+              Attached macOS GPUI and Chromium-owned windows; direct macOS host types.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine/src/lib.rs">Engine module</a
+              >,
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine/include/bay_engine_mac.h"
+                >macOS host contract</a
+              >
+              and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine/src/macos/bridge.mm"
+                >bridge</a
+              >. Only the macOS implementation is exposed today.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine-api/src/lib.rs"
+                >Engine service API</a
+              >, lines 84 through 115, and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-engine-api/tests/engine.rs"
+                >stand-in tests</a
+              >. Shared calls/events and routing policy.
+            </li>
+            <li>
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/third_party/gpui/gpui_platform/src/gpui_platform.rs"
+                >GPUI platform constructors</a
+              >, lines 24 through 29, and
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/third_party/gpui/gpui_platform/Cargo.toml"
+                >features</a
+              >. Hosted helpers are macOS-only; Linux defaults are disabled at the dependency boundary.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/third_party/gpui/gpui/src/platform.rs"
+                >PlatformWindow</a
+              >, line 1430, and
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/third_party/gpui/gpui_windows/src/directx_renderer.rs"
+                >Windows renderer</a
+              >, line 442. Default native-view attachment returns no view; Windows currently ignores native-view batches.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-widgets/src/lib.rs"
+                >Widget exports</a
+              >
+              and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-widgets/src/icon.rs"
+                >icon renderer</a
+              >. Most widgets are gated; non-macOS system-symbol drawing returns nothing.
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/desktop/scripts/lucide-symbols.mjs"
+                >Existing Lucide generator</a
+              >
+              provides the mapping to reuse.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-state/src/documents.rs">DataDir</a
+              >, line 49, versus
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/webui/document_store.cc"
+                >DocumentStore::DefaultDirectory</a
+              >, line 116. macOS default path versus Chromium's <code>BayDocuments</code>.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packages/rust/bay-secrets/src/lib.rs">Secrets</a>,
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/webui/keychain_win.cc"
+                >Windows credentials</a
+              >
+              and
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/webui/keychain_linux.cc"
+                >Linux credentials</a
+              >. Production non-macOS Rust methods are stubs; native backends already exist.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/BUILD.gn"
+                >Chromium Bay services</a
+              >,
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/public/nn_engine.h"
+                >C service contract</a
+              >
+              and
+              <a
+                href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/engine/chromium/src/chrome/browser/bay/webui/BUILD.gn"
+                >native service targets</a
+              >. Reuse implementations rather than a second browser backend.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/scripts/windows/build-app.py">Windows staging</a> and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/scripts/linux/build-app.py">Linux staging</a>.
+              Verified Chromium payloads, CLI integration and current WebUI asset requirements.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packaging/windows/README.md">Windows packaging</a>,
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/packaging/linux/README.md">Linux packaging</a> and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/docs/releasing.md">release policy</a>. Reuse
+              installers, distribution identities and the normal release process.
+            </li>
+            <li>
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/.github/workflows/windows-checks.yml"
+                >Windows checks</a
+              >,
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/.github/workflows/linux-checks.yml">Linux checks</a>,
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/scripts/gpui/bench.mjs">current benchmark runner</a>
+              and
+              <a href="https://github.com/krishkalaria12/bay/blob/aa5eb4faccd0cd30749927ee365ccd15ed2812d8/scripts/gpui/state-roundtrip.mjs"
+                >current roundtrip runner</a
+              >. Extend existing proof rather than treating shared-crate CI as native app coverage.
+            </li>
+          </ol>
+        </details>
+        <h3>Development checks and later platform validation</h3>
+        <p class="note">
+          Use the existing formatting, lint, type and available shared-code checks from the repository root while working on the Mac. Run the target-specific
+          build and full Windows/Linux test suites in Phase 5 once both implementations are complete. The commands below document existing checks; this plan
+          does not claim they have passed for the port.
+        </p>
+        <pre><code>pnpm lint
+pnpm typecheck
+pnpm slop
+
+# Run inside the workspace so rustup selects its pinned toolchain.
+export PATH="$HOME/.cargo/bin:$PATH"
+cd packages/rust
+cargo fmt --check --all
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked -p bay-app --bin bay-gpui --profile app</code></pre>
+        <p class="note">
+          Prepare Windows/Linux native-service, engine-tooling, app-library integration and packaged smoke checks during implementation. Execute them with the
+          native builds and full app test matrix in Phase 5. Preserve the pinned Rust/GPUI revisions and use the existing build system.
+        </p>
+      </section>
+      <footer>
+        <p>Workflow: develop the complete Windows/Linux port on macOS, then build, test and fix it on Windows and Linux before release.</p>
+        <a href="#top">Back to top</a>
+      </footer>
+    </main>
+    <script>
+      const controls = [...document.querySelectorAll("[data-filter]")];
+      const platformContent = [...document.querySelectorAll("[data-platform]")];
+      const status = document.querySelector("#filter-status");
+      const grid = document.querySelector("#target-grid");
+      function setPlatform(platform) {
+        for (const button of controls) button.setAttribute("aria-pressed", String(button.dataset.filter === platform));
+        for (const element of platformContent) element.hidden = platform !== "all" && element.dataset.platform !== platform;
+        grid.classList.toggle("filtered", platform !== "all");
+        status.textContent =
+          platform === "all"
+            ? "Showing shared work and both platform tracks."
+            : `Showing shared work and the ${platform === "windows" ? "Windows" : "Linux"} track. Shared acceptance requirements remain visible.`;
+      }
+      for (const button of controls) button.addEventListener("click", () => setPlatform(button.dataset.filter));
+      const sources = document.querySelector("details");
+      let sourcesWereOpen = false;
+      window.addEventListener("beforeprint", () => {
+        sourcesWereOpen = sources.open;
+        sources.open = true;
+      });
+      window.addEventListener("afterprint", () => {
+        sources.open = sourcesWereOpen;
+      });
+      document.querySelector("#print-plan").addEventListener("click", () => window.print());
+    </script>
+  </body>
+</html>

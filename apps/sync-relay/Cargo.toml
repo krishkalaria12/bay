@@ -1,0 +1,26 @@
+[package]
+name = "bay-sync-relay"
+version = "0.1.0"
+edition = "2024"
+description = "Bay's sync relay: a Cloudflare Worker that keeps each sync chain's sealed files, which it can't read"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+worker = "0.9"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+
+[profile.release]
+opt-level = "s"
+lto = true

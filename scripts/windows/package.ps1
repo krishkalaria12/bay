@@ -19,7 +19,6 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'dist/windows' }
 $AppDirectory = (Resolve-Path $AppDirectory).Path
 if (-not (Test-Path (Join-Path $AppDirectory 'Bay.exe'))) { throw "Missing Bay.exe in $AppDirectory" }
 if (-not (Test-Path (Join-Path $AppDirectory 'chrome.dll'))) { throw 'Stage the verified Chrome engine artifact before packaging' }
-if (-not (Test-Path (Join-Path $AppDirectory 'bay-ui/index.html'))) { throw 'Build and stage the Bay web UI before packaging' }
 if ($env:BAY_SIGNING_CERT_SHA1 -and $env:BAY_SIGNING_CERT_SHA1 -notmatch '^[a-fA-F0-9]{40}$') { throw 'BAY_SIGNING_CERT_SHA1 must be a certificate thumbprint' }
 if (-not $Unsigned -and -not $env:BAY_SIGNING_CERT_SHA1 -and -not $env:BAY_SIGNING_DLIB) {
     throw 'Configure BAY_SIGNING_CERT_SHA1 or BAY_SIGNING_DLIB and BAY_SIGNING_METADATA, or pass -Unsigned for local testing'
@@ -52,7 +51,7 @@ New-Item $OutputDirectory -ItemType Directory -Force | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
 try {
     Copy-Item (Join-Path $AppDirectory '*') $stage -Recurse
-    # Verify the exact copied runtime and WebUI before adding release files or
+    # Verify the exact copied runtime and its GPUI payload before adding release files or
     # changing PE resources/signatures. The build manifest covers unsigned input.
     & python (Join-Path $PSScriptRoot 'build-app.py') --verify $stage
     if ($LASTEXITCODE -ne 0) { throw 'Staged application manifest validation failed' }

@@ -1,0 +1,11 @@
+[package]
+name = "bay-engine-api"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The engine's interface for the desktop app: its service calls and events, what the store asks of it, and a stand-in engine for tests."
+
+[dependencies]
+bay-state = { path = "../bay-state" }
+serde_json.workspace = true

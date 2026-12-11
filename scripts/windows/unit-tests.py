@@ -1,7 +1,7 @@
 """Build and run Bay's own Windows or Linux unit tests in the engine tree, within the time a CI stage has left.
 
-They catch what only those builds show: every Windows document was once saved empty because clang-cl, like MSVC,
-evaluates arguments right to left, which document_store_unittests catches by reading a file back.
+They catch what only those builds show, such as code that relies on clang-cl, like MSVC, evaluating arguments right
+to left.
 
     python scripts/windows/unit-tests.py --root D:\\be --minutes 40
     python scripts/windows/unit-tests.py --platform linux --root /engine/be --minutes 40
@@ -16,25 +16,19 @@ import time
 # Every Bay test target both builds (bay/core/BUILD.gn, chrome/browser/bay/BUILD.gn and webui/BUILD.gn). Those on Chrome's
 # test support build Chrome's own WebUI tests too, which chromium-webui-tests-ungoogled.patch keeps compiling.
 SHARED_TESTS = [
+    "adaptive_dark_policy_unittests",
     "bay_core_unittests",
-    "clear_specks_unittests",
     "content_blocker_rules_unittests",
-    "crash_reports_unittests",
     "default_browser_unittests",
-    "document_store_unittests",
-    "keychain_unittests",
     "local_files_unittests",
-    "native_file_drag_unittests",
     "native_host_unittests",
     "notifications_unittests",
     "pip_platform_unittests",
-    "runtime_unittests",
     "search_suggestions_policy_unittests",
     "shell_appearance_unittests",
     "shell_clipboard_unittests",
+    "shell_menu_keys_unittests",
     "shell_ui_options_unittests",
-    "shortcut_recorder_unittests",
-    "window_key_watch_unittests",
     "window_placement_unittests",
 ]
 TESTS = {
@@ -44,14 +38,12 @@ TESTS = {
         "autostart_linux_unittests",
         "external_apps_linux_unittests",
         "frame_linux_unittests",
-        "quit_shortcut_linux_unittests",
-        "secret_storage_linux_unittests",
         "shell_files_unittests",
-        "sync_ui_linux_unittests",
         "window_button_layout_linux_unittests",
     ]),
 }
 OUTPUT_DIRECTORY = "out/Release_GN_x64"
+INCOMPLETE_EXIT_CODE = 124
 
 
 def main(argv=None):
@@ -78,19 +70,22 @@ def main(argv=None):
         built = subprocess.run([str(ninja), "-C", str(out), "-k", "0", "-j", str(args.jobs), *tests], cwd=src,
                                timeout=max(60.0, deadline - time.monotonic())).returncode == 0
     except subprocess.TimeoutExpired:
-        # Ninja keeps what it built: the saved tree carries it to the next run.
-        print("Bay's unit tests didn't finish building in the time left; the next run goes on from here")
-        return 0
+        print("Incomplete: Bay's unit tests didn't finish building in the time left")
+        print("Unrun: " + ", ".join(tests))
+        if failed:
+            print("Failed: " + ", ".join(failed))
+        return INCOMPLETE_EXIT_CODE
     if not built:
         failed.append("the build (its errors are above)")
-    for test in tests:
+    unrun = []
+    for index, test in enumerate(tests):
         binary = out / (f"{test}.exe" if windows else test)
         if not binary.exists():
             failed.append(f"{test} (didn't build)")
             continue
         left = deadline - time.monotonic()
         if left <= 0:
-            print(f"Out of time before {test}")
+            unrun = tests[index:]
             break
         print(f"::group::{test}", flush=True)
         try:
@@ -109,7 +104,13 @@ def main(argv=None):
             failed.append(f"{test} ({code})")
     if failed:
         print("Failed: " + ", ".join(failed))
+    if unrun:
+        print("Incomplete: the unit-test deadline expired")
+        print("Unrun: " + ", ".join(unrun))
+    if failed:
         return 1
+    if unrun:
+        return INCOMPLETE_EXIT_CODE
     print(f"Bay's {'Windows' if windows else 'Linux'} unit tests passed: {', '.join(tests)}")
     return 0
 

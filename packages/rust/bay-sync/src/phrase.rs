@@ -7,13 +7,13 @@ use sha2::{Digest, Sha256};
 pub const PHRASE_WORDS: usize = 24;
 
 /// Why a phrase didn't read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PhraseProblem {
-    /// A recovery phrase has 24 words; this has `count`.
+    #[error("A recovery phrase has 24 words; this has {count}")]
     WordCount { count: u32 },
-    /// `word` isn't a recovery phrase word.
+    #[error("\"{word}\" isn't a recovery phrase word")]
     UnknownWord { word: String },
-    /// These words aren't a recovery phrase: one may be wrong or out of order.
+    #[error("These words aren't a recovery phrase: one may be wrong or out of order")]
     Checksum,
 }
 
@@ -127,5 +127,47 @@ mod tests {
             phrase_entropy(&swapped.join(" ")).is_err(),
             words[23] != words[0]
         );
+    }
+
+    #[test]
+    fn seeded_recovery_phrases_roundtrip_full_words_and_prefixes() {
+        const SEED: u64 = 0xb139_2026_1208;
+        let mut state = SEED;
+        for case in 0..32 {
+            let entropy = std::array::from_fn(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            });
+            let words = phrase_words(&entropy);
+            assert_eq!(
+                phrase_entropy(&words.join(" ")),
+                Ok(entropy),
+                "seed={SEED:#x} case={case}"
+            );
+            let prefixes: Vec<_> = words
+                .iter()
+                .map(|word| word[..4.min(word.len())].to_uppercase())
+                .collect();
+            assert_eq!(
+                phrase_entropy(&prefixes.join(",\n")),
+                Ok(entropy),
+                "seed={SEED:#x} case={case}"
+            );
+            // Flip a checksum bit while preserving all 256 entropy bits.
+            let mut wrong = words;
+            let last = Language::English
+                .word_list()
+                .iter()
+                .position(|word| *word == wrong[23])
+                .unwrap();
+            wrong[23] = Language::English.word_list()[last ^ 1].to_owned();
+            assert_eq!(
+                phrase_entropy(&wrong.join(" ")),
+                Err(PhraseProblem::Checksum),
+                "seed={SEED:#x} case={case}"
+            );
+        }
     }
 }

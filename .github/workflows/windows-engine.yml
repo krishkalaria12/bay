@@ -20,7 +20,7 @@ jobs:
     runs-on: [self-hosted, Windows, X64, bay-engine]
     timeout-minutes: 1440
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -31,7 +31,7 @@ jobs:
           python scripts/windows/engine.py all --root $engineRoot --output dist/engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Archive engine and matching PDBs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bay-engine-windows-x64-${{ github.sha }}
           path: dist/engine/*

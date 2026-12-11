@@ -22,7 +22,18 @@ source_set("engine_api") {
   ]
 }
 
+# Description types are shared with shell service headers without depending on
+# the portable implementation's browser services.
+source_set("shell_menu_types") {
+  sources = [ "nn_shell_menu_types.h" ]
+  public_deps = [ "//base" ]
+}
+
 source_set("portable") {
+  public_deps = [
+    ":shell_menu_types",
+    "//ui/menus",
+  ]
   sources = [
     "nn_cast_dialogs.cc",
     "nn_cast_dialogs.h",
@@ -44,21 +55,30 @@ source_set("portable") {
     "nn_permission_flow.h",
     "nn_permission_prompts.cc",
     "nn_permission_prompts.h",
+    "nn_shell_menu.cc",
+    "nn_shell_menu.h",
   ]
   deps = [
     "//base",
+    "//cc/paint",
     "//chrome/app:command_ids",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/media_router",
     "//components/media_router/browser",
     "//components/media_router/common",
     "//components/permissions",
+    "//components/vector_icons",
     "//content/public/browser",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+    "//skia",
     "//third_party/blink/public/common",
-    "//ui/menus",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/gfx/codec",
     "//url",
   ]
   if (!is_mac) {
@@ -140,45 +160,45 @@ if (is_mac) {
       "nn_device_choosers.h",
       "nn_devtools_call.cc",
       "nn_devtools_call.h",
-      "nn_icon_download.cc",
-      "nn_icon_download.h",
-      "nn_page_menu.cc",
-      "nn_page_menu.h",
-      "nn_page_security.cc",
-      "nn_page_security.h",
-      "nn_permission_flow.cc",
-      "nn_permission_flow.h",
-      "nn_permission_prompts.cc",
-      "nn_permission_prompts.h",
       "nn_extension_view.cc",
       "nn_extension_view.h",
       "nn_external_app_requests.cc",
       "nn_external_app_requests.h",
       "nn_external_apps.h",
       "nn_external_apps.mm",
-      "nn_form_prompts.cc",
-      "nn_form_prompts.h",
-      "nn_mac_values.h",
-      "nn_mac_values.mm",
       "nn_fake_media.h",
       "nn_fake_media.mm",
+      "nn_form_prompts.cc",
+      "nn_form_prompts.h",
       "nn_host_visibility.cc",
       "nn_host_visibility.h",
+      "nn_icon_download.cc",
+      "nn_icon_download.h",
       "nn_icon_fetch.mm",
       "nn_installed_bubble.cc",
       "nn_installed_bubble.h",
       "nn_lifetime.h",
       "nn_lifetime.mm",
+      "nn_mac_values.h",
+      "nn_mac_values.mm",
       "nn_main_delegate.cc",
       "nn_main_delegate.h",
       "nn_navigation_hold.cc",
       "nn_navigation_hold.h",
       "nn_page_channel.cc",
       "nn_page_channel.h",
+      "nn_page_menu.cc",
+      "nn_page_menu.h",
+      "nn_page_security.cc",
+      "nn_page_security.h",
       "nn_password_prompt.h",
       "nn_password_prompt.mm",
       "nn_peek_links.h",
       "nn_peek_links.mm",
+      "nn_permission_flow.cc",
+      "nn_permission_flow.h",
+      "nn_permission_prompts.cc",
+      "nn_permission_prompts.h",
       "nn_permissions.h",
       "nn_permissions.mm",
       "nn_picture_in_picture.h",
@@ -286,7 +306,7 @@ if (is_mac) {
       "//chrome/app:generated_resources",
       "//chrome/browser",
       "//chrome/browser/bay",
-      "//chrome/browser/bay/webui:impl",
+      "//chrome/browser/bay/desktop:impl",
       "//chrome/common",
       "//chrome/common/profiler",
       "//chrome/renderer",
@@ -300,19 +320,20 @@ if (is_mac) {
     ]
     if (is_win || is_linux) {
       deps += [
-        "//chrome/browser/bay/webui:notifications",
+        "//chrome/browser/bay/gpui:host",
+        "//chrome/browser/bay/desktop:notifications",
         "//chrome/browser/notifications",
       ]
     }
     if (is_win) {
       deps += [
-        "//chrome/browser/bay/webui:platform_services_win",
+        "//chrome/browser/bay/desktop:platform_services_win",
         "//chrome/browser/ui/webui_browser",
       ]
     }
     if (is_linux) {
       deps += [
-        "//chrome/browser/bay/webui:frame_linux",
+        "//chrome/browser/bay/desktop:frame_linux",
         "//chrome/browser/ui/webui_browser",
       ]
     }
@@ -332,15 +353,28 @@ test("bay_core_unittests") {
     "nn_permission_flow.cc",
     "nn_permission_flow.h",
     "nn_permission_flow_unittest.cc",
+    "nn_shell_menu.cc",
+    "nn_shell_menu.h",
+    "nn_shell_menu_unittest.cc",
   ]
   deps = [
+    ":shell_menu_types",
     "//base",
     "//base/test:run_all_unittests",
+    "//base/test:test_support",
+    "//cc/paint",
     "//chrome/app:command_ids",
     "//components/permissions",
+    "//components/vector_icons",
     "//content/public/browser",
     "//net",
+    "//skia",
     "//testing/gtest",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/gfx/codec",
     "//ui/menus",
     "//url",
   ]

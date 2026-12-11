@@ -1,7 +1,7 @@
 // Bay's content blocker as the engine asks it about each request (nncore's request filter hooks), on any thread: the
 // engine and settings in force, replaced whole when a list or a setting changes, and the hooks that read them. One
 // copy for the macOS host (packages/chromium/ios/NNCoreContentBlocker.mm) and Windows and Linux
-// (webui/content_blocker.cc). It needs only bay_adblock.h's C ABI and the standard library, so each build compiles it
+// (desktop/content_blocker.cc). It needs only bay_adblock.h's C ABI and the standard library, so each build compiles it
 // as it is.
 //
 // Every string a hook hands the engine is malloc'd (the engine frees it with free()); the library's own strings go

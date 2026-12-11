@@ -1,0 +1,38 @@
+{
+ "out": [
+  {
+   "json": "{\"version\":1,\"kind\":\"folder\",\"title\":\"Docs\",\"children\":[{\"kind\":\"link\",\"title\":\"Example\",\"url\":\"https://example.com/\"}]}",
+   "token": "N4IgbgpgTgzglgewHYgFwEYA0IDWckAmaIAZggDYHQjYAuct5ExAIggMYw0jsAWclKBBSoA2qDyFi5fDm71GzVCACiADwCGAWwAOTbgFco5Yr1q0dMVAHprETbqYA6dgi3WQAXwC6noA"
+  },
+  {
+   "json": "{\"version\":1,\"kind\":\"selection\",\"title\":\"Ünïcode 🌊 — tabs\",\"children\":[{\"kind\":\"folder\",\"title\":\"Nested\",\"children\":[{\"kind\":\"link\",\"title\":\"Wiki\",\"url\":\"https://en.wikipedia.org/wiki/Bay?x=1&y=\\\"2\\\"\"}]},{\"kind\":\"link\",\"title\":\"日本語\",\"url\":\"https://xn--bcher-kva.example/path\"},{\"kind\":\"link\",\"title\":\"Page 0\",\"url\":\"https://site0.example.org/a/0\"},{\"kind\":\"link\",\"title\":\"Page 1\",\"url\":\"https://site1.example.org/a/1\"},{\"kind\":\"link\",\"title\":\"Page 2\",\"url\":\"https://site2.example.org/a/2\"},{\"kind\":\"link\",\"title\":\"Page 3\",\"url\":\"https://site3.example.org/a/3\"},{\"kind\":\"link\",\"title\":\"Page 4\",\"url\":\"https://site4.example.org/a/4\"},{\"kind\":\"link\",\"title\":\"Page 5\",\"url\":\"https://site5.example.org/a/5\"},{\"kind\":\"link\",\"title\":\"Page 6\",\"url\":\"https://site6.example.org/a/6\"},{\"kind\":\"link\",\"title\":\"Page 7\",\"url\":\"https://site0.example.org/a/7\"},{\"kind\":\"link\",\"title\":\"Page 8\",\"url\":\"https://site1.example.org/a/8\"},{\"kind\":\"link\",\"title\":\"Page 9\",\"url\":\"https://site2.example.org/a/9\"},{\"kind\":\"link\",\"title\":\"Page 10\",\"url\":\"https://site3.example.org/a/10\"},{\"kind\":\"link\",\"title\":\"Page 11\",\"url\":\"https://site4.example.org/a/11\"},{\"kind\":\"link\",\"title\":\"Page 12\",\"url\":\"https://site5.example.org/a/12\"},{\"kind\":\"link\",\"title\":\"Page 13\",\"url\":\"https://site6.example.org/a/13\"},{\"kind\":\"link\",\"title\":\"Page 14\",\"url\":\"https://site0.example.org/a/14\"},{\"kind\":\"link\",\"title\":\"Page 15\",\"url\":\"https://site1.example.org/a/15\"},{\"kind\":\"link\",\"title\":\"Page 16\",\"url\":\"https://site2.example.org/a/16\"},{\"kind\":\"link\",\"title\":\"Page 17\",\"url\":\"https://site3.example.org/a/17\"},{\"kind\":\"link\",\"title\":\"Page 18\",\"url\":\"https://site4.example.org/a/18\"},{\"kind\":\"link\",\"title\":\"Page 19\",\"url\":\"https://site5.example.org/a/19\"},{\"kind\":\"link\",\"title\":\"Page 20\",\"url\":\"https://site6.example.org/a/20\"},{\"kind\":\"link\",\"title\":\"Page 21\",\"url\":\"https://site0.example.org/a/21\"},{\"kind\":\"link\",\"title\":\"Page 22\",\"url\":\"https://site1.example.org/a/22\"},{\"kind\":\"link\",\"title\":\"Page 23\",\"url\":\"https://site2.example.org/a/23\"},{\"kind\":\"link\",\"title\":\"Page 24\",\"url\":\"https://site3.example.org/a/24\"},{\"kind\":\"link\",\"title\":\"Page 25\",\"url\":\"https://site4.example.org/a/25\"},{\"kind\":\"link\",\"title\":\"Page 26\",\"url\":\"https://site5.example.org/a/26\"},{\"kind\":\"link\",\"title\":\"Page 27\",\"url\":\"https://site6.example.org/a/27\"},{\"kind\":\"link\",\"title\":\"Page 28\",\"url\":\"https://site0.example.org/a/28\"},{\"kind\":\"link\",\"title\":\"Page 29\",\"url\":\"https://site1.example.org/a/29\"},{\"kind\":\"link\",\"title\":\"Page 30\",\"url\":\"https://site2.example.org/a/30\"},{\"kind\":\"link\",\"title\":\"Page 31\",\"url\":\"https://site3.example.org/a/31\"},{\"kind\":\"link\",\"title\":\"Page 32\",\"url\":\"https://site4.example.org/a/32\"},{\"kind\":\"link\",\"title\":\"Page 33\",\"url\":\"https://site5.example.org/a/33\"},{\"kind\":\"link\",\"title\":\"Page 34\",\"url\":\"https://site6.example.org/a/34\"},{\"kind\":\"link\",\"title\":\"Page 35\",\"url\":\"https://site0.example.org/a/35\"},{\"kind\":\"link\",\"title\":\"Page 36\",\"url\":\"https://site1.example.org/a/36\"},{\"kind\":\"link\",\"title\":\"Page 37\",\"url\":\"https://site2.example.org/a/37\"},{\"kind\":\"link\",\"title\":\"Page 38\",\"url\":\"https://site3.example.org/a/38\"},{\"kind\":\"link\",\"title\":\"Page 39\",\"url\":\"https://site4.example.org/a/39\"}]}",
+   "token": "N4IgbgpgTgzglgewHYgFwEYA0IDWckAmaIMEANhAMYAuiK2t1FxAO0gPeUIEQAEgPBuAofd6AUAl7UAhgCMYIbJQAWcMgSgQUqANqg8hYgDMEK6HJCNmqEADkIMahCLylKtRu258RS2Xw5T5iGIAdTg8UwBXKDJiBWpqAAcYVAB6ZPUAOgB3ULh4hzgJdIQoAHNk7LxkgCEJAE8AfgAPAF50ADJa5oAdEAAmHpAAXwBdQcwdT2IfJD8GOCZAy0BT00Aac0A8qIiomLjElOTGpABaQ6lFaEOcMEKIRokAW3iKZPiJagUh8Y89b19-eYsQAAFCQlPgABk20UssQSSVS8HsYPSN3ujwgRVKyQkyQhYwm3xA01mZn+iyBIL46Eh21hewREHQyNuDwoGLK2KpeK+XkJvzmC2IwNBvF61OhOzhyXpvSZqNZxXZyVFXN0PKJfwFliFfAAzGKQDDdvD5hAdbKWeiFVjknqVZMfjMNQDtbwACz6w2S+mu81otnW912gnq-nOim8ACsHoldJNEd98sx2KjQbVfJJmvJwoAbNHacb7NmE5ak8lc6mpumAoLwwB2PNGqUmpEoi3+7H1isO4nVrXhgAcDa9JsZrb9Vuxg67vMdobJLoAnEPY-YZWPE4ql9OQxmw8L0BDsJEoQaYwXTcX28kDx98WnZ7v5+H0FSj1txfmm-YfeuS4qX7e3KVg+vZZpSopvienorhA8a-le6DKp8qrAT2pI1vueqQTSjb0kW8ETtetrIfaM5oZmLroO62EfrhzaXoRVGASh3ZOk++5RjRp6fvSo7MuOpboCmJHBlW6F9vuuZcdB55rvxG7Wug5Yife5F7pS9bSWeX4XgRgmdipqFsRhlKDlpPEmj+8l-opU6Gaxc4mbw6BLuZdH2HB1kIVu9lkcZEl8L0h4gMeOHDoWDGlkFzGkTuoEur0r4he+3HuRALZeYRiUxaJIHiWBIoQclUHabxkWKr0SF3kZjkBSKWHFWFMFyXKNnYr0xHVQ5j5Ob01GNbR4W6ZlUWBr5cX5QlnEDalQ1Wa1V69MJXV+bVBW9FJM0yTpnkLVlykrRNFHhr0mlbaVJr4SNFUGYdYnHcKvRmedFmIuV1pPTlqn+etrkvWlfF7VFPl3XlD26sFoWDc173YjquLjfd6m8DqSVQ7NMFmnpiqo19NU9XVOpFej23erDNpVUB3XxeGOoNSTF0eeTdN49Tk20-1DOvRAV1AzjY2g2p7G6tNXNpRlfPWjqy1U6tBMFTqm1i0NgNtoRius3LNPCjqZ3KzD2NS7dstHcjOrPfr55Y9dUt2YLP0ujqf2Wzp81q6WTtDKMQA"
+  }
+ ],
+ "refusals": [
+  [
+   "http://192.168.1.4/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ],
+  [
+   "http://localhost:3000/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ],
+  [
+   "https://[::1]/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ],
+  [
+   "http://0x7f.1/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ],
+  [
+   "https://intranet/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ],
+  [
+   "https://a.corp/",
+   "Invalid shared collection: collection.children[0].url must not target localhost, a private network, or a local hostname"
+  ]
+ ]
+}

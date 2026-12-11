@@ -61,6 +61,10 @@ extern bool (*g_bay_devtools_may_input)(
 // window, and the tab still opens in front.
 extern bool g_bay_devtools_background_target;
 
+// Target.createTarget's `newWindow`, for the window that receives the tab: the app opens a window of its own for it,
+// where upstream Chrome makes a new window.
+extern bool g_bay_devtools_new_window_target;
+
 // The profile Target.createTarget opens its tab in, where the last used one isn't the client's to reach (a coding agent
 // kept to some spaces): set by the client's FilterCommand, cleared once the command has run. Null: the last used one.
 extern content::BrowserContext* g_bay_devtools_target_context;

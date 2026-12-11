@@ -1,0 +1,725 @@
+//! The command bar's actions (commandBar/commandBarActions.ts barActions, core/fuzzy.ts matchActions): the commands it
+//! offers for what's typed, each shown when the window's tab allows it, and the spaces to switch to.
+
+use bay_state::Browser;
+use bay_state::model::Tab;
+
+use crate::bookmarks_page::bookmark_space_id;
+use crate::site::developer::{is_developer_url, site_key};
+
+/// What an action needs of the window's tab (ActionDef.needs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    /// A tab with an address.
+    Page,
+    /// An http(s) site.
+    Site,
+    Tab,
+    /// A split that can be pinned as one row.
+    Split,
+    /// A window that isn't private.
+    Spaces,
+    /// A site a Boost can be made for.
+    Boost,
+    /// A Chromium web page in a window that isn't private (Adaptive Dark Mode for This Site).
+    AdaptiveDarkSite,
+}
+
+/// Its title for the window's state.
+type Title = fn(&Browser, &str, Option<&Tab>) -> String;
+
+struct Def {
+    command: &'static str,
+    arg: Option<&'static str>,
+    title: Result<&'static str, Title>,
+    icon: &'static str,
+    hint: Option<&'static str>,
+    keywords: &'static [&'static str],
+    needs: Needs,
+}
+
+const fn def(command: &'static str, title: &'static str, icon: &'static str) -> Def {
+    Def {
+        command,
+        arg: None,
+        title: Ok(title),
+        icon,
+        hint: None,
+        keywords: &[],
+        needs: Needs::Nothing,
+    }
+}
+
+impl Def {
+    const fn hint(mut self, hint: &'static str) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+    const fn keywords(mut self, keywords: &'static [&'static str]) -> Self {
+        self.keywords = keywords;
+        self
+    }
+    const fn needs(mut self, needs: Needs) -> Self {
+        self.needs = needs;
+        self
+    }
+    const fn titled(mut self, title: Title) -> Self {
+        self.title = Err(title);
+        self
+    }
+    const fn arg(mut self, arg: &'static str) -> Self {
+        self.arg = Some(arg);
+        self
+    }
+}
+
+fn layout_is_top(b: &Browser, window_id: &str) -> bool {
+    let window = b.windows.get(window_id).and_then(|w| w.tab_layout.clone());
+    window.as_deref().or(b.settings.str("tabLayout")) == Some("top")
+}
+
+fn setting_on(b: &Browser, key: &str) -> bool {
+    b.settings
+        .value(key)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn pinnable_split(b: &Browser, tab_id: &str) -> bool {
+    b.split_of(tab_id).is_some_and(|split| {
+        !split
+            .tab_ids
+            .iter()
+            .any(|id| b.tabs.get(id).is_some_and(|t| t.pinned))
+    })
+}
+
+/// Pin Tab's title (pinRowTitle): the tab's row, or its whole split.
+fn pin_row_title(b: &Browser, tab_id: &str) -> String {
+    let split = b.split_of(tab_id).filter(|_| pinnable_split(b, tab_id));
+    let pinned = match split {
+        Some(split) => b.is_pinned_split(split),
+        None => b
+            .tabs
+            .get(tab_id)
+            .is_some_and(|t| t.pinned_row == Some(true)),
+    };
+    let noun = if split.is_some() { "Split View" } else { "Tab" };
+    format!("{} {noun}", if pinned { "Unpin" } else { "Pin" })
+}
+
+const ADAPTIVE_DARK_WORDS: &[&str] = &[
+    "dark websites",
+    "dark pages",
+    "force dark",
+    "dark reader",
+    "night mode",
+    "darken websites",
+];
+
+/// The actions in the order React lists them (DEFS; the Mac's menu bar holds the window menu's own).
+const DEFS: &[Def] = &[
+    def("newTab", "New Tab", "plus")
+        .hint("⌘T")
+        .keywords(&["open tab"]),
+    def("newWindow", "New Window", "macwindow").hint("⌘N"),
+    def("newIncognitoWindow", "New Incognito Window", "eyeglasses")
+        .hint("⇧⌘N")
+        .keywords(&["private window", "incognito"]),
+    def("closeTab", "Close Tab", "xmark")
+        .hint("⌘W")
+        .needs(Needs::Tab),
+    def("closeAllTabs", "Close All Tabs", "xmark.square").hint("⇧⌘K"),
+    def(
+        "reopenClosedTab",
+        "Reopen Closed Tab",
+        "arrow.uturn.backward",
+    )
+    .hint("⇧⌘T")
+    .keywords(&["undo close", "restore tab"]),
+    def("togglePin", "", "pin")
+        .titled(|_, _, tab| {
+            if tab.is_some_and(|t| t.pinned) {
+                "Unpin from Top Apps".into()
+            } else {
+                "Move to Top Apps".into()
+            }
+        })
+        .keywords(&[
+            "pin",
+            "unpin",
+            "pin tab",
+            "unpin tab",
+            "remove from top apps",
+            "favorites",
+        ])
+        .needs(Needs::Tab),
+    def("togglePinRow", "", "pin")
+        .titled(|b, _, tab| tab.map(|t| pin_row_title(b, &t.id)).unwrap_or_default())
+        .hint("⇧⌘D")
+        .keywords(&[
+            "pin split",
+            "unpin split",
+            "pin split view",
+            "unpin split view",
+        ])
+        .needs(Needs::Split),
+    def("duplicateTab", "Duplicate Tab", "plus.square.on.square").needs(Needs::Tab),
+    def("renameTab", "Rename Tab", "pencil").needs(Needs::Tab),
+    def("searchTabs", "Search Tabs", "magnifyingglass").hint("⇧⌘A"),
+    def("cleanUpTabs", "Clean Up Tabs", "sparkles").hint("⌥⌘K"),
+    def("tidyTabs", "Tidy Tabs", "rectangle.stack").keywords(&[
+        "group tabs",
+        "organize tabs",
+        "sort tabs",
+        "group by topic",
+    ]),
+    def(
+        "newGroupWithTabs",
+        "New Group with Tab",
+        "folder.badge.plus",
+    )
+    .hint("⌃⌘N")
+    .keywords(&["tab group"])
+    .needs(Needs::Tab),
+    def("reload", "Reload Page", "arrow.clockwise")
+        .hint("⌘R")
+        .keywords(&["refresh"])
+        .needs(Needs::Page),
+    def("forceReload", "Force Reload Page", "arrow.clockwise")
+        .hint("⇧⌘R")
+        .keywords(&["hard reload", "hard refresh"])
+        .needs(Needs::Page),
+    def("toggleMute", "", "speaker.slash")
+        .titled(|_, _, tab| {
+            if tab.is_some_and(|t| t.muted) {
+                "Unmute Site".into()
+            } else {
+                "Mute Site".into()
+            }
+        })
+        .keywords(&["mute", "unmute", "silence"])
+        .needs(Needs::Page),
+    def("copyUrl", "Copy URL", "link")
+        .hint("⇧⌘C")
+        .keywords(&["copy link"])
+        .needs(Needs::Page),
+    def("copyUrlAsMarkdown", "Copy URL as Markdown", "link")
+        .hint("⌥⇧⌘C")
+        .keywords(&["markdown link"])
+        .needs(Needs::Page),
+    def("findInPage", "Find in Page", "text.magnifyingglass")
+        .hint("⌘F")
+        .needs(Needs::Page),
+    def("bookmarkPage", "", "bookmark")
+        .titled(|b, window_id, tab| {
+            let space = bookmark_space_id(b, window_id);
+            if tab.is_some_and(|t| !t.url.is_empty() && b.bookmarks.is_bookmarked(&space, &t.url)) {
+                "Remove Bookmark".into()
+            } else {
+                "Bookmark This Page".into()
+            }
+        })
+        .hint("⌘D")
+        .keywords(&["add bookmark", "bookmark"])
+        .needs(Needs::Page),
+    def("print", "Print", "printer")
+        .hint("⌘P")
+        .needs(Needs::Page),
+    def("share", "Share", "square.and.arrow.up").needs(Needs::Page),
+    def("capture", "Capture", "camera.viewfinder")
+        .hint("⇧⌘2")
+        .keywords(&[
+            "screenshot",
+            "screen capture",
+            "snip",
+            "capture element",
+            "capture area",
+        ])
+        .needs(Needs::Page),
+    def("captureFullPage", "Capture Full Page", "camera")
+        .keywords(&["full page screenshot", "screenshot", "scrolling screenshot"])
+        .needs(Needs::Page),
+    def(
+        "capturePortrait",
+        "Capture in Portrait",
+        "photo.on.rectangle",
+    )
+    .keywords(&[
+        "portrait mode",
+        "screenshot",
+        "framed screenshot",
+        "pretty screenshot",
+    ])
+    .needs(Needs::Page),
+    def("newBoost", "Boost This Site", "paintbrush.pointed")
+        .keywords(&[
+            "new boost",
+            "boost",
+            "customize site",
+            "restyle",
+            "custom css",
+            "site colors",
+            "change font",
+            "dark mode for site",
+        ])
+        .needs(Needs::Boost),
+    def("zapElements", "Zap Elements", "bolt")
+        .keywords(&[
+            "zap",
+            "hide element",
+            "remove element",
+            "block element",
+            "boost",
+        ])
+        .needs(Needs::Boost),
+    def("zoomIn", "Zoom In", "plus.magnifyingglass")
+        .hint("⌘+")
+        .needs(Needs::Page),
+    def("zoomOut", "Zoom Out", "minus.magnifyingglass")
+        .hint("⌘-")
+        .needs(Needs::Page),
+    def("zoomReset", "Actual Size", "1.magnifyingglass")
+        .hint("⌘0")
+        .keywords(&["reset zoom"])
+        .needs(Needs::Page),
+    def("devTools", "Developer Tools", "hammer")
+        .hint("⌥⌘I")
+        .keywords(&["inspect", "devtools", "console"])
+        .needs(Needs::Page),
+    def(
+        "toggleDeveloperMode",
+        "",
+        "chevron.left.forwardslash.chevron.right",
+    )
+    .titled(|b, _, tab| {
+        if tab.is_some_and(|t| is_developer_url(&b.settings, &t.url)) {
+            "Turn Off Developer Mode for This Site".into()
+        } else {
+            "Turn On Developer Mode for This Site".into()
+        }
+    })
+    .keywords(&[
+        "developer mode",
+        "dev mode",
+        "inspect",
+        "localhost",
+        "ruler",
+    ])
+    .needs(Needs::Site),
+    def("toggleSidebarPosition", "", "sidebar.right")
+        .titled(|b, _, _| {
+            if b.settings.str("sidebarPosition") == Some("right") {
+                "Move Sidebar to the Left".into()
+            } else {
+                "Move Sidebar to the Right".into()
+            }
+        })
+        .keywords(&[
+            "sidebar position",
+            "sidebar side",
+            "right sidebar",
+            "left sidebar",
+            "flip sidebar",
+        ]),
+    def("toggleFullUrl", "", "text.alignleft").titled(|b, _, _| {
+        if setting_on(b, "showFullUrl") {
+            "Hide Full URL".into()
+        } else {
+            "Show Full URL".into()
+        }
+    }),
+    def("toggleAdaptiveDarkMode", "", "circle.lefthalf.filled")
+        .titled(|b, _, _| {
+            if bay_state::store::adaptive_dark::everywhere(&b.settings) {
+                "Turn Off Adaptive Dark Mode".into()
+            } else {
+                "Turn On Adaptive Dark Mode".into()
+            }
+        })
+        .keywords(ADAPTIVE_DARK_WORDS),
+    def(
+        "toggleAdaptiveDarkModeForSite",
+        "",
+        "circle.lefthalf.filled",
+    )
+    .titled(|b, _, tab| {
+        let on =
+            tab.is_some_and(|t| bay_state::store::adaptive_dark::chosen_for(&b.settings, &t.url));
+        format!(
+            "Turn {} Adaptive Dark Mode for This Site",
+            if on { "Off" } else { "On" }
+        )
+    })
+    .keywords(ADAPTIVE_DARK_WORDS)
+    .needs(Needs::AdaptiveDarkSite),
+    def("toggleSidebar", "Auto-Hide Tabs", "sidebar.left")
+        .hint("⌘S")
+        .keywords(&[
+            "toggle sidebar",
+            "hide sidebar",
+            "show sidebar",
+            "focus mode",
+        ]),
+    def(
+        "toggleBookmarksBar",
+        "Toggle Bookmarks Bar",
+        "menubar.rectangle",
+    )
+    .hint("⇧⌘B")
+    .keywords(&["bookmarks bar"]),
+    def("newEasel", "New Easel", "scribble.variable")
+        .hint("⌃⇧E")
+        .keywords(&["whiteboard", "canvas", "create easel"]),
+    def("openLibrary", "Open Library", "books.vertical").keywords(&[
+        "media",
+        "captures",
+        "easels",
+        "archived tabs",
+        "library",
+    ]),
+    def("downloads", "Downloads", "arrow.down.circle")
+        .hint("⇧⌘J")
+        .keywords(&["show downloads", "dl"]),
+    def("showHistory", "History", "clock")
+        .hint("⌘Y")
+        .keywords(&["show history"]),
+    def("manageBookmarks", "Bookmarks", "book")
+        .hint("⌥⌘B")
+        .keywords(&["manage bookmarks", "show bookmarks"]),
+    def("openSettings", "Settings", "gearshape")
+        .hint("⌘,")
+        .keywords(&["preferences", "prefs", "options"]),
+    def("clearCookiesAndCache", "Clear Cookies and Cache", "trash")
+        .keywords(&[
+            "clear cookies",
+            "clear cache",
+            "clear site data",
+            "delete cookies",
+            "sign out of site",
+        ])
+        .needs(Needs::Site),
+    def("clearBrowsingData", "Clear Browsing Data", "trash").keywords(&[
+        "clear history",
+        "clear cache",
+        "clear cookies",
+    ]),
+    def(
+        "importBrowserData",
+        "Import Browser Data",
+        "square.and.arrow.down",
+    )
+    .keywords(&["import bookmarks", "import passwords"]),
+    def("keyboardShortcuts", "Keyboard Shortcuts", "keyboard").keywords(&["shortcuts", "hotkeys"]),
+    def("mergeAllWindows", "Merge All Windows", "rectangle.stack").needs(Needs::Spaces),
+    def("newSpace", "New Space", "plus.square.on.square")
+        .keywords(&["create space", "new profile", "create profile"])
+        .needs(Needs::Spaces),
+    def("editTheme", "Edit Theme", "paintpalette")
+        .keywords(&[
+            "theme",
+            "space color",
+            "colour",
+            "appearance",
+            "personalize",
+            "look",
+            "gradient",
+            "edit look",
+        ])
+        .needs(Needs::Spaces),
+    def("setAppearance", "Dark Appearance", "moon")
+        .arg("dark")
+        .keywords(&["dark mode"]),
+    def("setAppearance", "Light Appearance", "sun.max")
+        .arg("light")
+        .keywords(&["light mode"]),
+    def(
+        "setAppearance",
+        "Use System Appearance",
+        "circle.lefthalf.filled",
+    )
+    .arg("auto")
+    .keywords(&["auto appearance", "system appearance"]),
+    def("toggleTabLayout", "", "rectangle.split.2x1").titled(|b, window_id, _| {
+        if layout_is_top(b, window_id) {
+            "Show Tabs in Sidebar".into()
+        } else {
+            "Show Tabs on Top".into()
+        }
+    }),
+    def("toggleAddressBar", "", "line.3.horizontal").titled(|b, _, _| {
+        if b.settings.str("addressBar") == Some("sidebar") {
+            "Show Address Bar in Toolbar".into()
+        } else {
+            "Show Address Bar in Sidebar".into()
+        }
+    }),
+    def("openSplitPane", "Open Split Pane", "rectangle.split.2x1").needs(Needs::Tab),
+    def("nextTab", "Next Tab", "chevron.right")
+        .hint("⇧⌘]")
+        .needs(Needs::Tab),
+    def("previousTab", "Previous Tab", "chevron.left")
+        .hint("⇧⌘[")
+        .needs(Needs::Tab),
+    def("bookmarkAllTabs", "Bookmark All Tabs…", "bookmark")
+        .hint("⇧⌘D")
+        .needs(Needs::Tab),
+    def(
+        "manageExtensions",
+        "Manage Extensions",
+        "puzzlepiece.extension",
+    )
+    .keywords(&["extension settings"]),
+    def("addExtension", "Add Extension", "puzzlepiece.extension")
+        .keywords(&["chrome web store", "install extension"]),
+    def("pinExtensions", "Pin Extensions", "pin").keywords(&["extension toolbar"]),
+];
+
+/// One of the bar's actions: its id is the command, or `command|arg`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarAction {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub hint: Option<String>,
+    pub keywords: Vec<String>,
+}
+
+/// The window's actions, of the commands `runs` says this build has, then the spaces to switch to. `boosts` says
+/// whether Boosts run here (boostsAvailable).
+pub fn bar_actions(
+    b: &Browser,
+    window_id: &str,
+    boosts: bool,
+    runs: impl Fn(&str) -> bool,
+) -> Vec<BarAction> {
+    let window = b.windows.get(window_id);
+    let tab = b
+        .active_tab_id(window_id, None)
+        .and_then(|id| b.tabs.get(&id));
+    let url = tab.map_or("", |t| t.url.as_str());
+    let private = window.is_some_and(|w| w.incognito);
+    let mut out: Vec<BarAction> = DEFS
+        .iter()
+        .filter(|d| runs(d.command))
+        .filter(|d| match d.needs {
+            Needs::Nothing => true,
+            Needs::Page => !url.is_empty(),
+            Needs::Site => !site_key(url).is_empty(),
+            Needs::Tab => tab.is_some(),
+            Needs::Split => tab.is_some_and(|t| pinnable_split(b, &t.id)),
+            Needs::Spaces => !private,
+            Needs::Boost => boosts && crate::library::boosts::boost_host(url).is_some(),
+            Needs::AdaptiveDarkSite => {
+                !private
+                    && tab.is_some_and(|t| b.tab_engine_str(&t.id) == bay_state::store::CHROMIUM)
+                    && bay_state::store::adaptive_dark::site_of(url).is_some()
+            }
+        })
+        .map(|d| BarAction {
+            id: match d.arg {
+                Some(arg) => format!("{}|{arg}", d.command),
+                None => d.command.to_owned(),
+            },
+            title: match d.title {
+                Ok(title) => title.to_owned(),
+                Err(title) => title(b, window_id, tab),
+            },
+            icon: d.icon.to_owned(),
+            hint: d.hint.map(str::to_owned),
+            keywords: d.keywords.iter().map(|k| (*k).to_owned()).collect(),
+        })
+        .collect();
+    if window.is_some_and(|w| !w.incognito) && runs("switchSpace") {
+        let current = window.map(|w| w.space_id.as_str()).unwrap_or_default();
+        for (i, id) in b.space_order.iter().enumerate() {
+            if id == current {
+                continue;
+            }
+            let name = b.spaces.get(id).map(|s| s.name.clone()).unwrap_or_default();
+            out.push(BarAction {
+                id: format!("switchSpace|{id}"),
+                title: format!("Switch to {name}"),
+                icon: "person.crop.circle".into(),
+                hint: (i < 9).then(|| format!("⌃{}", i + 1)),
+                keywords: vec![name, "profile".into()],
+            });
+        }
+    }
+    out
+}
+
+fn word_slices(lower: &str) -> Vec<&str> {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut wanted = needle.chars().peekable();
+    for c in haystack.chars() {
+        if wanted.peek() == Some(&c) {
+            wanted.next();
+            if wanted.peek().is_none() {
+                return true;
+            }
+        }
+    }
+    wanted.peek().is_none()
+}
+
+fn fuzzy_score_prepped(q: &str, q_tokens: &[(&str, i64)], text: &str) -> i64 {
+    if q.is_empty() {
+        return 0;
+    }
+    let t = text.to_lowercase();
+    if t == q {
+        return 1000;
+    }
+    let tw = word_slices(&t);
+    let mut score: i64 = if t.starts_with(q) { 200 } else { 0 };
+    let mut compact: Option<String> = None;
+    for &(token, len) in q_tokens {
+        if let Some(i) = tw.iter().position(|w| w.starts_with(token)) {
+            score += 60 + len * 4 - i as i64 * 2;
+        } else if len >= 3 && t.contains(token) {
+            score += 25 + len;
+        } else if len >= 2 {
+            let c = compact
+                .get_or_insert_with(|| t.chars().filter(|c| c.is_ascii_alphanumeric()).collect());
+            if is_subsequence(token, c) {
+                score += 8;
+            } else {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+    }
+    score - tw.len() as i64
+}
+
+/// An action that matched, how well, and whether a name of it is what was typed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionMatch {
+    pub action: BarAction,
+    pub score: i64,
+    pub exact: bool,
+}
+
+/// The best `limit` actions for the query (matchActions): a keyword scores a little under the title.
+pub fn match_actions(query: &str, actions: &[BarAction], limit: usize) -> Vec<ActionMatch> {
+    let q = query
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if q.chars().count() < 2 {
+        return Vec::new();
+    }
+    let q_tokens: Vec<(&str, i64)> = word_slices(&q)
+        .into_iter()
+        .map(|w| (w, w.chars().count() as i64))
+        .collect();
+    let mut out: Vec<ActionMatch> = actions
+        .iter()
+        .filter_map(|action| {
+            let names = std::iter::once(&action.title).chain(&action.keywords);
+            let mut exact = false;
+            let mut best = 0i64;
+            for (i, n) in names.enumerate() {
+                let s = fuzzy_score_prepped(&q, &q_tokens, n);
+                if s == 1000 {
+                    exact = true;
+                }
+                let adjusted = s - if i > 0 { 5 } else { 0 };
+                if adjusted > best {
+                    best = adjusted;
+                }
+            }
+            (best > 0).then(|| ActionMatch {
+                action: action.clone(),
+                score: best,
+                exact,
+            })
+        })
+        .collect();
+    out.sort_by_key(|m| std::cmp::Reverse(m.score));
+    out.truncate(limit);
+    out
+}
+
+/// The actions the bar shows for the query (suggest.ts): the three best, kept when named exactly or scoring 50 or
+/// more. The first leads the rows when it's named exactly; the rest (two at most) follow the search row.
+pub fn shown_actions(query: &str, actions: &[BarAction]) -> (Option<BarAction>, Vec<BarAction>) {
+    let matches: Vec<ActionMatch> = match_actions(query, actions, 3)
+        .into_iter()
+        .filter(|m| m.exact || m.score >= 50)
+        .collect();
+    let lead = matches
+        .first()
+        .filter(|m| m.exact)
+        .map(|m| m.action.clone());
+    let after = matches
+        .into_iter()
+        .take(2)
+        .map(|m| m.action)
+        .filter(|a| lead.as_ref() != Some(a))
+        .collect();
+    (lead, after)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
+
+    fn browser(url: &str) -> (Browser, String) {
+        let mut b = Browser::new(resolve_typed);
+        let w = b.create_window(CreateWindow::default());
+        b.new_tab(
+            &w,
+            NewTab {
+                url: Some(url.into()),
+                ..Default::default()
+            },
+        );
+        (b, w)
+    }
+
+    #[test]
+    fn a_site_offers_clear_cookies_and_an_empty_tab_does_not() {
+        let (b, w) = browser("https://example.com/a");
+        let actions = bar_actions(&b, &w, false, |_| true);
+        let (lead, after) = shown_actions("clear cookies", &actions);
+        assert_eq!(lead.map(|a| a.id), Some("clearCookiesAndCache".into()));
+        assert!(after.iter().all(|a| a.id != "clearCookiesAndCache"));
+        let (b, w) = browser("");
+        let actions = bar_actions(&b, &w, false, |_| true);
+        assert!(actions.iter().all(|a| a.id != "clearCookiesAndCache"));
+        assert!(actions.iter().any(|a| a.id == "pinExtensions"));
+    }
+
+    #[test]
+    fn lists_only_what_runs_and_names_arguments() {
+        let (b, w) = browser("https://example.com");
+        let actions = bar_actions(&b, &w, false, |c| c == "setAppearance");
+        let ids: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "setAppearance|dark",
+                "setAppearance|light",
+                "setAppearance|auto"
+            ]
+        );
+        let (_, after) = shown_actions("dark mode", &actions);
+        assert!(after.is_empty());
+        let (lead, _) = shown_actions("dark mode", &actions);
+        assert_eq!(lead.map(|a| a.title), Some("Dark Appearance".into()));
+        assert!(shown_actions("d", &actions).0.is_none());
+    }
+}

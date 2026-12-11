@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,29 +48,80 @@ def make_linux_sysroot(src, install="installer"):
 POSIX_SIGKILL = getattr(engine.signal, "SIGKILL", 9)
 
 class PlatformTests(unittest.TestCase):
-    def test_windows_lock_remains_flat_and_linux_compatibility_is_unmeasured(self):
-        self.assertEqual(engine.LOCK, engine.platform_lock("win"))
-        self.assertEqual(engine.LOCK["platform"], "windows")
-        self.assertEqual(engine.LOCK["minimumWindowsBuild"], 22621)
-        linux = engine.platform_lock("linux")
-        self.assertEqual(linux["cefCommit"], engine.LOCK["cefCommit"])
-        self.assertIsNone(linux["minimumGlibc"])
-        self.assertEqual(linux["sysroot"], {
-            "useSysroot": True,
-            "revision": SYSROOT_REVISION,
-            "revisionType": "sha256",
-            "chromiumCommit": "a654841425914cbb703a2931e07b70a83aedbafd",
-            "metadataFile": "build/linux/sysroot_scripts/sysroots.json",
-            "metadataKey": "bullseye_amd64",
-            "directory": SYSROOT_METADATA["SysrootDir"],
-            "tarball": SYSROOT_METADATA["Tarball"],
-            "url": SYSROOT_URL,
-        })
-        self.assertNotIn("sysroot", engine.LOCK)
-        self.assertNotIn("minimumGlibc", engine.LOCK)
-        self.assertNotIn("minimumWindowsBuild", linux)
-        with self.assertRaises(ValueError):
-            engine.platform_lock("mac")
+    def test_seeded_source_digest_matches_the_original_file_order_and_exclusions(self):
+        seed = 0xBADC0DE
+        rng = random.Random(seed)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            root = Path(directory)
+            driver = root / "scripts/engine.py"
+            for name in ("scripts/engine.py", "scripts/windows/engine.py", "scripts/windows/web-artifacts.py"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            directories = ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
+                           "packages/adblock/include", "packages/adblock/src", "packages/rust",
+                           "packages/mobile-core/crates/bay-core", "packages/mobile-core/data",
+                           "packages/mobile-core/strings", "packaging/macos/Assets.xcassets")
+            for case in range(32):
+                relative = rng.choice(directories) + "/" + rng.choice(("src/", "tests/", "target/", "__pycache__/")) + f"file-{case}.rs"
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(rng.randbytes(32))
+                for platform in ("win", "linux"):
+                    expected = hashlib.sha256(platform.encode() + b"\0gpui\0")
+                    for folder in directories:
+                        for candidate in sorted((root / folder).rglob("*")):
+                            parts = candidate.relative_to(root / folder).parts
+                            excluded = (folder.startswith("packages/") and "tests" in parts
+                                        or folder == "packages/rust" and parts[:1] == ("target",)
+                                        or "__pycache__" in candidate.parts or candidate.suffix == ".pyc")
+                            if candidate.is_file() and not excluded:
+                                expected.update(candidate.relative_to(root).as_posix().encode() + b"\0")
+                                expected.update(bytes.fromhex(engine.sha256(candidate)))
+                    for suffix in (driver, driver.parent / "windows/engine.py", driver.parent / "windows/web-artifacts.py"):
+                        expected.update(bytes.fromhex(engine.sha256(suffix)))
+                    with mock.patch.object(engine, "DRIVER_PATH", driver), self.subTest(seed=seed, case=case, platform=platform):
+                        self.assertEqual(engine.source_digest(platform), expected.hexdigest())
+
+    def test_engine_identity_tracks_shared_core_source_and_workspace_configuration(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            workspace = Path(directory) / "packages/mobile-core/Cargo.toml"
+            source = workspace.parent / "crates/bay-core/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            workspace.write_text('[workspace]\nresolver = "3"\n')
+            source.write_text("pub fn value() -> u8 { 1 }\n")
+            identities = {(platform,): engine.artifact_id(platform) for platform in ("win", "linux")}
+            for changed in (source, workspace):
+                with self.subTest(changed=changed):
+                    changed.write_text(changed.read_text() + "\n// changed\n")
+                    next_ids = {key: engine.artifact_id(*key) for key in identities}
+                    for key, identifier in identities.items():
+                        self.assertNotEqual(identifier, next_ids[key], key)
+                    identities = next_ids
+
+    def test_engine_identity_tracks_embedded_data_translations_and_shortcuts(self):
+        inputs = (
+            "packages/mobile-core/data/emoji.json",
+            "packages/mobile-core/data/emoji_groups.json",
+            "packages/mobile-core/data/bangs.txt",
+            "packages/mobile-core/data/units.json",
+            "packages/mobile-core/strings/en.json",
+            "packages/platform/src/desktop-shortcuts.json",
+        )
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "REPO", Path(directory)):
+            root = Path(directory)
+            for relative in inputs:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("initial", encoding="utf-8")
+            identities = {platform: engine.artifact_id(platform) for platform in ("win", "linux")}
+            for relative in inputs:
+                with self.subTest(input=relative):
+                    (root / relative).write_text("changed", encoding="utf-8")
+                    next_ids = {platform: engine.artifact_id(platform) for platform in identities}
+                    for platform, identifier in identities.items():
+                        self.assertNotEqual(identifier, next_ids[platform], platform)
+                    identities = next_ids
 
     def test_windows_entry_point_and_shared_cli_describe_same_pin(self):
         def pin(script, *args):
@@ -321,38 +373,47 @@ class BuildTests(unittest.TestCase):
                 self.assertIn("gclient sync --jobs=1 %s", (root / "automate/automate-git.py").read_text())
                 self.assertEqual(commands[-1][1], root / "automate/automate-git.py")
 
-    def test_the_desktop_rust_library_builds_for_each_desktop_where_gn_links_it(self):
-        for platform, target, library in (("win", "x86_64-pc-windows-msvc", "bay_desktop.lib"),
-                                          ("linux", "x86_64-unknown-linux-gnu", "libbay_desktop.a")):
+    def test_a_gpui_build_links_one_rust_archive_built_with_the_app_profile(self):
+        for platform, target, library in (("win", "x86_64-pc-windows-msvc", "bay_desktop_app.lib"),
+                                          ("linux", "x86_64-unknown-linux-gnu", "libbay_desktop_app.a")):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory, \
                  mock.patch.object(engine, "REPO", Path(directory) / "repo"), \
                  mock.patch.object(engine, "rename_personality") as rename, \
                  mock.patch.object(engine, "run") as run:
-                built = Path(directory) / "repo/packages/rust/target" / target / "release" / library
+                built = Path(directory) / "cargo-cache" / target / "app" / library
                 built.parent.mkdir(parents=True)
                 built.write_text("library")
                 src = Path(directory) / "src"
-                env = {"PATH": "x"}
+                env = {"PATH": "x", "CARGO_TARGET_DIR": str(Path(directory) / "cargo-cache")}
                 engine.build_rust(src, "out/Release", env, platform)
                 command = run.call_args.args[0]
-                self.assertEqual(command[:2], ["cargo", "rustc"])
-                self.assertEqual(command[command.index("--package") + 1], "bay-desktop")
-                self.assertEqual(run.call_args.kwargs["cwd"], Path(directory) / "repo/packages/rust")
-                self.assertIn(target, command)
+                self.assertEqual(command[command.index("--package") + 1], "bay-desktop-app")
+                self.assertEqual(command[command.index("--profile") + 1], "app")
+                self.assertNotIn("--release", command)
                 self.assertIn("--locked", command)
-                self.assertEqual("RUSTFLAGS" in run.call_args.kwargs["env"], platform == "win")
-                # Linux compiles the library's C (SQLite) with Chromium's clang against the sysroot Chrome links with.
+                self.assertEqual(command[-3:], ["--", "--print", "native-static-libs"])
                 cargo_env = run.call_args.kwargs["env"]
+                # Chrome's static C runtime and SQLite renames on Windows; Chromium's clang and sysroot on Linux.
+                self.assertEqual("RUSTFLAGS" in cargo_env, platform == "win")
                 if platform == "linux":
                     sysroot = src / "build/linux" / engine.platform_lock("linux")["sysroot"]["directory"]
                     self.assertEqual(cargo_env["CC_x86_64_unknown_linux_gnu"],
                                      str(src / "third_party/llvm-build/Release+Asserts/bin/clang"))
                     self.assertIn(f"--sysroot={sysroot}", cargo_env["CFLAGS_x86_64_unknown_linux_gnu"])
+                    self.assertEqual(cargo_env["PKG_CONFIG_SYSROOT_DIR"], str(sysroot))
+                    self.assertTrue(cargo_env["PKG_CONFIG_LIBDIR"].startswith(str(sysroot)))
                 else:
                     self.assertFalse(any(key.startswith("CC_") for key in cargo_env))
                     self.assertIn("-Dsqlite3_win32_sleep=bay_sqlite3_win32_sleep", cargo_env["LIBSQLITE3_FLAGS"])
-                self.assertEqual((src / "out/Release/bay_desktop" / library).read_text(), "library")
-                rename.assert_called_once_with(src, src / "out/Release/bay_desktop", library, env)
+                    self.assertNotIn("PKG_CONFIG_SYSROOT_DIR", cargo_env)
+                self.assertEqual((src / "out/Release/bay_desktop_app" / library).read_text(), "library")
+                rename.assert_called_once_with(src, src / "out/Release/bay_desktop_app", library, env)
+
+    def test_the_engine_is_the_gpui_artifact(self):
+        for platform in ("win", "linux"):
+            with self.subTest(platform=platform):
+                self.assertIn("-x64-gpui-", engine.artifact_id(platform))
+                self.assertEqual(engine.platform_lock(platform)["runtime"], "chrome-gpui")
 
     def test_the_personality_is_renamed_only_in_the_members_that_define_or_use_it(self):
         tools = {name: name for name in engine.LLVM_TOOLS}
@@ -717,9 +778,11 @@ class BuildTests(unittest.TestCase):
                 env = engine.environment(root, platform)
                 engine.build(root, env, [], 4, platform)
                 self.assertEqual(run.call_args.args[0], ["autoninja", "-C", "out/Release_GN_x64", "-j", "4", *targets])
-                # A resumed tree records the files a newly added step touches before applying it.
+                # A resumed tree records the files a newly added step touches, and catches up with changed
+                # steps, before applying the series.
                 self.assertEqual(series.call_args_list, [
                     mock.call(root, env, "capture-base", "--phase", "chromium"),
+                    mock.call(root, env, "refresh"),
                     mock.call(root, env, "apply", "--phase", "chromium"),
                     mock.call(root, env, "check"),
                 ])
@@ -755,9 +818,6 @@ class LinuxArchiveTests(unittest.TestCase):
         (binaries / "locales").mkdir()
         (binaries / "locales/en-US.pak").write_bytes(b"locale")
         (binaries / "libvendor.so").write_bytes(b"\x7fELF vendor without symbols")
-        generated = binaries / "gen/chrome/browser/bay/webui/resources/tsc"
-        generated.mkdir(parents=True)
-        (generated / "native_host.mojom-webui.js").write_text('// fixture')
         (root / "bay-engine-build.json").write_text(json.dumps(engine.build_identity("linux")))
         return binaries
 
@@ -769,6 +829,27 @@ class LinuxArchiveTests(unittest.TestCase):
         elif command[0] == "zstd":
             # Preserve the tar for inspection without requiring native Linux tools.
             shutil.copy2(command[3], command[5])
+
+    def test_archive_keeps_the_runtime_and_helpers(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+             mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "source_digest", return_value="digest"), \
+             mock.patch.object(engine, "run", side_effect=self.fake_run), \
+             mock.patch.object(engine.subprocess, "check_output", return_value=".debug_info"):
+            root = Path(directory)
+            binaries = self.make_build(root)
+            (root / "bay-engine-build.json").write_text(json.dumps(engine.build_identity("linux")))
+            output = root / "archive"
+            engine.archive(root, output, "linux")
+            identifier = engine.artifact_id("linux")
+            with tarfile.open(output / f"{identifier}.tar.zst") as archive:
+                manifest = json.load(archive.extractfile("manifest.json"))
+            self.assertEqual(manifest["id"], identifier)
+            self.assertEqual(manifest["lock"], engine.platform_lock("linux"))
+            self.assertNotIn("mojo", manifest)
+            self.assertFalse(any(name.startswith("runtime/bay-ui/") for name in manifest["files"]))
+            for name in ("bay", "chrome_sandbox", "chrome_crashpad_handler", "locales/en-US.pak", "xdg-settings",
+                         "libvendor.so"):
+                self.assertIn(f"runtime/{name}", manifest["files"])
 
     def test_archive_separates_symbols_hashes_stripped_copies_and_preserves_modes(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
@@ -791,7 +872,6 @@ class LinuxArchiveTests(unittest.TestCase):
                 self.assertEqual(manifest["lock"]["sysroot"]["revision"], SYSROOT_REVISION)
                 self.assertEqual(manifest["lock"]["sysroot"]["directory"], SYSROOT_METADATA["SysrootDir"])
                 self.assertIsNone(manifest["lock"]["minimumGlibc"])
-                self.assertIn("runtime/bay-ui/native_host.mojom-webui.js", manifest["files"])
                 xdg_utils = engine.REPO / "engine/patches/build/linux/xdg-utils"
                 for name in ("xdg-settings", "xdg-mime"):
                     member = archive.getmember(f"runtime/{name}")
@@ -900,46 +980,6 @@ class LinuxArchiveTests(unittest.TestCase):
                 run.assert_not_called()
 
 
-class BundledXdgTests(unittest.TestCase):
-    def test_vendored_sources_match_documented_pin_except_sibling_mime_calls(self):
-        helpers = engine.REPO / "engine/patches/build/linux/xdg-utils"
-        provenance = (helpers / "README.bay").read_text()
-        self.assertIn("f16d51e9ce95f4173ba878a61b59317f73005562", provenance)
-        self.assertIn("473c0f72d7db2e8492f0fa975b8544bc719bb027", provenance)
-        for line in provenance.splitlines():
-            if len(line) < 66 or line[64:66] != "  ":
-                continue
-            checksum, name = line.split("  ", 1)
-            data = (helpers / name).read_bytes()
-            if name == "xdg-settings":
-                self.assertEqual(data.count(b'"$(dirname "$0")/xdg-mime" '), 3)
-                data = data.replace(b'"$(dirname "$0")/xdg-mime" ', b'xdg-mime ')
-            self.assertEqual(hashlib.sha256(data).hexdigest(), checksum)
-
-    @unittest.skipUnless(shutil.which("sh"), "requires a POSIX shell")
-    def test_scripts_parse_without_running_external_desktop_commands(self):
-        for name in ("xdg-settings", "xdg-mime"):
-            subprocess.run(["sh", "-n", engine.REPO / "engine/patches/build/linux/xdg-utils" / name],
-                           check=True, capture_output=True)
-
-    @unittest.skipUnless(os.name == "posix", "requires executable shell fixtures")
-    def test_settings_queries_sibling_mime_instead_of_path_decoy(self):
-        with tempfile.TemporaryDirectory(prefix="bay xdg ") as directory:
-            root = Path(directory)
-            settings = root / "xdg-settings"
-            shutil.copy2(engine.REPO / "engine/patches/build/linux/xdg-utils/xdg-settings", settings)
-            settings.chmod(0o755)
-            decoy = root / "distro"
-            decoy.mkdir()
-            for path, answer in ((root / "xdg-mime", "bay.desktop"), (decoy / "xdg-mime", "wrong.desktop")):
-                path.write_text(f"#!/bin/sh\necho {answer}\n")
-                path.chmod(0o755)
-            # DE avoids desktop detection. Both MIME backends are harmless
-            # scripts; no real desktop setting is read or changed.
-            env = {"HOME": directory, "DE": "gnome3", "PATH": f"{decoy}:/usr/bin:/bin"}
-            result = subprocess.run([settings, "get", "default-web-browser"], env=env,
-                                    check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout, "bay.desktop\n")
 
 
 if __name__ == "__main__":

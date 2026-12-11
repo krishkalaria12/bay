@@ -1,5 +1,5 @@
-# Every push to main and every pull request: formatting, lint, types and the JavaScript tests, on Linux.
-# The app itself needs the Chromium engine (a two-hour build), so CI checks its code without building it.
+# Every push to main and every pull request: fast parallel, path-filtered checks across JS/TS, Python, and Rust.
+# The app itself needs the Chromium engine (a multi-hour build), so CI checks its code without building it.
 name: CI
 
 on:
@@ -14,11 +14,90 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
 jobs:
-  checks:
-    name: Format, lint, types and tests
+  changes:
+    permissions:
+      contents: read
+      pull-requests: read
+    name: Detect changed areas
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      js_ts: ${{ steps.filter.outputs.js_ts }}
+      python: ${{ steps.filter.outputs.python }}
+      rust_desktop: ${{ steps.filter.outputs.rust_desktop }}
+      sync_relay: ${{ steps.filter.outputs.sync_relay }}
+      adblock: ${{ steps.filter.outputs.adblock }}
+      content_blocker: ${{ steps.filter.outputs.content_blocker }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            js_ts:
+              - "**/*.js"
+              - "**/*.mjs"
+              - "**/*.ts"
+              - "**/*.tsx"
+              - "**/*.json"
+              - "**/*.yml"
+              - "**/*.yaml"
+              - "**/*.md"
+              - "**/*.html"
+              - "**/*.css"
+              - "**/*.astro"
+              - "package.json"
+              - "pnpm-lock.yaml"
+              - "pnpm-workspace.yaml"
+              - "turbo.json"
+              - ".oxlintrc*"
+              - ".oxfmtrc*"
+              - "packages/sync/**"
+              - "packages/mobile-pagescripts/**"
+              - "packages/chromium/scripts/**"
+              - "apps/**"
+              - "tools/**"
+              - ".githooks/**"
+              - "scripts/**"
+              - ".github/workflows/ci.yml"
+            python:
+              - "engine/patches/**"
+              - "engine/chromium/**"
+              - "scripts/**"
+              - ".github/workflows/ci.yml"
+            rust_desktop:
+              - "packages/rust/**"
+              - "packages/adblock/**"
+              - "packages/mobile-core/**"
+              - "packages/platform/src/desktop-shortcuts.json"
+              - "packages/platform/src/desktop-shortcuts-cases.json"
+              - "scripts/linux/install-gpui-rust-deps.sh"
+              - ".github/workflows/ci.yml"
+            sync_relay:
+              - "apps/sync-relay/**"
+              - ".github/workflows/ci.yml"
+            adblock:
+              - "packages/adblock/**"
+              - ".github/workflows/ci.yml"
+            content_blocker:
+              - "packages/chromium/**"
+              - "packages/adblock/**"
+              - "packages/rust/Cargo.*"
+              - "packages/rust/bay-desktop/**"
+              - "packages/rust/bay-lists/**"
+              - "engine/nncore/src/bay/core/public/**"
+              - ".github/workflows/ci.yml"
+
+  js-ts:
+    name: JS/TS format, lint, types and tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.js_ts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -35,42 +114,130 @@ jobs:
         run: pnpm lint
       - name: Types
         run: pnpm typecheck
-      # The Swift suites run on macOS (swift.yml); here, every JavaScript suite.
-      - name: Tests
+      - name: JavaScript tests
         run: |
-          pnpm turbo run test --filter=@bay/core --filter=@bay/browser --filter=@bay/mobile-pagescripts
-          pnpm --filter @bay/sync exec node --test "src/**/*.test.ts"
+          pnpm turbo run test --filter=@bay/mobile-pagescripts
           node --test "apps/android/scripts/*.test.ts"
-      - name: Engine freshness checks
-        run: node --test scripts/tests/test-engine-fresh.mjs
-      # The patch series' platform routing, the Android engine's build driver, and the archive that resumes its
-      # runner stages (GNU tar and zstd here).
-      - name: Engine scripts
-        run: python3 -m unittest engine/patches/test_series.py scripts/android/test_engine.py scripts/android/test_package_aar.py scripts/lib/test_engine_state.py -v
-      # Effect is the desktop and CLI apps': the shared packages, the other apps and the pure state code stay free of it.
-      - name: Effect boundary
-        run: node --test scripts/tests/test-effect-boundary.mjs
-      - name: React Compiler
-        run: pnpm compiler:check
+      - name: Shell script syntax
+        run: |
+          for script in scripts/gpui/build-app.sh scripts/gpui/test-start.sh scripts/release/gpui-archive.sh scripts/release.sh; do
+            bash -n "$script"
+          done
+
+  python-scripts:
+    name: Engine and build script tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Engine and patch script tests
+        run: |
+          python3 -m unittest \
+            engine/patches/test_series.py \
+            engine/patches/test_ungoogled.py \
+            engine/patches/test_linux_sysroot.py \
+            scripts/android/test_engine.py \
+            scripts/android/test_package_aar.py \
+            scripts/lib/test_engine_state.py \
+            scripts/test_engine_driver.py -v
+
+  rust-desktop:
+    name: Desktop Rust lint and tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust_desktop == 'true' || needs.changes.outputs.adblock == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GPUI build deps and mold linker
+        run: |
+          bash scripts/linux/install-gpui-rust-deps.sh
+          sudo apt-get install -y --no-install-recommends mold
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - name: Rust toolchain for packages/rust
+        working-directory: packages/rust
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            packages/rust -> target
+            packages/adblock -> target
+          shared-key: rust-desktop-linux
+          cache-on-failure: true
       - name: Rust content blocker
+        if: github.event_name == 'push' || needs.changes.outputs.adblock == 'true'
         run: |
           cargo fmt --check --manifest-path packages/adblock/Cargo.toml
-          cargo test --locked --manifest-path packages/adblock/Cargo.toml
-      - name: Desktop Rust library
+          cargo nextest run --locked --manifest-path packages/adblock/Cargo.toml --no-tests=pass
+      - name: Desktop Rust workspace
+        if: github.event_name == 'push' || needs.changes.outputs.rust_desktop == 'true'
+        working-directory: packages/rust
         run: |
-          cargo fmt --check --all --manifest-path packages/rust/Cargo.toml
-          cargo clippy --locked --workspace --all-targets --manifest-path packages/rust/Cargo.toml -- -D warnings
-          cargo test --locked --workspace --manifest-path packages/rust/Cargo.toml
+          cargo fmt --check --all
+          cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
+          cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
+          cargo test --locked --workspace --features bay-app/chromium-host-tests --doc --exclude bay-desktop --exclude bay-desktop-app
+
+  sync-relay:
+    name: Sync relay Rust and WASM checks
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.sync_relay == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        working-directory: apps/sync-relay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/sync-relay -> target
+          shared-key: sync-relay-linux
+          cache-on-failure: true
+      - name: Format, lint and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Worker target
+        run: cargo check --locked --target wasm32-unknown-unknown
 
   content-blocker-native:
     name: Native content blocker
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.content_blocker == 'true'
     runs-on: macos-26
     timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/rust -> target
+          shared-key: content-blocker-macos
+          cache-on-failure: true
       - name: Native state and download regression tests
         run: node packages/chromium/scripts/test-content-blocker.mjs

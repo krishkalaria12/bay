@@ -20,11 +20,11 @@ pub const NONCE: usize = 12;
 const TAG: usize = 16;
 
 /// Why a file didn't open: it isn't a sealed file, or it was changed, moved or sealed with another key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SealError {
-    /// Not a sync file.
+    #[error("Not a sync file")]
     Format,
-    /// A sync file that didn't open with this key.
+    #[error("A sync file didn't open with this key")]
     Authentication,
 }
 
@@ -35,7 +35,7 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     bytes
 }
 
-pub(crate) fn hkdf32(ikm: &[u8], salt: Option<&[u8]>, info: &[u8]) -> [u8; 32] {
+pub fn hkdf32(ikm: &[u8], salt: Option<&[u8]>, info: &[u8]) -> [u8; 32] {
     let mut out = [0; 32];
     Hkdf::<Sha256>::new(salt, ikm)
         .expand(info, &mut out)
@@ -43,14 +43,14 @@ pub(crate) fn hkdf32(ikm: &[u8], salt: Option<&[u8]>, info: &[u8]) -> [u8; 32] {
     out
 }
 
-pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut mac =
         <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
     mac.update(message);
     mac.finalize().into_bytes().into()
 }
 
-pub(crate) fn seal_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+pub fn seal_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], plain: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new(key.into());
     let nonce = Nonce::try_from(nonce).expect("a 12-byte nonce");
     cipher
@@ -58,7 +58,7 @@ pub(crate) fn seal_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], plain: &[u8]) -
         .expect("AES-GCM seals any length this code gives it")
 }
 
-pub(crate) fn open_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+pub fn open_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     let cipher = Aes256Gcm::new(key.into());
     let nonce = Nonce::try_from(nonce).ok()?;
     cipher.decrypt(&nonce, Payload { msg: sealed, aad }).ok()
@@ -240,5 +240,57 @@ pub(crate) mod tests {
         let sealed = keys.seal(b"hello", "scope", &id);
         assert_eq!(sealed.len(), 4 + 12 + 1024 + 16);
         assert_eq!(keys.open(&sealed, "scope", &id).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn seeded_sealed_files_roundtrip_and_bind_their_payload_scope_and_name() {
+        const SEED: u64 = 0x5ea1_2026_1208;
+        let mut state = SEED;
+        let mut byte = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        };
+        for case in 0..32 {
+            let entropy = std::array::from_fn(|_| byte());
+            let nonce = std::array::from_fn(|_| byte());
+            let keys = SyncKeys::new(entropy);
+            let scope = keys.scope_tag(&format!("scope-{case}"));
+            let file_id = format!("file-{case}");
+            // Include both sides of the kilobyte padding boundaries.
+            let length: usize = [0, 1, 1019, 1020, 1021, 2044, 2045, 4096][case % 8];
+            let payload: Vec<u8> = (0..length).map(|_| byte()).collect();
+            let sealed = keys.seal_with_nonce(&payload, &scope, &file_id, &nonce);
+            assert_eq!(
+                keys.open(&sealed, &scope, &file_id),
+                Ok(payload),
+                "seed={SEED:#x} case={case}"
+            );
+            let padded = (4 + length).div_ceil(PADDING) * PADDING;
+            assert_eq!(
+                sealed.len(),
+                MAGIC.len() + NONCE + padded + TAG,
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                keys.open(&sealed, &format!("{scope}-other"), &file_id),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case}"
+            );
+            assert_eq!(
+                keys.open(&sealed, &scope, &format!("{file_id}-other")),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case}"
+            );
+            let mut damaged = sealed;
+            let index = MAGIC.len() + (usize::from(byte()) % (damaged.len() - MAGIC.len()));
+            damaged[index] ^= 1 << (byte() % 8);
+            assert_eq!(
+                keys.open(&damaged, &scope, &file_id),
+                Err(SealError::Authentication),
+                "seed={SEED:#x} case={case} index={index}"
+            );
+        }
     }
 }

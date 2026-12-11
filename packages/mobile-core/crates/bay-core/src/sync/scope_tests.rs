@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::hlc::Clock;
 use super::http::RelayError;
 use super::scope::*;
-use super::transport::{Listing, Transport};
+use super::transport::{Listing, Transport, TransportError};
 
 struct Entry {
     payload: String,
@@ -53,10 +53,10 @@ struct FolderTransport {
 
 #[async_trait::async_trait]
 impl Transport for FolderTransport {
-    async fn write(&self, scope: &str, payload: &str) -> Result<String, RelayError> {
+    async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let fail = self.fail_write.lock().unwrap().take();
         if fail == Some("before") {
-            return Err(RelayError::Offline);
+            return Err(RelayError::Offline.into());
         }
         let id = format!(
             "f{}",
@@ -73,12 +73,12 @@ impl Transport for FolderTransport {
             )
         });
         if fail == Some("after") {
-            return Err(RelayError::Offline);
+            return Err(RelayError::Offline.into());
         }
         Ok(id)
     }
 
-    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, RelayError> {
+    async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let listing = self.folder.with_scope(scope, |files| {
             let mut listing = Listing::default();
             for (id, entry) in files.iter() {
@@ -102,7 +102,7 @@ impl Transport for FolderTransport {
         Ok(listing)
     }
 
-    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), RelayError> {
+    async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
         self.folder.with_scope(scope, |files| {
             for id in ids {
                 files.shift_remove(id);
@@ -685,58 +685,4 @@ fn settings_are_adopted_on_join_not_published() {
         Some(&json!("dark")),
         "joining adopts the chain's"
     );
-}
-
-#[test]
-fn a_fresh_device_reads_a_typescript_chain_as_typescript_does() {
-    let vector: Value =
-        serde_json::from_str(include_str!("../../../../fixtures/scope-chain.json")).unwrap();
-    let folder = Arc::new(Folder::default());
-    folder
-        .now
-        .store(vector["now"].as_i64().unwrap(), Ordering::SeqCst);
-    for file in vector["files"].as_array().unwrap() {
-        let payload = file["payload"].as_str().unwrap();
-        // Each file the TypeScript side wrote serializes back byte for byte from the Rust types: the two write one format.
-        let parsed: Value = serde_json::from_str(payload).unwrap();
-        let rewritten = if parsed["kind"] == "log" {
-            serde_json::to_string(&serde_json::from_str::<LogFile>(payload).unwrap()).unwrap()
-        } else {
-            serde_json::to_string(&serde_json::from_str::<SnapshotFile>(payload).unwrap()).unwrap()
-        };
-        assert_eq!(rewritten, payload);
-        folder.with_scope("s", |files| {
-            files.insert(
-                file["id"].as_str().unwrap().into(),
-                Entry {
-                    payload: payload.into(),
-                    hidden_from: HashSet::new(),
-                    partial_for: HashSet::new(),
-                },
-            )
-        });
-    }
-    let mut reader = Device::new(
-        "devR",
-        &folder,
-        ScopeOptions {
-            compact_after_files: 6,
-            compact_interval: 0,
-            tombstone_ttl: 50_000,
-            ..ScopeOptions::default()
-        },
-    );
-    reader.sync().unwrap();
-    assert_eq!(
-        serde_json::to_value(&reader.state.records).unwrap(),
-        vector["records"]
-    );
-    let store: serde_json::Map<String, Value> = reader
-        .store
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    assert_eq!(Value::Object(store), vector["store"]);
 }

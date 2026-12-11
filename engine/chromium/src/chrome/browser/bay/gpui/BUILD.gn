@@ -1,0 +1,143 @@
+# Copyright 2026 Bay. Apache-2.0.
+import("//testing/test.gni")
+
+# The C contract between this host and the Rust GPUI app library.
+source_set("host_abi") {
+  sources = [ "//bay/core/public/nncore_gpui_host.h" ]
+  public_deps = [ ":composition_frame" ]
+}
+
+source_set("composition_frame") {
+  sources = [
+    "//bay/core/public/nncore_gpui_composition.h",
+    "composition_frame.cc",
+    "composition_frame.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+if (is_win || is_linux) {
+  source_set("composition") {
+    sources = [
+      "composition_host.cc",
+      "composition_host.h",
+      "composition_mask.cc",
+      "composition_mask.h",
+      "composition_resource.cc",
+      "composition_resource.h",
+    ]
+    public_deps = [
+      ":composition_frame",
+      "//base",
+      "//components/viz/common",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+    deps = [
+      "//cc/paint",
+      "//content/public/browser",
+      "//gpu/command_buffer/client",
+      "//gpu/command_buffer/common",
+      "//skia",
+      "//ui/aura",
+      "//ui/compositor",
+      "//ui/events",
+      "//ui/views/controls/webview",
+    ]
+  }
+}
+
+test("composition_frame_unittests") {
+  sources = [
+    "composition_abi_compile_test.c",
+    "composition_frame_unittest.cc",
+    "host_abi_compile_test.c",
+  ]
+  deps = [
+    ":composition_frame",
+    ":host_abi",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+  ]
+}
+
+source_set("hooks") {
+  sources = [ "gpui_hooks.h" ]
+}
+
+if (is_win || is_linux) {
+  source_set("native_menu_bar") {
+    sources = [
+      "menu_navigation.h",
+      "native_menu_bar.cc",
+      "native_menu_bar.h",
+    ]
+    public_deps = [
+      "//base",
+      "//bay/core:portable",
+      "//ui/base",
+      "//ui/views",
+    ]
+    deps = [
+      "//ui/accessibility",
+      "//ui/events",
+    ]
+  }
+
+  source_set("host") {
+    sources = [
+      "gpui_a11y.cc",
+      "gpui_a11y.h",
+      "gpui_host.cc",
+      "gpui_host.h",
+      "gpui_input.cc",
+      "gpui_input.h",
+      "gpui_window.cc",
+      "gpui_window.h",
+    ]
+    deps = [
+      ":composition",
+      ":hooks",
+      ":host_abi",
+      ":native_menu_bar",
+      "//base",
+      "//chrome/browser/bay/gpui/app:rust_app",
+      "//chrome/browser/bay/desktop:document_store",
+      "//chrome/browser/bay/desktop:impl",
+      "//chrome/browser/lifetime",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles/keep_alive",
+      "//chrome/browser/ui",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/webui_browser",
+      "//components/input",
+      "//components/keep_alive_registry",
+      "//content/public/browser",
+      "//ui/accessibility",
+      "//ui/aura",
+      "//ui/base",
+      "//ui/compositor",
+      "//ui/display",
+      "//ui/events",
+      "//ui/gfx",
+      "//ui/native_theme",
+      "//ui/views",
+    ]
+  }
+}
+
+test("input_unittests") {
+  sources = [
+    "gpui_input.cc",
+    "gpui_input.h",
+    "gpui_input_unittest.cc",
+    "menu_navigation.h",
+    "menu_navigation_unittest.cc",
+  ]
+  deps = [
+    ":host_abi",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+    "//ui/events",
+  ]
+}

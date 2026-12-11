@@ -1,0 +1,141 @@
+[
+  {
+    "name": "defaults: the first command of a shared chord keeps it",
+    "overrides": {},
+    "expected": [
+      {
+        "keys": ["c", "command", "shift"],
+        "command": "copyUrl"
+      },
+      {
+        "keys": ["t", "command", "shift"],
+        "command": "reopenClosedTab"
+      },
+      {
+        "keys": ["", "option"],
+        "command": "back"
+      },
+      {
+        "keys": ["3", "command"],
+        "command": "selectTab:3"
+      },
+      {
+        "keys": ["\r", "command"],
+        "command": null
+      },
+      {
+        "keys": [""],
+        "command": null
+      }
+    ],
+    "actions": []
+  },
+  {
+    "name": "a chosen key runs its command and the old key runs nothing",
+    "overrides": {
+      "newTab": ["y", "command"]
+    },
+    "expected": [
+      {
+        "keys": ["y", "command"],
+        "command": "newTab"
+      },
+      {
+        "keys": ["t", "command"],
+        "command": ""
+      }
+    ],
+    "actions": ["newTab"]
+  },
+  {
+    "name": "a removed shortcut keeps its key taken",
+    "overrides": {
+      "reload": []
+    },
+    "expected": [
+      {
+        "keys": ["r", "command"],
+        "command": ""
+      },
+      {
+        "keys": ["r", "command", "shift"],
+        "command": "forceReload"
+      }
+    ],
+    "actions": ["reload"]
+  },
+  {
+    "name": "a chosen key takes over from the default that had it",
+    "overrides": {
+      "duplicateTab": ["t", "command"]
+    },
+    "expected": [
+      {
+        "keys": ["t", "command"],
+        "command": "duplicateTab"
+      },
+      {
+        "keys": ["k", "command"],
+        "command": ""
+      }
+    ],
+    "actions": ["duplicateTab"]
+  },
+  {
+    "name": "the first saved choice of a chord wins, in saved order",
+    "overrides": {
+      "toggleMute": ["j", "command", "option"],
+      "downloads": ["j", "command", "option"]
+    },
+    "expected": [
+      {
+        "keys": ["j", "command", "option"],
+        "command": "toggleMute"
+      },
+      {
+        "keys": ["m", "command"],
+        "command": ""
+      },
+      {
+        "keys": ["j", "command"],
+        "command": ""
+      }
+    ],
+    "actions": ["downloads", "toggleMute"]
+  },
+  {
+    "name": "a special key chosen in Settings",
+    "overrides": {
+      "nextTab": ["", "command", "option"]
+    },
+    "expected": [
+      {
+        "keys": ["", "command", "option"],
+        "command": "nextTab"
+      },
+      {
+        "keys": ["", "command"],
+        "command": ""
+      },
+      {
+        "keys": ["", "command"],
+        "command": "previousTab"
+      }
+    ],
+    "actions": ["nextTab"]
+  },
+  {
+    "name": "page keys and unknown ids are not bindable",
+    "overrides": {
+      "showOnboarding": ["t", "command"],
+      "notACommand": ["t", "command"]
+    },
+    "expected": [
+      {
+        "keys": ["t", "command"],
+        "command": "newTab"
+      }
+    ],
+    "actions": ["showOnboarding"]
+  }
+]

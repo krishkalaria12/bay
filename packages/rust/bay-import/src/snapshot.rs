@@ -189,20 +189,6 @@ impl Snapshot {
         })?;
         Ok(found)
     }
-
-    /// The snapshot written to a new database file at `path` (NSS needs key4.db on disk).
-    pub fn write_to(&self, path: &Path) -> Result<()> {
-        let mut destination = Connection::open(path)
-            .map_err(|_| Failure::new("unreadable", "Could not copy the Firefox key database"))?;
-        if back_up(&self.db, &mut destination) {
-            Ok(())
-        } else {
-            Err(Failure::new(
-                "unreadable",
-                "Could not copy the Firefox key database",
-            ))
-        }
-    }
 }
 
 /// A text column as the C++ readers read it: empty when null.

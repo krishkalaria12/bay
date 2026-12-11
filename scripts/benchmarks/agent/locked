@@ -1,0 +1,511 @@
+#!/bin/bash
+# The shared locks agents take in this checkout (xcodebuild, pod install, the Chromium build).
+#
+#   scripts/agent/locked <name> [--wait SECS] [--as WHO] -- <command> [args…]   run one command holding it
+#   scripts/agent/locked <name> --take WHO [--ttl MIN] [--wait SECS]              hold it across several calls
+#   scripts/agent/locked <name> --release WHO                                   give back a --take
+#   scripts/agent/locked cargo [--check] [--wait SECS] [--as WHO] -- <command>  run it in one of this Mac's cargo slots
+#   scripts/agent/locked cargo --who                                            who holds each cargo slot
+#   scripts/agent/locked -h | --help                                            this text
+#
+# <name> is xcodebuild, pod, chromium, cargo, perflab (any timing measurement: benches, profiles; one at a time) or pointer (any run that moves the real pointer or posts real input on this Mac).
+#   - cargo is a set of slots per machine for any cargo build, test, clippy or app build. The build lane has
+#     AC_CARGO_BUILD_SLOTS slots (default 2) at cores/slots jobs each; --check takes one of AC_CARGO_CHECK_SLOTS check
+#     slots (default 1) at a quarter of the cores, for fmt, clippy and test runs before a push, so they never queue behind
+#     an app build, and falls back to a free build slot. CARGO_BUILD_JOBS is set to the slot's jobs and RUSTC_WRAPPER
+#     to sccache when it is installed. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
+#     0.6 cores uncapped and took 3x as long at two threads (#5517). On the owner's working Mac (the
+#     file ~/.config/ardia/owner-mac exists; AC_OWNER_MAC_MARKER moves it) every slot gets half its usual jobs, so
+#     agents' Rust work stays under half its cores. A command already inside a cargo slot runs straight through. Measured on mini
+#     (#5293): two builds and two test runs took 644 s in two half-core slots, 646 s unlimited (four at all cores,
+#     18.4 GB peak against 14.0 GB) and 769 s in one all-core slot. To fall back to CI instead of waiting, use
+#     scripts/agent/run.
+#   - xcodebuild is one lock per derived data: builds with different -derivedDataPath run in parallel (the Podfile and
+#     the build phases keep each build's writes in its own folder); two into the same one take turns. A command
+#     without -derivedDataPath (one run through `sh -c`, say) takes the single shared xcodebuild lock.
+#   - pod covers pod install (the phone's), pnpm install and edits to a package.json; chromium covers ~/chromium-build.
+#   - The Pods directory is a readers-writer lock between them: any number of xcodebuild commands read it at once,
+#     a pod command rewrites it alone. A pod command waits for running builds to finish, and builds that start
+#     meanwhile wait for it, so it isn't starved.
+# The old pattern (`until mkdir /tmp/ac-<name>.lock; …; rmdir`)
+# left the lock behind whenever the shell was killed before its rmdir (a tool timeout, ⌃C), and every
+# other agent then waited forever. Here:
+#   - everything runs under a kernel lock (lockf on macOS, flock on Linux) that dies with its holder, and a command's pid is
+#     recorded, so a holder that died is noticed and its lock removed;
+#     On Linux ^C also ends the flock process, so the kernel lock can be free before an interrupted command exits;
+#     the holder file and the old lock directory still keep every other caller waiting until it does;
+#   - --take records WHO and an expiry (default 60 min); --as WHO runs the taker's own commands (one
+#     at a time) and pushes the expiry back. An expired take counts as abandoned. Taking again what
+#     WHO already holds just renews it;
+#   - the old /tmp/ac-<name>.lock directory is still created while held, so agents on the mkdir
+#     pattern keep waiting for us. One of theirs is never removed: we wait and say so.
+# Nested calls: a command run under `locked <name>` may call `locked <name>` again (a build script that takes
+# chromium, run by a caller already holding it). If an enclosing call already holds that
+# lock, the inner command runs straight through. --as WHO is passed down too (AC_LOCKED_AS), so under
+# `locked xcodebuild --as pip -- …` a nested `locked chromium` uses pip's take; export AC_LOCKED_AS=pip yourself
+# for the same effect from a plain shell.
+# A caller that finds the lock busy while the recorded command's pid is gone, twice in a row, stops the leftover holder
+# (the locked and the lockf or flock the holder file names, never another waiter) and takes the lock: an ssh hang-up or a killed shell once left one holding a lock
+# for a command that was gone, and everyone queued behind it (#5322).
+# Waiting gives up after --wait seconds (default 500, under the Bash tool's 600 s limit) with exit 75
+# and names the holder. Run long builds with the Bash tool's run_in_background instead of waiting on
+# them in the foreground. AC_LOCK_ROOT (default /tmp) moves the lock files, for testing this script only; under it,
+# AC_LOCKED_SLICE (default 5, whole seconds from 1) sets the seconds between checks on the holder.
+set -uo pipefail
+unset on_start cmd
+
+help() {
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+  exit 0
+}
+usage() {
+  sed -n '4,9p' "$0" | sed 's/^# *//' >&2
+  exit 64
+}
+
+if [[ "$(uname -s)" == Linux ]]; then
+  locker=flock
+  digest() { sha1sum; }
+  edit_in_place() { sed -i "$@"; }
+  clock_of() { date -d "@$1" '+%H:%M:%S'; }
+  modified_at() { stat -c %y "$1" | cut -d. -f1; }
+  hold_kernel() { local secs=$1 path=$2; shift 2; flock -o -w "$secs" -E 75 "$path" "$@"; }
+  cpu_count() { nproc; }
+else
+  locker=lockf
+  digest() { shasum; }
+  edit_in_place() { sed -i '' "$@"; }
+  clock_of() { date -r "$1" '+%H:%M:%S'; }
+  modified_at() { stat -f %Sm "$1"; }
+  hold_kernel() { local secs=$1 path=$2; shift 2; lockf -s -k -t "$secs" "$path" "$@"; }
+  cpu_count() { sysctl -n hw.ncpu; }
+fi
+
+name="${1:-}"
+case "$name" in
+  -h | --help) help ;;
+  xcodebuild | pod | chromium | cargo | perflab | pointer) ;;
+  cargo-build-[1-9] | cargo-build-[1-9][0-9] | cargo-check-[1-9] | cargo-check-[1-9][0-9]) ;;
+  *) usage ;;
+esac
+shift
+wait=500 as="" take="" release="" ttl=60 check=0 who=0
+while [[ $# -gt 0 && "$1" != "--" ]]; do
+  case "$1" in
+    -h | --help) help ;;
+    --check | --who)
+      [[ $name == cargo ]] || { echo "locked: $1 is only for cargo" >&2; usage; }
+      [[ $1 == --check ]] && check=1 || who=1
+      shift
+      continue
+      ;;
+  esac
+  [[ $# -ge 2 ]] || { echo "locked: $1 needs a value" >&2; usage; }
+  case "$1" in
+    --wait) wait="$2" ;;
+    --as) as="$2" ;;
+    --take) take="$2" ;;
+    --release) release="$2" ;;
+    --ttl) ttl="$2" ;;
+    *) echo "locked: unknown option $1" >&2; usage ;;
+  esac
+  shift 2
+done
+[[ "${1:-}" == "--" ]] && shift
+[[ -n "$take$release" || $# -gt 0 || $who == 1 ]] || usage
+[[ "$wait$ttl" =~ ^[0-9]+$ ]] || { echo "locked: --wait and --ttl take whole numbers" >&2; usage; }
+[[ -z "$as$take$release" ]] && as="${AC_LOCKED_AS:-}"
+
+lock=$name
+if [[ $name == xcodebuild && $# -gt 0 && -z "$take$release" ]]; then
+  dd="" prev=""
+  for arg in "$@"; do
+    [[ $prev == -derivedDataPath ]] && dd=$arg
+    prev=$arg
+  done
+  if [[ -n "$dd" ]]; then
+    dd=${dd%/}
+    [[ "$dd" == /* ]] || dd="$PWD/$dd"
+    if [[ -d "$dd" ]]; then
+      dd=$(cd "$dd" && pwd -P)
+    elif [[ -d "${dd%/*}" ]]; then
+      dd="$(cd "${dd%/*}" && pwd -P)/${dd##*/}"
+    fi
+    lock="xcodebuild-$(printf %s "${dd##*/}" | tr -c 'A-Za-z0-9_.-' _ | cut -c1-40)-$(printf %s "$dd" | digest | cut -c1-8)"
+  fi
+fi
+
+root=${AC_LOCK_ROOT:-/tmp}
+slice=5
+if [[ -n "${AC_LOCK_ROOT:-}" && -n "${AC_LOCKED_SLICE+set}" ]]; then
+  [[ "$AC_LOCKED_SLICE" =~ ^[1-9][0-9]*$ ]] || { echo "locked: AC_LOCKED_SLICE is whole seconds, 1 or more, without leading zeros, got '$AC_LOCKED_SLICE'" >&2; exit 64; }
+  slice=$AC_LOCKED_SLICE
+fi
+kernel=$root/ac-$lock.lockf
+legacy=$root/ac-$lock.lock
+holder=$root/ac-$lock.holder
+now() { date +%s; }
+pid_alive() { local why; [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]] && (( $1 <= 2147483647 )) || return 1; why=$(LC_ALL=C; kill -0 "$1" 2>&1) || [[ "$why" == *"Operation not permitted"* ]]; }
+
+field() { awk -v n="$1" '{print $n; exit}' "$holder" 2>/dev/null; }
+taken_by() { [[ "$(field 1)" == take && "$(field 3)" == "$1" ]]; }
+renew() { edit_in_place "1s/^take [0-9]*/take $(($(now) + ttl * 60))/" "$holder"; }
+
+describe() {
+  if [[ "$(field 1)" == take ]]; then
+    echo "taken by $(cut -d' ' -f3- "$holder"), until $(clock_of "$(field 2)") (if that take is yours, pass --as $(field 3), or export AC_LOCKED_AS=$(field 3) so nested calls use it)"
+  elif [[ -s "$holder" ]]; then
+    echo "held by pid $(head -1 "$holder" | cut -d' ' -f2-)"
+  elif [[ -d "$legacy" ]]; then
+    echo "held since $(modified_at "$legacy") by an agent using the old mkdir lock; if nothing is building, the owner can rmdir $legacy"
+  fi
+}
+
+held_file() { printf '%s.held' "${1%.lockf}"; }
+
+own_record() { [[ -f "$1" && ! -L "$1" && -O "$1" ]]; }
+
+held_by_caller() {
+  local want=${1:-$kernel} record
+  [[ -n "${AC_LOCKED_HELD:-}" ]] || return 1
+  record=$(held_file "$want")
+  own_record "$record" || return 1
+  printf '%s\n' "$AC_LOCKED_HELD" | {
+    while read -r pid nonce path; do
+      [[ -n "$pid" && ${#nonce} -eq 32 && "$path" == "$want" ]] || continue
+      [[ "$(cat "$record" 2>/dev/null)" == "$pid $nonce" ]] && pid_alive "$pid" && { echo "$pid"; exit 0; }
+    done
+    exit 1
+  }
+}
+
+rw_perl='
+use Fcntl qw(:flock);
+my ($mode, $path, $timeout, @cmd) = @ARGV;
+open(my $fh, ">>", $path) or die "locked: cannot open $path: $!\n";
+my $deadline = time + ($timeout > 0 ? $timeout : 1);
+my $said = 0;
+until (flock($fh, ($mode eq "EX" ? LOCK_EX : LOCK_SH) | LOCK_NB)) {
+  if (time >= $deadline) {
+    print STDERR $mode eq "EX"
+      ? "locked: app builds still read the Pods after ${timeout}s; run this again once they finish\n"
+      : "locked: a pod install still rewrites the Pods after ${timeout}s\n";
+    exit 76;
+  }
+  print STDERR $mode eq "EX" ? "locked: waiting for running app builds to finish (they read the Pods)\n"
+    : "locked: waiting for a pod install to finish\n" unless $said++;
+  sleep 2;
+}
+my $pid = fork;
+defined $pid or die "locked: fork: $!\n";
+if (!$pid) { close $fh; exec { $cmd[0] } @cmd; die "locked: cannot run $cmd[0]: $!\n"; }
+for my $sig (qw(INT TERM HUP)) { $SIG{$sig} = sub { kill $sig, $pid }; }
+waitpid($pid, 0);
+exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+'
+
+release_held() { own_record "$held" && [[ "$(cat "$held" 2>/dev/null)" == "$$ $nonce" ]] && rm -f "$held"; }
+
+write_held() {
+  local staged
+  staged=$(umask 077 && mktemp "$held.XXXXXX" 2>/dev/null) || return 1
+  if printf '%s %s\n' "$$" "$nonce" >"$staged" && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$staged" "$held"; then return 0; fi
+  rm -f "$staged"
+  return 1
+}
+
+run() {
+  held=$(held_file "$kernel")
+  nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  local held_list=${AC_LOCKED_HELD:-}
+  if write_held 2>/dev/null; then
+    held_list="${held_list:+$held_list
+}$$ $nonce $kernel"
+  fi
+  [[ -n "${AC_LOCKED_STARTED:-}" ]] && : >"$AC_LOCKED_STARTED"
+  [[ -n "${AC_LOCKED_RAN:-}" ]] && : >"$AC_LOCKED_RAN"
+  AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" "$@" &
+  child=$!
+  trap 'kill -INT "$child" 2>/dev/null; wait "$child"; release_held; exit 130' INT
+  trap 'kill -TERM "$child" 2>/dev/null; wait "$child"; release_held; exit 143' TERM
+  trap 'kill -HUP "$child" 2>/dev/null; wait "$child"; release_held; exit 129' HUP
+  "${on_start:-true}" "$child"
+  wait "$child"
+  local status=$?
+  release_held
+  return $status
+}
+
+abandoned_hold() {
+  local recorded
+  [[ "$(awk '{print $1; exit}' "$1" 2>/dev/null)" == pid ]] || return 1
+  recorded=$(awk '{print $2; exit}' "$1" 2>/dev/null)
+  if pid_alive "$recorded" && [[ "$(ps -o stat= -p "$recorded" 2>/dev/null)" != Z* ]]; then return 1; fi
+  echo "$recorded"
+}
+
+break_hold() {
+  local lock_name=$1 holder_file=$2 recorded=$3 command_pid inner keeper stopped=""
+  own_record "$holder_file" || return 1
+  read -r _ command_pid inner keeper < <(awk '$1 == "keeper" { print; exit }' "$holder_file" 2>/dev/null)
+  [[ "$command_pid" == "$recorded" && "$inner" =~ ^[1-9][0-9]*$ && "$keeper" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ "$(ps -o command= -p "$inner" 2>/dev/null)" == *locked* ]]; then
+    kill -TERM "$inner" 2>/dev/null
+    kill -CONT "$inner" 2>/dev/null
+    stopped="$inner"
+  fi
+  case "$(ps -o comm= -p "$keeper" 2>/dev/null)" in
+    *lockf | *flock)
+      kill -TERM "$keeper" 2>/dev/null
+      kill -CONT "$keeper" 2>/dev/null
+      stopped="$stopped $keeper"
+      ;;
+  esac
+  [[ -n "$stopped" ]] || return 1
+  echo "locked: $lock_name was still held for a command that is gone (pid $recorded); stopped its leftover holder (pid ${stopped# })" >&2
+}
+
+slot_jobs() {
+  local cores=$1 lane=$2 slots=$3 jobs
+  if [[ $lane == check ]]; then jobs=$((cores / 4)); else jobs=$((cores / slots)); fi
+  ((jobs < 1)) && jobs=1
+  echo "$jobs"
+}
+
+slot_holder() {
+  local file=$root/ac-$1.holder pid
+  [[ -s "$file" ]] || { echo free; return; }
+  pid=$(awk '$1 == "pid" {print $2; exit}' "$file")
+  if [[ -n "$pid" ]] && ! pid_alive "$pid"; then echo free; return; fi
+  head -1 "$file"
+}
+
+if [[ $name == cargo ]]; then
+  [[ -z "$take$release" ]] || { echo "locked: cargo slots can't be taken; run each command under one" >&2; exit 64; }
+  build_slots=${AC_CARGO_BUILD_SLOTS:-2}
+  check_slots=${AC_CARGO_CHECK_SLOTS:-1}
+  [[ "$build_slots$check_slots" =~ ^[0-9]+$ ]] && ((build_slots >= 1)) || { echo "locked: AC_CARGO_BUILD_SLOTS and AC_CARGO_CHECK_SLOTS take whole numbers, at least one build slot" >&2; exit 64; }
+  cores=$(cpu_count)
+  owner_mac=""
+  if [[ -e "${AC_OWNER_MAC_MARKER:-$HOME/.config/ardia/owner-mac}" ]]; then
+    owner_mac=1
+    cores=$(((cores + 1) / 2))
+  fi
+  build_jobs=$(slot_jobs "$cores" build "$build_slots")
+  check_jobs=$(slot_jobs "$cores" check "$check_slots")
+  lanes=()
+  if ((check == 1 || who == 1)); then
+    for ((i = 1; i <= check_slots; i++)); do lanes+=("cargo-check-$i $check_jobs"); done
+  fi
+  for ((i = 1; i <= build_slots; i++)); do lanes+=("cargo-build-$i $build_jobs"); done
+  listing() {
+    local entry
+    for entry in "${lanes[@]}"; do
+      printf '%-14s %3s jobs  %s\n' "${entry% *}" "${entry#* }" "$(slot_holder "${entry% *}")"
+    done
+  }
+  if ((who == 1)); then
+    listing
+    owner_note=""
+    [[ -n "$owner_mac" ]] && owner_note=" (the owner's working Mac: slots use half of them)"
+    printf 'load %s on %s cores%s\n' "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg)" "$(cpu_count)" "$owner_note"
+    exit 0
+  fi
+  caller_started=${AC_LOCKED_STARTED:-}
+  if [[ -n "${AC_LOCKED_CARGO_SLOT:-}" ]] && held_by_caller "$root/ac-$AC_LOCKED_CARGO_SLOT.lockf" >/dev/null; then
+    [[ -n "$caller_started" ]] && : >"$caller_started"
+    AC_LOCKED_STARTED="" exec "$@"
+  fi
+  if [[ -z "${RUSTC_WRAPPER+set}" ]]; then
+    command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
+    wrapper=$(command -v sccache 2>/dev/null || true)
+    [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper
+  fi
+  marks=$(mktemp -d "${TMPDIR:-/tmp}/locked-cargo.XXXXXX") || exit 1
+  trap 'rm -rf "$marks"' EXIT
+  start=$(now)
+  deadline=$((start + wait))
+  said=""
+  lane=build
+  ((check == 1)) && lane=check
+  suspects=""
+  while :; do
+    seen=""
+    for entry in "${lanes[@]}"; do
+      slot=${entry% *}
+      if recorded=$(abandoned_hold "$root/ac-$slot.holder"); then
+        case " $suspects " in
+          *" $slot:$recorded "*) break_hold "$slot" "$root/ac-$slot.holder" "$recorded" ;;
+        esac
+        seen="$seen $slot:$recorded"
+      fi
+      rm -f "$marks/started"
+      AC_LOCKED_STARTED="$marks/started" AC_LOCKED_QUIET_BUSY=1 AC_LOCKED_CARGO_SLOT="$slot" \
+        CARGO_BUILD_JOBS="${entry#* }" "$0" "$slot" --wait 0 ${as:+--as "$as"} -- "$@"
+      status=$?
+      if [[ -e "$marks/started" ]]; then
+        [[ -n "$caller_started" ]] && : >"$caller_started"
+        exit $status
+      fi
+      [[ $status -ne 75 ]] && exit $status
+    done
+    suspects=$seen
+    (($(now) >= deadline)) && break
+    if [[ -z "$said" ]]; then
+      echo "locked: every $lane cargo slot is busy; waiting up to ${wait}s (scripts/agent/run sends it to CI instead)" >&2
+      said=1
+    fi
+    sleep 2
+  done
+  echo "locked: every $lane cargo slot on this Mac is still busy after ${wait}s:" >&2
+  listing >&2
+  exit 75
+fi
+
+if [[ -n "${AC_LOCKED_INNER:-}" && "$(ps -o comm= -p "$PPID" 2>/dev/null)" != *"$locker" ]]; then
+  unset AC_LOCKED_INNER AC_LOCKED_DEADLINE
+fi
+
+if [[ -z "${AC_LOCKED_INNER:-}" ]]; then
+  if outer=$(held_by_caller); then
+    if [[ -n "$take$release" ]]; then
+      echo "locked: $name is held by an enclosing call (pid $outer) of this command; --take/--release it outside that call" >&2
+      exit 64
+    fi
+    echo "locked: $name is already held by an enclosing call (pid $outer); running inside it" >&2
+    exec "$@"
+  fi
+  start=$(now)
+  deadline=$((start + wait))
+  if [[ $name == xcodebuild && -z "$take$release" ]]; then
+    AC_LOCKED_NO_RW=1 "$0" pod --wait "$wait" -- true 2>/dev/null || {
+      echo "locked: a pod install still holds the pod lock after ${wait}s; see $root/ac-pod.holder" >&2
+      exit 75
+    }
+  fi
+  opts=(--wait "$wait" --ttl "$ttl")
+  [[ -n "$take" ]] && opts+=(--take "$take")
+  [[ -n "$as" ]] && opts+=(--as "$as")
+  [[ -n "$release" ]] && opts+=(--release "$release")
+  ran=$(mktemp "${TMPDIR:-/tmp}/locked-ran.XXXXXX") || exit 1
+  rm -f "$ran"
+  suspect=""
+  while :; do
+    left=$((deadline - $(now)))
+    ((left < 0)) && left=0
+    ((left > slice)) && left=$slice
+    AC_LOCKED_RAN="$ran" AC_LOCKED_INNER=1 AC_LOCKED_DEADLINE=$deadline hold_kernel "$left" "$kernel" "$0" "$name" "${opts[@]}" -- "$@"
+    status=$?
+    if [[ -e "$ran" ]]; then
+      rm -f "$ran"
+      break
+    fi
+    if [[ $status -eq 77 && $(now) -lt $deadline ]]; then
+      sleep 3
+      continue
+    fi
+    if [[ $status -eq 75 && -n "$take$release" && $(now) -lt $deadline ]]; then
+      continue
+    fi
+    if [[ $status -eq 75 && $(now) -lt $deadline ]]; then
+      if recorded=$(abandoned_hold "$holder"); then
+        [[ "$recorded" == "$suspect" ]] && break_hold "$name" "$holder" "$recorded"
+        suspect=$recorded
+      else
+        suspect=""
+      fi
+      continue
+    fi
+    break
+  done
+  if [[ $name == xcodebuild && -z "$take$release" ]]; then
+    "$(dirname "$0")/unregister-builds" >/dev/null 2>&1 &
+  fi
+  [[ $status -eq 77 && -z "${AC_LOCKED_QUIET_BUSY:-}" ]] && echo "locked: $name lock still busy after ${wait}s; $(describe)" >&2
+  [[ $status -eq 76 || $status -eq 77 ]] && exit 75
+  if [[ $status -eq 75 && $(($(now) - start)) -ge $wait && -z "${AC_LOCKED_QUIET_BUSY:-}" ]]; then
+    echo "locked: $name lock still busy after ${wait}s; $(describe)" >&2
+  fi
+  exit $status
+fi
+
+deadline=${AC_LOCKED_DEADLINE:-$(($(now) + wait))}
+unset AC_LOCKED_INNER AC_LOCKED_DEADLINE
+
+rw=()
+if [[ -z "${AC_LOCKED_NO_RW:-}" && $# -gt 0 ]]; then
+  case $name in
+    pod) rw=(perl -e "$rw_perl" EX "$root/ac-pods.rw") ;;
+    xcodebuild) held_by_caller "$root/ac-pod.lockf" >/dev/null || rw=(perl -e "$rw_perl" SH "$root/ac-pods.rw") ;;
+  esac
+fi
+unset AC_LOCKED_NO_RW
+rw_timeout() { local left=$((deadline - $(now))); ((left < 1)) && left=1; echo "$left"; }
+
+if [[ -n "$release" ]]; then
+  if taken_by "$release"; then
+    rm -f "$holder"
+    rmdir "$legacy" 2>/dev/null
+    echo "locked: released $name" >&2
+    exit 0
+  fi
+  echo "locked: $name isn't taken by $release; $(describe)" >&2
+  exit 1
+fi
+
+if [[ -n "$take" ]] && taken_by "$take"; then
+  renew
+  echo "locked: $name already taken by $take; renewed for ${ttl} min" >&2
+  exit 0
+fi
+
+if [[ -n "$as" ]] && taken_by "$as"; then
+  renew
+  if [[ ${#rw[@]} -gt 0 ]]; then set -- "${rw[@]}" "$(rw_timeout)" "$@"; fi
+  run "$@"
+  status=$?
+  taken_by "$as" && renew
+  exit $status
+fi
+
+while ! mkdir "$legacy" 2>/dev/null; do
+  stale=""
+  case "$(field 1)" in
+    pid)
+      pid=$(field 2)
+      pid_alive "$pid" || stale="its holder (pid $pid) has exited"
+      ;;
+    take)
+      [[ $(now) -gt $(field 2) ]] && stale="$(field 3)'s take expired"
+      ;;
+  esac
+  if [[ -n "$stale" ]]; then
+    echo "locked: removing stale $legacy: $stale" >&2
+    rm -f "$holder"
+    rm -rf "$legacy"
+    continue
+  fi
+  if [[ $(now) -ge $deadline ]]; then
+    [[ -n "${AC_LOCKED_QUIET_BUSY:-}" ]] || echo "locked: $name lock still busy after ${wait}s; $(describe)" >&2
+    exit 76
+  fi
+  exit 77
+done
+rm -f "$holder"
+
+if [[ -n "$take" ]]; then
+  echo "take $(($(now) + ttl * 60)) $take since $(date '+%H:%M:%S')" >"$holder"
+  echo "locked: $name taken by $take for ${ttl} min; run its commands with --as $take, then --release $take" >&2
+  exit 0
+fi
+
+cleanup() {
+  rm -f "$holder"
+  rmdir "$legacy" 2>/dev/null
+}
+trap cleanup EXIT
+record() { printf 'pid %s since %s%s in %s: %s\nkeeper %s %s %s\n' "$1" "$(date '+%H:%M:%S')" "${as:+ by $as}" "$PWD" "$cmd" "$1" "$$" "$PPID" >"$holder"; }
+cmd="$*"
+on_start=record
+if [[ ${#rw[@]} -gt 0 ]]; then set -- "${rw[@]}" "$(rw_timeout)" "$@"; fi
+run "$@"

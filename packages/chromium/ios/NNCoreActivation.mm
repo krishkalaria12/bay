@@ -76,6 +76,15 @@ void ObserveActivation() {
                                                 Log(@"became active (deactivating)", NSThread.callStackSymbols);
                                                 [NSApp deactivate];
                                               }];
+  // macOS hides an app moved to the prohibited policy, a moment later and by an event rather than a call: a window
+  // shown before that hide went with it and stayed off screen. A test instance is never hidden.
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidHideNotification
+                                                  object:nil
+                                                   queue:nil
+                                              usingBlock:^(NSNotification *) {
+                                                Log(@"hidden (unhiding without activation)", @[]);
+                                                [NSApp unhideWithoutActivation];
+                                              }];
 }
 
 const void *kPicksKey = &kPicksKey;

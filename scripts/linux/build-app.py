@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a Linux engine archive, add the React web bundle and stage the app that release.sh packs.
+"""Verify a Linux engine archive and stage the app that release.sh packs, with the GPUI app linked into the browser.
 
 The SHA-256 must come from trusted release configuration, never from a file downloaded beside the archive.
 """
@@ -19,13 +19,14 @@ spec = importlib.util.spec_from_file_location("fetch_engine", HERE.parent / "win
 fetch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fetch)
 engine = fetch.engine
-web_artifacts = engine.web_artifacts
+web_spec = importlib.util.spec_from_file_location("bay_web_artifacts", HERE.parent / "windows/web-artifacts.py")
+web_artifacts = importlib.util.module_from_spec(web_spec)
+web_spec.loader.exec_module(web_artifacts)
 REPO = engine.REPO
 cli_spec = importlib.util.spec_from_file_location("build_cli", HERE.parent / "build-cli.py")
 cli_bundle = importlib.util.module_from_spec(cli_spec)
 cli_spec.loader.exec_module(cli_bundle)
-REQUIRED = ("bay", "chrome_sandbox", "chrome_crashpad_handler", "resources.pak", "icudtl.dat", "xdg-settings",
-            "bay-ui/" + web_artifacts.MOJO_ENTRY)
+REQUIRED = ("bay", "chrome_sandbox", "chrome_crashpad_handler", "resources.pak", "icudtl.dat", "xdg-settings")
 EXPANDED_LIMIT = 16 * 1024**3
 
 
@@ -63,16 +64,14 @@ def unresolved_libraries(directory):
     return missing
 
 
-def stage(engine_directory, web_directory, destination, cli_directory=None):
+def stage(engine_directory, destination, cli_directory):
     manifest = fetch.verify(engine_directory, engine.artifact_id("linux"), platform="linux")
     runtime = engine_directory / "runtime"
     for name in REQUIRED:
         if not (runtime / name).is_file():
             raise ValueError(f"Linux engine runtime is missing {name}")
-    web_artifacts.validate_entrypoint(web_directory)
-    web_artifacts.mojo_files(runtime / "bay-ui")
-    if cli_directory is not None:
-        cli_bundle.validate(cli_directory, "linux")
+    web_artifacts.check_gpui_files(runtime, web_artifacts.GPUI_RUNTIME["linux"])
+    cli_bundle.validate(cli_directory, "linux")
     if destination.exists():
         raise ValueError(f"{destination} already exists; use a fresh output directory to avoid stale runtime files")
     # All verification finishes before creating the app directory.
@@ -80,14 +79,10 @@ def stage(engine_directory, web_directory, destination, cli_directory=None):
     # Chromium builds chrome_sandbox but discovers an installed sibling named chrome-sandbox.
     # Rename only the app copy, before hashing it; the engine manifest remains archive provenance.
     (destination / "chrome_sandbox").rename(destination / "chrome-sandbox")
-    shutil.copytree(web_directory, destination / "bay-ui", dirs_exist_ok=True)
-    # The generated Mojo bindings belong to the engine revision and win over any stale ones in a web export.
-    shutil.copytree(runtime / "bay-ui", destination / "bay-ui", dirs_exist_ok=True)
     shutil.copy2(REPO / "packaging/linux/bay-wrapper", destination / "bay-wrapper")
     shutil.copy2(engine_directory / "manifest.json", destination / "engine-manifest.json")
     web_artifacts.stage_content_blocker(REPO, destination)
-    if cli_directory is not None:
-        cli_bundle.stage(cli_directory, destination / "bay-cli", "linux")
+    cli_bundle.stage(cli_directory, destination / "bay-cli", "linux")
     missing = unresolved_libraries(destination)
     if missing:
         shutil.rmtree(destination)
@@ -101,9 +96,7 @@ def main():
     parser.add_argument("--engine-archive", type=pathlib.Path, help="the engine's runtime .tar.zst")
     parser.add_argument("--sha256", help="the archive's trusted SHA-256")
     parser.add_argument("--verify", type=pathlib.Path, help="verify a staged app instead")
-    parser.add_argument("--web-directory", type=pathlib.Path, default=REPO / "apps/browser/dist")
     parser.add_argument("--output", type=pathlib.Path, default=REPO / "dist/linux-app")
-    parser.add_argument("--skip-web-build", action="store_true", help="stage an existing web export")
     parser.add_argument("--cli-directory", type=pathlib.Path, help="reuse a verified CLI bundle instead of compiling it")
     parser.add_argument("--cli-version", help="CLI version, default: apps/cli/package.json")
     args = parser.parse_args()
@@ -116,8 +109,6 @@ def main():
     if engine.sha256(args.engine_archive) != args.sha256.lower():
         raise ValueError("engine archive SHA-256 does not match the configured checksum")
     web_artifacts.fetch_content_blocker(REPO)
-    if not args.skip_web_build:
-        subprocess.run(["pnpm", "--filter", "@bay/browser", "build:web"], cwd=REPO, check=True)
     with tempfile.TemporaryDirectory(prefix="bay-linux-engine-") as directory:
         work = pathlib.Path(directory)
         cli = args.cli_directory.resolve() if args.cli_directory else work / "cli"
@@ -125,7 +116,7 @@ def main():
             cli_bundle.build(cli, "linux", args.cli_version)
         extracted = work / "engine"
         extract(args.engine_archive.resolve(), extracted)
-        stage(extracted, args.web_directory.resolve(), args.output.resolve(), cli)
+        stage(extracted, args.output.resolve(), cli)
     print(args.output)
 
 

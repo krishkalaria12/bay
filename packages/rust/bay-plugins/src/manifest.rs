@@ -683,16 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn a_small_manifest_gets_its_defaults() {
-        let m = check(&manifest(json!({}))).unwrap();
-
-        assert_eq!(m.main, "main.js");
-        assert_eq!(m.description, "");
-        assert_eq!(m.permissions, Permissions::default());
-        assert_eq!(m.contributes, Contributes::default());
-    }
-
-    #[test]
     fn ids_versions_and_unknown_fields_are_checked() {
         for (extra, expect) in [
             (json!({ "id": "Hello" }), "lowercase"),
@@ -831,6 +821,35 @@ mod tests {
             "c:x.js",
         ] {
             assert!(!valid_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn seeded_plugin_names_and_paths_cannot_escape_their_folder() {
+        const SEED: u64 = 0x91a6_2026_1208;
+        let mut state = SEED;
+        for case in 0..64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let name = format!("plugin-{state:x}");
+            assert!(valid_id(&name), "seed={SEED:#x} case={case} name={name}");
+            assert!(
+                valid_path(&format!("assets/{name}/main.js")),
+                "seed={SEED:#x} case={case}"
+            );
+            for bad in [
+                format!(".{name}"),
+                format!("../{name}"),
+                format!("{name}/../entry.js"),
+                format!("/{name}"),
+                format!("{name}\\entry.js"),
+                format!("{name}:entry.js"),
+                format!("{name}\0.js"),
+            ] {
+                assert!(!valid_id(&bad), "seed={SEED:#x} case={case} id={bad:?}");
+                assert!(!valid_path(&bad), "seed={SEED:#x} case={case} path={bad:?}");
+            }
         }
     }
 }

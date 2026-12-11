@@ -1,7 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
-  "globalDependencies": ["scripts/swift-test.sh"],
   "globalEnv": ["DEVELOPER_DIR"],
   "tasks": {
     "build": {
@@ -13,9 +12,6 @@
     },
     "shaders:check": {
       "inputs": ["ios/**/*.metal"]
-    },
-    "compiler:check": {
-      "cache": false
     },
     "dev": {
       "cache": false,

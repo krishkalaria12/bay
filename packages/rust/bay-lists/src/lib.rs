@@ -1,7 +1,7 @@
 //! The content blocker's filter lists, as the desktops keep them: the catalogue (`filter_lists.json`), the person's
 //! settings, the list files in `<data>/Content Blocker` and the compiled engine cached beside them.
 //!
-//! macOS (`NNCoreContentBlocker.mm`) and Windows and Linux (`webui/content_blocker.cc`) each kept their own copy of
+//! macOS (`NNCoreContentBlocker.mm`) and Windows and Linux (`desktop/content_blocker.cc`) each kept their own copy of
 //! this. The hosts keep what differs: threads, timers, downloads and handing the engine to the request filter. Every
 //! file this crate reads or writes has the layout both hosts already used, so existing data opens unchanged.
 //!

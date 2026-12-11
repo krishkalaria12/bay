@@ -53,10 +53,7 @@ chromium win,linux chromium-display-media-picker-webui.patch
 chromium win,linux chromium-context-search-webui.patch
 chromium win,linux chromium-context-menu-items-webui.patch
 chromium win,linux chromium-chrome-dialogs-webui.patch
-chromium win,linux chromium-bay-document-autoplay.patch
 chromium win,linux chromium-bay-document-file-drop.patch
-# chrome://bay's documents keep V8's compiled code for the app's bundle between loads (WebUICodeCache).
-chromium win,linux chromium-webui-code-cache.patch
 chromium all chromium-extension-updates.patch
 chromium all chromium-extension-import.patch
 chromium all chromium-extension-window-hidden.patch
@@ -93,7 +90,6 @@ chromium mac chromium-bay-layer.patch
 chromium win chromium-bay-layer-win.patch
 chromium linux chromium-bay-layer-linux.patch
 chromium win,linux chromium-bay-webui-window.patch
-chromium win,linux chromium-bay-webui-network.patch
 chromium win,linux chromium-bay-lifecycle.patch
 chromium win,linux chromium-bay-extension-hooks.patch
 chromium win,linux chromium-bay-portable-hooks.patch
@@ -101,6 +97,11 @@ chromium win,linux chromium-bay-notifications.patch
 chromium linux chromium-bay-notification-native-route-linux.patch
 chromium win,linux chromium-bay-native-widget.patch
 chromium linux chromium-bay-window-identity-linux.patch
+# A Bay window whose UI GPUI draws loads no document: no shell renderer, and the window runs without its WebUI controller.
+chromium win,linux chromium-bay-gpui-window.patch
+# GPUI's composition host asks for the shared GPU context. With no usable GPU, Chrome switches to software
+# compositing while that context is being made; stop then rather than trip Chrome's check.
+chromium win,linux chromium-gpu-compositing-fallback.patch
 chromium all chromium-injected-author-sheet-order.patch
 
 chromium all chromium-devtools-control-token.patch
@@ -109,13 +110,19 @@ chromium all chromium-devtools-background-target.patch
 chromium all chromium-scripts-policy.patch
 chromium win,linux chromium-page-interactions-webui.patch
 chromium win,linux chromium-bay-page-activation.patch
-# A field the document focuses takes the keys from the page it embeds (Ctrl+L into the command bar).
-chromium win,linux chromium-surface-embed-blur-focus.patch
 # Chrome's own WebUI tests, which Bay's unit tests build through Chrome's test support, kept compiling after
 # ungoogled-chromium's UI removals: the tests of removed UI go, and the search engine helper gets its new field.
 chromium win,linux chromium-webui-tests-ungoogled.patch
 # Chrome's test support, for what CEF and ungoogled-chromium change under it: neither builds it.
 chromium win,linux chromium-test-support-upstream-api.patch
+# Adaptive Dark Mode: chrome/browser/bay/nn_adaptive_dark.cc's hook darkens a page at paint time (Blink's
+# DarkModeFilter) and makes it prefer dark, so a page with its own dark style shows that instead.
+chromium all chromium-adaptive-dark-web-content.patch
+# The PDF viewer as Bay draws it: the document's name opens the viewer's menu, zoom has its own, the sidebar shows
+# thumbnails or the outline under a page count, and the Draw panel floats over the page; all in the browser's light or
+# dark palette. Open in Preview (Open in Default App off the Mac) goes through pdfViewerPrivate.openExternally.
+chromium all chromium-pdf-open-externally.patch
+chromium all chromium-pdf-viewer-ui.patch
 
 layer mac,win,linux,android engine/shared
 layer all engine/chromium

@@ -1,0 +1,67 @@
+# Copyright 2026 Bay. Apache-2.0.
+#
+# :rust_app  the GPUI app with bay-desktop's C functions and the system
+#            libraries they need (docs/gpui-windows-linux-plan.html, Phase 4).
+import("//build/config/sysroot.gni")
+
+assert(is_win || is_linux,
+       "macOS runs the GPUI app as its own executable")
+
+# scripts/engine.py builds packages/rust's bay-desktop-app staticlib with
+# cargo (`--profile app --locked`) before ninja runs and copies it here. Its
+# system libraries follow the pinned platform manifests; the engine build prints `native-static-libs` so
+# native CI can check the final list. Libraries GPUI opens at run time
+# (Vulkan, EGL, Wayland's client, cursor and EGL libraries) are package
+# dependencies, not link inputs.
+config("rust_app_libs") {
+  if (is_win) {
+    libs = [
+      "$root_out_dir/bay_desktop_app/bay_desktop_app.lib",
+      "advapi32.lib",
+      "bcrypt.lib",
+      "crypt32.lib",
+      "d3d11.lib",
+      "d3d12.lib",
+      "d3dcompiler.lib",
+      "dcomp.lib",
+      "dwmapi.lib",
+      "dwrite.lib",
+      "dxgi.lib",
+      "imm32.lib",
+      "kernel32.lib",
+      "ntdll.lib",
+      "ole32.lib",
+      "oleaut32.lib",
+      "propsys.lib",
+      "runtimeobject.lib",
+      "shell32.lib",
+      "user32.lib",
+      "userenv.lib",
+      "ws2_32.lib",
+    ]
+  } else {
+    libs = [
+      "$root_out_dir/bay_desktop_app/libbay_desktop_app.a",
+      "fontconfig",
+      "freetype",
+      "dl",
+      "m",
+      "pthread",
+      "xcb",
+      "xkbcommon",
+      "rt",
+      "util",
+    ]
+    if (sysroot != "") {
+      # The pinned x64 sysroot has the runtime SONAME, but no unversioned
+      # libxkbcommon-x11.so development symlink. Link the pinned copy.
+      libs += [ "$sysroot/usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0" ]
+    } else {
+      libs += [ "xkbcommon-x11" ]
+    }
+  }
+}
+
+group("rust_app") {
+  public_configs = [ ":rust_app_libs" ]
+}

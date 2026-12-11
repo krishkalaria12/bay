@@ -1,0 +1,21 @@
+mod support;
+
+mod integration {
+    mod bug_properties;
+    mod documents;
+    mod history_view;
+    mod link_rules;
+    mod sidebar;
+    mod store_engines;
+    mod store_folders;
+    mod store_organize;
+    mod store_peeks;
+    mod store_session;
+    mod store_settings;
+    mod store_shared;
+    mod store_sidebar_undo;
+    mod store_spaces;
+    mod store_synced;
+    mod store_tabs;
+    mod store_windows;
+}

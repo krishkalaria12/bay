@@ -116,8 +116,6 @@ NSArray<NSString *> *URLs(NSString *listId) {
 
 std::atomic<NSUInteger> gGeneration{0};
 std::shared_ptr<Engine> gEngine;
-bool gFailNext = false;
-double gDelayNextLoadMs = 0;
 
 void PublishLive() {
   auto live = std::make_shared<Live>();
@@ -224,7 +222,6 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
   const NSUInteger generation = ++gGeneration;
   NSString *ids = StringFrom(bay_lists_selected_ids(Lists()));
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
-  const double delayMs = std::exchange(gDelayNextLoadMs, 0);
   dispatch_async(Work(), ^{
     NSString *resourcePath = NSBundle.mainBundle.resourcePath;
     NSString *bundled = [resourcePath stringByAppendingPathComponent:@"FilterLists"];
@@ -252,10 +249,7 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
         }
         if (finished && completion) completion(current ? missing : @[]);
       };
-      if (delayMs > 0)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delayMs * NSEC_PER_MSEC)), dispatch_get_main_queue(), apply);
-      else
-        dispatch_async(dispatch_get_main_queue(), apply);
+      dispatch_async(dispatch_get_main_queue(), apply);
     };
     buildAndPublish(absent.count == 0, @[]);
     if (!absent.count) return;
@@ -299,13 +293,6 @@ void ScheduleUpdates(double after) {
 }
 
 // MARK: State for the app
-
-// Tests (devFailNextMessage): the next change fails and changes nothing.
-NSString *_Nullable FailedForTest() {
-  if (!gFailNext) return nil;
-  gFailNext = false;
-  return @"failed (dev)";
-}
 
 void Changed() {
   SaveSettings();
@@ -432,7 +419,6 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 }
 
 + (void)setEnabled:(BOOL)enabled completion:(void (^)(NSString *))completion {
-  if (NSString *error = FailedForTest()) return completion(error);
   const bool turnedOn = bay_lists_set_enabled(Lists(), enabled);
   Changed();
   // Back on after a while off: its lists may have gone stale meanwhile.
@@ -442,7 +428,6 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 
 + (void)setList:(NSString *)listId enabled:(BOOL)enabled completion:(void (^)(NSString *))completion {
   if (!bay_lists_known(Lists(), listId.UTF8String)) return completion([@"no list " stringByAppendingString:listId ?: @""]);
-  if (NSString *error = FailedForTest()) return completion(error);
   if (bay_lists_set_list(Lists(), listId.UTF8String, enabled) == 0) return completion(nil);
   SaveSettings();
   // Done when the engine has it (a new list downloads first), as uBO answered once its lists had reloaded. A list that
@@ -458,7 +443,6 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 }
 
 + (void)addListWithURL:(NSString *)url title:(NSString *)title completion:(void (^)(NSString *, NSString *))completion {
-  if (NSString *error = FailedForTest()) return completion(nil, error);
   NSString *listId = StringFrom(bay_lists_add_custom(Lists(), url.UTF8String, title.UTF8String));
   if (!listId) return completion(nil, @"not a list address");
   SaveSettings();
@@ -485,7 +469,6 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 }
 
 + (void)setUserFilters:(NSString *)text completion:(void (^)(NSString *))completion {
-  if (NSString *error = FailedForTest()) return completion(error);
   if (!bay_lists_set_user_filters(Lists(), text.UTF8String)) return completion(@"couldn't save your filters");
   SaveSettings();
   completion = [completion copy];
@@ -497,7 +480,6 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 }
 
 + (void)setAllowed:(BOOL)allowed onHost:(NSString *)host completion:(void (^)(NSString *))completion {
-  if (NSString *error = FailedForTest()) return completion(error);
   // Blocking again on a host ends every pause that covers it ("example.com" for "www.example.com").
   if (!bay_lists_set_allowed(Lists(), host.UTF8String, allowed)) return completion(@"no host");
   Changed();
@@ -508,18 +490,9 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
                 onHost:(NSString *)host
               remember:(BOOL)remember
             completion:(void (^)(NSString *))completion {
-  if (NSString *error = FailedForTest()) return completion(error);
   if (!bay_lists_set_page_allowed(Lists(), host.UTF8String, allowed, remember)) return completion(@"no host");
   Changed();
   completion(nil);
-}
-
-+ (void)devFailNextMessage {
-  gFailNext = true;
-}
-
-+ (void)devDelayNextLoad:(double)ms {
-  gDelayNextLoadMs = ms;
 }
 
 @end

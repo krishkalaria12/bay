@@ -1,6 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 // What a Chrome permission prompt asks, as both desktop hosts show it: macOS
-// (nn_permissions.mm) and Windows and Linux (webui/permission_prompts.cc).
+// (nn_permissions.mm) and Windows and Linux (desktop/permission_prompts.cc).
 #ifndef BAY_CORE_NN_PERMISSION_FLOW_H_
 #define BAY_CORE_NN_PERMISSION_FLOW_H_
 

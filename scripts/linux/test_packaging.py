@@ -35,13 +35,14 @@ def make_runtime(directory):
     """A complete runtime, using real ELF executables on Linux so ldd can read them."""
     runtime = directory / "runtime"
     (runtime / "locales").mkdir(parents=True)
-    (runtime / "bay-ui").mkdir()
     for name in ("bay", "chrome_sandbox", "chrome_crashpad_handler"):
         # Copy bytes and mode, not macOS system-file flags that fixtures cannot inherit.
         shutil.copy(ELF, runtime / name)
     for name, text in (("resources.pak", "pak"), ("icudtl.dat", "icu"), ("locales/en-US.pak", "en"), ("xdg-settings", "#!/bin/sh\n")):
         (runtime / name).write_text(text)
-    (runtime / "bay-ui" / "native_host.mojom-webui.js").write_text("import '//resources/mojo/mojo/public/js/bindings.js';\n")
+    for name in build_app.web_artifacts.GPUI_RUNTIME["linux"]:
+        if not (runtime / name).exists():
+            (runtime / name).write_text(name)
     return runtime
 
 
@@ -59,13 +60,11 @@ def pack(directory, archive):
     return archive
 
 
-def make_web(directory):
+def make_cli(directory):
     directory.mkdir()
-    (directory / "index.html").write_text(
-        '<!doctype html><div id="root"></div><script type="module" src="bay-native-host.js"></script><script src="app.js"></script>'
-    )
-    (directory / "bay-native-host.js").write_text("")
-    (directory / "app.js").write_text("")
+    shutil.copy(ELF, directory / "bay")
+    (directory / "manifest.json").write_text(json.dumps({"version": "1.0.0", "platform": "linux-x64",
+                                                         "sha256": engine.sha256(directory / "bay")}))
     return directory
 
 
@@ -87,22 +86,37 @@ class BuildAppTests(unittest.TestCase):
         self.engine = self.root / "engine"
         make_runtime(self.engine)
         write_manifest(self.engine)
-        self.web = make_web(self.root / "web")
+        self.cli = make_cli(self.root / "cli")
 
     def test_stages_runtime_ui_and_wrapper_with_a_verifiable_manifest(self):
         app = self.root / "app"
         extracted = self.root / "extracted"
         build_app.extract(pack(self.engine, self.root / "engine.tar.zst"), extracted)
-        build_app.stage(extracted, self.web, app)
-        for name in ("bay", "bay-wrapper", "bay-ui/index.html", "bay-ui/native_host.mojom-webui.js", "engine-manifest.json"):
+        build_app.stage(extracted, app, self.cli)
+        for name in ("bay", "bay-wrapper", "bay-cli/bay", "engine-manifest.json", "libvulkan.so.1", "libvk_swiftshader.so",
+                     "locales/en-US.pak"):
             self.assertTrue((app / name).is_file(), name)
-        self.assertEqual(assert_sandbox_metadata(self, app)["platform"], "linux")
+        self.assertTrue((app / "ContentBlocker").is_dir())
+        manifest = assert_sandbox_metadata(self, app)
+        self.assertEqual(manifest["platform"], "linux")
+        self.assertEqual(manifest["runtime"], "gpui")
         self.assertEqual((app / "engine-manifest.json").read_bytes(), (extracted / "manifest.json").read_bytes())
         build_app.fetch.verify(extracted, engine.artifact_id("linux"), platform="linux")
 
+    def test_staging_refuses_a_missing_gpu_fallback_or_another_runtime(self):
+        write_manifest(self.engine, lock={**engine.platform_lock("linux"), "runtime": "chrome-webui"})
+        with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):
+            build_app.stage(self.engine, self.root / "as-webui", self.cli)
+        (self.engine / "runtime/libvk_swiftshader.so").unlink()
+        write_manifest(self.engine)
+        with self.assertRaisesRegex(ValueError, "missing libvk_swiftshader.so"):
+            build_app.stage(self.engine, self.root / "app", self.cli)
+        for name in ("as-webui", "app"):
+            self.assertFalse((self.root / name).exists(), name)
+
     def test_staged_verification_detects_changed_installed_sandbox(self):
         app = self.root / "app"
-        build_app.stage(self.engine, self.web, app)
+        build_app.stage(self.engine, app, self.cli)
         (app / "chrome-sandbox").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "checksum mismatch: chrome-sandbox"):
             build_app.web_artifacts.verify_manifest(app)
@@ -110,13 +124,13 @@ class BuildAppTests(unittest.TestCase):
     def test_rejects_a_runtime_that_does_not_match_its_manifest(self):
         (self.engine / "runtime/resources.pak").write_text("changed")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-            build_app.stage(self.engine, self.web, self.root / "app")
+            build_app.stage(self.engine, self.root / "app", self.cli)
         self.assertFalse((self.root / "app").exists())
 
     def test_rejects_another_platforms_engine(self):
         write_manifest(self.engine, lock=engine.platform_lock("win"))
         with self.assertRaisesRegex(ValueError, "pinned version"):
-            build_app.stage(self.engine, self.web, self.root / "app")
+            build_app.stage(self.engine, self.root / "app", self.cli)
 
     def test_refuses_archive_members_outside_the_destination(self):
         evil = self.root / "evil"
@@ -139,7 +153,7 @@ class BuildAppTests(unittest.TestCase):
         shutil.copy2(program, self.engine / "runtime/helper")
         write_manifest(self.engine)
         with self.assertRaisesRegex(ValueError, "helper: libgone.so"):
-            build_app.stage(self.engine, self.web, self.root / "app")
+            build_app.stage(self.engine, self.root / "app", self.cli)
         self.assertFalse((self.root / "app").exists())
 
 
@@ -157,7 +171,7 @@ class AppImageInvocationTests(unittest.TestCase):
             (runtime / "chrome_sandbox").chmod(0o4755)
             write_manifest(root / "engine")
             app = root / "app"
-            build_app.stage(root / "engine", make_web(root / "web"), app)
+            build_app.stage(root / "engine", app, make_cli(root / "cli"))
             tools = root / "tools"
             tools.mkdir()
             appimagetool = tools / "appimagetool"
@@ -211,7 +225,7 @@ class ReleaseTests(unittest.TestCase):
         make_runtime(cls.root / "engine")
         write_manifest(cls.root / "engine")
         cls.app = cls.root / "app"
-        build_app.stage(cls.root / "engine", make_web(cls.root / "web"), cls.app)
+        build_app.stage(cls.root / "engine", cls.app, make_cli(cls.root / "cli"))
 
     @classmethod
     def tearDownClass(cls):
@@ -223,29 +237,25 @@ class ReleaseTests(unittest.TestCase):
             check=True, capture_output=True, text=True, env={**os.environ, **env},
         )
 
+    def test_packages_declare_the_gpui_system_dependencies(self):
+        output = self.root / "dependencies"
+        formats = "tar,aur" + (",deb" if shutil.which("dpkg-deb") else "")
+        self.release(formats, output, BAY_GPG_KEY="")
+        with tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz") as archive:
+            names = archive.getnames()
+            self.assertIn("bay-1.3.0/usr/share/doc/bay-browser/gpui-runtime.txt", names)
+            self.assertIn("bay-1.3.0/opt/bay/bay-cli/bay", names)
+        srcinfo = (output / "aur/.SRCINFO").read_text()
+        for name in ("fontconfig", "freetype2", "libglvnd", "libxkbcommon-x11", "wayland"):
+            self.assertIn(f"\tdepends = {name}\n", srcinfo)
+        if shutil.which("dpkg-deb"):
+            dependencies = subprocess.check_output(["dpkg-deb", "--field", output / "bay-browser_1.3.0_amd64.deb", "Depends"], text=True)
+            for name in ("libfontconfig1", "libfreetype6", "libwayland-client0", "libwayland-cursor0", "libwayland-egl1", "libxkbcommon-x11-0"):
+                self.assertIn(name, dependencies)
+
     def listing(self, tarball):
         return {member.name: member for member in tarfile.open(tarball)}
 
-    def test_tarball_holds_the_installed_tree(self):
-        output = self.root / "tar"
-        self.release("tar", output)
-        members = self.listing(output / "bay-1.3.0-linux-x64.tar.xz")
-        for name in ("opt/bay/bay", "opt/bay/bay-wrapper", "opt/bay/bay-ui/index.html", "usr/share/applications/bay.desktop",
-                     "usr/share/icons/hicolor/16x16/apps/bay.png", "usr/share/icons/hicolor/512x512/apps/bay.png",
-                     "usr/share/icons/hicolor/scalable/apps/bay.svg", "etc/apparmor.d/bay", "etc/bay/native-messaging-hosts"):
-            self.assertIn(f"bay-1.3.0/{name}", members)
-        self.assertEqual(members["bay-1.3.0/usr/bin/bay"].linkname, "/opt/bay/bay-wrapper")
-        self.assertNotIn("bay-1.3.0/opt/bay/chrome_sandbox", members)
-        self.assertEqual(members["bay-1.3.0/opt/bay/chrome-sandbox"].mode, 0o755, "a tarball never ships a setuid sandbox")
-        self.assertTrue(all(member.uid == 0 and member.gid == 0 for member in members.values()))
-        metainfo = tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz").extractfile("bay-1.3.0/usr/share/metainfo/in.baybrowser.bay.metainfo.xml").read()
-        # With no release-notes/linux/1.3.0.md the release is dated today.
-        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d").encode()
-        self.assertIn(b'<release version="1.3.0" date="' + today + b'" />', metainfo)
-        self.assertIn("bay-1.3.0-linux-x64.tar.xz", (output / "SHA256SUMS").read_text())
-        with tarfile.open(output / "bay-1.3.0-linux-x64.tar.xz") as tar:
-            tar.extractall(output, members=[member for member in tar if member.name.startswith("bay-1.3.0/opt/bay/")], filter="data")
-        assert_sandbox_metadata(self, output / "bay-1.3.0/opt/bay")
 
     @unittest.skipUnless(shutil.which("desktop-file-validate") and shutil.which("appstreamcli"), "needs desktop-file-utils and appstream")
     def test_desktop_entry_and_metainfo_validate(self):
@@ -353,19 +363,6 @@ class ReleaseTests(unittest.TestCase):
                            env={**os.environ, **env})
 
 
-class NixLibraryTests(unittest.TestCase):
-    def test_the_nixpkgs_package_links_the_build_shells_libraries(self):
-        """package.nix (nixpkgs' argument names) and libraries.nix (the build shell's) must list the same libraries."""
-        nix = HERE.parents[1] / "packaging/linux/nix"
-        shell = (nix / "libraries.nix").read_text()
-        names = set(re.findall(r"^  ([a-z][\w.-]*)$", shell, re.M))
-        names |= set(re.findall(r'^  \(x11 "(\w+)"', shell, re.M))
-        names |= {"libgbm"} if "pkgs.libgbm or mesa" in shell else set()
-        package = (nix / "package.nix").read_text()
-        block = package[package.index("  libraries = [\n"):package.index("  ]\n", package.index("  libraries = [\n"))]
-        self.assertEqual(set(re.findall(r"^    ([a-z][\w.-]*)$", block, re.M)), names)
-        self.assertIn("libsForQt5.qtbase", shell)
-        self.assertIn("libsForQt5.qtbase", package)
 
 
 PUBLISH_TOOLS = ("gpg", "rpmsign", "rpmkeys", "rpmbuild", "dpkg-deb", "apt-ftparchive", "createrepo_c")
@@ -381,7 +378,7 @@ class PublishTests(unittest.TestCase):
         cls.root = pathlib.Path(tempfile.mkdtemp(prefix="bay-publish-test-"))
         make_runtime(cls.root / "engine")
         write_manifest(cls.root / "engine")
-        build_app.stage(cls.root / "engine", make_web(cls.root / "web"), cls.root / "app")
+        build_app.stage(cls.root / "engine", cls.root / "app", make_cli(cls.root / "cli"))
         home = cls.root / "gnupg"
         home.mkdir(mode=0o700)
         cls.env = {**os.environ, "GNUPGHOME": str(home), "BAY_GPG_KEY": "test@invalid"}

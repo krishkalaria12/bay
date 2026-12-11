@@ -17,18 +17,14 @@ serde_json.workspace = true
 serde.workspace = true
 indexmap.workspace = true
 url.workspace = true
-aes-gcm.workspace = true
 regex.workspace = true
 fancy-regex.workspace = true
 unicode-normalization.workspace = true
 ryu-js.workspace = true
 libm.workspace = true
-hkdf.workspace = true
-hmac.workspace = true
 pbkdf2.workspace = true
 sha2.workspace = true
 x25519-dalek.workspace = true
-bip39.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true
 subtle.workspace = true
@@ -37,10 +33,13 @@ hex.workspace = true
 icu_collator.workspace = true
 zip.workspace = true
 bay-adblock = { workspace = true, optional = true }
+bay-sync.workspace = true
 
 [features]
 # The content blocker's C functions, linked into this library for iOS (plan D16). Android's engine carries its own.
 adblock = ["dep:bay-adblock"]
+# The relay in memory (sync::stand_in), for the desktop sync engine's tests too.
+stand-in = []
 
 [dev-dependencies]
 pollster.workspace = true

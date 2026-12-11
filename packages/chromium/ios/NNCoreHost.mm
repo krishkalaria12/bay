@@ -665,6 +665,10 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   return gStarted;
 }
 
++ (BOOL)usesMockKeychain {
+  return gScratchDataDir || !IsTeamSigned();
+}
+
 + (NSString *)dataDirectory {
   return gDataDirectory ?: @"";
 }

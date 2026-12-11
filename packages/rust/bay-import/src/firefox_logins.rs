@@ -2,6 +2,7 @@
 //! when none is set), decrypts each field of logins.json. The same steps as NSS's softoken (sftkdb_passwordToKey,
 //! PBES2 or the legacy SHA-1/3DES PBE), so no installed Firefox library is needed on any desktop.
 
+use base64::Engine;
 use std::path::Path;
 
 use aes::Aes256;
@@ -322,23 +323,8 @@ pub fn firefox_master_key(key4: &Path, primary_password: &str) -> Result<Vec<u8>
 }
 
 fn base64(text: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut buffer, mut bits) = (0u32, 0u32);
-    for byte in text.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
-        if byte == b'=' {
-            break;
-        }
-        let index = ALPHABET.iter().position(|c| *c == byte)? as u32;
-        buffer = buffer << 6 | index;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
+    let text: String = text.split_whitespace().collect();
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 /// One encrypted logins.json field, or `None` when it doesn't open.
@@ -392,6 +378,10 @@ pub fn firefox_logins_from_json(json: &str, key: &[u8], cancel: Cancel<'_>) -> R
         credential.insert("username".into(), json!(username));
         credential.insert("password".into(), json!(password));
         credential.insert("realm".into(), json!(text("httpRealm").unwrap_or(host)));
+        // Even an empty or URL-shaped realm is HTTP auth, not an HTML form login.
+        if text("httpRealm").is_some() {
+            credential.insert("httpAuth".into(), json!(true));
+        }
         for (from, to) in [("timeCreated", "created"), ("timeLastUsed", "lastUsed")] {
             if let Some(time) = row.get(from).and_then(Value::as_f64) {
                 credential.insert(to.into(), json!(time));
@@ -429,12 +419,48 @@ mod tests {
 
     static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
 
+    #[test]
+    fn seeded_der_lengths_and_pkcs7_padding_roundtrip() {
+        const SEED: u64 = 0xde22_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let bytes: Vec<_> = (0..case % 64)
+                .map(|i| (state >> (i % 8 * 8)) as u8)
+                .collect();
+            let mut encoded = vec![4, bytes.len() as u8];
+            encoded.extend_from_slice(&bytes);
+            assert_eq!(
+                Der::parse(&encoded).unwrap().content,
+                bytes,
+                "seed={SEED:#x} case={case}"
+            );
+            for length in 0..encoded.len() {
+                assert!(
+                    Der::parse(&encoded[..length]).is_err(),
+                    "seed={SEED:#x} case={case} length={length}"
+                );
+            }
+            let _ = Der::parse(&bytes);
+            let padding = 16 - bytes.len() % 16;
+            let mut padded = bytes.clone();
+            padded.extend(std::iter::repeat_n(padding as u8, padding));
+            assert_eq!(
+                unpad(padded.clone(), 16),
+                Some(bytes),
+                "seed={SEED:#x} case={case}"
+            );
+            *padded.last_mut().unwrap() = 0;
+            assert!(unpad(padded, 16).is_none(), "seed={SEED:#x} case={case}");
+        }
+    }
+
     fn read(profile: &Path, password: &str) -> Result<Value> {
         firefox_logins(profile, password, Cancel(&NOT_CANCELLED))
     }
 
     fn fixture(path: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
             .join("../../import/fixtures")
             .join(path)
     }
@@ -458,6 +484,41 @@ mod tests {
     fn a_profile_without_a_primary_password_opens() {
         let logins = read(&firefox("abcd1234.default-release"), "").unwrap();
         assert_eq!(logins.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn http_authentication_is_marked_even_when_its_realm_is_empty_or_a_url() {
+        let profile = firefox("abcd1234.default-release");
+        let key = firefox_master_key(&profile.join("key4.db"), "").unwrap();
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(profile.join("logins.json")).unwrap())
+                .unwrap();
+        let rows: Vec<_> = [
+            Value::Null,
+            json!(""),
+            json!("https://router.example/"),
+            json!("Router"),
+        ]
+        .into_iter()
+        .map(|realm| {
+            let mut row = fixture["logins"][0].clone();
+            row["httpRealm"] = realm;
+            row
+        })
+        .collect();
+        let logins = firefox_logins_from_json(
+            &json!({"logins": rows}).to_string(),
+            &key,
+            Cancel(&NOT_CANCELLED),
+        )
+        .unwrap();
+        assert_eq!(logins.as_array().unwrap().len(), 4);
+        assert!(logins[0].get("httpAuth").is_none());
+        assert_eq!(logins[0]["realm"], fixture["logins"][0]["hostname"]);
+        for (index, realm) in ["", "https://router.example/", "Router"].iter().enumerate() {
+            assert_eq!(logins[index + 1]["httpAuth"], true);
+            assert_eq!(logins[index + 1]["realm"], *realm);
+        }
     }
 
     #[test]

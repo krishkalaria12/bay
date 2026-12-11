@@ -52,6 +52,13 @@ want nix && need nix-build nix && need nix-store nix && need zstd nix
 [[ -n "${BAY_GPG_KEY:-}" ]] && need gpg signing
 
 python3 "$repo/scripts/linux/build-app.py" --verify "$app" >/dev/null
+# The GPUI app keeps every package's identity, wrapper, sandbox and update policy, and adds
+# the libraries its renderer and windows need that Chrome's own list doesn't: xkbcommon-x11, fontconfig and FreeType,
+# which it links, and Wayland's client, cursor and EGL libraries and the system EGL, which it opens at run time, as it
+# does a Vulkan driver. The Vulkan loader ships beside the executable.
+deb_gpui=", libegl1, libfontconfig1, libfreetype6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon-x11-0"
+rpm_gpui=(--define "bay_gpui 1")
+aur_gpui=" fontconfig freetype2 libglvnd libxkbcommon-x11 wayland"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
@@ -63,6 +70,7 @@ root="$work/root"
 mkdir -p "$root/opt/bay" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/metainfo" \
   "$root/etc/apparmor.d" "$root/etc/bay/native-messaging-hosts" "$root/etc/bay/policies/managed" "$root/etc/bay/policies/recommended"
 cp -a "$app/." "$root/opt/bay/"
+install -Dm 0644 "$packaging/gpui-runtime.txt" "$root/usr/share/doc/bay-browser/gpui-runtime.txt"
 chmod 0755 "$root/opt/bay/bay-wrapper" "$root/opt/bay/chrome-sandbox"
 ln -s /opt/bay/bay-wrapper "$root/usr/bin/bay"
 install -m 0644 "$packaging/bay.desktop" "$root/usr/share/applications/bay.desktop"
@@ -74,11 +82,11 @@ date=${date:-$(date -u +%Y-%m-%d)}
 sed "s|</component>|  <releases>\n    <release version=\"$version\" date=\"$date\" />\n  </releases>\n</component>|" \
   "$packaging/in.baybrowser.bay.metainfo.xml" >"$root/usr/share/metainfo/in.baybrowser.bay.metainfo.xml"
 # The Mac app's icon set: the small cut at 16 and 32, the full mark above (README › The icon).
-icons="$repo/apps/browser/macos/Bay-macOS/Assets.xcassets/AppIcon.appiconset"
+icons="$repo/packaging/macos/Assets.xcassets/AppIcon.appiconset"
 for pair in 16:icon_16x16_1x 32:icon_32x32_1x 64:icon_32x32_2x 128:icon_128x128_1x 256:icon_256x256_1x 512:icon_512x512_1x; do
   install -Dm 0644 "$icons/${pair#*:}.png" "$root/usr/share/icons/hicolor/${pair%%:*}x${pair%%:*}/apps/bay.png"
 done
-install -Dm 0644 "$repo/apps/browser/assets/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/bay.svg"
+install -Dm 0644 "$repo/packages/rust/bay-app/assets/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/bay.svg"
 
 if want tar; then
   # Unpacks to bay-<version>/ holding opt/, usr/ and etc/: copy it to / or run opt/bay/bay-wrapper where it is. The
@@ -104,8 +112,9 @@ Version: $version
 Architecture: amd64
 Maintainer: Krish Kalaria <https://github.com/krishkalaria12>
 Installed-Size: $(du -sk "$deb" | cut -f1)
-Depends: ca-certificates, fonts-liberation, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libc6, libcairo2, libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0 | libgtk-4-1, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0, libudev1, libvulkan1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils
-Provides: www-browser, gnome-www-browser
+Depends: ca-certificates, fonts-liberation, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libc6, libcairo2, libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0 | libgtk-4-1, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0, libudev1, libvulkan1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils$deb_gpui
+${deb_gpui:+Recommends: mesa-vulkan-drivers | vulkan-icd
+}Provides: www-browser, gnome-www-browser
 Section: web
 Priority: optional
 Homepage: https://baybrowser.in
@@ -119,7 +128,7 @@ fi
 
 if want rpm; then
   sed "s/@VERSION@/$version/" "$packaging/rpm/bay.spec.in" >"$work/bay.spec"
-  rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "_rpmdir $work/rpms" --define "bay_root $root" \
+  rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "_rpmdir $work/rpms" --define "bay_root $root" ${rpm_gpui[@]+"${rpm_gpui[@]}"} \
     --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" "$work/bay.spec"
   cp "$work/rpms/bay-browser-$version-1.x86_64.rpm" "$output/"
   artifacts+=("$output/bay-browser-$version-1.x86_64.rpm")
@@ -146,7 +155,8 @@ fi
 
 if want aur; then
   mkdir -p "$output/aur"
-  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" "$packaging/aur/PKGBUILD.in" >"$output/aur/PKGBUILD"
+  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" -e "s/@GPUI_DEPENDS@/$aur_gpui/" \
+    "$packaging/aur/PKGBUILD.in" >"$output/aur/PKGBUILD"
   srcinfo "$output/aur/PKGBUILD" >"$output/aur/.SRCINFO"
 fi
 

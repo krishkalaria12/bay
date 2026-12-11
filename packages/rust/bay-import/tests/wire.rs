@@ -1,5 +1,5 @@
-//! Every reader gives what the C++ readers gave for the shared fixtures (`packages/import/fixtures/wire`, written by
-//! `packages/import/scripts/record-wire.py`). The fixtures are copied first, as a profile another browser has open.
+//! Every reader gives what the C++ readers gave for the shared fixtures (`packages/import/fixtures/wire`, recorded
+//! before the readers moved here). The fixtures are copied first, as a profile another browser has open.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -7,8 +7,92 @@ use std::sync::atomic::AtomicBool;
 use bay_import::{Cancel, HistoryOptions};
 use serde_json::Value;
 
+#[test]
+fn seeded_import_times_are_integral_and_csv_quoting_roundtrips() {
+    const SEED: u64 = 0x1a90_2026;
+    let mut state = SEED;
+    let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    for case in 0..128 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let micros = state as i64;
+        let time = bay_import::chromium_time(micros);
+        assert!(
+            time.is_finite() && time.fract() == 0.0,
+            "seed={SEED:#x} case={case} micros={micros}"
+        );
+        if micros <= 0 {
+            assert_eq!(time, 0.0, "seed={SEED:#x} case={case}");
+        }
+        let username = format!("user,{state:x}\"日本語");
+        let password = format!("pass\n{state:x},\"🔑");
+        let csv = format!(
+            "\u{feff}url,username,password\r\nhttps://example.test/,{},{}\r\n",
+            quote(&username),
+            quote(&password)
+        );
+        let credentials = bay_import::parse_passwords_csv(&csv).unwrap();
+        assert_eq!(
+            credentials[0]["username"], username,
+            "seed={SEED:#x} case={case}"
+        );
+        assert_eq!(
+            credentials[0]["password"], password,
+            "seed={SEED:#x} case={case}"
+        );
+        assert_eq!(
+            credentials.as_array().unwrap().len(),
+            1,
+            "seed={SEED:#x} case={case}"
+        );
+    }
+}
+
+#[test]
+fn seeded_arc_folder_cycles_preserve_each_leaf_and_bound_folder_depth() {
+    use serde_json::json;
+    const SEED: u64 = 0xa2c0_2026;
+    let mut state = SEED;
+    for case in 0..32 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let count = state as usize % 48 + 1;
+        let mut items = vec![json!({"id": "root", "childrenIds": ["folder-0"]})];
+        for index in 0..count {
+            let mut children = vec![format!("leaf-{index}")];
+            if index + 1 < count {
+                children.push(format!("folder-{}", index + 1));
+            }
+            // Every folder points back into the chain, including self-cycles.
+            children.push(format!("folder-{}", (state as usize + index) % (index + 1)));
+            items.push(json!({"id": format!("folder-{index}"), "title": "Folder", "data": {"list": {}}, "childrenIds": children}));
+            items.push(json!({"id": format!("leaf-{index}"), "data": {"tab": {"savedURL": format!("https://example.test/{index}")}}}));
+        }
+        let source = json!({"sidebar": {"containers": [{"items": items, "spaces": [{"id": "space", "containerIDs": ["pinned", "root"]}]}]}});
+        let output = bay_import::arc_sidebar_from_json(&source.to_string()).unwrap();
+        let mut pending = vec![(&output["spaces"][0]["pinned"], 0)];
+        let mut leaves = std::collections::HashSet::new();
+        while let Some((rows, depth)) = pending.pop() {
+            for row in rows.as_array().unwrap() {
+                if row["type"] == "folder" {
+                    assert!(depth < 5, "seed={SEED:#x} case={case} depth={depth}");
+                    pending.push((&row["children"], depth + 1));
+                } else {
+                    assert!(
+                        leaves.insert(row["url"].as_str().unwrap().to_owned()),
+                        "seed={SEED:#x} case={case} duplicate={row}"
+                    );
+                }
+            }
+        }
+        let expected: std::collections::HashSet<_> = (0..count)
+            .map(|i| format!("https://example.test/{i}"))
+            .collect();
+        assert_eq!(leaves, expected, "seed={SEED:#x} case={case}");
+    }
+}
+
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../import/fixtures")
+    Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
+        .join("../../import/fixtures")
 }
 
 fn golden(name: &str) -> Value {
@@ -75,10 +159,12 @@ fn exported_files_read_as_before() {
     for name in ["chrome-passwords", "bitwarden", "firefox-passwords"] {
         let text =
             std::fs::read_to_string(fixtures().join("csv").join(format!("{name}.csv"))).unwrap();
-        same(
-            &format!("csv-{name}"),
-            &bay_import::parse_passwords_csv(&text).unwrap(),
-        );
+        let mut expected = golden(&format!("csv-{name}"));
+        // The shared historical fixture predates explicit authentication metadata.
+        if name == "firefox-passwords" {
+            expected[1]["httpAuth"] = Value::Bool(true);
+        }
+        assert_eq!(bay_import::parse_passwords_csv(&text).unwrap(), expected);
     }
     let html = std::fs::read_to_string(fixtures().join("html/chrome-bookmarks.html")).unwrap();
     same(
@@ -113,19 +199,7 @@ fn chromium_profiles_read_as_before() {
             assert_eq!(count as usize, rows.as_array().unwrap().len());
             same(&format!("history-{name}"), &rows);
         }
-        same(
-            &format!("extensions-{name}"),
-            &bay_import::extensions(&profile).unwrap(),
-        );
     }
-    let extensions = profiles.copied(
-        &fixtures().join("extensions/Default"),
-        "chromium-extensions",
-    );
-    same(
-        "extensions-chromium-extensions",
-        &bay_import::extensions(&extensions).unwrap(),
-    );
 }
 
 #[test]
@@ -150,10 +224,6 @@ fn firefox_profiles_read_as_before() {
     )
     .unwrap();
     same("history-firefox-default", &rows);
-    same(
-        "extensions-firefox-default",
-        &bay_import::extensions(&firefox).unwrap(),
-    );
     // The profile is left as it was: no checkpointed WAL, no -shm beside it.
     assert_eq!(
         std::fs::read(firefox.join("places.sqlite-wal")).unwrap(),
@@ -224,8 +294,7 @@ fn history_streams_in_chunks_stops_at_its_limit_and_can_be_cancelled() {
     assert_eq!(cancelled.unwrap_err().code, "cancelled");
 }
 
-/// Zen's spaces in the shapes Zen 1.22 writes (the session store's window, which zen-sessions.jsonlz4 shares), as
-/// `packages/import/portable/tests/Readers.cpp` builds them.
+/// Zen's spaces in the shapes Zen 1.22 writes (the session store's window, which zen-sessions.jsonlz4 shares).
 #[test]
 fn zen_spaces_keep_pins_folders_tabs_and_essentials_by_container() {
     use serde_json::json;

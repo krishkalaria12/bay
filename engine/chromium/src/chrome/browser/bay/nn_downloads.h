@@ -11,21 +11,20 @@
 //   nn_downloads_pause   {id} -> {ok}
 //   nn_downloads_resume  {id} -> {ok}: an interrupted download too, when
 //       Chrome can resume it.
-//   nn_downloads_keep    {id} -> {ok}: keeps a download Chrome held as
-//       dangerous or insecure (the "Keep" of Chrome's warning).
-//   nn_downloads_remove  {id} -> {ok}: forgets a finished or failed download
-//       (Chrome's history entry; the file stays).
 //   Each control replies {error: "no such download"} for an unknown id.
 //
 // Download, the JS `Download` (packages/nncore/src/module.ts) without profile:
 //   {id, url, suggestedFilename, filename, path, referrer, tabUrl, state:
 //    "downloading"|"finished"|"failed"|"cancelled", paused, received, total
 //    (-1 when unknown), speed (bytes/s), mimeType, dangerous, error (Chrome's
-//    interrupt reason, e.g. "NETWORK_FAILED", or null), offTheRecord, startTime
-//    (ms since the epoch)}
+//    interrupt reason, e.g. "NETWORK_FAILED", or null), offTheRecord, sourceTabId,
+//    startTime (ms since the epoch)}
 // id is Chrome's GUID for the download: unique across profiles and stable
 // across launches. offTheRecord marks a private window's download (its event
 // still names the original profile). suggestedFilename is what the server sent;
+// sourceTabId identifies the originating Chrome tab while it exists; hosts retain
+// private ownership per download GUID after that tab closes. An unresolved private
+// download must never be attributed to the original regular profile.
 // when it differs from filename the person chose the saved name. referrer and
 // tabUrl name the page that started the download (blank for a private one), so
 // the app can offer a readable file name from the page's title.
@@ -58,8 +57,6 @@ NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_cancel);
 NN_ENGINE_CALL(nn_downloads_pause);
 NN_ENGINE_CALL(nn_downloads_resume);
-NN_ENGINE_CALL(nn_downloads_keep);
-NN_ENGINE_CALL(nn_downloads_remove);
 
 namespace bay {
 

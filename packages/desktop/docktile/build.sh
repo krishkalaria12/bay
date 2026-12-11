@@ -2,7 +2,7 @@
 # Xcode "Run Script" phase for the app target: builds the Dock tile plug-in
 # (Contents/PlugIns/BayDockTile.plugin, named by Info.plist's NSDockTilePlugIn) and
 # signs it. It keeps the app icon chosen in Settings › Appearance in the Dock after the app
-# quits. Sources: DockTilePlugIn.swift + the app's own ../ios/AppIcon.swift (the variants).
+# quits. Source: DockTilePlugIn.swift.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,7 +13,7 @@ work="${DERIVED_FILE_DIR:-$here/build}/docktile"
 identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [ -z "$identity" ] && identity="-"
 min_os="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-sources=("$here/DockTilePlugIn.swift" "$here/../ios/AppIcon.swift")
+sources=("$here/DockTilePlugIn.swift")
 binary="$work/$name"
 mkdir -p "$work" "$plugin/Contents/MacOS"
 

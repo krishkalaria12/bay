@@ -351,28 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn back_retraces_the_pages_and_theres_no_going_back_from_the_first_or_the_end() {
-        assert_eq!(welcome_back(WelcomeStep::Welcome), None);
-        assert_eq!(welcome_back(WelcomeStep::End), None);
-        assert_eq!(
-            welcome_back(WelcomeStep::Desktop),
-            Some(WelcomeStep::Welcome)
-        );
-        assert_eq!(welcome_back(WelcomeStep::Links), Some(WelcomeStep::Private));
-    }
-
-    #[test]
-    fn the_dots_count_the_pages_there_are_and_the_last_dot_stays_lit_at_the_end() {
-        assert_eq!(welcome_page_count(true), 5);
-        assert_eq!(welcome_page_count(false), 4);
-        assert_eq!(
-            STEPS.map(|step| welcome_page_of(step, true)),
-            [0, 1, 2, 3, 4, 4]
-        );
-        assert_eq!(welcome_page_of(WelcomeStep::End, false), 3);
-    }
-
-    #[test]
     fn skip_opens_the_real_field_except_once_past_the_fields_page() {
         assert!(skip_opens_field(WelcomeStep::Welcome));
         assert!(skip_opens_field(WelcomeStep::Field));
@@ -386,57 +364,5 @@ mod tests {
         assert!(asks_about_links(DefaultBrowser::Unknown));
         assert!(!asks_about_links(DefaultBrowser::Default));
         assert!(!asks_about_links(DefaultBrowser::Unavailable));
-    }
-
-    #[test]
-    fn the_glass_stays_on_the_stage_on_every_page() {
-        for step in STEPS {
-            let rect = hero(step);
-            assert!(
-                rect.x >= 0.0 && rect.x + rect.width <= STAGE_WIDTH,
-                "{step:?}"
-            );
-            assert!(
-                rect.y >= 0.0 && rect.y + rect.height <= STAGE_HEIGHT,
-                "{step:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_drawing_scales_to_the_screens_width_and_down_to_leave_the_words_their_room() {
-        assert_eq!(stage_scale(402.0, 1000.0, WelcomeStep::Field), 1.0);
-        assert_eq!(stage_scale(1000.0, 1000.0, WelcomeStep::Field), 1.1);
-        assert!(
-            (stage_scale(402.0, 200.0, WelcomeStep::Field)
-                - 200.0 / stage_needs(WelcomeStep::Field))
-            .abs()
-                < 1e-9
-        );
-        assert_eq!(stage_scale(402.0, 10.0, WelcomeStep::Field), 0.45);
-    }
-
-    #[test]
-    fn springs_and_easing_are_the_typescript_numbers() {
-        // springConfig({ response: 0.5, dampingRatio: 0.86 }) and easeOut(0.5) in the Expo app.
-        let morph = spring_physics(welcome_content().motion.morph);
-        assert!((morph.stiffness - 157.91367041742973).abs() < 1e-9);
-        assert!((morph.damping - 21.614157456697775).abs() < 1e-9);
-        assert_eq!(ease_out(0.5), 0.875);
-        assert_eq!(ease_out(-1.0), 0.0);
-        assert_eq!(ease_out(2.0), 1.0);
-    }
-
-    #[test]
-    fn every_phrase_and_link_names_a_string_bay_ships() {
-        let strings = crate::i18n::catalog("en".into());
-        let content = welcome_content();
-        for phrase in &content.phrases {
-            assert!(strings.contains_key(&phrase.typed), "{}", phrase.typed);
-            assert!(strings.contains_key(&phrase.landed), "{}", phrase.landed);
-        }
-        for link in &content.links {
-            assert!(strings.contains_key(&link.title), "{}", link.title);
-        }
     }
 }

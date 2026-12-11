@@ -2,9 +2,8 @@
 
 Windows 10 and Windows 11, x64, are the targets. Mica requires Windows 11 22H2;
 earlier systems use a solid backdrop. Bay compiles Chrome with
-its own WebUI and SurfaceEmbed tab host. The React UI is a local web bundle in
-`bay-ui/`, served as `chrome://bay`. No React Native Windows runtime, CEF DLL or
-bootstrap launcher ships. The macOS build remains separate.
+the GPUI app linked into the browser process. No CEF DLL or bootstrap launcher
+ships. The macOS build remains separate.
 
 ## Engine
 
@@ -52,13 +51,10 @@ pwsh -File scripts/windows/smoke.ps1 -AppPath dist/windows-app/Bay.exe
 pwsh -File scripts/windows/package.ps1 -Version 0.1.0 -Unsigned
 ```
 
-The app builder runs `pnpm --filter @bay/browser build:web`, copies the static
-web export into `bay-ui/`, preserves matching generated Mojo bindings and stages
-the verified Chrome runtime. `--skip-web-build` accepts an existing export. Use
-a fresh output directory to prevent stale engine files from another revision.
-The builder validates the local HTML entrypoint and its script references, walks
-the generated Mojo module imports, and writes a checksum manifest for the staged
-application. Verify it before packaging with:
+The app builder stages the verified Chrome runtime, with the GPUI app linked
+in, and the bundled CLI. Use a fresh output directory to prevent stale engine
+files from another revision. The builder checks the GPUI runtime files and
+writes a checksum manifest for the staged application. Verify it before packaging with:
 
 ```powershell
 python scripts/windows/build-app.py --verify dist/windows-app

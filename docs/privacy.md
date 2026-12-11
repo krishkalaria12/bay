@@ -1,14 +1,15 @@
 # What Bay contacts, and why
 
-Every web address written into Bay's own code (the app, its native modules and its engine code) is listed here.
-`apps/browser/src/privacyEndpoints.test.mjs` fails when a new one isn't, so this page stays complete. Pages you
+This is Bay's maintained inventory of addresses contacted by its own app, native adapters and engine code.
+Changes to those endpoints need a corresponding review of this page. Feature-specific privacy tests cover
+individual behaviors; there is no automatic check that this inventory contains every endpoint. Pages you
 open, and the extensions you install, contact whatever they contact. So do plugins you add (Settings › Plugins), but
 only the hosts their manifest lists, which Bay shows before you add one, and never with your cookies
 ([plugins.md](plugins.md)). This list covers only what Bay itself does.
 
-Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't count. Neither do three kinds of
-file that only name sites: `packages/core/src/bangList.ts` (search shortcuts, opened only when you type one),
-`packages/core/src/siteSearch.ts` (site searches, the same) and the icon name tables (`lucideSymbols.web.ts`).
+Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't count. Neither do the two files
+that only name sites: `packages/mobile-core/data/bangs.txt` (search shortcuts and site searches, opened only when you
+type one) and `packages/rust/bay-widgets/assets/lucide-symbols.json` (icon name tables).
 
 ## Bay's own services
 

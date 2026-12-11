@@ -4,7 +4,7 @@
 // bubble anchors to a toolbar Bay's windows don't have. Chrome's
 // ChooserController keeps finding devices; the app shows them and answers.
 // Both desktop hosts keep their choosers here: macOS (nn_device_chooser.mm) and
-// Windows and Linux (webui/device_choosers.cc).
+// Windows and Linux (desktop/device_choosers.cc).
 #ifndef BAY_CORE_NN_DEVICE_CHOOSERS_H_
 #define BAY_CORE_NN_DEVICE_CHOOSERS_H_
 

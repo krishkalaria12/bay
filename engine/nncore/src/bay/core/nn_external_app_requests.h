@@ -4,7 +4,7 @@
 // would show its "Open <app>?" dialog the app asks instead (JS
 // ExternalAppRequest). "Open" launches through Chrome. Both desktop hosts keep
 // their requests here: macOS (nn_external_apps.mm) and Windows and Linux
-// (webui/external_app_prompts.cc); each finds the scheme's handler its own way.
+// (desktop/external_app_prompts.cc); each finds the scheme's handler its own way.
 #ifndef BAY_CORE_NN_EXTERNAL_APP_REQUESTS_H_
 #define BAY_CORE_NN_EXTERNAL_APP_REQUESTS_H_
 

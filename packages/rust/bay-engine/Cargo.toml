@@ -1,0 +1,40 @@
+[package]
+name = "bay-engine"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The desktop app's engine: Chromium (NNCore) started, its windows and tabs, and the input routing GPUI needs."
+
+# The native library's test binary would load Chrome's framework outside an app bundle. The separate host target
+# tests only portable values and decoding, without referencing the native library.
+[lib]
+name = "bay_engine"
+test = false
+doctest = false
+
+[[test]]
+name = "host"
+path = "src/host.rs"
+
+[dependencies]
+bay-engine-api = { path = "../bay-engine-api" }
+serde_json.workspace = true
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The host glue compiled in (packages/chromium/ios) calls these crates' C functions.
+bay-adblock.workspace = true
+bay-lists.workspace = true
+bay-plugins.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[features]
+# Compile portable host bindings and mock transport tests on the macOS build machine.
+chromium-host-tests = []
+
+[[test]]
+name = "chromium_host"
+path = "tests/chromium_host.rs"

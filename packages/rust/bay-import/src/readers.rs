@@ -1,13 +1,14 @@
 //! The readers that need no secret: exported files (passwords CSV, bookmarks HTML), Chromium and Firefox bookmarks,
-//! history, and Chromium's extension list. Ported from `packages/import/portable/Readers.cpp`, answer for answer.
+//! and history.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 use crate::failure::{Failure, Result};
 use crate::snapshot::{Snapshot, integer, is_null, text};
@@ -68,6 +69,62 @@ pub(crate) fn read_text(path: &Path) -> Result<String> {
 fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_str(&read_text(path)?)
         .map_err(|_| Failure::new("unreadable", "Source file isn't valid JSON"))
+}
+
+#[cfg(test)]
+mod seeded_parser_properties {
+    #[test]
+    fn seeded_numeric_prefix_parsing_preserves_values_before_unicode_suffixes() {
+        const SEED: u64 = 0xf10a_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let value = state as i32;
+            let source = format!("  {value}.125日本語🔑");
+            let expected = format!("{value}.125").parse::<f64>().unwrap();
+            assert_eq!(
+                super::leading_float(&source),
+                Some(expected),
+                "seed={SEED:#x} case={case} source={source}"
+            );
+            let bytes: Vec<_> = (0..case % 32)
+                .map(|i| (state >> (i % 8 * 8)) as u8)
+                .collect();
+            let _ = super::leading_float(&String::from_utf8_lossy(&bytes));
+        }
+    }
+
+    #[test]
+    fn seeded_firefox_literal_blocks_roundtrip_and_truncation_is_rejected() {
+        const SEED: u64 = 0x124b_2026;
+        let mut state = SEED;
+        for case in 1..65 {
+            let bytes: Vec<u8> = (0..case)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (state >> 32) as u8
+                })
+                .collect();
+            let mut encoded = b"mozLz40\0".to_vec();
+            encoded.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            encoded.push((bytes.len().min(15) as u8) << 4);
+            if bytes.len() >= 15 {
+                encoded.push((bytes.len() - 15) as u8);
+            }
+            encoded.extend_from_slice(&bytes);
+            assert_eq!(
+                crate::sessions::decompress_moz_lz4(&encoded).unwrap(),
+                bytes,
+                "seed={SEED:#x} case={case}"
+            );
+            for length in 0..encoded.len() {
+                assert!(
+                    crate::sessions::decompress_moz_lz4(&encoded[..length]).is_err(),
+                    "seed={SEED:#x} case={case} length={length}"
+                );
+            }
+        }
+    }
 }
 
 /// Chromium's time (microseconds since 1601) in whole milliseconds since 1970; the app rejects fractional times.
@@ -136,9 +193,9 @@ fn string_field(node: &Value, key: &str) -> String {
 // MARK: Exported files
 
 pub fn parse_passwords_csv(input: &str) -> Result<Value> {
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut row: Vec<String> = Vec::new();
-    let mut field = String::new();
+    let mut rows = Zeroizing::new(Vec::<Vec<String>>::new());
+    let mut row = Zeroizing::new(Vec::<String>::new());
+    let mut field = Zeroizing::new(String::new());
     let mut quoted = false;
     let end_row = |row: &mut Vec<String>, field: &mut String, rows: &mut Vec<Vec<String>>| {
         row.push(std::mem::take(field));
@@ -164,7 +221,7 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
         } else if c == '"' && field.is_empty() {
             quoted = true;
         } else if c == ',' {
-            row.push(std::mem::take(&mut field));
+            row.push(std::mem::take(&mut *field));
         } else if c == '\r' || c == '\n' {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
@@ -173,6 +230,12 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
         } else {
             field.push(c);
         }
+    }
+    if quoted {
+        return Err(Failure::new(
+            "unreadable",
+            "The CSV has an unfinished quoted field",
+        ));
     }
     if !field.is_empty() || !row.is_empty() {
         end_row(&mut row, &mut field, &mut rows);
@@ -242,6 +305,9 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
             let value = get(column);
             if !value.is_empty() {
                 credential.insert(key.into(), json!(value));
+                if key == "realm" {
+                    credential.insert("httpAuth".into(), json!(true));
+                }
             }
         }
         for (key, column) in numbers {
@@ -355,8 +421,8 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         let tail = &clean[whole.end()..];
         let mut title_text = String::new();
         let mut consumed = 0;
-        let tokens: Vec<_> = TAG.captures_iter(tail).collect();
-        for (index, token) in tokens.iter().enumerate() {
+        let mut stopped = false;
+        for token in TAG.captures_iter(tail) {
             let span = token.get(0).expect("a match");
             title_text.push_str(&tail[consumed..span.start()]);
             consumed = span.end();
@@ -365,14 +431,12 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
             if (closing && tag == name)
                 || (!closing && matches!(tag.as_str(), "a" | "h3" | "dl" | "dt"))
             {
+                stopped = true;
                 break;
             }
-            if index + 1 == tokens.len() {
-                title_text.push_str(&tail[consumed..]);
-            }
         }
-        if consumed == 0 {
-            title_text = tail.to_owned();
+        if !stopped {
+            title_text.push_str(&tail[consumed..]);
         }
         let title = trim(&entities(&title_text)).to_owned();
         let mut node;
@@ -518,52 +582,6 @@ pub fn chromium_bookmarks(profile: &Path) -> Result<Value> {
         return Err(Failure::new("notFound", "No bookmarks in this profile"));
     }
     Ok(Value::Object(out))
-}
-
-/// The extensions a Chromium profile installed from the Chrome Web Store and has on.
-pub fn extensions(profile: &Path) -> Result<Value> {
-    let mut output = Vec::new();
-    let mut seen = HashSet::new();
-    for name in ["Preferences", "Secure Preferences"] {
-        let path = profile.join(name);
-        if !path.exists() {
-            continue;
-        }
-        let data = read_json(&path)?;
-        let Some(settings) = data
-            .get("extensions")
-            .and_then(|e| e.get("settings"))
-            .and_then(Value::as_object)
-        else {
-            continue;
-        };
-        for (id, entry) in settings {
-            if id.len() != 32
-                || !id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
-                || seen.contains(id)
-            {
-                continue;
-            }
-            let manifest_name = entry
-                .get("manifest")
-                .and_then(|m| m.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if entry.get("state").and_then(Value::as_i64) != Some(1)
-                || entry.get("from_webstore").and_then(Value::as_bool) != Some(true)
-                || manifest_name.is_empty()
-            {
-                continue;
-            }
-            seen.insert(id.clone());
-            output.push(json!({
-                "id": id,
-                "name": manifest_name,
-                "webStoreUrl": format!("https://chromewebstore.google.com/detail/{id}"),
-            }));
-        }
-    }
-    Ok(Value::Array(output))
 }
 
 // MARK: Firefox
@@ -807,10 +825,43 @@ mod tests {
     }
 
     #[test]
+    fn csv_http_realms_are_marked_even_when_they_look_like_urls() {
+        let rows = parse_passwords_csv(
+            "url,username,password,httpRealm\nhttps://router.example/,admin,fixture-auth,https://router.example/\nhttps://router.example/login,admin,fixture-html,\n",
+        )
+        .unwrap();
+        assert_eq!(rows[0]["realm"], "https://router.example/");
+        assert_eq!(rows[0]["httpAuth"], true);
+        assert!(rows[1].get("realm").is_none());
+        assert!(rows[1].get("httpAuth").is_none());
+    }
+
+    #[test]
+    fn an_unfinished_password_field_rejects_the_entire_csv() {
+        let csv = "url,password\nhttps://good.test,valid\nhttps://example.test,\"line 1\nline 2";
+        assert_eq!(parse_passwords_csv(csv).unwrap_err().code, "unreadable");
+        assert_eq!(
+            parse_passwords_csv("url,password\nhttps://example.test,\"escaped\"\"")
+                .unwrap_err()
+                .code,
+            "unreadable"
+        );
+    }
+
+    #[test]
     fn inline_markup_in_a_bookmark_title_is_dropped_not_truncating_it() {
         let tree = parse_netscape_bookmarks(
             "<DL><DT><A HREF='https://example.test'>one <b>two</b> &amp; three</A></DL>",
         );
         assert_eq!(tree["children"][0]["title"], "one two & three");
+    }
+
+    #[test]
+    fn bookmark_titles_keep_trailing_text_until_the_next_bookmark() {
+        let tree = parse_netscape_bookmarks(
+            "<DL><A HREF='https://one.test'>one <b>two</b> tail<A HREF='https://two.test'>last <i>title</i> end",
+        );
+        assert_eq!(tree["children"][0]["title"], "one two tail");
+        assert_eq!(tree["children"][1]["title"], "last title end");
     }
 }

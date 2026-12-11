@@ -4,7 +4,7 @@
 // pending credentials and decisions; the app gets the display fields and
 // answers the controller of the same tab. Both desktop hosts keep their prompts
 // here: macOS (nn_autofill_prompt.mm, nn_password_prompt.mm) and Windows and
-// Linux (webui/form_prompts.cc).
+// Linux (desktop/form_prompts.cc).
 #ifndef BAY_CORE_NN_FORM_PROMPTS_H_
 #define BAY_CORE_NN_FORM_PROMPTS_H_
 

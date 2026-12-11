@@ -1,8 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 // An icon the host wants without a tab (a restored or unloaded tab's, a
-// bookmark's, a history row's), downloaded as both desktop hosts do: macOS
-// (nn_icon_fetch.mm) and Windows and Linux (webui/icon_fetch.cc), which decode
-// it their own ways.
+// bookmark's, a history row's), downloaded for macOS's nn_icon_fetch.mm, which
+// decodes it.
 #ifndef BAY_CORE_NN_ICON_DOWNLOAD_H_
 #define BAY_CORE_NN_ICON_DOWNLOAD_H_
 

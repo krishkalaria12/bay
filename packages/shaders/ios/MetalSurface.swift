@@ -1,7 +1,20 @@
+#if canImport(ExpoModulesCore)
 import ExpoModulesCore
+typealias MetalSurfaceHost = ExpoView
+#else
+import AppKit
+typealias AppContext = AnyObject
+
+/// The shader view's native host when Expo isn't linked.
+class MetalSurfaceHost: NSView {
+  required init(appContext: AppContext? = nil) { super.init(frame: .zero) }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
+}
+#endif
 import MetalKit
 
-class MetalSurface: ExpoView, MTKViewDelegate {
+class MetalSurface: MetalSurfaceHost, MTKViewDelegate {
   static let device = MTLCreateSystemDefaultDevice()!
   static let queue = device.makeCommandQueue()!
 
@@ -158,7 +171,7 @@ extension SIMD4 where Scalar == Float {
   }
 }
 
-final class WindowActivity {
+final class ShaderWindowActivity {
   static var override: Bool? = ProcessInfo.processInfo.environment["BAY_SHADERS_FORCE_KEY"] == "1" ? true : nil {
     didSet { NotificationCenter.default.post(name: changed, object: nil) }
   }

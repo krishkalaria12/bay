@@ -14,6 +14,14 @@ License:        Apache-2.0
 URL:            https://baybrowser.in
 BuildArch:      x86_64
 Requires:       xdg-utils
+# A GPUI build (release.sh defines bay_gpui) opens these at run time, where rpm's scan of linked libraries can't see them.
+%if 0%{?bay_gpui}
+Requires:       libEGL.so.1()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-cursor.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
+Recommends:     mesa-vulkan-drivers
+%endif
 
 %description
 Bay is a browser built around a sidebar, on Chromium: spaces, pinned tabs and folders, Peek and Split View, a
@@ -41,6 +49,9 @@ fi
 /usr/share/applications/bay.desktop
 /usr/share/metainfo/in.baybrowser.bay.metainfo.xml
 /usr/share/icons/hicolor/*/apps/bay.*
+%if 0%{?bay_gpui}
+%doc /usr/share/doc/bay-browser/gpui-runtime.txt
+%endif
 %config(noreplace) /etc/apparmor.d/bay
 %dir /etc/bay
 %dir /etc/bay/native-messaging-hosts

@@ -7,8 +7,6 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
-
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 
 /// A plugin's limits: what its folder may hold.
@@ -52,8 +50,8 @@ pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
     manifest::check(&text)
 }
 
-/// Every plugin in `root`, as JSON: `{"plugins":[manifest…],"problems":[{"folder","error"}]}`.
-pub fn list(root: &Path) -> Value {
+/// Every plugin in `root`, checked, and the folders there that aren't plugins Bay reads, with why.
+pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
     let mut plugins = Vec::new();
     let mut problems = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(root)
@@ -79,12 +77,12 @@ pub fn list(root: &Path) -> Value {
             }
         });
         match checked {
-            Ok(m) => plugins.push(serde_json::to_value(m).unwrap_or(Value::Null)),
-            Err(error) => problems.push(json!({ "folder": name, "error": error.0 })),
+            Ok(m) => plugins.push(m),
+            Err(error) => problems.push((name, error.0)),
         }
     }
 
-    json!({ "plugins": plugins, "problems": problems })
+    (plugins, problems)
 }
 
 /// The files to copy from `source`: relative paths, checked against the limits.
@@ -344,9 +342,9 @@ mod tests {
             "hidden files stay behind"
         );
 
-        let listed = list(root.path());
-        assert_eq!(listed["plugins"][0]["id"], "hello");
-        assert_eq!(listed["problems"].as_array().unwrap().len(), 0);
+        let (plugins, problems) = manifests(root.path());
+        assert_eq!(plugins[0].id, "hello");
+        assert!(problems.is_empty());
 
         // A second install replaces the first.
         write(source.path(), "main.js", "// new");
@@ -372,15 +370,10 @@ mod tests {
         plugin(&root.path().join("other"), "hello");
         fs::create_dir_all(root.path().join("empty")).unwrap();
 
-        let listed = list(root.path());
-        assert_eq!(listed["plugins"].as_array().unwrap().len(), 0);
-        let problems: Vec<_> = listed["problems"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["folder"].as_str().unwrap())
-            .collect();
-        assert_eq!(problems, vec!["empty", "other"]);
+        let (plugins, problems) = manifests(root.path());
+        assert!(plugins.is_empty());
+        let folders: Vec<_> = problems.iter().map(|(folder, _)| folder.as_str()).collect();
+        assert_eq!(folders, vec!["empty", "other"]);
     }
 
     #[test]
@@ -456,17 +449,6 @@ mod tests {
             .unwrap();
             assert!(read(root.path(), "hello", "out.txt").is_none());
         }
-    }
-
-    #[test]
-    fn the_documented_example_is_a_plugin() {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/plugins/hello-bay");
-        let root = tempfile::tempdir().unwrap();
-        let m = install(root.path(), &example).unwrap();
-
-        assert_eq!(m.id, "hello-bay");
-        assert!(m.permissions.tabs && m.permissions.links);
-        assert_eq!(m.contributes.toolbar[0].view.as_deref(), Some("repos"));
     }
 
     #[test]

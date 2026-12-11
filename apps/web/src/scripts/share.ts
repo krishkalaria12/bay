@@ -1,4 +1,4 @@
-import { decodeSharedCollection, sharedCollectionAppUrl, sharedLinkCount, type SharedItem } from "@bay/core/src/sharedCollection";
+import { decodeSharedCollection, sharedCollectionAppUrl, sharedLinkCount, type SharedItem } from "../lib/sharedCollection";
 
 const title = document.querySelector<HTMLHeadingElement>("#share-title")!;
 const summary = document.querySelector<HTMLParagraphElement>("#share-summary")!;

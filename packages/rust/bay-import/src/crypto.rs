@@ -1,4 +1,4 @@
-//! Chromium's encrypted values as macOS keeps them: `v10`, then AES-128-CBC (IV of sixteen spaces, PKCS#7 padding)
+//! Chromium's encrypted values as macOS and Linux keep them: `v10` (or Linux's `v11`), then AES-128-CBC (IV of sixteen spaces, PKCS#7 padding)
 //! under a key the host derives from the browser's Safe Storage secret.
 
 use aes::Aes128;
@@ -10,7 +10,11 @@ const BLOCK: usize = 16;
 /// A `v10` value decrypted with a 16-byte key; `None` when it isn't one, the key is wrong length, or the padding
 /// doesn't check out (often, though not always, a wrong key).
 pub fn decrypt_cbc(value: &[u8], key: &[u8]) -> Option<Vec<u8>> {
-    let body = value.strip_prefix(PREFIX)?;
+    cbc(value.strip_prefix(PREFIX)?, key)
+}
+
+/// AES-128-CBC with an IV of sixteen spaces and PKCS#7 padding, as Chromium seals on macOS and Linux.
+pub fn cbc(body: &[u8], key: &[u8]) -> Option<Vec<u8>> {
     if key.len() != BLOCK || body.is_empty() || !body.len().is_multiple_of(BLOCK) {
         return None;
     }

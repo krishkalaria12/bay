@@ -2,9 +2,10 @@
 """Save and restore the resumable engine tree without following symbolic links.
 
 Windows' tar.exe crashes with an access violation on the checked-out tree, and
-7-Zip can't store its dangling and forward-slash links, so Python writes a
-.tar.gz there. Linux names a .tar.zst instead: GNU tar's POSIX format keeps
-nanosecond times, and multithreaded zstd saves the tree in minutes.
+7-Zip can't store its dangling and forward-slash links, so Windows streams
+Python's tarfile into multithreaded zstd (.tar.zst) — keeping exact nanosecond
+times and symlink/junction types at 8-10x gzip speed (with .tar.gz fallback).
+Linux pipes GNU tar's POSIX format into multithreaded zstd directly.
 """
 import argparse
 import os
@@ -86,12 +87,86 @@ def pipe(producer, consumer):
 
 
 def create_zstd(root, temporary):
+    if os.name == "nt":
+        create_python_zstd(root, temporary)
+        return
     pipe(["tar", "--format=posix", "--numeric-owner", "-C", str(root), "-cf", "-", "."],
          ["zstd", "-T0", "-3", "-q", "-f", "-o", str(temporary)])
 
 
 def restore_zstd(root, archive):
+    if os.name == "nt":
+        restore_python_zstd(root, archive)
+        return
     pipe(["zstd", "-dcq", str(archive)], ["tar", "--numeric-owner", "-C", str(root), "-xpf", "-"])
+
+
+def create_python_zstd(root, temporary):
+    """Stream Python tarfile into multithreaded zstd (avoids buggy Windows tar.exe)."""
+    with subprocess.Popen(["zstd", "-T0", "-3", "-q", "-f", "-o", str(temporary)], stdin=subprocess.PIPE) as proc:
+        try:
+            with tarfile.open(fileobj=proc.stdin, mode="w|") as tar:
+                for count, (entry, name) in enumerate(walk(root), 1):
+                    add_entry(tar, entry, name)
+                    report_progress("saved", count)
+        finally:
+            if proc.stdin:
+                proc.stdin.close()
+    if proc.returncode:
+        raise OSError(f"zstd exited with code {proc.returncode}")
+
+
+def restore_python_tar(root, tar):
+    links = []
+    for count, member in enumerate(tar, 1):
+        report_progress("restored", count)
+        if member.issym():
+            links.append(member)
+            continue
+        tar.extract(member, root, filter="fully_trusted")
+        # Hard links too: extracting one rewrites the time of the file it shares.
+        if MTIME_NS in member.pax_headers:
+            modified = int(member.pax_headers[MTIME_NS])
+            os.utime(root / member.name, ns=(modified, modified))
+    for link in links:
+        # Windows can't resolve the forward slashes some checked-in links carry.
+        os.symlink(link.linkname.replace("/", os.sep), root / link.name,
+                   target_is_directory=DIRECTORY_LINK in link.pax_headers)
+
+
+def restore_python_zstd(root, archive):
+    """Decompress multithreaded zstd directly into Python's tarfile extractor."""
+    with subprocess.Popen(["zstd", "-dcq", str(archive)], stdout=subprocess.PIPE) as proc:
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                restore_python_tar(root, tar)
+        finally:
+            if proc.stdout:
+                proc.stdout.close()
+    if proc.returncode:
+        raise OSError(f"zstd exited with code {proc.returncode}")
+
+
+def size_record(archive):
+    """Where create writes the archive's size, which travels in the same artifact."""
+    return archive.with_name(f"{archive.name}.size")
+
+
+def verify(archive):
+    """Refuse an archive a download cut short, in seconds rather than after most of a restore.
+
+    The artifact download can end early without failing. An archive saved before
+    size records existed has none, and its own end-of-stream check catches it.
+    """
+    if not archive.is_file():
+        raise ValueError(f"state archive is missing: {archive}")
+    record = size_record(archive)
+    if not record.is_file():
+        return
+    expected = int(record.read_text())
+    actual = archive.stat().st_size
+    if actual != expected:
+        raise ValueError(f"state archive is incomplete: {actual} of {expected} bytes")
 
 
 def create(root: Path, archive: Path):
@@ -117,6 +192,7 @@ def create(root: Path, archive: Path):
                     add_entry(tar, entry, name)
                     report_progress("saved", count)
         temporary.replace(archive)
+        size_record(archive).write_text(f"{archive.stat().st_size}\n")
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -124,33 +200,27 @@ def create(root: Path, archive: Path):
 def restore(root: Path, archive: Path):
     root = root.resolve()
     archive = archive.resolve()
-    if not archive.is_file():
-        raise ValueError(f"state archive is missing: {archive}")
+    verify(archive)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise ValueError(f"restore destination must be empty: {root}")
     root.mkdir(parents=True, exist_ok=True)
+    try:
+        extract(root, archive)
+    except BaseException:
+        # Leave the destination empty, so a retry with a fresh download can restore into it.
+        shutil.rmtree(root, onexc=clear_read_only_and_retry)
+        raise
+
+
+def extract(root, archive):
     if uses_zstd(archive):
         restore_zstd(root, archive)
         return
-    links = []
     # Keep tarfile's small default buffer: every read recopies what's left of it.
     # The archive comes from this repository's own runs, and its links may point
     # outside the tree, so the default filter would refuse them.
     with tarfile.open(archive, "r|gz") as tar:
-        for count, member in enumerate(tar, 1):
-            report_progress("restored", count)
-            if member.issym():
-                links.append(member)
-                continue
-            tar.extract(member, root, filter="fully_trusted")
-            # Hard links too: extracting one rewrites the time of the file it shares.
-            if MTIME_NS in member.pax_headers:
-                modified = int(member.pax_headers[MTIME_NS])
-                os.utime(root / member.name, ns=(modified, modified))
-    for link in links:
-        # Windows can't resolve the forward slashes some checked-in links carry.
-        os.symlink(link.linkname.replace("/", os.sep), root / link.name,
-                   target_is_directory=DIRECTORY_LINK in link.pax_headers)
+        restore_python_tar(root, tar)
 
 
 def describe(root):
@@ -190,6 +260,7 @@ def check(root: Path, archive: Path):
         if restored.exists():
             shutil.rmtree(restored, onexc=clear_read_only_and_retry)
         archive.unlink(missing_ok=True)
+        size_record(archive).unlink(missing_ok=True)
 
 
 def main():

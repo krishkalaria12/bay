@@ -1,5 +1,5 @@
 # The native mobile apps (docs/mobile-native-plan.html): the shared Rust core's checks, the Android app's debug build
-# and the iOS app's simulator build, only when they change. The iOS job runs on macOS, whose minutes cost more.
+# and the iOS app's simulator build, only when they change. Each job is path-filtered so Android PRs don't boot macOS.
 name: Mobile native
 
 on:
@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - "packages/mobile-core/**"
+      - "packages/rust/bay-sync/**"
+      - "packages/adblock/**"
       - "packages/mobile-pagescripts/**"
       - "apps/ios/**"
       - "apps/android/**"
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - "packages/mobile-core/**"
+      - "packages/rust/bay-sync/**"
+      - "packages/adblock/**"
       - "packages/mobile-pagescripts/**"
       - "apps/ios/**"
       - "apps/android/**"
@@ -28,10 +32,53 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    permissions:
+      contents: read
+      pull-requests: read
+    name: Detect changed mobile targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            core:
+              - "packages/adblock/**"
+              - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
+              - ".github/workflows/mobile-native.yml"
+            android:
+              - "packages/adblock/**"
+              - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
+              - "packages/mobile-pagescripts/**"
+              - "apps/android/**"
+              - ".github/workflows/mobile-native.yml"
+            ios:
+              - "packages/adblock/**"
+              - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
+              - "packages/mobile-pagescripts/**"
+              - "apps/ios/**"
+              - ".github/workflows/mobile-native.yml"
+
   core:
     name: Rust core
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     defaults:
       run:
         working-directory: packages/mobile-core
@@ -40,34 +87,57 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/mobile-core -> target
+          shared-key: mobile-core-linux
+          cache-on-failure: true
       - name: Format
         run: cargo fmt --check
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo nextest run --locked --no-tests=pass
       # BayTokens.swift and BayTokens.kt are written from design/tokens.json and icons.json.
       - name: Design tokens are current
         run: node scripts/build-design.mjs --check
 
   android:
     name: Android app
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - name: Install prebuilt cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/mobile-core -> target
+          shared-key: mobile-core-android
+          cache-on-failure: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-      - name: Install the NDK and cargo-ndk
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" >/dev/null
-          cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install the NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" >/dev/null
       # Bay's Chromium (bay-engine.aar), the version apps/android/engine-pin.json pins.
+      - uses: actions/cache@v6
+        with:
+          path: apps/android/app/libs/bay-engine.aar
+          key: android-engine-${{ hashFiles('apps/android/engine-pin.json') }}
       - name: Install the engine
         run: node apps/android/scripts/fetch-engine.mjs
       - name: Build
@@ -76,13 +146,27 @@ jobs:
 
   ios:
     name: iOS app
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.ios == 'true'
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      # Simulator debug build only: avoids compiling release+LTO for both iphoneos and iphonesimulator.
+      PLATFORM_NAME: iphonesimulator
+      BAY_CORE_PROFILE: dev
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/mobile-core -> target
+          shared-key: mobile-core-ios-sim
+          cache-on-failure: true
       - name: Install Tuist
         run: brew install --cask tuist
       - name: Generate the project

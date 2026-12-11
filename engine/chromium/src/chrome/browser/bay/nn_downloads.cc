@@ -23,10 +23,11 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/common/pref_names.h"
-#include "components/prefs/pref_service.h"
 #include "components/download/content/public/all_download_item_notifier.h"
 #include "components/download/public/common/download_interrupt_reasons.h"
 #include "components/download/public/common/download_item.h"
+#include "components/prefs/pref_service.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "extensions/browser/webstore_installer.h"
@@ -84,6 +85,7 @@ base::DictValue Describe(DownloadItem* item) {
   }
   const int64_t total = item->GetTotalBytes();
   const bool off_the_record = IsOffTheRecord(item);
+  auto* source = content::DownloadItemUtils::GetWebContents(item);
   return base::DictValue()
       .Set("id", item->GetGuid())
       .Set("url", item->GetOriginalUrl().spec())
@@ -108,6 +110,8 @@ base::DictValue Describe(DownloadItem* item) {
                         : base::Value(download::DownloadInterruptReasonToString(
                               item->GetLastReason())))
       .Set("offTheRecord", IsOffTheRecord(item))
+      .Set("sourceTabId",
+           source ? sessions::SessionTabHelper::IdForTab(source).id() : 0)
       .Set("startTime", item->GetStartTime().InMillisecondsFSinceUnixEpoch());
 }
 
@@ -436,31 +440,3 @@ NN_ENGINE_CALL(nn_downloads_resume) {
   }
 }
 
-NN_ENGINE_CALL(nn_downloads_keep) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  if (download::DownloadItem* item = bay::DownloadFor(call)) {
-    if (item->IsInsecure()) {
-      item->ValidateInsecureDownload();
-    } else if (item->IsDangerous()) {
-      item->ValidateDangerousDownload();
-    }
-    call.TakeReply().Ok();
-  }
-}
-
-NN_ENGINE_CALL(nn_downloads_remove) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  if (download::DownloadItem* item = bay::DownloadFor(call)) {
-    if (!item->IsDone()) {
-      return call.TakeReply().Error("download in progress");
-    }
-    item->Remove();
-    call.TakeReply().Ok();
-  }
-}
