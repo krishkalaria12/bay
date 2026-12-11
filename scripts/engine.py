@@ -223,9 +223,9 @@ def source_digest(platform="win"):
         if (REPO / relative).is_file():
             digest.update(relative.encode() + b"\0")
             digest.update(bytes.fromhex(sha256(REPO / relative)))
-    page_script = REPO / "packages/chromium/ios/page_script.js"
+    page_script = REPO / "packages/chromium/macos/page_script.js"
     if page_script.is_file():
-        digest.update(b"packages/chromium/ios/page_script.js\0")
+        digest.update(b"packages/chromium/macos/page_script.js\0")
         digest.update(bytes.fromhex(sha256(page_script)))
     digest.update(bytes.fromhex(sha256(DRIVER_PATH)))
     digest.update(bytes.fromhex(sha256(DRIVER_PATH.parent / "windows/engine.py")))

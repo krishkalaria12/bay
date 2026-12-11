@@ -38,7 +38,7 @@ import json, sys
 for l in json.load(open(sys.argv[1]))["lists"]:
     if l.get("defaultOn") and not l.get("lang"):
         print(l["id"] + "\t" + " ".join(l["urls"]))
-' "$nncore/ios/filter_lists.json")
+' "$nncore/macos/filter_lists.json")
 
 if [ -n "$strict" ] && [ "$missing" -gt 0 ]; then
   echo "error: $missing default filter lists are missing from $dest" >&2

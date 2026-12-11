@@ -1,6 +1,6 @@
 import AppKit
 
-/// What Apple Intelligence does for Bay: Tidy Downloads' names (packages/desktop/ios/TidyNames.swift), Tidy Tabs'
+/// What Apple Intelligence does for Bay: Tidy Downloads' names (packages/desktop/macos/TidyNames.swift), Tidy Tabs'
 /// groups (TidyTabs.swift) and Ask on Page's answers (AskPage.swift).
 func registerTidyServices() {
   MacServices.on("tidyNames.available") { _, reply in reply(TidyNames.available) }

@@ -1,5 +1,5 @@
 //! Settings › Shortcuts (components/settings/panes/Shortcuts.tsx) and the menu bar's own keys
-//! (packages/desktop/ios/Menus.swift shortcutList, applyShortcuts): the actions the menu bar lists with their keys,
+//! (packages/desktop/macos/Menus.swift shortcutList, applyShortcuts): the actions the menu bar lists with their keys,
 //! the person's changes to them (the `shortcuts` setting: id → [key, …modifiers]), what clashes, and how a key reads.
 
 use std::collections::BTreeMap;

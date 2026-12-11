@@ -1,6 +1,6 @@
 import Foundation
 
-/// Apple's on-device translation for pages (packages/desktop/ios/PageTranslation.swift). What can fail answers
+/// Apple's on-device translation for pages (packages/desktop/macos/PageTranslation.swift). What can fail answers
 /// `{"error": …}`, else `{"value": …}`.
 func registerTranslateServices() {
   MacServices.on("translate.available") { _, reply in reply(PageTranslation.available) }

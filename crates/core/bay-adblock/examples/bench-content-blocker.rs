@@ -380,7 +380,7 @@ fn run() -> Result<()> {
     let root = crate_root.parent().unwrap().parent().unwrap();
     let api = Api::load(&fs::canonicalize(&options.library)?)?;
     let catalogue: Catalogue = serde_json::from_slice(&fs::read(
-        root.join("packages/chromium/ios/filter_lists.json"),
+        root.join("packages/chromium/macos/filter_lists.json"),
     )?)?;
     let mut paths = fs::read_dir(root.join("packages/chromium/vendor/filter-lists"))?
         .map(|entry| entry.map(|entry| entry.path()))

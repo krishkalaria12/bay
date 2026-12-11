@@ -554,7 +554,7 @@ else
 fi
 channel_args=()
 [ "$channel" = nightly ] && channel_args=(--channel nightly)
-# --full-release-notes-url: "You're up to date" › Version History (packages/desktop/ios/Updater.swift).
+# --full-release-notes-url: "You're up to date" › Version History (packages/desktop/macos/Updater.swift).
 "$sparkle/generate_appcast" --ed-key-file "$key" ${channel_args[@]+"${channel_args[@]}"} \
   --download-url-prefix "https://github.com/$repo/releases/download/v$version/" \
   --embed-release-notes --full-release-notes-url "$notes_page" \

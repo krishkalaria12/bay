@@ -1,4 +1,4 @@
-// Copyright 2026 Bay authors. The filter callbacks follow packages/chromium/ios/NNCoreContentBlocker.mm, desktop's.
+// Copyright 2026 Bay authors. The filter callbacks follow packages/chromium/macos/NNCoreContentBlocker.mm, desktop's.
 // Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 #include "bay/mobile/browser/bay_content_blocker.h"

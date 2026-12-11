@@ -1,4 +1,4 @@
-// Little Bay from any app (packages/desktop/ios/LittleBayAccess.swift), as Little Arc had it: a menu bar button and a
+// Little Bay from any app (packages/desktop/macos/LittleBayAccess.swift), as Little Arc had it: a menu bar button and a
 // global shortcut (Settings › Links), each opening a Little Bay ready to type, with Bay in the background or not. The
 // shortcut is a Carbon hot key: it needs no Accessibility permission, and registering it exclusively says when another
 // app already holds the key. Both report "littleBay" to the app's event handler.

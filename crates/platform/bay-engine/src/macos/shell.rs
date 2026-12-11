@@ -751,7 +751,7 @@ pub fn on_window_event(handler: impl Fn(WindowEvent) + 'static) {
     unsafe { bay_shell_set_window_handler(Some(window_event)) };
 }
 
-/// A Chrome-hosted window (packages/chromium/ios NNChromeWindowHost) with the root view GPUI draws in.
+/// A Chrome-hosted window (packages/chromium/macos NNChromeWindowHost) with the root view GPUI draws in.
 pub struct ChromeWindow(NonNull<c_void>);
 
 impl ChromeWindow {

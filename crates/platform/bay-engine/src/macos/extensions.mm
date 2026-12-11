@@ -1,4 +1,4 @@
-// Extensions for the GPUI app (src/macos/extensions.rs): what packages/chromium/ios ExtensionsModule.swift and
+// Extensions for the GPUI app (src/macos/extensions.rs): what packages/chromium/macos ExtensionsModule.swift and
 // ChromeUIModule.swift give the React Native app. NNCoreServices's extension calls (the list with each manifest's
 // action and side panel), its "changed" and "tabs" reports, the install prompt, a tab's action states and side panel
 // page, an action run on a tab's page, and a page view made as Chrome's extension popup or side panel.

@@ -23,8 +23,8 @@ Bay builds on and ships third-party software under its own licenses, including:
   ZenBoostStyles (https://github.com/zen-browser/desktop); those parts stay under the MPL-2.0
 - Cra (MIT, Copyright (c) 2026 Victor Kildahl, https://github.com/VictorKildahl/cra): Tidy Tabs' and Tidy Downloads'
   prompts and answer checks (crates/app/bay-runtime/src/tidy_tabs.rs,
-  crates/core/bay-core/src/tidy_downloads.rs, packages/desktop/ios/TidyTabs.swift,
-  packages/desktop/ios/TidyNames.swift) and the sidebar's squiggle (crates/ui/bay-app/src/tidy/divider.rs)
+  crates/core/bay-core/src/tidy_downloads.rs, packages/desktop/macos/TidyTabs.swift,
+  packages/desktop/macos/TidyNames.swift) and the sidebar's squiggle (crates/ui/bay-app/src/tidy/divider.rs)
   follow Cra's TidyTabs, TidyDownloads and SquiggleLayer; the phone apps' layout and motion rules
   (packages/design/tokens.json) are ported from Cra's CraCore/Mobile
 - Yab (Apache-2.0, Copyright 2026 Serafim Korablev, https://github.com/yetanotherbrowser/yab): the phone app's

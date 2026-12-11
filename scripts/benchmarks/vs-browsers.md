@@ -88,7 +88,7 @@ growth with a wider spread (157–404 MB).
 process (122 MB) and GPU process (145 MB) are both smaller than Chrome's (143 and 184). Every browser has one renderer
 per tab. Suspects, in order:
 - Bay's built-in content blocker (11 filter lists) in each renderer;
-- the page script injected into every frame (`packages/chromium/ios/page_script.js`);
+- the page script injected into every frame (`packages/chromium/macos/page_script.js`);
 - a renderer-side switch that differs from Chrome's.
 
 Turning each off for one run (`--env bay=…`) would isolate them.
@@ -143,7 +143,7 @@ benchmark's template, launched 8–20 times):
 - before the fix, 7 of 15 launches had no window when launched in front, and 6 of 10 in the background;
 - with the fix, none did (0 of 20 in front, 0 of 10 in the background).
 
-The fix (`packages/chromium/ios/NNCoreActivation.mm`): a test instance unhides itself without activating whenever it's
+The fix (`packages/chromium/macos/NNCoreActivation.mm`): a test instance unhides itself without activating whenever it's
 hidden. It affects test instances only, not a normal launch. Bay's column was then measured again on the build with
 it: all 10 restore launches showed a window (337–374 ms). The first run's 4 launches with a window measured 349–355
 ms, so the fix doesn't change the timing.

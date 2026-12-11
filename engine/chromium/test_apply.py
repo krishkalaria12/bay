@@ -34,9 +34,9 @@ class ChromiumLayerTests(unittest.TestCase):
             checkout = Path(directory) / "checkout"
             here = checkout / "engine/chromium"
             shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            page_script = checkout / "packages/chromium/ios/page_script.js"
+            page_script = checkout / "packages/chromium/macos/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
-            page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
+            page_script.write_bytes((REPO / "packages/chromium/macos/page_script.js").read_bytes())
             adblock = checkout / "crates/core/bay-adblock/include"
             adblock.mkdir(parents=True)
             shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
@@ -71,9 +71,9 @@ class ChromiumLayerTests(unittest.TestCase):
             checkout = Path(directory) / "checkout"
             here = checkout / "engine/chromium"
             shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            page_script = checkout / "packages/chromium/ios/page_script.js"
+            page_script = checkout / "packages/chromium/macos/page_script.js"
             page_script.parent.mkdir(parents=True, exist_ok=True)
-            page_script.write_bytes((REPO / "packages/chromium/ios/page_script.js").read_bytes())
+            page_script.write_bytes((REPO / "packages/chromium/macos/page_script.js").read_bytes())
             adblock = checkout / "crates/core/bay-adblock/include"
             adblock.mkdir(parents=True)
             shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
@@ -136,7 +136,7 @@ class ChromiumLayerTests(unittest.TestCase):
                 before = engine.source_digest("linux")
                 crate.write_text("after")
                 self.assertNotEqual(before, engine.source_digest("linux"))
-                script = engine.REPO / "packages/chromium/ios/page_script.js"
+                script = engine.REPO / "packages/chromium/macos/page_script.js"
                 script.parent.mkdir(parents=True)
                 script.write_text("before script")
                 before = engine.source_digest("linux")

@@ -1,4 +1,4 @@
-//! Installing the bay command (packages/desktop/ios/CliInstaller.swift, automationService.ts install): the installer the
+//! Installing the bay command (packages/desktop/macos/CliInstaller.swift, automationService.ts install): the installer the
 //! app bundles (apps/cli/install.sh) run for the app's own version with the digest pinned in the signed bundle, its
 //! lines read as they come, and what Settings says of it. An isolated instance (its own data folder) installs only
 //! where BAY_CLI_HOME and BAY_CLI_BIN_DIR say, so a check or a development build never touches the installed command.

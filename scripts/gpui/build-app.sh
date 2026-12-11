@@ -106,7 +106,7 @@ plutil -lint "$contents/Info.plist" >/dev/null
 printf 'APPL????' >"$contents/PkgInfo"
 
 # What the host glue reads from the bundle: the page script and the content blocker's lists and resources.
-glue="$repo/packages/chromium/ios"
+glue="$repo/packages/chromium/macos"
 cp "$glue/page_script.js" "$glue/filter_lists.json" "$contents/Resources/"
 cp "$repo/packaging/macos/Bay.sdef" "$contents/Resources/"
 # The Dock tile uses the same artwork as Settings, even after the app quits.

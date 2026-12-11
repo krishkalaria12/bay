@@ -290,7 +290,7 @@ Some things to know:
 - **Desktop UI** lives in `crates/ui/bay-app`, with portable orchestration in `bay-runtime` and
   saved browser state in `bay-state`. The desktop uses GPUI.
 - **Native adapters** live in `crates/platform/bay-engine`, `crates/ui/bay-platform` (GPUI on each desktop's
-  windows and services), `packages/*/ios` and the Chromium host.
+  windows and services), `packages/*/macos` and the Chromium host.
   Rebuild the app after changing Rust, Swift or Objective-C++.
 - **Engine code is mirrored.** Edit `engine/<layer>/src` in this repo, never the Chromium tree:
   `apply.sh` copies the repo's copy in, and `apply.sh --check` fails when the two drift apart.

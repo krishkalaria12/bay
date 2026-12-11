@@ -1,4 +1,4 @@
-//! On macOS: compiles the app's host glue (packages/chromium/ios/*.mm, the same files the React Native app's
+//! On macOS: compiles the app's host glue (packages/chromium/macos/*.mm, the same files the React Native app's
 //! BayNNCore pod builds) with the bridge (src/macos/bridge.mm), and links Chrome's framework built with
 //! engine/nncore. `NNCORE_FRAMEWORK` names another framework than the staged one
 //! (packages/chromium/scripts/stage-framework.sh writes it to apps/browser/build-nncore/NNCoreFramework).
@@ -32,28 +32,28 @@ const SYSTEM_FRAMEWORKS: [&str; 14] = [
 /// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
 /// import Expo. Their services are registered in swift/Registry.swift.
 const SHARED_SWIFT: [&str; 22] = [
-    "desktop/ios/AskPage.swift",
-    "desktop/ios/DockTile.swift",
-    "desktop/ios/DockSelectionView.swift",
-    "desktop/ios/IntroMusic.swift",
-    "shaders/ios/MetalSurface.swift",
-    "shaders/ios/PowerUpView.swift",
-    "shaders/ios/WindowBackdropView.swift",
-    "desktop/ios/LocalFileAccess.swift",
-    "desktop/ios/Notifications.swift",
-    "desktop/ios/OpenURLInbox.swift",
-    "desktop/ios/PageTranslation.swift",
-    "desktop/ios/Scripting.swift",
-    "desktop/ios/TidyNames.swift",
-    "desktop/ios/TidyTabs.swift",
-    "desktop/ios/Updater.swift",
-    "chromium/ios/PluginPage.swift",
-    "chromium/ios/WebKitContentRules.swift",
-    "chromium/ios/WebKitHub.swift",
-    "chromium/ios/WebKitPageScript.swift",
-    "chromium/ios/WebKitTab.swift",
-    "desktop/ios/WindowActivity.swift",
-    "sync/ios/Core/RecoveryKitPage.swift",
+    "desktop/macos/AskPage.swift",
+    "desktop/macos/DockTile.swift",
+    "desktop/macos/DockSelectionView.swift",
+    "desktop/macos/IntroMusic.swift",
+    "shaders/macos/MetalSurface.swift",
+    "shaders/macos/PowerUpView.swift",
+    "shaders/macos/WindowBackdropView.swift",
+    "desktop/macos/LocalFileAccess.swift",
+    "desktop/macos/Notifications.swift",
+    "desktop/macos/OpenURLInbox.swift",
+    "desktop/macos/PageTranslation.swift",
+    "desktop/macos/Scripting.swift",
+    "desktop/macos/TidyNames.swift",
+    "desktop/macos/TidyTabs.swift",
+    "desktop/macos/Updater.swift",
+    "chromium/macos/PluginPage.swift",
+    "chromium/macos/WebKitContentRules.swift",
+    "chromium/macos/WebKitHub.swift",
+    "chromium/macos/WebKitPageScript.swift",
+    "chromium/macos/WebKitTab.swift",
+    "desktop/macos/WindowActivity.swift",
+    "sync/macos/Core/RecoveryKitPage.swift",
 ];
 
 fn main() {
@@ -86,7 +86,7 @@ fn main() {
         return;
     }
 
-    let glue = repo.join("packages/chromium/ios");
+    let glue = repo.join("packages/chromium/macos");
     let mut sources = files(&glue, "mm");
     sources.push(manifest.join("src/macos/bridge.mm"));
     sources.push(manifest.join("src/macos/shell.mm"));
@@ -106,7 +106,7 @@ fn main() {
 
     swift(&manifest, &repo.join("packages"), &glue);
 
-    let exceptions = repo.join("packages/desktop/ios/NNTryCatch.m");
+    let exceptions = repo.join("packages/desktop/macos/NNTryCatch.m");
     println!("cargo:rerun-if-changed={}", exceptions.display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -114,7 +114,7 @@ fn main() {
     );
     cc::Build::new()
         .file(exceptions)
-        .file(repo.join("packages/desktop/ios/NNIsolation.m"))
+        .file(repo.join("packages/desktop/macos/NNIsolation.m"))
         .flag("-fobjc-arc")
         .flag("-mmacosx-version-min=14.0")
         .warnings(false)

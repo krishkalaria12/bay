@@ -1,6 +1,6 @@
 import AppKit
 
-/// Finder files in the sidebar (packages/desktop/ios/LocalFileAccess.swift): the access a drop or the file picker gave,
+/// Finder files in the sidebar (packages/desktop/macos/LocalFileAccess.swift): the access a drop or the file picker gave,
 /// the folders' entries and their changes, and files dragged out of a row.
 func registerLocalFileServices() {
   func path(_ args: [String: Any]) -> (String, String) { (args["root"] as? String ?? "", args["relative"] as? String ?? "") }

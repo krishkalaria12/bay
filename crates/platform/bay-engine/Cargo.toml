@@ -23,7 +23,7 @@ serde_json.workspace = true
 zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The host glue compiled in (packages/chromium/ios) calls these crates' C functions.
+# The host glue compiled in (packages/chromium/macos) calls these crates' C functions.
 bay-adblock.workspace = true
 bay-lists.workspace = true
 bay-plugins.workspace = true

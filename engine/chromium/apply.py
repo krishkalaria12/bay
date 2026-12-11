@@ -68,7 +68,7 @@ def layer_source(here: Path, owned: str):
         shutil.copytree(source, staged)
         # One canonical document-start script for every desktop. Embed it in
         # the engine so startup never depends on an editable runtime file.
-        script = (repository / "packages/chromium/ios/page_script.js").read_text(encoding="utf-8")
+        script = (repository / "packages/chromium/macos/page_script.js").read_text(encoding="utf-8")
         delimiter = "BAY_PAGE_SCRIPT"
         if f'){delimiter}"' in script:
             raise ValueError("page script contains the generated string delimiter")

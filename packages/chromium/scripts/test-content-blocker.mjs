@@ -44,7 +44,7 @@ try {
       "-I",
       join(workspace, "crates/core/bay-lists/include"),
       "-I",
-      join(root, "packages/chromium/ios"),
+      join(root, "packages/chromium/macos"),
       join(root, "packages/chromium/tests/content-blocker.mm"),
       "-L",
       library,

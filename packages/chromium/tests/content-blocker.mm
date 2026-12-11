@@ -1,7 +1,7 @@
 // Exercise the production blocker with temporary storage and controlled, offline downloads.
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
-#include "../ios/NNCoreContentBlocker.mm"
+#include "../macos/NNCoreContentBlocker.mm"
 
 static NSString *testRoot;
 static NSBundle *testBundle;

@@ -24,15 +24,15 @@ if (!hasMetal()) {
   process.exit(1);
 }
 
-const iosDir = fileURLToPath(new URL("../ios/", import.meta.url));
-const read = (f) => readFileSync(join(iosDir, f), "utf8");
+const macosDir = fileURLToPath(new URL("../macos/", import.meta.url));
+const read = (f) => readFileSync(join(macosDir, f), "utf8");
 const block = (src, name) => src.match(new RegExp(`let ${name} = """\\n([\\s\\S]*?)\\n"""`))?.[1];
 
 const vertex = block(read("MetalSurface.swift"), "fullscreenVertexSource");
 const out = mkdtempSync(join(tmpdir(), "shaders-"));
 let failed = false;
 
-for (const file of readdirSync(iosDir).filter((f) => f.endsWith(".swift"))) {
+for (const file of readdirSync(macosDir).filter((f) => f.endsWith(".swift"))) {
   const src = read(file);
 
   for (const [, name] of src.matchAll(/^let (\w+Source) = """/gm)) {

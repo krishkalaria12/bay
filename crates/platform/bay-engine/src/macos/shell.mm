@@ -1,6 +1,6 @@
 // The GPUI app's windows and page views on macOS (include/bay_engine_mac.h, "Shell"). Windows are the React Native
-// app's Chrome-hosted ones (NNChromeWindowHost, packages/chromium/ios/NNCoreChromeWindow.mm), placed and observed as
-// packages/desktop/ios/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
+// app's Chrome-hosted ones (NNChromeWindowHost, packages/chromium/macos/NNCoreChromeWindow.mm), placed and observed as
+// packages/desktop/macos/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
 // view the React Native app's BayCEF component is, with its events sent on as JSON.
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>

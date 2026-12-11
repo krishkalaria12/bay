@@ -1,5 +1,5 @@
 // What Settings reads from macOS beyond the windows (src/macos/system.rs): Calendar access and the calendars, as
-// packages/desktop/ios/Calendar.swift reports them, and the app's icon, as AppIcon.swift keeps it. Main thread only.
+// packages/desktop/macos/Calendar.swift reports them, and the app's icon, as AppIcon.swift keeps it. Main thread only.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <EventKit/EventKit.h>

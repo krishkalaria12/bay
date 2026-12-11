@@ -1,6 +1,6 @@
 import AppKit
 
-/// The app's notifications through macOS (NotificationHub, packages/desktop/ios/Notifications.swift): posting, taking
+/// The app's notifications through macOS (NotificationHub, packages/desktop/macos/Notifications.swift): posting, taking
 /// down, the permission, and what the user did with one ("notifications.response"). A test instance has a stand-in that
 /// writes down what it would do instead of posting or asking.
 func registerNotificationServices() {

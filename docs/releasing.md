@@ -12,7 +12,7 @@ One feed, `appcast.xml` on the latest stable GitHub release (`SUFeedURL`, `baybr
 there). A stable item has no channel; a nightly's carries `<sparkle:channel>nightly</sparkle:channel>`
 (`generate_appcast --channel nightly`). Sparkle skips an item on a channel the app doesn't allow and allows none by
 default, so every copy on Stable, and every build shipped before channels existed, only sees stable items. A copy on
-Nightly allows `nightly` (`allowedChannels(for:)` in `packages/desktop/ios/Updater.swift`) and gets the newest of both.
+Nightly allows `nightly` (`allowedChannels(for:)` in `packages/desktop/macos/Updater.swift`) and gets the newest of both.
 
 - **Which channel a copy is on.** Settings › General › Update channel, kept in the defaults key `NNUpdateChannel`.
   Until the user picks, it's the channel of the build that first ran (`BayUpdateChannel` in Info.plist, which

@@ -4,7 +4,7 @@
 // manifest and a script, copied into <user data>/BayPlugins. bay-plugins
 // (crates/core/bay-plugins) checks the manifest, copies and lists the
 // folders, and decides which files a plugin's sandbox may read; the Mac's
-// glue is packages/chromium/ios/PluginsModule.swift.
+// glue is packages/chromium/macos/PluginsModule.swift.
 //
 // Each plugin runs in a frame of the coordinator's document at
 // chrome-untrusted://bay-plugin/<id>/__bay/host.html, which BayPluginUI serves

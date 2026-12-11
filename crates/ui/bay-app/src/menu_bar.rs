@@ -1,4 +1,4 @@
-//! The menu bar, as the Mac app builds it (packages/desktop/ios/Menus.swift MainMenu.build). Every item is there; a
+//! The menu bar, as the Mac app builds it (packages/desktop/macos/Menus.swift MainMenu.build). Every item is there; a
 //! command the GPUI app doesn't run yet (crate::commands::runs) stays disabled. A command item's id is its command, or
 //! `command|arg`; picking one queues it for crate::commands. Its states (enabled, checked, titles) follow the store.
 

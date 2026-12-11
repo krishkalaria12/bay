@@ -8,7 +8,7 @@ on:
     paths:
       - "packages/import/fixtures/dia/**"
       - "packages/shaders/**"
-      - "packages/chromium/ios/**"
+      - "packages/chromium/macos/**"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
       - "crates/platform/bay-engine/src/macos/capture.mm"
@@ -18,7 +18,7 @@ on:
     paths:
       - "packages/import/fixtures/dia/**"
       - "packages/shaders/**"
-      - "packages/chromium/ios/**"
+      - "packages/chromium/macos/**"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
       - "crates/platform/bay-engine/src/macos/capture.mm"
@@ -54,7 +54,7 @@ jobs:
           "$RUNNER_TEMP/bay-shared-folder-watch"
       - name: Markup preview compositor
         run: |
-          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/ios -I crates/platform/bay-engine/include crates/platform/bay-engine/tests/markup_preview.mm crates/platform/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
+          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/macos -I crates/platform/bay-engine/include crates/platform/bay-engine/tests/markup_preview.mm crates/platform/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
           "$RUNNER_TEMP/bay-markup-preview"
       - name: Shaders compile
         run: node packages/shaders/scripts/check-shaders.mjs

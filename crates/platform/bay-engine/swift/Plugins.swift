@@ -1,6 +1,6 @@
 import Foundation
 
-/// Plugins' sandboxes (packages/chromium/ios/PluginPage.swift) for the plugin service (bay-app src/plugins): start,
+/// Plugins' sandboxes (packages/chromium/macos/PluginPage.swift) for the plugin service (bay-app src/plugins): start,
 /// stop and post, with what a page says as "plugins.message" and how it ended as "plugins.exit".
 func registerPluginServices() {
   MacServices.on("plugins.start") { args, reply in

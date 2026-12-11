@@ -1,5 +1,5 @@
 // Capture's pictures (src/macos/capture.rs): the page's (NNCoreWebView captureImage, over CDP Page.captureScreenshot),
-// and what packages/desktop/ios/Capture.swift and QuoteCard.swift do with them: the clipboard, Portrait's frame, Mark Up's
+// and what packages/desktop/macos/Capture.swift and QuoteCard.swift do with them: the clipboard, Portrait's frame, Mark Up's
 // marks drawn on, and quote cards. Pictures the app makes go to the temporary folder's Bay Captures, as the engine's do.
 // Main thread only.
 #import <AppKit/AppKit.h>

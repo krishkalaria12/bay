@@ -1,4 +1,4 @@
-//! The userscripts' folder in the data folder, as the bay command publishes it (packages/desktop/ios/UserScripts.swift,
+//! The userscripts' folder in the data folder, as the bay command publishes it (packages/desktop/macos/UserScripts.swift,
 //! apps/cli scriptsStore.ts): Scripts/extension is one unpacked extension of every installed script, its generation
 //! and the folder's own say whether a publication is whole, and .lock keeps the two sides apart. The extension may hold
 //! content scripts and nothing else: the manifest is checked key by key, and its files must be plain ones inside it.

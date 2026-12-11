@@ -1,4 +1,4 @@
-// Native context menus, built as the Mac app builds them (packages/desktop/ios/ShellModule.swift contextMenu): a JSON
+// Native context menus, built as the Mac app builds them (packages/desktop/macos/ShellModule.swift contextMenu): a JSON
 // list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, image, separator}) as an NSMenu,
 // shown at the pointer; the chosen item's id comes back.
 #import <AppKit/AppKit.h>

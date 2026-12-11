@@ -1,5 +1,5 @@
 // The macOS engine bridge for the GPUI app (include/bay_engine_mac.h). Chromium starts through the app's host glue
-// (packages/chromium/ios, NNCoreHost), so the GPUI app keeps the React Native app's data folder, keychain item,
+// (packages/chromium/macos, NNCoreHost), so the GPUI app keeps the React Native app's data folder, keychain item,
 // content blocker and page script. Windows and tabs are NNCore's own; the app places the page views itself.
 //
 // Input routing follows the reference port's hosted windows: GPUI draws in a window NNCore made, so that window's
