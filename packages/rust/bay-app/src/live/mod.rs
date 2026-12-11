@@ -647,7 +647,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                                 m.fetched_sources.insert(id.clone(), answered);
                             }
                             m.dirtied();
-                            Some(settled.leaving)
+                            Some(m.state.completion_tickets(&id, &settled.leaving))
                         })
                         .flatten();
                         cx.refresh_windows();
@@ -660,7 +660,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                         .timer(Duration::from_millis(refresh::COMPLETION_MS))
                         .await;
                     cx.update(|cx| {
-                        change(cx, |s| s.finish_completing(&id, &leaving));
+                        change(cx, |s| s.finish_completing_tickets(&id, &leaving));
                     });
                 }
             },
@@ -731,16 +731,18 @@ pub fn delete_folder(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
 }
 
 pub fn update_folder(folder_id: &str, patch: FolderPatch, cx: &mut App) {
-    if patch.sources.as_ref().is_some_and(|sources| {
-        read(|s| {
-            s.folders
-                .get(folder_id)
-                .is_some_and(|f| &f.sources != sources)
-        })
-    }) {
+    let request_changed = read(|s| {
+        s.folders
+            .get(folder_id)
+            .is_some_and(|f| patch.changes_request(f))
+    });
+    if request_changed {
         cancel_refresh(folder_id);
     }
     change(cx, |s| s.update_folder(folder_id, patch));
+    if request_changed {
+        refresh_folder(folder_id, cx);
+    }
 }
 
 /// The window's tab for an item of a folder, if it has one.

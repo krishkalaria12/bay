@@ -45,6 +45,10 @@ pub struct LiveState {
     #[serde(skip)]
     pub completing: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
+    pub completion_epochs: BTreeMap<String, BTreeMap<String, u64>>,
+    #[serde(skip)]
+    pub next_completion_epoch: u64,
+    #[serde(skip)]
     pub status: BTreeMap<String, FolderStatus>,
     #[serde(skip)]
     pub show_all: BTreeMap<String, bool>,
@@ -58,6 +62,19 @@ pub struct FolderPatch {
     pub collapsed: Option<bool>,
     pub sources: Option<Vec<String>>,
     pub filters: Option<crate::types::Filters>,
+}
+
+impl FolderPatch {
+    /// A running refresh holds these fields as its request snapshot.
+    pub fn changes_request(&self, folder: &LiveFolder) -> bool {
+        self.sources
+            .as_ref()
+            .is_some_and(|sources| *sources != folder.sources)
+            || self
+                .filters
+                .as_ref()
+                .is_some_and(|filters| *filters != folder.filters)
+    }
 }
 
 /// Each kind's first name and source (FOLDER_DEFAULTS).
@@ -236,6 +253,7 @@ impl LiveState {
         self.items.remove(id);
         self.completed.remove(id);
         self.status.remove(id);
+        self.completion_epochs.remove(id);
     }
 
     /// Moves a folder up (-1) or down (1) one place (moveFolder).
@@ -279,6 +297,12 @@ impl LiveState {
             .collect();
         let unread_fresh: Vec<&String> = fresh.iter().filter(|id| !quiet.contains(*id)).collect();
         let ids: HashSet<&str> = next.iter().map(|it| it.id.as_str()).collect();
+        if let Some(completing) = self.completing.get_mut(folder_id) {
+            completing.retain(|id| !ids.contains(id.as_str()));
+        }
+        if let Some(epochs) = self.completion_epochs.get_mut(folder_id) {
+            epochs.retain(|id, _| !ids.contains(id.as_str()));
+        }
         let prev = self.items.get(folder_id).cloned().unwrap_or_default();
         let animating: HashSet<String> = self
             .completing
@@ -347,6 +371,13 @@ impl LiveState {
             self.completed.insert(folder_id.to_owned(), completed);
         }
         if !leaving.is_empty() {
+            for item in &leaving {
+                self.next_completion_epoch = self.next_completion_epoch.wrapping_add(1);
+                self.completion_epochs
+                    .entry(folder_id.to_owned())
+                    .or_default()
+                    .insert(item.id.clone(), self.next_completion_epoch);
+            }
             self.completing
                 .entry(folder_id.to_owned())
                 .or_default()
@@ -367,7 +398,8 @@ impl LiveState {
 
     /// Items done showing that they left go (finishCompleting).
     pub fn finish_completing(&mut self, folder_id: &str, ids: &[String]) {
-        let gone = |id: &String| ids.contains(id);
+        let current = self.completing.get(folder_id).cloned().unwrap_or_default();
+        let gone = |id: &String| ids.contains(id) && current.contains(id);
         if let Some(items) = self.items.get_mut(folder_id) {
             items.retain(|it| !gone(&it.id));
         }
@@ -376,6 +408,30 @@ impl LiveState {
                 list.retain(|id| !gone(id));
             }
         }
+        if let Some(epochs) = self.completion_epochs.get_mut(folder_id) {
+            epochs.retain(|id, _| !gone(id));
+        }
+    }
+
+    /// The completion instance a timer belongs to, so it cannot finish a later departure of the same item.
+    pub fn completion_tickets(&self, folder_id: &str, ids: &[String]) -> Vec<(String, u64)> {
+        ids.iter()
+            .filter_map(|id| Some((id.clone(), *self.completion_epochs.get(folder_id)?.get(id)?)))
+            .collect()
+    }
+
+    pub fn finish_completing_tickets(&mut self, folder_id: &str, tickets: &[(String, u64)]) {
+        let ids = tickets
+            .iter()
+            .filter(|(id, epoch)| {
+                self.completion_epochs
+                    .get(folder_id)
+                    .and_then(|epochs| epochs.get(id))
+                    == Some(epoch)
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        self.finish_completing(folder_id, &ids);
     }
 
     pub fn set_state(&mut self, folder_id: &str, state: FolderState) {
@@ -468,6 +524,65 @@ mod tests {
         );
         assert!(saved.get("completing").is_none() && saved.get("showAll").is_none());
         assert_eq!(LiveState::load(Some("broken JSON")), LiveState::default());
+    }
+
+    #[test]
+    fn filters_and_sources_invalidate_the_request_snapshot_but_display_changes_do_not() {
+        let (state, id) = state();
+        let folder = &state.folders[&id];
+        assert!(
+            !FolderPatch {
+                name: Some("new".into()),
+                ..Default::default()
+            }
+            .changes_request(folder)
+        );
+        assert!(
+            !FolderPatch {
+                filters: Some(folder.filters),
+                ..Default::default()
+            }
+            .changes_request(folder)
+        );
+        let mut filters = folder.filters;
+        filters.authored = !filters.authored;
+        assert!(
+            FolderPatch {
+                filters: Some(filters),
+                ..Default::default()
+            }
+            .changes_request(folder)
+        );
+        assert!(
+            FolderPatch {
+                sources: Some(vec!["gitlab".into()]),
+                ..Default::default()
+            }
+            .changes_request(folder)
+        );
+    }
+
+    #[test]
+    fn old_completion_timers_preserve_returned_items_and_their_later_departures() {
+        let (mut state, id) = state();
+        let end = BTreeMap::from([("a".to_owned(), CompletionState::Merged)]);
+        state.apply_fetch(&id, vec![item("a")], &BTreeMap::new(), 1, &HashSet::new());
+        state.apply_fetch(&id, Vec::new(), &end, 2, &HashSet::new());
+        let first = state.completion_tickets(&id, &["a".into()]);
+        state.apply_fetch(&id, vec![item("a")], &BTreeMap::new(), 2, &HashSet::new());
+        assert!(state.completing[&id].is_empty());
+        state.finish_completing_tickets(&id, &first);
+        assert_eq!(state.items[&id][0].id, "a");
+        state.apply_fetch(&id, Vec::new(), &end, 2, &HashSet::new());
+        let second = state.completion_tickets(&id, &["a".into()]);
+        assert_ne!(
+            first, second,
+            "even departures in the same clock millisecond are separate"
+        );
+        state.finish_completing_tickets(&id, &first);
+        assert_eq!(state.items[&id][0].id, "a");
+        state.finish_completing_tickets(&id, &second);
+        assert!(state.items[&id].is_empty());
     }
 
     #[test]
