@@ -38,6 +38,28 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn favicons_follow_the_current_document_and_accept_removal_reports() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    b.favicon_changed(&tab, "https://a.example/icon.png");
+    b.navigated(&tab, "https://a.example/#section", "A", Default::default());
+    assert_eq!(
+        b.tabs[&tab].favicon.as_deref(),
+        Some("https://a.example/icon.png")
+    );
+
+    b.navigated(&tab, "https://b.example/", "B", Default::default());
+    assert!(b.tabs[&tab].favicon.is_none(), "B must not retain A's icon");
+    b.favicon_changed(&tab, "https://b.example/icon.png");
+    pages.apply(&mut b, &tab, PageEvent::Favicon(String::new()), false);
+    assert!(
+        b.tabs[&tab].favicon.is_none(),
+        "an empty report removes the selected icon"
+    );
+}
+
+#[test]
 fn reopening_a_split_gives_every_unowned_pane_a_page_in_the_destination_window() {
     let mut b = browser();
     let (original, first) = window(&mut b, "https://first.example/");

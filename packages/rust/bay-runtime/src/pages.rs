@@ -450,9 +450,7 @@ impl Pages {
                 return self.set_fact(tab_id, |f| &mut f.fullscreen, fullscreen);
             }
             PageEvent::Favicon(url) => {
-                if !url.is_empty() {
-                    b.favicon_changed(tab_id, &url);
-                }
+                b.favicon_changed(tab_id, &url);
             }
             PageEvent::Media { playing, .. } => {
                 b.update_live(

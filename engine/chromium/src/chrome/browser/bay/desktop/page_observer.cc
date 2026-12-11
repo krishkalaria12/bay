@@ -5,6 +5,9 @@
 #include <cmath>
 #include <utility>
 
+#include "base/base64.h"
+#include "base/containers/span.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/strings/stringprintf.h"
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
@@ -22,6 +25,7 @@
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/favicon_status.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -33,6 +37,7 @@
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/image/image.h"
 
 namespace bay {
 namespace {
@@ -258,14 +263,29 @@ void TabObserver::Favicon() {
   if (!CanEmit())
     return;
   auto* entry = web_contents()->GetController().GetLastCommittedEntry();
-  if (!entry || !entry->GetFavicon().valid)
+  if (!entry || !entry->GetFavicon().valid) {
+    Emit("onFavicon", base::DictValue()
+                          .Set("url", "")
+                          .Set("urls", base::ListValue()));
     return;
+  }
+  std::string icon = entry->GetFavicon().url.spec();
+  if (web_contents()->GetBrowserContext()->IsOffTheRecord()) {
+    icon.clear();
+    const auto& image = entry->GetFavicon().image;
+    if (!image.IsEmpty()) {
+      if (auto png = image.As1xPNGBytes(); png && png->size()) {
+        icon = "data:image/png;base64," +
+               base::Base64Encode(base::span<const uint8_t>(*png));
+      }
+    }
+  }
   base::ListValue candidates;
   for (const auto& candidate : web_contents()->GetFaviconURLs())
     if (candidate && candidate->icon_url.is_valid())
       candidates.Append(candidate->icon_url.spec());
   Emit("onFavicon", base::DictValue()
-                        .Set("url", entry->GetFavicon().url.spec())
+                        .Set("url", icon)
                         .Set("urls", std::move(candidates)));
 }
 void TabObserver::DidUpdateFaviconURL(

@@ -592,7 +592,7 @@ impl EngineLink {
         !self.wanted.is_empty()
     }
 
-    /// Asks Chrome for the icons asked for since the last batch, one call per profile.
+    /// Asks Chrome for queued icons, respecting its per-list limit of 500 URLs.
     pub fn flush(&mut self) {
         if self.wanted.is_empty() {
             return;
@@ -610,25 +610,35 @@ impl EngineLink {
             // A private profile has no store: it shows the icons pages report, nothing more.
             if profile.starts_with("incognito") {
                 for url in pages.iter().chain(&icons) {
+                    self.asking.remove(&(profile.clone(), url.clone()));
                     self.keep_favicon(&profile, url, None);
                 }
                 continue;
             }
-            let to = self.sender.clone();
-            let owner = profile.clone();
-            self.send(
-                "nn_favicons_get",
-                &profile,
-                json!({ "pages": pages, "icons": icons, "size": 32 }),
-                move |answer| {
-                    let _ = to.unbounded_send(Inbound::Answer(Answer::Favicons {
-                        profile: owner,
-                        pages,
-                        icons,
-                        answer,
-                    }));
-                },
-            );
+            let mut pages = pages.into_iter();
+            let mut icons = icons.into_iter();
+            loop {
+                let pages: Vec<_> = pages.by_ref().take(500).collect();
+                let icons: Vec<_> = icons.by_ref().take(500).collect();
+                if pages.is_empty() && icons.is_empty() {
+                    break;
+                }
+                let to = self.sender.clone();
+                let owner = profile.clone();
+                self.send(
+                    "nn_favicons_get",
+                    &profile,
+                    json!({ "pages": pages, "icons": icons, "size": 32 }),
+                    move |answer| {
+                        let _ = to.unbounded_send(Inbound::Answer(Answer::Favicons {
+                            profile: owner,
+                            pages,
+                            icons,
+                            answer,
+                        }));
+                    },
+                );
+            }
         }
     }
 }

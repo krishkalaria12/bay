@@ -192,6 +192,9 @@ impl Browser {
         let mut next = tab.clone();
         if url_changes {
             let url = patch.url.clone().unwrap_or_default();
+            if tab.url.split('#').next() != url.split('#').next() {
+                next.favicon = None;
+            }
             self.on_url_change(&mut next, &url);
         }
         apply(&mut next, patch);
@@ -295,17 +298,15 @@ impl Browser {
 
     /// The page's icon. The engine keeps it with the page.
     pub fn favicon_changed(&mut self, id: &str, favicon: &str) {
+        let favicon = (!favicon.is_empty()).then(|| favicon.to_owned());
         let kept = self.tabs.get(id).and_then(|t| t.new_tab_history.clone());
         let patch = match kept {
             Some(kept) => TabPatch {
-                new_tab_history: Some(Some(NewTabHistory {
-                    favicon: Some(favicon.to_owned()),
-                    ..kept
-                })),
+                new_tab_history: Some(Some(NewTabHistory { favicon, ..kept })),
                 ..Default::default()
             },
             None => TabPatch {
-                favicon: Some(Some(favicon.to_owned())),
+                favicon: Some(favicon),
                 ..Default::default()
             },
         };
