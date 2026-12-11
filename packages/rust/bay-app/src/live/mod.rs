@@ -95,6 +95,8 @@ pub struct Model {
     fetched_sources: HashMap<String, HashSet<String>>,
     /// Each account's generation: a disconnect moves it, so a late answer cannot bring the account back.
     account_gens: HashMap<String, u64>,
+    /// A failed initial load must never be saved back as empty defaults.
+    load_error: Option<String>,
     dirty_since: Option<Instant>,
     /// The folders whose completed footer the pointer is on.
     pub completed_open: HashSet<String>,
@@ -144,21 +146,40 @@ pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R>
     out
 }
 
-fn read_doc() -> Option<String> {
-    data_dir()?.read(LIVE_DOC).ok().flatten()
+fn read_doc() -> Result<Option<String>, String> {
+    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    dir.read(LIVE_DOC).map_err(|error| error.to_string())
+}
+
+fn save_state(state: &LiveState) -> Result<(), String> {
+    let text = read_doc()?;
+    let saved = state
+        .save_into_checked(text.as_deref())
+        .map_err(str::to_owned)?;
+    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    dir.write(LIVE_DOC, &saved)
+        .map_err(|error| error.to_string())
 }
 
 /// Writes live.json now: this state's keys, every other one (the calendar's) as the file has it.
 pub fn flush() {
-    let Some(text) = with(|m| {
-        m.dirty_since = None;
-        m.state.save_into(read_doc().as_deref())
+    let Some(result) = with(|m| {
+        if let Some(error) = &m.load_error {
+            return Err(error.clone());
+        }
+        save_state(&m.state)
     }) else {
         return;
     };
-    if let Some(dir) = data_dir()
-        && let Err(error) = dir.write(LIVE_DOC, &text)
-    {
+    with(|m| {
+        // Keep a failed write pending, with a fresh debounce instead of an already expired deadline.
+        m.dirty_since = result
+            .as_ref()
+            .err()
+            .filter(|_| m.load_error.is_none())
+            .map(|_| Instant::now());
+    });
+    if let Err(error) = result {
         eprintln!("bay: live.json couldn't be saved: {error}");
     }
 }
@@ -202,9 +223,19 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mock = std::env::var("BAY_LIVE_MOCK").ok();
     let (wake, mut woken) = unbounded::<()>();
     let secret_jobs = SecretQueue::start(cx);
+    let loaded = read_doc().and_then(|text| {
+        if let Some(text) = &text {
+            serde_json::from_str::<serde_json::Map<String, Value>>(text)
+                .map_err(|error| format!("live.json isn't a readable object: {error}"))?;
+        }
+        Ok(text)
+    });
+    if let Err(error) = &loaded {
+        eprintln!("bay: live.json couldn't be loaded; saving is disabled until restart: {error}");
+    }
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
-            state: LiveState::load(read_doc().as_deref()),
+            state: LiveState::load(loaded.as_ref().ok().and_then(|text| text.as_deref())),
             endpoints: Endpoints::with_mock(mock.as_deref()),
             secrets: Secrets::for_process(),
             secret_jobs,
@@ -212,6 +243,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
             account_gens: HashMap::new(),
+            load_error: loaded.err(),
             dirty_since: None,
             completed_open: HashSet::new(),
             last_active: HashMap::new(),

@@ -144,7 +144,10 @@ impl LiveState {
 
     /// The document with this state's keys in it and every other key as `doc` has it.
     pub fn save_into(&self, doc: Option<&str>) -> String {
-        let mut map = parse(doc);
+        self.merge_into(parse(doc))
+    }
+
+    fn merge_into(&self, mut map: Map<String, Value>) -> String {
         if let Ok(Value::Object(mine)) = serde_json::to_value(self) {
             for key in OWNED_KEYS {
                 if let Some(v) = mine.get(key) {
@@ -153,6 +156,20 @@ impl LiveState {
             }
         }
         Value::Object(map).to_string()
+    }
+
+    /// An existing document must be readable before merging the keys this state owns.
+    pub fn save_into_checked(&self, doc: Option<&str>) -> Result<String, &'static str> {
+        let map = if let Some(doc) = doc {
+            let value: Value = serde_json::from_str(doc).map_err(|_| "live.json is malformed")?;
+            match value {
+                Value::Object(map) => map,
+                _ => return Err("live.json is not an object"),
+            }
+        } else {
+            Map::new()
+        };
+        Ok(self.merge_into(map))
     }
 
     /// The folders of a space, in their order (profileFolders).
@@ -524,6 +541,23 @@ mod tests {
         );
         assert!(saved.get("completing").is_none() && saved.get("showAll").is_none());
         assert_eq!(LiveState::load(Some("broken JSON")), LiveState::default());
+    }
+
+    #[test]
+    fn saving_refuses_an_existing_document_that_cannot_preserve_its_other_keys() {
+        let state = LiveState::default();
+        for doc in ["broken JSON", "[]", "null", "42"] {
+            assert!(state.save_into_checked(Some(doc)).is_err());
+        }
+        let saved: Value = serde_json::from_str(
+            &state
+                .save_into_checked(Some(r#"{"calendar":{"lead":5},"dismissedAlerts":["one"]}"#))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["calendar"]["lead"], 5);
+        assert_eq!(saved["dismissedAlerts"][0], "one");
+        assert!(state.save_into_checked(None).is_ok());
     }
 
     #[test]
