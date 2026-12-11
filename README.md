@@ -278,7 +278,8 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm shaders:check
    ```
    Rust checks run from the repo root (one Cargo workspace): `cargo fmt --check --all`,
-   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and the affected crate's tests.
+   `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo xtask check` (C headers against the Rust
+   FFI), and the affected crate's tests.
    Native builds and platform acceptance are separate checks in [docs/gpui-platform-tooling.md](docs/gpui-platform-tooling.md).
 5. Commit with a [Conventional Commits](https://www.conventionalcommits.org) message on one line, such
    as `feat(sidebar): show previews for folders` or `fix(peek): keep the page's scroll position`.

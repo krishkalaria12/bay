@@ -17,8 +17,9 @@ Write logic once for macOS, Windows and Linux (docs/shared-desktop-core-plan.htm
 - Only OS calls (Keychain, DPAPI, Secret Service, pickers) stay per platform, kept thin.
 - Portable data crates receive network results, scheduling, unlocked secrets and the current time from their host.
   App and CLI runtime layers own those effects. A portable crate may read and write its own files in a folder the host names.
-- Rust changes pass `cargo fmt --check --all`, `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo test --workspace` at the repo root (the pre-push hook runs them).
+- Rust changes pass `cargo fmt --check --all`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` and `cargo xtask check` at the repo root (the pre-push hook runs them). The C headers in
+  `crates/*/*/include` are hand-written; `cargo xtask headers` checks them against the Rust FFI with cbindgen.
 
 # Rules
 - Before committing, run linting and type checking commands and if any error, fix it before moving forward
