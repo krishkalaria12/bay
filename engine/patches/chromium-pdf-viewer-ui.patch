@@ -2069,7 +2069,7 @@
      this.useSidePanelForInk_ = mediaQuery.matches;
      this.tracker.add(mediaQuery, 'change', () => {
        this.useSidePanelForInk_ = mediaQuery.matches;
-@@ -478,7 +484,62 @@
+@@ -478,9 +484,65 @@
    // </if> enable_pdf_ink2 or enable_pdf_save_to_drive
  
    getBackgroundColor(): number {
@@ -2077,8 +2077,8 @@
 +    return window.matchMedia(DARK_SCHEME_QUERY).matches ?
 +        DARK_BACKGROUND_COLOR :
 +        BACKGROUND_COLOR;
-+  }
-+
+   }
+ 
 +  // The plugin paints the canvas, so it hears when the appearance changes.
 +  private onColorSchemeChange_() {
 +    if (this.pluginController_.isActive) {
@@ -2092,8 +2092,9 @@
 +    if (!this.currentController) {
 +      return;
 +    }
-+    let requestType = this.hasEdits_ ? SaveRequestType.EDITED :
-+                                       SaveRequestType.ORIGINAL;
++    // An ORIGINAL save hands the URL to the download manager and returns no
++    // bytes, so even an unedited document is saved as EDITED (its own bytes).
++    let requestType = SaveRequestType.EDITED;
 +    // <if expr="enable_pdf_ink2">
 +    await this.maybeCommitActiveTextbox_();
 +    if (this.pdfInk2Enabled_ && this.hasInk2AnnotationEdits_()) {
@@ -2130,10 +2131,12 @@
 +    if (page !== undefined) {
 +      this.viewport.goToPage(Number(page));
 +    }
-   }
- 
++  }
++
    setPluginSrc(plugin: HTMLEmbedElement) {
-@@ -513,6 +574,9 @@
+     plugin.src = this.browserApi!.getStreamInfo().streamUrl;
+   }
+@@ -513,6 +575,9 @@
        chrome.mimeHandlerPrivate.onSave.addListener(this.onSave_.bind(this));
      }
  
